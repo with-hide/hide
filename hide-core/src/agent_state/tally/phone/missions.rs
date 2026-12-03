@@ -39,8 +39,8 @@ pub struct PhoneMissions {
     /// Missions past the caps, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The listed missions that are their own 내 차례 item, no Conductor's or
-    /// worker's row carrying it (a merge due, a safety net, a raise), oldest
+    /// The listed missions that ask the operator anything (`PhoneMission::asks`),
+    /// each its own 내 차례 item, never a Conductor's row as well, oldest
     /// first as the core counts them in Needs You
     /// (`navigator.agent_scope.mission_asks`): the phone draws and counts
     /// them in the group `own_groups.mission_asks` names, as the desktop
@@ -93,9 +93,8 @@ pub struct PhoneMission {
     pub safety_net: Option<PhoneSafetyNet>,
     /// Everything the mission asks of the operator now, the first asked
     /// first (`MissionView::asks`): its 내 차례 row leads with the first and
-    /// counts the rest. Absent while it asks nothing, and from a core before
-    /// it, which the phone reads by its own older rule.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// counts the rest. Empty while it asks nothing, and sent even then: a
+    /// core before it sends none, which the phone reads by its older rule.
     pub asks: Vec<PhoneAsk>,
     /// The lines the Conductor skipped on its own (`MissionView::skipped_alone`):
     /// the detail's `Conductor가 정한 것`. Left out with the steps of a
@@ -1552,7 +1551,7 @@ mod tests {
 
     /// Mission-126 A1: what a mission asks of the operator reaches the phone
     /// as the core ordered it, its words cut, so the phone's row leads with
-    /// the same first ask; a mission that asks nothing sends no list.
+    /// the same first ask; a mission that asks nothing sends an empty list.
     #[test]
     fn a_missions_asks_reach_the_phone_in_the_cores_order_with_their_words_cut() {
         let long = "x".repeat(400);
@@ -1575,7 +1574,7 @@ mod tests {
         let wire = serde_json::to_value(&missions).unwrap();
         let items = wire["items"].as_array().unwrap();
         let quiet = items.iter().find(|item| item["id"] == "m2").unwrap();
-        assert!(quiet.get("asks").is_none());
+        assert_eq!(quiet["asks"], json!([]));
     }
 
     #[test]

@@ -131,8 +131,8 @@ pub struct MissionView {
     /// first (`mission_asks::asks_of`): its one 내 차례 row leads with the
     /// first and counts the rest, the device's Needs You counts the mission
     /// once while it holds any, and the Conductor's own row carries none of
-    /// them. Empty while it asks nothing.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// them. Empty while it asks nothing, and sent even then, so a screen
+    /// tells it from a core before it.
     pub asks: Vec<super::mission_asks::MissionAskView>,
     /// The lines the Conductor skipped on its own, with no decision of the
     /// operator's, oldest first: what the map's `Conductor가 정한 것` and the
