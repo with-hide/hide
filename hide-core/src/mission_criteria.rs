@@ -1054,6 +1054,35 @@ pub(crate) fn plan_lines(
     out
 }
 
+/// The lines a node has after a plan (`workflow::plan`): the plan's lines
+/// joined with the ones it held (`plan_lines`), then its gate set anew when
+/// the plan changed it. `with_check` is the mission's (`Blueprint::runs_check`);
+/// only a change node takes the `check` line.
+pub(crate) fn planned_lines(
+    held: &[Criterion],
+    plan: &crate::workflow::NodePlan,
+    with_check: bool,
+    same_check: bool,
+    gate_changed: bool,
+) -> Vec<Criterion> {
+    let mut lines = plan_lines(
+        held,
+        &plan.criteria,
+        &plan.checks,
+        with_check && plan.kind == crate::missions::NodeKind::Change,
+        same_check,
+    );
+    if gate_changed {
+        set_gate(
+            &mut lines,
+            plan.gate
+                .as_ref()
+                .map(|gate| (gate.look.as_str(), gate.when, gate.after)),
+        );
+    }
+    lines
+}
+
 /// The node's human gate, where it has one.
 pub fn gate(lines: &[Criterion]) -> Option<&Criterion> {
     lines.iter().find(|line| line.kind == CriterionKind::Human)

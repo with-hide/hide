@@ -22,7 +22,7 @@ Files dropped, pasted or picked into a window's terminal or composer are staged 
 The files of a message to Desk's agent are moved on send to `~/.hide/state/desk-attachments`, so the stored message's paths outlive a restart; `hided` keeps the newest 64 files and 256 MiB there, removing the oldest first but never a file a waiting message or the reply under way still names, and refuses a message those alone leave no room for; a message sent again whose file is gone stays in the conversation, unsent, with a line saying so (`hide_kit::layout::desk_attachments`, `hided/src/attachments.rs`).
 The files of words waiting in a pane's line for its agent to rest are moved to `~/.hide/state/input-attachments`, and the lines themselves are kept in `~/.hide/state/input-queue.json`, so both outlive a restart; `hided` keeps that folder under 512 files and 256 MiB, removing the oldest first but never a file a waiting line names, and refuses a new waiting line's files when only those remain.
 
-Missions are kept in `~/.hide/state/missions/<id>.json`, one schema-4 mission per file, beside `missions/index.json` with the next id and the metadata the list needs (`hide_kit::layout`).
+Missions are kept in `~/.hide/state/missions/<id>.json`, one schema-5 mission per file, beside `missions/index.json` with the next id and the metadata the list needs (`hide_kit::layout`).
 Their histories belong to the same book, in `missions/events/<id>.json`.
 The first migration copies legacy `mission-events/` histories before installing the index, preserving the old directory for a downgrade.
 After the index exists, the new build never reads or sweeps the legacy histories; later downgraded-build writes stay isolated there.
