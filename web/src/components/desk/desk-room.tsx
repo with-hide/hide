@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, FilesIcon, PanelRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, FilesIcon, PanelRightIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -9,7 +9,10 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import type { ComposerTray } from "../../deskComposer";
-import { HideBotFace } from "../bot-mark";
+import { BotFace, HideBotFace } from "../bot-mark";
+import type { FilterChoices } from "../../deskBots";
+import type { DeskBot, DeskBotFilter } from "../../snapshot";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { StatusMark } from "../status-mark";
 import { FileDropZone } from "./file-drop";
 
@@ -17,14 +20,21 @@ import { FileDropZone } from "./file-drop";
 const EDGE_STEP = 32;
 
 /**
- * The room's head (PRD hide-bot-threads B4, B9; Doop BotHead): Hide Bot's face and name, the agent a new post goes to,
- * and at the right the threads at work and the threads that ask, each a press that opens the next of them oldest
- * first; a count of zero is not drawn. 한눈에's unfold stands at the end while it is folded and nothing is open at the
- * right. Leaving is the sidebar's Hide Bot row and the recent-tab chord (operator decision 2026-11-27).
+ * The room's head (PRD hide-bot-threads B4, B9; Hide Bot 2 B7, B11; drawing ①): the bot's face and name, the agent
+ * and model a new post goes to, and at the right the threads at work and the threads that ask, each a press that
+ * opens the next of them oldest first (a count of zero is not drawn), then the project filter. 한눈에's unfold stands
+ * at the end while it is folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the
+ * recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, onActive, onAsking, onGlance = null }: {
+export function DeskChatHead({ bot = null, agent = null, model = null, counts = { asking: 0, active: 0 }, filter = null, onActive, onAsking, onGlance = null }: {
+  /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
+  bot?: DeskBot | null;
   /** The agent a new post goes to; null while none is chosen. */
   agent?: string | null;
+  /** Its model, as its menu names it; null while it reads as the agent's default. */
+  model?: string | null;
+  /** The room's project filter (B11): the one picked, what the room's threads went to, and the press that picks one. */
+  filter?: { value: DeskBotFilter | null; choices: FilterChoices; onChange: (filter: DeskBotFilter | null) => void } | null;
   counts?: { asking: number; active: number };
   onActive?: () => void;
   onAsking?: () => void;
@@ -34,10 +44,10 @@ export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, 
   const { t } = useInterfaceTranslation();
   return (
     <>
-      <span className="flex min-w-0 flex-1 items-center gap-sm">
-        <HideBotFace className="size-(--size-agent-badge-compact)" />
-        <span className="shrink-0 text-title font-semibold text-foreground">{t("desk.name")}</span>
-        <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ?? t("desk.head.noAgent") })}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-sm" data-desk-head-bot={bot?.id}>
+        {bot ? <BotFace bot={bot} size="row" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
+        <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
+        <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ? [agent, model].filter(Boolean).join(" · ") : t("desk.head.noAgent") })}</span>
       </span>
       {counts.active > 0 ? (
         <Hint label={t("desk.head.activeHint")}>
@@ -53,12 +63,44 @@ export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, 
           </Button>
         </Hint>
       ) : null}
+      {filter ? <ProjectFilter {...filter} /> : null}
       {onGlance ? (
         <Hint label={t("desk.glance.unfold")}>
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.unfold")} data-desk-glance-unfold="true" onClick={onGlance}><PanelRightIcon /></Button>
         </Hint>
       ) : null}
     </>
+  );
+}
+
+/**
+ * `모든 프로젝트 ⌄` (B11): the room's threads by the project they went to, each with how many, and the ones that went
+ * to none; the pick is the core's, kept per bot.
+ */
+function ProjectFilter({ value, choices, onChange }: { value: DeskBotFilter | null; choices: FilterChoices; onChange: (filter: DeskBotFilter | null) => void }) {
+  const { t } = useInterfaceTranslation();
+  const picked = value === null ? "all" : value.kind === "no_project" ? "none" : `project:${value.id}`;
+  const name = value === null ? t("deskBots.filter.all") : value.kind === "no_project" ? t("deskBots.filter.none") : (choices.projects.find((one) => one.id === value.id)?.label ?? t("deskBots.filter.all"));
+  const pick = (id: string) => onChange(id === "all" ? null : id === "none" ? { kind: "no_project" } : { kind: "project", id: id.slice("project:".length) });
+  const count = (n: number) => <span className="ml-auto pl-md text-caption tabular-nums text-muted-foreground">{n}</span>;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" aria-label={t("deskBots.filter.label")} data-desk-head-filter={picked} className="h-(--size-control-compact) max-w-(--size-desk-head-name) gap-xxs px-sm text-caption font-normal">
+          <span className="min-w-0 truncate">{name}</span>
+          <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" aria-label={t("deskBots.filter.label")}>
+        <DropdownMenuRadioGroup value={picked} onValueChange={pick}>
+          <DropdownMenuRadioItem value="all" data-desk-filter-choice="all">{t("deskBots.filter.all")}{count(choices.all)}</DropdownMenuRadioItem>
+          {choices.projects.length > 0 ? <DropdownMenuSeparator /> : null}
+          {choices.projects.map((project) => <DropdownMenuRadioItem key={project.id} value={`project:${project.id}`} data-desk-filter-choice={project.id}><span className="min-w-0 truncate">{project.label}</span>{count(project.count)}</DropdownMenuRadioItem>)}
+          <DropdownMenuSeparator />
+          <DropdownMenuRadioItem value="none" data-desk-filter-choice="none">{t("deskBots.filter.none")}{count(choices.none)}</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

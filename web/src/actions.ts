@@ -70,6 +70,7 @@ import {
   type DeskAgentId,
   type DeskBotFilter,
   type DeskLocation,
+  type DeskMention,
   type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -103,6 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
+import { appendMention } from "./deskComposer";
 import { closeSession as closeDeskSession, deskShown, hideDesk, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { callDeskThreads } from "./deskThreadCall";
@@ -3015,6 +3017,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom((room) => openDeskBot(room, bot));
+    },
+
+    /**
+     * `대화창에 @로 넣기` on a thread's row or a session's tab (PRD Hide Bot 2 B13): its chip at the end of the Hide
+     * Bot box written in last, or of the room's new-post box when none was; that box's room comes forward.
+     */
+    deskMentionInBox(mention: DeskMention) {
+      const state = ui();
+      const box = state.deskLastBox;
+      if (box?.kind === "thread") {
+        state.setDeskThreadDraft(box.thread, appendMention(state.deskThreadDrafts[box.thread] ?? { text: "", mentions: [] }, mention));
+        this.openDeskThread(box.thread);
+        return;
+      }
+      const bot = box?.bot ?? state.deskRoom.bot;
+      state.setDeskDraft(bot, appendMention(state.deskDrafts[bot] ?? { text: "", mentions: [] }, mention));
+      this.openDeskBot(bot);
     },
 
     /** The sidebar's bot section folded to its first row, or unfolded (B3): the core keeps it, the same in every window. */

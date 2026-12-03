@@ -35,8 +35,10 @@ A line that appears is one desktop notice under the Needs You switch, its first 
 
 ## The room
 
-The room's head is Hide Bot's face and name, the agent a new post goes to (`새 글은 Claude Code`), and two counts while they are not zero: `작업 중 n` (threads thinking, waiting for a seat or with a session working) and `물음 n` (threads that ask).
-Each press of a count opens the next of its threads at the right, oldest first and the oldest again after the newest (`nextThread`).
+Each bot has its own room, which lists that bot's threads alone (PRD Hide Bot 2 D-06, B7); a core before many bots has Hide's one room.
+The room's head is the bot's face and name, the agent a new post goes to (`새 글은 Claude Code`), the project filter, and two counts while they are not zero: `작업 중 n` (threads thinking, waiting for a seat or with a session working) and `물음 n` (threads that ask).
+Each press of a count opens the next of the room's threads it counts at the right, oldest first and the oldest again after the newest (`nextThread`).
+The filter (`모든 프로젝트 ▾`) lists each registered project the room's threads went to with its thread count, then `프로젝트 없음`; a pick shows that project's threads alone, kept per bot by the core (`desk.lane.bot_filters`, dropped with its bot), and a filter that leaves no thread says so with `모든 프로젝트 보기` (B11).
 The center is the list of posts in the order they were posted, oldest at the top, under a caption for each day (`오늘` for today); a post never moves when its thread works.
 A row is who wrote it and when, the post's words on one line, the files the post carried, a second line shaped as a sidebar task row (the thread's status mark, the mark of the agent that answered, then Hide Bot's last reply on one line), and a footer of its counts; other writers, such as an automation, will write posts here later, so who wrote it always shows.
 The files are the conversation's sent-file tiles at the composer tray's size, a picture as its thumbnail and any other file as its name, the first three and `+n` past them; a picture this window holds no thumbnail of is read back from the core's machine, where Hide Bot keeps the files, only while its row is on screen and behind the open conversation's pictures (a picture a row still waits to read gives way when its row leaves the screen, and moves ahead when the conversation asks for it), and a press opens it large as in the conversation.
@@ -45,7 +47,9 @@ A file that is not a picture opens nothing, as in the conversation (`docs/ui-beh
 The reply line is Hide AI's one line about that reply, the same read that decides whether it asks (`desk_threads.rows[].summary`), so it costs no second call; before the read lands, with Hide AI off or failing, it is the reply's first line without Markdown marks, and a reply that started a session or handed a letter names that session or its receiver.
 The status mark is the sidebar's (`StatusMark`) and the core picks it from the thread's state (`desk_threads.rows[].mark` and `mark_read`): the operator's turn while the thread's ask stands in 내 차례 (a card that waits, a session it started asking from there with a native question or an approval, both until answered, or a question Hide AI read that the operator has not read), the same mark dimmed once a question Hide AI read has left 내 차례, the working dot while it thinks or a session works, the working-colour ring while it waits for a seat, and the resting ring otherwise; the mark never says unread.
 A post with no reply yet has the same line with the state's word in place of the reply (`대기 중 · 2번째`); a done or stopped one with no reply has none.
-The footer is `답글 n · 세션 n` in muted words with a zero count left out, after a red `멈춤` for a stopped thread; no other state is a word on the row, and no row dims as a whole.
+The footer is `답글 n · 세션 n` in muted words with a zero count left out, after a red `멈춤` for a stopped thread, then the first registered project the thread's sessions went to with `+n` for the rest (`desk_threads.rows[].projects`), none drawn for a thread with none; a press on that project filters the room by it (B10, B11); no other state is a word on the row, and no row dims as a whole.
+A row's right-click holds `스레드 열기 ↵`, `안 읽음으로 표시`, `대화창에 @로 넣기`, `첫 글 복사`, `멈추기` and `대기 취소`, one that cannot apply dimmed with its reason (`답글이 아직 없어요`, `답하는 중 아님`, `기다리는 중 아님`); nothing there deletes (B12, drawing ③).
+`대화창에 @로 넣기` puts the thread's chip at the end of the Hide Bot box written in last, a room's new-post box or a thread's reply box, else the room's new-post box, and brings that box's room forward (B13).
 A thread with a reply no window has read has a mark at the row's left edge, the operator's turn for a thread that asks and the unread dot otherwise, and its words bold; no row has a fill of its own in any state.
 The reply line is one type step under the words and muted, read or not, and stays stronger than the bottom line's counts at caption size.
 Reading its replies tab takes the dot and the bold away in every window, always, even while an approval or a native question of the thread still waits in 내 차례, whose turn mark stays bright (a question Hide AI read leaves 내 차례 in the same moment and its mark dims); the question stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
@@ -77,7 +81,7 @@ A thread the sweep deleted closes at the right, and a chip that names it is dimm
 
 ## Threads in the box's `@` menu
 
-The `@` menu of both boxes lists threads beside sessions and projects, each its number, its title and its state; a picked thread is a chip, and a sent chip opens its thread, one older than the newest fifty too.
+The `@` menu of both boxes lists the room's bot's threads beside sessions and projects, each with the bot's face, its number, its title and its state; numbers run across every bot (PRD Hide Bot 2 B15, D-18); a picked thread is a chip, and a sent chip opens its thread, one older than the newest fifty too.
 A title with brackets or line breaks is cut to one plain line for its chip.
 
 ## Settings

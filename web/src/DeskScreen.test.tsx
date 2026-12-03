@@ -11,10 +11,10 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import type { DeskAgent, DeskItem, DeskJob, DeskOption, DeskOutput } from "./desk";
 import { DeskScreen, DeskSettingsPage } from "./DeskScreen";
 import { clientI18n } from "./i18n/translator";
-import type { DeskAttachment, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
+import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { DESK_ROOM_CLOSED, openSession, openThread } from "./deskRoom";
+import { DESK_ROOM_CLOSED, openBot, openSession, openThread } from "./deskRoom";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { keepSent, letGoTrays } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
@@ -366,6 +366,61 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.thread).toBe(3);
   });
 
+  // PRD Hide Bot 2 B10-B13, B15 (drawings ② and ③): a bot's room lists its own threads, each with where its sessions went
+  // after its counts; that project's press filters the room through the core's lane, and a filter that leaves no thread
+  // says so with the way back; a row's right-click holds drawing ③'s menu; the @ menu lists the room's bot's threads alone.
+  const roomBot = (id: string, name: string): DeskBot => ({
+    id, name, default: id === "hide", look: id === "hide" ? null : { animal: "cat", color: "teal" }, look_picked: false, photo: null, agent: "claude", model: null, effort: null,
+    selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: false, memory_problem: null, threads: 1, running: 0,
+  });
+  const withBots = (lane: Partial<DeskSection["lane"]> = {}): DeskSection => ({ ...desk(), bots: [roomBot("hide", "Hide"), roomBot("b-rev", "리뷰")], lane: { ...desk().lane, ...lane } });
+  const ROOM_ROWS = [
+    threadRowOf(thread([], { row: { projects: [{ id: "w-repo", label: "repo" }, { id: "w-api", label: "api" }] } }), 1),
+    threadRowOf(thread([], { row: { number: 2, bot: "b-rev", title: "review it", text: "review it" } }), 1),
+  ];
+  const listedRows = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((one) => one.dataset.deskThreadRow);
+
+  it("lists a bot's own threads with their project, filters the room by a project's press, and offers the way back from a filter that leaves none (B10, B11)", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    expect(listedRows()).toEqual(["1"]);
+    const project = document.body.querySelector<HTMLElement>("[data-desk-thread-row='1'] [data-desk-thread-project]")!;
+    expect(project.textContent).toBe("repo+1");
+    await act(async () => project.click());
+    expect(sent("desk_lane")).toEqual([{ bot_filter: { bot: "hide", filter: { kind: "project", id: "w-repo" } } }]);
+    expect(useUiStore.getState().deskRoom.thread).toBeNull();
+    await show(withBots({ bot_filters: { hide: { kind: "project", id: "w-api-gone" } } }));
+    expect(listedRows()).toEqual([]);
+    await press("[data-desk-thread-filter-clear]");
+    expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: null } });
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    expect(listedRows()).toEqual(["2"]);
+  });
+
+  it("holds drawing ③'s menu on a thread row, whose 대화창에 @로 넣기 puts the thread's chip at the end of the box written last (B12, B13)", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    const items = [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => `${item.dataset.menuItem}${item.hasAttribute("data-disabled") ? " (off)" : ""}`);
+    expect(items).toEqual(["open", "unread (off)", "mention", "copy", "stop (off)", "cancel (off)"]);
+    await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "look at", mentions: [] }));
+    await press("[data-menu-item='mention']");
+    expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: "look at @thread(1 first post) ", mentions: [{ kind: "thread", id: "1", name: "first post" }] });
+  });
+
+  it("lists only the room's bot's threads in its @ menu (B15)", async () => {
+    const threadsListed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-mention-thread]")].map((one) => one.dataset.deskMentionThread);
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] }, "b-rev": { text: "@", mentions: [] } } });
+    await render(withBots(), { sessions: [], projects: [], threads: [{ number: 1, title: "first post", state: "done" }, { number: 2, bot: "b-rev", title: "review it", state: "done" }] });
+    expect(threadsListed()).toEqual(["1"]);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    await settle();
+    expect(threadsListed()).toEqual(["2"]);
+  });
+
   it("lands at the list's foot when Hide Bot opens again, though the browser nudges the view as the rows fill in", async () => {
     const resized: (() => void)[] = [];
     vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized.push(callback); } observe() {} unobserve() {} disconnect() {} });
@@ -381,22 +436,22 @@ describe("Hide Bot's room", () => {
   });
 
   it("keeps a new post in the box until the core takes it, says why when it refuses, and opens the post's thread at the right (B11, B22)", async () => {
-    useUiStore.setState({ deskDraft: { text: "ask @session(w1:p2 fixer)", mentions: [fixer] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "ask @session(w1:p2 fixer)", mentions: [fixer] } } });
     await render(desk());
     const answer = holdSend();
     await press("[data-desk-composer-send]");
     expect(posts()).toEqual([{ text: "ask @session(w1:p2 fixer)", mentions: [fixer] }]);
-    expect(useUiStore.getState().deskDraft.text).toBe("ask @session(w1:p2 fixer)");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("ask @session(w1:p2 fixer)");
 
     await answer({ ok: false, code: "desk_posts_full" });
-    expect(useUiStore.getState().deskDraft.text).toBe("ask @session(w1:p2 fixer)");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("ask @session(w1:p2 fixer)");
     expect(document.body.querySelector("[data-desk-composer-notice]")?.textContent).toBe("Eight new posts already wait for a seat");
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
 
     sendAnswer = () => ({ ok: true, value: { thread: 1 } });
     await press("[data-desk-composer-send]");
     await settle();
-    expect(useUiStore.getState().deskDraft).toEqual({ text: "", mentions: [] });
+    expect(useUiStore.getState().deskDrafts.hide).toBeUndefined();
     expect(document.body.querySelector("[data-desk-composer-notice]")).toBeNull();
     expect(useUiStore.getState().deskRoom.thread).toBe(1);
   });
@@ -404,18 +459,18 @@ describe("Hide Bot's room", () => {
   // Review round 1: the box compared the words it sent with themselves, so
   // words typed while the post was on its way were wiped with it.
   it("keeps words typed while a post is on its way, and empties the box when they did not change", async () => {
-    useUiStore.setState({ deskDraft: { text: "first", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "first", mentions: [] } } });
     await render(desk());
     let answer = holdSend();
     await press("[data-desk-composer-send]");
-    await act(async () => useUiStore.getState().setDeskDraft({ text: "first and more", mentions: [] }));
+    await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "first and more", mentions: [] }));
     await answer({ ok: true, value: { thread: 1 } });
-    expect(useUiStore.getState().deskDraft.text).toBe("first and more");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("first and more");
 
     answer = holdSend();
     await press("[data-desk-composer-send]");
     await answer({ ok: true, value: { thread: 2 } });
-    expect(useUiStore.getState().deskDraft).toEqual({ text: "", mentions: [] });
+    expect(useUiStore.getState().deskDrafts.hide).toBeUndefined();
   });
 
   // threads' wire (letter-54584): a send refused after hided took its files
@@ -491,7 +546,7 @@ describe("Hide Bot's room", () => {
 
   it("sends a dropped file's stage with a new post's words, keeps it in the box until the core takes the post, and draws it on the thread's first post (desk-2-ui B41)", async () => {
     configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });
-    useUiStore.setState({ deskDraft: { text: "왜 끊기는지 봐 줘", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "왜 끊기는지 봐 줘", mentions: [] } } });
     await render(desk());
     // Dropped on the column's head, far from the box, the file still lands in it (Doop L 가).
     await dropFile("install.log", [7, 8], "[data-desk-chat-head]");
@@ -524,7 +579,7 @@ describe("Hide Bot's room", () => {
     expect(tiles()).toEqual([]);
     await render(desk());
     expect(tiles()).toEqual([["ready", expect.stringContaining("install.log")]]);
-    await act(async () => useUiStore.setState({ deskDraft: { text: "이거 봐 줘", mentions: [] } }));
+    await act(async () => useUiStore.setState({ deskDrafts: { hide: { text: "이거 봐 줘", mentions: [] } } }));
     await press("[data-desk-composer-send]");
     await settle();
     expect(tiles()).toEqual([]);
@@ -665,7 +720,7 @@ describe("Hide Bot's room", () => {
     await show(desk("preparing"));
     await press("[data-desk-example]");
     expect(posts()).toEqual([]);
-    expect(useUiStore.getState().deskDraft).toEqual({ text: example, mentions: [] });
+    expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: example, mentions: [] });
   });
 
   const session = (id: string, name: string, parent: string | null = null): DeskMentions["sessions"][number] => ({
@@ -681,7 +736,7 @@ describe("Hide Bot's room", () => {
   it("keeps the words on ↵ with no agent chosen and says under the box to pick one, then sends once one is", async () => {
     const unpicked = (section: DeskSection): DeskSection => ({ ...section, selection: { agent: null, model: null, effort: null }, settings: { ...section.settings, default_agent: null } });
     const notice = () => document.body.querySelector("[data-desk-composer-notice]")?.textContent ?? null;
-    const write = async (text: string) => act(async () => useUiStore.setState({ deskDraft: { text, mentions: [] } }));
+    const write = async (text: string) => act(async () => useUiStore.setState({ deskDrafts: { hide: { text, mentions: [] } } }));
     await render(unpicked(desk()));
     expect(notice()).toBeNull();
     // Typing alone says nothing; the ↵ that finds no agent does, and the words stay.
@@ -689,7 +744,7 @@ describe("Hide Bot's room", () => {
     expect(notice()).toBeNull();
     await key("Enter");
     expect(posts()).toEqual([]);
-    expect(useUiStore.getState().deskDraft.text).toBe("빌드 고쳐 줘");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("빌드 고쳐 줘");
     expect(notice()).toBe("Pick an agent first");
     // Emptied, the line goes, and words written again say nothing until the next ↵.
     await write("");
@@ -719,7 +774,7 @@ describe("Hide Bot's room", () => {
   const withCommands = async (text: string, section: DeskCommands | null = commands) => {
     await act(async () => root.unmount());
     root = createRoot(container);
-    useUiStore.setState({ deskDraft: { text, mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text, mentions: [] } } });
     await render(desk());
     await act(async () => { useShellStore.setState({ deskCommands: section }); });
   };
@@ -747,14 +802,14 @@ describe("Hide Bot's room", () => {
   it("writes the picked command and one space with ↵, sends nothing, and closes with Esc", async () => {
     await withCommands("/con");
     await key("Enter");
-    expect(useUiStore.getState().deskDraft.text).toBe("/context ");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("/context ");
     expect(posts()).toEqual([]);
     expect(commandRowsShown()).toEqual([]);
 
     await withCommands("/co");
     await key("ArrowDown");
     await press("[data-desk-command='/code-review']");
-    expect(useUiStore.getState().deskDraft.text).toBe("/code-review ");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("/code-review ");
 
     await withCommands("/co");
     await key("Escape");
@@ -819,7 +874,7 @@ describe("Hide Bot's room", () => {
     // A thread whose agent session is still opening (`thinking`) says its list is on the way in its own box.
     await act(async () => root.unmount());
     root = createRoot(container);
-    useUiStore.setState({ deskDraft: { text: "", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "", mentions: [] } } });
     setReplyDraft("/");
     await render(desk(), undefined, thread([], { state: "thinking" }));
     await act(async () => { useShellStore.setState({ deskCommands: null }); });
@@ -847,7 +902,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("lists parents only in the @ menu, opens one with → or its fold and closes it with ← (B48)", async () => {
-    useUiStore.setState({ deskDraft: { text: "@", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] } } });
     await render(desk(), tree);
     expect(listed()).toEqual(["w1:lead", "w1:other"]);
     expect(document.body.querySelector("[data-desk-mention-line]")?.textContent).toBe("repo · main · 테스트 고치는 중");
@@ -861,7 +916,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("says in one row that nothing matches what follows @ and still sends the words with ↵ (Doop MentionMenu empty)", async () => {
-    useUiStore.setState({ deskDraft: { text: "@zzzz", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@zzzz", mentions: [] } } });
     await render(desk(), tree);
     expect(document.body.querySelector("[data-desk-mention-empty]")?.textContent).toBe("No session or project matches");
     expect(listed()).toEqual([]);
@@ -870,7 +925,7 @@ describe("Hide Bot's room", () => {
   });
 
   it("closes the empty @ row with Esc", async () => {
-    useUiStore.setState({ deskDraft: { text: "@zzzz", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@zzzz", mentions: [] } } });
     await render(desk(), tree);
     expect(document.body.querySelector("[data-desk-mention-empty]")).not.toBeNull();
     await key("Escape");
@@ -878,11 +933,11 @@ describe("Hide Bot's room", () => {
   });
 
   it("puts a picked session in the box as one chip, sends its token, and takes it out with one ⌫ (B49)", async () => {
-    useUiStore.setState({ deskDraft: { text: "@", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] } } });
     await render(desk(), tree);
     await press("[data-desk-mention-session='w1:other']");
     const other = { kind: "session" as const, id: "w1:other", name: "other", mark: "going" as const, agent_kind: "claude" };
-    expect(useUiStore.getState().deskDraft).toEqual({ text: "@session(w1:other other) ", mentions: [other] });
+    expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: "@session(w1:other other) ", mentions: [other] });
     expect(box().querySelectorAll("[data-desk-token]")).toHaveLength(1);
     expect(box().querySelector("[data-desk-session-chip]")?.textContent).toBe("other");
 
@@ -890,7 +945,7 @@ describe("Hide Bot's room", () => {
     expect(posts()).toEqual([{ text: "@session(w1:other other)", mentions: [{ kind: "session", id: "w1:other", name: "other" }] }]);
 
     // A sent post empties the box; the chip put back, the caret right after it, one ⌫ takes the whole chip.
-    await act(async () => useUiStore.setState({ deskDraft: { text: "@session(w1:other other) ", mentions: [other] } }));
+    await act(async () => useUiStore.setState({ deskDrafts: { hide: { text: "@session(w1:other other) ", mentions: [other] } } }));
     await act(async () => {
       const range = document.createRange();
       range.setStartAfter(box().querySelector("[data-desk-token]")!);
@@ -898,12 +953,12 @@ describe("Hide Bot's room", () => {
       document.getSelection()!.addRange(range);
     });
     await key("Backspace");
-    expect(useUiStore.getState().deskDraft.text).toBe(" ");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe(" ");
     expect(box().querySelectorAll("[data-desk-token]")).toHaveLength(0);
   });
 
   it("leaves a chip alone when ⌫ ends a Korean syllable's composition, which Safari reports as keyCode 229", async () => {
-    useUiStore.setState({ deskDraft: { text: "@", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] } } });
     await render(desk(), tree);
     await press("[data-desk-mention-session='w1:other']");
     await act(async () => {
@@ -918,16 +973,16 @@ describe("Hide Bot's room", () => {
 
   it("leaves the box, the `@` menu and a refusal's line alone on the Enter that ends a Korean syllable, which Safari reports as keyCode 229", async () => {
     const enter = (target: HTMLElement) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true })); });
-    useUiStore.setState({ deskDraft: { text: "안녕", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "안녕", mentions: [] } } });
     await render(desk(), tree);
     await enter(box());
     expect(posts()).toEqual([]);
-    expect(useUiStore.getState().deskDraft.text).toBe("안녕");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("안녕");
     // The `@` menu does not take it as a choice.
-    useUiStore.setState({ deskDraft: { text: "@", mentions: [] } });
+    useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] } } });
     await show(desk());
     await enter(box());
-    expect(useUiStore.getState().deskDraft.mentions).toEqual([]);
+    expect(useUiStore.getState().deskDrafts.hide?.mentions).toEqual([]);
     expect(document.body.querySelector("[data-desk-mention-session='w1:other']")).not.toBeNull();
   });
 

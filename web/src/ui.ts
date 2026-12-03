@@ -27,6 +27,9 @@ import type { AutomationExample } from "./automationDraft";
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
 /** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
+/** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
+export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
+
 /** What the bot settings window shows: a new bot, or the bot `id`'s settings with `rename` putting the keyboard in its name. */
 export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
 
@@ -365,8 +368,11 @@ type UiStore = {
   /** The share window is open, and shows the allow step a pasted link asks for in place of the allow window. */
   sharing: boolean;
   setSharing: (sharing: boolean) => void;
-  deskDraft: DeskDraft;
-  setDeskDraft: (draft: DeskDraft) => void;
+  /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
+  deskDrafts: Readonly<Record<string, DeskDraft>>;
+  setDeskDraft: (bot: string, draft: DeskDraft) => void;
+  /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
+  deskLastBox: DeskBox | null;
   /**
    * The bot settings window (PRD Hide Bot 2 B4, B6, B8, B9): making a bot, or one bot's settings, its name field
    * taking the keyboard for `이름 바꾸기`; null while closed.
@@ -662,8 +668,14 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
   sharing: false,
   setSharing: (sharing) => set({ sharing }),
-  deskDraft: { text: "", mentions: [] },
-  setDeskDraft: (deskDraft) => set({ deskDraft }),
+  deskDrafts: {},
+  setDeskDraft: (bot, draft) => set((state) => {
+    const next = { ...state.deskDrafts };
+    if (draft.text === "" && draft.mentions.length === 0) delete next[bot];
+    else next[bot] = draft;
+    return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
+  }),
+  deskLastBox: null,
   botSettings: null,
   setBotSettings: (botSettings) => set({ botSettings }),
   botDelete: null,
@@ -673,7 +685,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
     const next = { ...state.deskThreadDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
     else next[thread] = draft;
-    return { deskThreadDrafts: capDeskBoxes(next) };
+    return { deskThreadDrafts: capDeskBoxes(next), deskLastBox: { kind: "thread", thread } };
   }),
   deskKept: {},
   setDeskKept: (box, files) => set((state) => {

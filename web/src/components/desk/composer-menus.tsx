@@ -1,3 +1,5 @@
+import { rowBot } from "../../deskBots";
+import type { DeskBotFaceOf } from "../bot-mark";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DeskMention } from "../../desk";
 import { chipTitle, commandAt, commandRows, mentionAt, mentionTree, type MentionFile, type MentionProject, type MentionSession, type MentionThread } from "../../deskComposer";
@@ -27,8 +29,11 @@ export type ComposerMenuSource = {
   mentions: DeskMentions | null;
   /** Desk's `@` lists the projects and enters one with ⇥; a session's lists its project's files instead. */
   projects: boolean;
-  /** Hide Bot's two boxes list its threads too (PRD hide-bot-threads D-14, B19); a session's box does not. */
-  threads?: boolean;
+  /**
+   * Hide Bot's two boxes list the threads of their bot too, whose face they wear (PRD hide-bot-threads D-14, B19; Hide
+   * Bot 2 B15, D-18); a session's box lists none.
+   */
+  threads?: DeskBotFaceOf & { id: string } | null;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
   files?: readonly MentionFile[];
   onCommand: (at: { query: string }, command: DeskCommand) => void;
@@ -64,7 +69,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const at = mentionAt(text, caret);
   const entered = source.projects && menu.entered !== null ? mentions?.projects.find((project) => project.id === menu.entered) ?? null : null;
   const found = at && mentions ? mentionTree(mentions, at.query, menu.folds) : null;
-  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: source.threads ? found.threads : [] } : found;
+  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: source.threads ? found.threads.filter((thread) => rowBot(thread) === source.threads?.id) : [] } : found;
   const shownFiles = at && !source.projects ? files : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
   const values = entered
@@ -215,6 +220,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   ) : menuOpen && at && tree ? (
     <DeskMentionMenu
       tree={tree}
+      threadFace={source.threads ?? null}
       files={shownFiles}
       searching={at.query !== ""}
       entered={entered ? { project: entered, sessions: enteredSessions } : null}

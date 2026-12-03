@@ -65,7 +65,10 @@ export function filterChoices(rows: readonly DeskThreadRow[], bot: string): Filt
   return { projects: [...projects.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)), none, all };
 }
 
-/** The threads of `numbers` (the head's asking or active) that are in `bot`'s room, in their order. */
+/**
+ * The threads of `numbers` (the head's asking or active) that are in `bot`'s room, in their order. Every live thread is
+ * among the core's rows or live rows, which name its bot; one read in neither is left out rather than guessed.
+ */
 export function botNumbers(numbers: readonly number[] | undefined, bot: string, rowOf: (number: number) => DeskThreadRow | null): number[] {
   return (numbers ?? []).filter((number) => {
     const row = rowOf(number);

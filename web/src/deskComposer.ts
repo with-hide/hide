@@ -145,6 +145,17 @@ export function pickMention(draft: DeskDraft, at: { start: number; query: string
 }
 
 /**
+ * `대화창에 @로 넣기` (PRD Hide Bot 2 B13): a thread's or a session's chip at the end of a box's words, after a space,
+ * named once however often it is put in.
+ */
+export function appendMention(draft: DeskDraft, mention: DeskMention): DeskDraft {
+  const token = markedMention(mention);
+  const lead = draft.text === "" || /\s$/.test(draft.text) ? "" : " ";
+  const known = draft.mentions.some((one) => one.kind === mention.kind && one.id === mention.id);
+  return { text: `${draft.text}${lead}${token} `, mentions: known ? draft.mentions : [...draft.mentions, mention] };
+}
+
+/**
  * A session's box holds plain words, as its agent reads them in its terminal
  * (mission-106): a picked `@` word becomes `words` and one space, and the
  * caret goes after the space. A file is written `@<path>`, as every agent
