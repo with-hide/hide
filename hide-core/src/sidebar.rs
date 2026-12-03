@@ -315,6 +315,9 @@ pub struct SessionPanePayload {
     pub failed_terminal_id: Option<String>,
     #[serde(default)]
     pub foreground_process: Option<String>,
+    /// The engine read the shell alone in the foreground of this pane.
+    #[serde(skip)]
+    pub(crate) shell_foreground: bool,
     pub pane_id: String,
     #[serde(default)]
     pub tokens: BTreeMap<String, Value>,

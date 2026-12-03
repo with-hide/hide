@@ -27,7 +27,8 @@ No file is written past the cap its read takes (16 MiB for the index, 8 MiB for 
 A line whose file is gone at a start or a read gets its body made again with its first post, the question its line holds, and nothing waiting (`desk.thread_body_lost`).
 Numbers only grow and a removed number is never used again (D-17).
 At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, so the folder may hold more until one ends (D-18).
-A thread's conversation keeps ADR 0032's caps: 500 items and 2 MiB of text, the oldest dropped first.
+A thread's conversation keeps 500 items and up to a ledger's worth of child-session end lines (2048), with ADR 0032's shared 2 MiB of text cap.
+The oldest go first at each cap and the conversation reports the number dropped.
 
 ### The move from one conversation
 

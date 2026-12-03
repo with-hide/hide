@@ -586,6 +586,16 @@ fn an_end_waits_while_work_below_it_goes_on_anywhere_in_the_lineage() {
 /// The panes of this machine's engine read once: `panes`, and the agents
 /// `agents` names in theirs, by pane and session.
 fn read_panes(family: &mut Family, panes: &[&str], agents: &[(&str, &str)]) {
+    let _ = family
+        .runtime
+        .observe_delivery(NODE, &foreground_read(panes, agents, &[]), None, None);
+}
+
+fn foreground_read(
+    panes: &[&str],
+    agents: &[(&str, &str)],
+    shells: &[&str],
+) -> crate::sidebar::SessionSnapshotPayload {
     let agents: Vec<_> = agents
         .iter()
         .map(|(pane, session)| {
@@ -596,12 +606,15 @@ fn read_panes(family: &mut Family, panes: &[&str], agents: &[(&str, &str)]) {
             agent
         })
         .collect();
-    let read: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+    let mut read: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
         "agents": agents,
         "panes": panes.iter().map(|pane| json!({"pane_id": pane})).collect::<Vec<_>>(),
     }))
     .unwrap();
-    let _ = family.runtime.observe_delivery(NODE, &read, None, None);
+    for pane in &mut read.panes {
+        pane.shell_foreground = shells.contains(&pane.pane_id.as_str());
+    }
+    read
 }
 
 /// Review round 3 (S1): a turn is judged while its row still rests on it,
@@ -739,6 +752,17 @@ fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
     assert!(!family.stands(), "the pane's agent has no proven identity");
     read_panes(&mut family, &[PARENT, CHILD, GRAND], &[]);
     family.settle();
+    assert!(
+        !family.stands(),
+        "a pane newly listed without foreground facts"
+    );
+    let _ = family.runtime.observe_delivery(
+        NODE,
+        &foreground_read(&[PARENT, CHILD, GRAND], &[], &[GRAND]),
+        None,
+        None,
+    );
+    family.settle();
     assert!(family.stands(), "a shell is left in its pane");
 
     let mut family = Family::new();
@@ -755,11 +779,76 @@ fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
         true,
         None,
         "far",
-        far,
+        Child { ..far },
     )
     .unwrap();
+    let registration = family
+        .ledger
+        .agents
+        .iter_mut()
+        .find(|record| record.machine == far.machine)
+        .unwrap();
+    registration.actor.pane_id = registration.pane_on(NODE);
     family.install();
     read_panes(&mut family, &[PARENT, CHILD], &[]);
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert!(!family.stands(), "a machine never read");
+
+    family
+        .runtime
+        .snapshot
+        .ui_state
+        .device_registrations
+        .push(crate::model::DeviceRegistration {
+            id: far.machine.into(),
+            label: "Test device".into(),
+            origin: crate::model::LinkOrigin::Inbound,
+            host_consent: None,
+        });
+    family
+        .runtime
+        .snapshot
+        .status
+        .remote
+        .push(crate::model::RemoteStatusSnapshot {
+            target_id: far.machine.into(),
+            state: "connected".into(),
+            message: None,
+            files: crate::model::RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            session: None,
+            unreachable_since_unix_ms: None,
+        });
+    let read = |family: &mut Family, agents: &[(&str, &str)], shells: &[&str]| {
+        let _ = family.runtime.observe_delivery(
+            far.machine,
+            &foreground_read(&[far.pane], agents, shells),
+            None,
+            None,
+        );
+        family.settle();
+    };
+    read(&mut family, &[(far.pane, far.session)], &[]);
+    assert!(!family.stands(), "the core saw this device's session");
+    family.runtime.ingest_remote_session(
+        far.machine,
+        Err(crate::live::SessionFetchError::Unreachable(
+            "connection ended".into(),
+        )),
+    );
+    family.settle();
+    assert!(!family.stands(), "a dropped connection proves no departure");
+    family
+        .runtime
+        .ingest_remote_session(far.machine, Ok(super::device_catalog::session(Vec::new())));
+    family.runtime.begin_delivery_pane_read(far.machine);
+    read(&mut family, &[], &[]);
+    assert!(!family.stands(), "the new connection knows only the pane");
+    read(&mut family, &[], &[far.pane]);
+    assert_eq!(family.told().len(), 1, "the new connection read the shell");
+    read(&mut family, &[], &[far.pane]);
+    assert!(
+        family.told().is_empty(),
+        "the parent's end was already told"
+    );
 }

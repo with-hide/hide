@@ -924,7 +924,7 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
             asks,
             waits_on: None,
             started_at_unix_ms: started(agent, kept, phase),
-            rested_start_unix_ms: rested_start(agent, kept, phase, None),
+            rested_start_unix_ms: rested_start(kept, phase, session_request(agent)),
             ended,
             left: WorkLeft::default(),
             number: 0,
@@ -947,28 +947,20 @@ fn started(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<
 /// The start of the last turn, for an agent at rest, the one time a resting
 /// row counts from on every screen and for every agent: the session's request
 /// that began it, else, while no read made after the turn began has landed,
-/// the pass the core saw it begin. `began` is the engine state the core saw
-/// the turn begin in: only a read made under a later one has its request, so
-/// a row that rests before that read lands never shows the turn before's.
-fn rested_start(
-    agent: &SessionAgentPayload,
-    kept: Kept,
-    phase: TurnPhase,
-    began: Option<u64>,
-) -> Option<u64> {
-    let seen = match kept {
+/// the pass the core saw it begin.
+fn rested_start(kept: Kept, phase: TurnPhase, request: Option<NativeRequest>) -> Option<u64> {
+    let request = request.map(|request| request.at);
+    match kept {
         Kept::Resting {
             before: Some(Some(at)),
             ..
-        } => Some(at),
+        } => request.or(Some(at)),
         // A turn the core did not see begin: the session's request is the
         // best word of its start there is.
-        Kept::Resting { .. } => return session_request_at(agent),
-        Kept::Unseen if phase == TurnPhase::Resting => return session_request_at(agent),
-        _ => return None,
-    };
-    let read_since = began.is_none_or(|began| read_seq(agent).is_some_and(|read| read > began));
-    session_request_at(agent).filter(|_| read_since).or(seen)
+        Kept::Resting { .. } => request,
+        Kept::Unseen if phase == TurnPhase::Resting => request,
+        _ => None,
+    }
 }
 
 /// The start of the turn `kept` follows, the one running or the one the
@@ -993,14 +985,38 @@ fn turn_start(agent: &SessionAgentPayload, kept: Kept) -> Option<u64> {
 /// The session's latest request, the operator's or another agent's, as its
 /// read recorded it.
 fn session_request_at(agent: &SessionAgentPayload) -> Option<u64> {
+    session_request(agent).map(|request| request.at)
+}
+
+/// Evidence from one request in this session. Its record offset distinguishes
+/// a newer request from a time correction to the same one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct NativeRequest {
+    at: u64,
+    offset: Option<u64>,
+}
+
+impl NativeRequest {
+    fn order(self, previous: Self) -> std::cmp::Ordering {
+        match (self.offset, previous.offset) {
+            (Some(current), Some(previous)) => current.cmp(&previous),
+            _ => self.at.cmp(&previous.at),
+        }
+    }
+}
+
+fn session_request(agent: &SessionAgentPayload) -> Option<NativeRequest> {
     agent.facts.as_ref().and_then(|facts| {
         facts
             .operator_request
             .iter()
             .chain(facts.other_request.iter())
-            .map(|request| request.at_unix_ms)
-            .filter(|at| *at > 0)
-            .max()
+            .filter(|request| request.at_unix_ms > 0)
+            .map(|request| NativeRequest {
+                at: request.at_unix_ms,
+                offset: request.offset,
+            })
+            .max_by(|left, right| left.order(*right))
     })
 }
 
@@ -1135,6 +1151,12 @@ pub(crate) struct Turns {
 pub struct TurnCheckpoint {
     pub number: u64,
     pub started_at: Option<u64>,
+    /// The request the native read confirmed for this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) request: Option<NativeRequest>,
+    /// The last known request while the current turn's request is unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) previous_request: Option<NativeRequest>,
     pub rested_at: Option<u64>,
     pub waiting: bool,
 }
@@ -1154,8 +1176,12 @@ struct Pane {
     typed: bool,
     /// The turn's number (`AgentTurnSnapshot::number`).
     number: u64,
-    /// The start as first known, held for letter attribution.
+    /// The start the core observed, used until the request is confirmed.
     word_since: Option<u64>,
+    request: Option<NativeRequest>,
+    previous_request: Option<NativeRequest>,
+    /// Compare with the saved request at the first fresh read after a gap.
+    restoring: bool,
     /// A saved wait still applies until the pane is read again.
     restored_wait: bool,
     /// When the agent last took input and set to work
@@ -1424,7 +1450,9 @@ impl Turns {
                             before: Some(saved.started_at),
                             since,
                         },
-                        None => Kept::Unseen,
+                        None => saved
+                            .started_at
+                            .map_or(Kept::Unseen, |at| Kept::Seen { at, rested: None }),
                     },
                     None => Kept::first(Moment::of(turn.shown.phase), now_unix_ms),
                 };
@@ -1438,6 +1466,9 @@ impl Turns {
                     typed: false,
                     number: saved.map_or(now_unix_ms, |saved| saved.number),
                     word_since: saved.and_then(|saved| saved.started_at),
+                    request: saved.and_then(|saved| saved.request),
+                    previous_request: saved.and_then(|saved| saved.previous_request),
+                    restoring: saved.is_some(),
                     restored_wait: saved.is_some_and(|saved| saved.waiting),
                     took_input_at: None,
                     known: turn.shown.phase,
@@ -1445,17 +1476,36 @@ impl Turns {
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
+            }
+            let read = read_seq(agent);
+            let fresh = turn.shown.phase != TurnPhase::Unknown && read == agent.state_change_seq;
+            let native = session_request(agent);
+            if !first {
+                let request = native.filter(|request| {
+                    (!kept.restoring || fresh)
+                        && kept
+                            .request
+                            .or(kept.previous_request)
+                            .is_none_or(|previous| request.order(previous).is_gt())
+                });
                 let asked = Asked {
                     typed: kept.typed,
-                    request_at: session_request_at(agent),
+                    request_at: request.map(|request| request.at),
                 };
                 // An unreadable pass proves no new work. In particular a
                 // pane restored at rest can first be listed as unknown.
-                let (next, began) = if turn.shown.phase == TurnPhase::Unknown {
+                let moment = Moment::of(turn.shown.phase);
+                let after_gap = request.filter(|_| kept.restoring && kept.request.is_some());
+                let (next, began) = if let Some(NativeRequest { at, .. }) = after_gap {
+                    (
+                        Kept::Seen { at, rested: None }.follow(moment, now_unix_ms, false),
+                        true,
+                    )
+                } else if turn.shown.phase == TurnPhase::Unknown {
                     (kept.kept, false)
                 } else {
                     kept.kept.step(
-                        Moment::of(turn.shown.phase),
+                        moment,
                         now_unix_ms,
                         kept.restored_wait || waited(&pane),
                         asked,
@@ -1466,8 +1516,13 @@ impl Turns {
                     kept.restored_wait = false;
                 }
                 if began {
-                    kept.began = agent.state_change_seq;
+                    kept.began = if after_gap.is_some() {
+                        None
+                    } else {
+                        agent.state_change_seq
+                    };
                     kept.number = next_number(kept.number, now_unix_ms);
+                    kept.previous_request = kept.request.or(kept.previous_request);
                     kept.word_since = match next {
                         Kept::Seen { at, .. } => Some(at),
                         Kept::Resting {
@@ -1475,8 +1530,11 @@ impl Turns {
                         } => at,
                         _ => None,
                     };
+                    kept.request =
+                        after_gap.or(request.filter(|request| Some(request.at) == kept.word_since));
                     kept.took_input_at = Some(now_unix_ms);
                 }
+                kept.restoring &= !began;
                 // The agent set to work after an answer, a wait or a rest:
                 // what was typed before it was taken.
                 if turn.shown.phase == TurnPhase::Working && kept.known != TurnPhase::Working {
@@ -1490,8 +1548,31 @@ impl Turns {
                 .then(|| ended(agent, &turn.projection))
                 .flatten();
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
-            turn.shown.rested_start_unix_ms =
-                rested_start(agent, kept.kept, turn.shown.phase, kept.began);
+            let after_begin = native.filter(|_| {
+                kept.began
+                    .is_none_or(|began| read.is_some_and(|read| read > began))
+            });
+            let at_rest = match kept.kept {
+                Kept::Resting {
+                    before: Some(Some(_)),
+                    ..
+                } => after_begin,
+                _ => native,
+            };
+            turn.shown.rested_start_unix_ms = rested_start(kept.kept, turn.shown.phase, at_rest);
+            if turn.shown.phase != TurnPhase::Unknown
+                && (!kept.restoring || fresh)
+                && let Some(request) = after_begin
+                && kept.request.map_or_else(
+                    || {
+                        kept.previous_request
+                            .is_none_or(|old| request.order(old).is_gt())
+                    },
+                    |current| request.order(current).is_eq(),
+                )
+            {
+                kept.request = Some(request);
+            }
             if kept.word_since.is_none() {
                 kept.word_since = turn_start(agent, kept.kept)
                     .or(turn.shown.rested_start_unix_ms)
@@ -1519,7 +1600,9 @@ impl Turns {
         let pane = self.panes.get(&row.pane_id)?;
         (pane.number == row.turn.number).then_some(TurnCheckpoint {
             number: pane.number,
-            started_at: pane.word_since,
+            started_at: pane.request.map(|request| request.at).or(pane.word_since),
+            request: pane.request,
+            previous_request: pane.previous_request.filter(|_| pane.request.is_none()),
             rested_at: match pane.kept {
                 Kept::Resting { since, .. } => Some(since),
                 _ => None,

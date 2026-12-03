@@ -138,14 +138,23 @@ impl ChildEnds {
             .iter()
             .filter_map(|agent| Some((agent.pane_id.as_deref().or(agent.id.as_deref())?, agent)))
             .collect();
+        let shells: BTreeSet<_> = payload
+            .panes
+            .iter()
+            .filter(|pane| pane.shell_foreground)
+            .map(|pane| pane.pane_id.as_str())
+            .collect();
         for seen in seen {
-            let left = agents.get(seen.raw_pane.as_str()).is_none_or(|agent| {
-                !agent.telemetry_stale
-                    && agent
-                        .lineage_session
-                        .as_ref()
-                        .is_some_and(|session| Some(session) != seen.actor.session.as_ref())
-            });
+            let left = match agents.get(seen.raw_pane.as_str()) {
+                Some(agent) => {
+                    !agent.telemetry_stale
+                        && agent
+                            .lineage_session
+                            .as_ref()
+                            .is_some_and(|session| Some(session) != seen.actor.session.as_ref())
+                }
+                None => shells.contains(seen.raw_pane.as_str()),
+            };
             if seen.left != left {
                 seen.left = left;
                 self.panes_read += 1;
@@ -315,7 +324,9 @@ impl Runtime {
                             turn: row.turn.number,
                             began_at: Some(began_at),
                             end: how,
-                            at: row.changed_at_unix_ms.unwrap_or(began_at),
+                            at: checkpoint
+                                .and_then(|turn| turn.rested_at)
+                                .unwrap_or_else(crate::observed::now_unix_ms),
                             spoke: turn_end::spoke(record, Some(began_at)),
                         },
                     ));
@@ -344,15 +355,12 @@ impl Runtime {
                 ChildEnd {
                     agent_id: record.id.clone(),
                     pane_id: record.pane_on(node),
-                    name: row.map_or_else(
-                        || {
-                            record
-                                .name
-                                .clone()
-                                .unwrap_or_else(|| record.actor.name.clone())
-                        },
-                        |row| row.identity_label.clone(),
-                    ),
+                    name: row
+                        .map(|row| row.identity_label.as_str())
+                        .filter(|name| crate::delivery::valid_key(name))
+                        .or(record.name.as_deref())
+                        .unwrap_or(&record.actor.name)
+                        .to_owned(),
                     end: end.end,
                     turn: end.turn,
                     at_ms: end.at,

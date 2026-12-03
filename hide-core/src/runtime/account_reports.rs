@@ -117,6 +117,8 @@ impl Runtime {
                     Some(crate::agent_state::agent_turn::TurnCheckpoint {
                         number: end.turn,
                         started_at: Some(end.began_at.unwrap_or(end.turn)),
+                        request: None,
+                        previous_request: None,
                         rested_at: Some(end.at.max(end.turn)),
                         waiting: false,
                     })

@@ -647,9 +647,6 @@ impl Runtime {
                     "agent_id": end.agent_id, "pane_id": end.pane_id, "end": end.end,
                 }));
                 record.told.insert(end.agent_id.clone(), end.turn);
-                record
-                    .unread
-                    .retain(|older| !older.to_draw || older.agent_id != end.agent_id);
                 record.unread.push(ChildEnd {
                     to_draw: true,
                     ..end
@@ -659,6 +656,13 @@ impl Runtime {
             if !written {
                 continue;
             }
+            record.unread.retain(|end| {
+                !end.to_draw
+                    || record
+                        .told
+                        .get(&end.agent_id)
+                        .is_none_or(|turn| *turn <= end.turn)
+            });
             moved.insert(number);
             if !self.desk_draw_ends(number) {
                 self.desk.threads.changed(number);
@@ -725,16 +729,19 @@ impl Runtime {
         let Some(body) = self.desk.threads.body_mut(number) else {
             return false;
         };
+        let held: BTreeSet<_> = body
+            .conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::SessionEnd { agent_id, turn, .. } => Some((agent_id.as_str(), *turn)),
+                _ => None,
+            })
+            .collect();
+        undrawn.retain(|end| !held.contains(&(end.agent_id.as_str(), end.turn)));
         for end in undrawn {
-            let held = body.conversation.items.iter().any(|item| {
-                matches!(item, DeskItem::SessionEnd { agent_id, turn, .. }
-                    if *agent_id == end.agent_id && *turn == end.turn)
-            });
-            if held {
-                continue;
-            }
             let id = body.conversation.next_id();
-            body.conversation.push(DeskItem::SessionEnd {
+            body.conversation.items.push(DeskItem::SessionEnd {
                 id,
                 agent_id: end.agent_id,
                 pane_id: end.pane_id,
@@ -744,6 +751,7 @@ impl Runtime {
                 at_ms: end.at_ms,
             });
         }
+        body.conversation.trim();
         self.desk.threads.changed(number);
         self.request_republish();
         true
@@ -1606,10 +1614,20 @@ pub(super) mod tests {
             request: Option<u64>,
             now: u64,
         ) -> (u64, Option<u64>) {
+            self.codex_read(status, seq, request.map(|at| (seq, at, at)), now)
+        }
+
+        fn codex_read(
+            &mut self,
+            status: &str,
+            seq: u64,
+            request: Option<(u64, u64, u64)>,
+            now: u64,
+        ) -> (u64, Option<u64>) {
             let mut payload: crate::sidebar::SessionSnapshotPayload =
                 serde_json::from_value(json!({"agents": [{
                     "pane_id": CHILD_PANE, "agent": "codex", "agent_status": status,
-                    "state_change_seq": seq, "changed_at_unix_ms": now,
+                    "state_change_seq": seq, "changed_at_unix_ms": 1,
                     "agent_session": {"kind": "id", "value": "session"},
                 }]}))
                 .unwrap();
@@ -1620,16 +1638,17 @@ pub(super) mod tests {
             } else {
                 agent.lineage_session = self.child.session.clone();
             }
-            if let Some(at) = request {
+            if let Some((read, offset, at)) = request {
                 agent.facts = Some(crate::request_view::RowFacts {
                     operator_request: Some(
                         serde_json::from_value(json!({
-                            "text": "fix it", "at_unix_ms": at, "requester": {"kind": "operator"}
+                            "text": "fix it", "offset": offset, "at_unix_ms": at,
+                            "requester": {"kind": "operator"}
                         }))
                         .unwrap(),
                     ),
                     record: crate::agent_state::agent_turn::Record::read(
-                        Some(seq),
+                        Some(read),
                         None,
                         Vec::new(),
                     ),
@@ -2934,7 +2953,7 @@ pub(super) mod tests {
         ended(&mut bot.runtime, 0, tag);
         let flood = |bot: &mut Bot| {
             let body = bot.runtime.desk.threads.body_mut(1).unwrap();
-            for turn in 0..crate::desk::MAX_ITEMS as u64 + 10 {
+            for turn in 0..crate::desk::MAX_END_ITEMS as u64 + 1 {
                 let id = body.conversation.next_id();
                 body.conversation.push(DeskItem::SessionEnd {
                     id,
@@ -3037,6 +3056,12 @@ pub(super) mod tests {
         let (number, _) = bot.codex("working", 2, None, 2_000);
         assert_eq!(bot.codex("done", 3, None, 4_000), (number, Some(2_000)));
         assert_eq!(bot.end_lines().len(), 1);
+        assert!(
+            bot.items()
+                .iter()
+                .any(|item| { matches!(item, DeskItem::SessionEnd { at_ms: 4_000, .. }) }),
+            "the line uses the core's rest time"
+        );
         let wakes = bot.sends();
         assert_eq!(wakes.len(), 1);
         ended(&mut bot.runtime, 0, wakes[0].0);
@@ -3046,6 +3071,66 @@ pub(super) mod tests {
         );
         assert_eq!(bot.end_lines().len(), 1);
         assert!(bot.sends().is_empty());
+    }
+
+    #[test]
+    fn a_report_before_the_core_saw_work_belongs_to_the_native_request() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.codex("idle", 1, None, 1);
+        bot.letter("report", "finished before the next poll");
+        let (number, _) = bot.codex("working", 2, None, 20);
+        assert_eq!(bot.codex("done", 3, Some(5), 30), (number, Some(5)));
+        assert!(
+            bot.end_lines().is_empty(),
+            "the report at 10 belongs to the turn"
+        );
+    }
+
+    #[test]
+    fn rereading_the_previous_request_cannot_make_a_silent_end_spoken() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.codex("idle", 1, Some(5), 6);
+        bot.letter("report", "first task");
+        bot.codex("working", 2, None, 20);
+        bot.codex("working", 3, Some(5), 21);
+        bot.codex("done", 4, Some(21), 30);
+        assert_eq!(
+            bot.end_lines().len(),
+            1,
+            "the old report cannot cover the new task"
+        );
+    }
+
+    #[test]
+    fn a_request_finished_during_restart_gets_its_own_end() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        bot.codex("idle", 1, None, 1);
+        bot.letter("report", "first task");
+        bot.codex("working", 2, None, 20);
+        let (first, _) = bot.codex("working", 3, Some(5), 21);
+        assert!(bot.end_lines().is_empty());
+
+        let mut bot = bot.restart(root.path());
+        bot.read_in();
+        assert_eq!(bot.codex_read("done", 1, Some((1, 5, 8)), 50).0, first);
+        assert!(
+            bot.end_lines().is_empty(),
+            "same request with corrected time"
+        );
+        assert_eq!(bot.codex_read("done", 2, Some((1, 40, 40)), 55).0, first);
+        let (next, start) = bot.codex("done", 2, Some(40), 60);
+        assert!(next > first);
+        assert_eq!(start, Some(40));
+        assert_eq!(
+            bot.end_lines().len(),
+            1,
+            "the first task's report is separate"
+        );
+        assert_eq!(bot.codex("done", 2, Some(40), 70).0, next);
+        assert_eq!(bot.end_lines().len(), 1);
     }
 
     #[test]
@@ -3161,46 +3246,80 @@ pub(super) mod tests {
         assert_eq!(bot.end_lines().len(), UNREAD_ENDS + 1, "every line drawn");
     }
 
-    /// Review round 4 (O1): more ends than the drawn cap in one pass, with
-    /// the body away, are all kept to draw and all drawn when the body comes
-    /// in.
+    /// The largest undrawn batch fits in the body even when it held older
+    /// items, with only the latest undrawn end from each session.
     #[test]
     fn a_burst_of_ends_with_the_body_away_draws_every_line() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::stored(root.path()).restart(root.path());
         assert!(bot.runtime.desk.threads.body(1).is_none());
-        let mut burst: Vec<ChildEnd> = (0..65)
+        let burst_limit = crate::coordination::AGENT_LIMIT;
+        let device = "d".repeat(256);
+        let pane_prefix = "p".repeat(252);
+        let name = format!("{}?", "끝".repeat(85));
+        let mut burst: Vec<ChildEnd> = (0..burst_limit as u64)
             .map(|at| ChildEnd {
-                agent_id: format!("agent-burst-{at}"),
-                pane_id: format!("w9:p{at}"),
-                name: format!("burst {at}"),
+                agent_id: format!("agent-{}", at + 10_000),
+                pane_id: crate::address::scoped_pane_id(&device, &format!("{pane_prefix}{at:04}")),
+                name: name.clone(),
                 end: crate::model::SessionEnd::Done,
                 turn: 100 + at,
                 at_ms: 100 + at,
                 to_draw: false,
             })
             .collect();
+        let replaced = burst[0].pane_id.clone();
         burst.push(ChildEnd {
-            turn: 200,
-            at_ms: 200,
+            turn: 10_000,
+            at_ms: 10_000,
             end: crate::model::SessionEnd::Interrupted,
             ..burst[0].clone()
         });
         bot.runtime
             .desk_note_session_ends(BTreeMap::from([(1, burst)]));
         let line = bot.runtime.desk.threads.line(1).unwrap();
-        assert_eq!(line.ends.unread.len(), 65);
+        assert_eq!(line.ends.unread.len(), burst_limit);
         assert!(line.ends.unread.iter().all(|end| end.to_draw));
+        let mut bot = bot.restart(root.path());
+        assert!(bot.runtime.desk.threads.body(1).is_none());
+        assert_eq!(
+            bot.runtime.desk.threads.line(1).unwrap().ends.unread.len(),
+            burst_limit
+        );
         bot.read_in();
         let ends = bot.end_lines();
-        assert_eq!(ends.len(), 65);
+        assert_eq!(ends.len(), burst_limit);
         assert!(ends.iter().any(|(pane, how, _)| {
-            pane == "w9:p0" && *how == crate::model::SessionEnd::Interrupted
+            pane == &replaced && *how == crate::model::SessionEnd::Interrupted
         }));
         assert_eq!(
             bot.runtime.desk.threads.line(1).unwrap().ends.unread.len(),
             UNREAD_ENDS
         );
+        let mut bot = bot.restart(root.path());
+        bot.read_in();
+        let mut read = crate::model::DeskThreadRead {
+            thread: Some(1),
+            pane: None,
+            before: None,
+        };
+        let mut seen = BTreeSet::new();
+        loop {
+            let page = bot
+                .runtime
+                .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+                .unwrap();
+            for item in &page.items {
+                if let DeskItem::SessionEnd { agent_id, .. } = item {
+                    assert!(seen.insert(agent_id.clone()), "the page repeated an end");
+                }
+            }
+            if !page.more {
+                break;
+            }
+            read.before = Some(page.items[0].id());
+        }
+        assert_eq!(seen.len(), burst_limit);
     }
 
     /// Review round 4 (O1): a thread's record of the ends it was told keeps

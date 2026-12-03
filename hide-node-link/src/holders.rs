@@ -301,6 +301,10 @@ pub struct PaneFacts {
     /// terminal as the shell's.
     #[serde(default)]
     pub foreground_unread: bool,
+    /// The holder confirmed that the pane's own program holds the terminal.
+    /// A holder or node without that confirmation leaves this false.
+    #[serde(default)]
+    pub shell_foreground: bool,
     /// What the pane's screen rules read on its screen.
     pub screen: ScreenRead,
 }

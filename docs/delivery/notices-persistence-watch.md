@@ -40,6 +40,8 @@ A ledger an older build wrote reads `said_at` from its letters when the store op
 A hand-over that gives a child a new parent reads it again from the letters to that parent, those handed on with it included; the store records a turn spoken only while `said_at` still says so, so a hand-over in the same upkeep leaves it silent.
 The core keeps each delegated session's current turn number on its registration and resumes it on restart.
 The number is independent of the start time a delayed session read gives the row.
+The confirmed request gives the start used to attribute a report, and a fresh read of a newer request than the saved one can identify a turn that ran during the restart.
+The end's display time comes from the core's observation of rest, or when it recorded an end with no saved rest time.
 The core hands each end to the delivery store, which records it on the registration (`AgentRecord::end`: the turn number, how it ended, when, and whether the child spoke; `coordination::turn_end`), each session's earliest waiting end first; at most one a registration of the ledger's waits in memory (2048), and past it a session's older end goes before another session's (`child_end.seen_dropped`).
 The records are their registration's, so they go only when a full ledger makes room and drops the ended record itself (`coordination::room`: `AGENT_LIMIT`, 2048 registrations, or the file's size cap, oldest ended records nothing names first); an end not yet told then is not told.
 A mission's Conductor, workers and checkers (read from the mission book, never from a brief), a session with no parent, and a child still at work or asking are left out.
@@ -56,6 +58,8 @@ What was told is kept where the parent reads it: the cell's seen revision in the
 Each thread's told turns keep only the registrations the ledger still has, pruned whenever the ledger moves; a registration has one parent, so together they stay within the ledger's 2048.
 A thread whose body is away has it read in off the lock to draw its ends, and a paused one lets it go again; any other read draws them too, and a stop between the body's write and the index's draws nothing twice; a thread's turn that read the ends and ended done lets them go from the record.
 A thread keeps the latest undrawn end per session until its body is read.
+Its conversation keeps up to 2048 end lines alongside its usual 500 item cap so a full batch can be written at once, within the shared text cap.
+A label outside the ledger name limit uses the session's registered name for the line, so a full batch fits and finished history gives way oldest first.
 Once drawn, at most 16 ends wait for the bot to read, with an end superseded by a newer end of the same session going before the oldest (`child_end.unread_dropped`).
 So a restart neither writes a told end twice nor loses one owed, with these limits (Conductor decisions, 2026-12-04).
 A word the child sends in its next turn before the core first saw the turn before rest, within about one tick, makes that turn read as spoken: its parent gets that very report.

@@ -102,6 +102,7 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
 - The core keeps the turns of panes the last pass listed.
   A delegated session's registration saves its turn number and the evidence used to continue it after a restart, so the end reported to its parent keeps the same identity as the session read catches up.
+  The request confirmed for the saved turn lets the first fresh read recognize a newer turn even if it finished before the pane was observed.
   Other turns are rebuilt on the first read after restart.
 - The turn keeps three times, and each reader reads one:
   - The start (`started_at_unix_ms`, at rest `rested_start_unix_ms`), the one clock every screen shows (`agent_turn::row_time`): the running turn's start the core saw; at rest the session's request that began the last turn, else, while no read made after the core saw it begin has landed, the start the core saw, so a row that rests before its read lands never shows the turn before's request; a turn the core did not see begin, the session's request.
