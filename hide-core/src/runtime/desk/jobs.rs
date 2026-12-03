@@ -1826,8 +1826,14 @@ impl Runtime {
             glance,
         );
         self.desk_take_thread_sessions(thread_sessions);
-        // What the sessions a thread keeps ask moves with the rows.
-        self.desk_note_session_asks();
+        // What the sessions a thread keeps ask moves with the rows, this
+        // machine's or a connected device's: read again only when either
+        // section moved since the last read (review round 2, O1).
+        let rows = self.published_rows_revisions();
+        if rows.is_none() || rows != self.desk.parent.asks_read_for {
+            self.desk.parent.asks_read_for = rows;
+            self.desk_note_session_asks();
+        }
         self.compose_desk_mentions();
         if letters_read {
             self.compose_desk();

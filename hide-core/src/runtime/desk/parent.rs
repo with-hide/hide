@@ -61,6 +61,13 @@ pub(super) struct Parent {
     /// Threads that left whose registration's end is on its way, one each;
     /// the worker lets go of its number when it ends, done or failed.
     ending: std::sync::Arc<std::sync::Mutex<BTreeSet<u64>>>,
+    /// The revisions of this machine's rows and of the devices' the asks
+    /// were last read at, from the snapshot's sections, so a snapshot that
+    /// moved neither reads them again for nothing (review round 2, O1).
+    pub(in crate::runtime) asks_read_for: Option<(u64, u64)>,
+    /// How many times the asks were read, for the test of that rule.
+    #[cfg(test)]
+    pub(in crate::runtime) asks_reads: u32,
 }
 
 /// One letter a thread is owed, as the ledger names it.
@@ -509,6 +516,10 @@ impl Runtime {
     /// follow. A device that is not connected asks nothing until it is
     /// again, when its rows move and are read again.
     pub(in crate::runtime) fn desk_note_session_asks(&mut self) -> bool {
+        #[cfg(test)]
+        {
+            self.desk.parent.asks_reads += 1;
+        }
         let mut asks: BTreeMap<u64, Vec<SessionAsk>> = BTreeMap::new();
         for row in self.reachable_agent_rows() {
             let Some(thread) = row.bot_thread.filter(|_| row.lineage_depth == 0) else {
@@ -1982,6 +1993,27 @@ pub(super) mod tests {
             "the prompt moved on before the guest's permit came"
         );
         assert!(guest.typed.lock().unwrap().is_empty(), "no key reached the guest");
+    }
+
+    /// Review round 2, O1: what a thread's sessions ask is read again only
+    /// when the rows it reads moved, this machine's or a connected
+    /// device's; a snapshot that moved anything else reads none.
+    #[test]
+    fn the_sessions_asks_are_read_again_only_when_the_rows_moved() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(asking);
+        let first = bot.runtime.snapshot_delta_payload(0).revision;
+        let reads = bot.runtime.desk.parent.asks_reads;
+        let loading = &mut bot.runtime.snapshot.git_worktrees_loading;
+        *loading = !*loading;
+        let second = bot.runtime.snapshot_delta_payload(first).revision;
+        assert!(second > first, "the snapshot moved");
+        assert_eq!(bot.runtime.desk.parent.asks_reads, reads, "no row moved");
+
+        bot.runtime.snapshot.navigator.agents[0].demand = "question".into();
+        bot.runtime.snapshot_delta_payload(second);
+        assert_eq!(bot.runtime.desk.parent.asks_reads, reads + 1, "a row moved");
     }
 
     /// Review round 1, S6 (B38): a device that is not connected keeps its
