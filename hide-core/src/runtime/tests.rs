@@ -46,9 +46,9 @@ mod beside_spawn;
 mod birth_cwd;
 #[path = "tests/blocked_children.rs"]
 mod blocked_children;
+mod checkout_git;
 #[path = "tests/child_ends.rs"]
 mod child_ends;
-mod checkout_git;
 mod closed_registrations;
 #[path = "tests/control_order.rs"]
 mod control_order;
