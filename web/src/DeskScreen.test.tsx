@@ -617,6 +617,9 @@ describe("Hide Bot's room", () => {
     // The post's thread opened at the right: its first post opens whole with its file.
     await press("[data-desk-thread-head]");
     expect(document.body.querySelector(`${OPEN} [data-desk-sent-attachments]`)?.textContent).toContain("install.log");
+    // The first post and its file carry the thread's post menu, as every post does (B12; review round 1).
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-top] [data-desk-post-menu]`)).not.toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-top] [data-desk-file-menu="install.log"]`)).not.toBeNull();
   });
 
   // B52 (bots-contract-for-screens): a new post carries the window's key, the same on a resend of the same post, so

@@ -755,6 +755,10 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const read = useDeskThreadPage(thread, listed?.rev ?? null, section?.sweep_rev ?? null);
   const row = listed ?? read.page?.row ?? null;
   const session = useUiStore((s) => s.deskRoom.session);
+  // The thread's posts' right-click, its first post's in the head too; a quote lands in the replies' box (B12, B14).
+  const desk = useShellStore((s) => s.desk);
+  const box = useRef<MentionInputHandle>(null);
+  const posts = usePostMenu(thread, row ? rowBotFace(row, desk).name : "", actions, box);
   const live = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
   const cards = useMemo(() => {
     const all: Record<string, DeskJob> = {};
@@ -785,6 +789,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
       <DeskThreadTop
         row={row}
         page={read.page}
+        posts={posts}
         onClose={() => actions.deskCloseSession()}
         onMention={onMention}
         tabs={<ThreadTabStrip replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} />}
@@ -794,7 +799,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
       ) : (
         <>
           <ThreadShelfLine thread={thread} tabs={tabs} actions={actions} deskActions={deskActions} room={room} />
-          <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} />
+          <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} box={box} posts={posts} />
         </>
       )}
     </div>
@@ -868,7 +873,7 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
  * left), and the thread's own box, whose words and files stay with the thread. Showing the replies while this window
  * holds the keyboard reads them (D-16).
  */
-function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; tabs: readonly ThreadSessionTab[]; actions: Actions; room: RoomActions }) {
+function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; tabs: readonly ThreadSessionTab[]; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const mentions = useShellStore((s) => s.deskMentions);
@@ -892,12 +897,10 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
   const draft = useUiStore((s) => s.deskThreadDrafts[thread] ?? EMPTY_DRAFT);
   const setDraft = useCallback((next: DeskDraft) => useUiStore.getState().setDeskThreadDraft(thread, next), [thread]);
   const [caret, setCaret] = useState(draft.text.length);
-  const box = useRef<MentionInputHandle>(null);
   const tray = useComposerTray(`thread:${thread}`);
   const reply = useThreadSend({ thread, draft, setDraft, tray, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
   const blocked = row.blocked;
   const quote = useUiStore((s) => s.deskQuotes[thread] ?? null);
-  const posts = usePostMenu(thread, rowBotFace(row, desk).name, actions, box);
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
     setCaret(next.caret);

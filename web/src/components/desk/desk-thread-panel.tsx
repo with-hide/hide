@@ -24,6 +24,10 @@ import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
 import { PicturePreview } from "../conversation/image-preview";
 import { MentionText, SentFiles } from "./desk-chat";
+import { PostMenu, type DeskPostMenu, type QuotedPost } from "./post-menu";
+
+/** What the head's menu names before the thread's page is read; no menu is drawn then. */
+const NO_POST: QuotedPost = { item: 0, who: null, at_ms: 0, text: "", mentions: [] };
 import { ThreadClock } from "./desk-thread-list";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
@@ -227,13 +231,22 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
  * most, which a press opens whole with its chips (B12), its files under it whether it is open or not (D-31), who
  * wrote it, when and on which agent, then the tab strip.
  */
-export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: DeskThreadRow; page: DeskThreadPage | null; tabs: ReactNode; onClose: () => void; onMention: Parameters<typeof MentionText>[0]["onMention"] }) {
+export function DeskThreadTop({ row, page, tabs, posts = null, onClose, onMention }: {
+  row: DeskThreadRow;
+  page: DeskThreadPage | null;
+  tabs: ReactNode;
+  /** The thread's posts' right-click, which the first post and its files carry as every post of the thread does (B12). */
+  posts?: DeskPostMenu | null;
+  onClose: () => void;
+  onMention: Parameters<typeof MentionText>[0]["onMention"];
+}) {
   const { t } = useInterfaceTranslation();
   const [whole, setWhole] = useState(false);
   useEffect(() => setWhole(false), [row.number]);
   const head = page?.head ?? null;
   // Before the page is read, the row's first files stand in for the post's.
   const files = head?.attachments ?? row.attachments;
+  const menu = head && posts ? { post: { item: head.item, who: null, at_ms: head.at_unix_ms, text: head.text, mentions: head.mentions }, actions: posts } : undefined;
   return (
     <div className="flex shrink-0 flex-col bg-sidebar" data-desk-thread-top={row.number}>
       <div className="flex h-(--size-tab-strip) items-center px-lg text-body font-semibold text-foreground">
@@ -243,14 +256,16 @@ export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: De
         </Hint>
       </div>
       {/* The opened post keeps its chips and files pressable, so the fold is a button behind it, not around it. */}
+      <PostMenu post={menu?.post ?? NO_POST} menu={menu?.actions}>
       <div className="relative flex min-w-0 px-lg">
         <RowOverlayButton hover={false} className="rounded-none" aria-label={row.title} aria-expanded={whole} data-desk-thread-head="true" onClick={() => setWhole((now) => !now)} />
         <span className="pointer-events-none relative flex min-w-0 flex-col gap-xs text-body text-foreground [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
           {whole && head ? <span className="whitespace-pre-wrap break-words"><MentionText text={head.text} mentions={head.mentions} onMention={onMention} /></span>
             : row.text || !files.length ? <span className="line-clamp-2 min-w-0">{row.text || row.title}</span> : null}
-          {files.length ? <div className="pointer-events-auto self-start" data-desk-thread-head-files={files.length}><PicturePreview><SentFiles attachments={files} small /></PicturePreview></div> : null}
+          {files.length ? <div className="pointer-events-auto self-start" data-desk-thread-head-files={files.length}><PicturePreview><SentFiles attachments={files} small menu={menu} /></PicturePreview></div> : null}
         </span>
       </div>
+      </PostMenu>
       <p className="flex items-center gap-xxs px-lg pt-xs pb-sm text-micro text-muted-foreground">
         <span>{t("desk.list.me")}</span>
         <span aria-hidden="true">·</span>
