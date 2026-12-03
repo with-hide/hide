@@ -227,9 +227,9 @@ struct Turn {
     now: Option<crate::model::DeskStepKind>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
-    /// The letters of its sessions it was handed, its thread's intake once
-    /// it ends done (`parent.rs`).
-    letters: Vec<String>,
+    /// The letters and end lines of its sessions it was handed, its
+    /// thread's own once it ends done (`parent.rs`).
+    read: parent::Read,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -1476,7 +1476,7 @@ impl Runtime {
         agent: AdapterId,
         message: Option<DeskQueuedMessage>,
         sent: Option<String>,
-        letters: Vec<String>,
+        read: parent::Read,
     ) {
         let attachments = message
             .as_ref()
@@ -1563,7 +1563,7 @@ impl Runtime {
             lines: Default::default(),
             now: None,
             kind,
-            letters,
+            read,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -2203,10 +2203,11 @@ impl Runtime {
         };
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
-        // The agent took the letters it was handed once its turn ended done
-        // (`parent.rs`); a turn that failed leaves them for the next.
+        // The agent took the letters and end lines it was handed once its
+        // turn ended done (`parent.rs`); a turn that failed leaves them for
+        // the next.
         if state == DeskReplyState::Done {
-            self.desk_letters_taken(thread, &turn.letters);
+            self.desk_read_taken(thread, &turn.read);
         }
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();

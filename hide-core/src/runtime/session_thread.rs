@@ -4548,6 +4548,7 @@ mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                left: None,
             }
         };
         let ledger = Ledger {

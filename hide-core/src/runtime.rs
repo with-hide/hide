@@ -32,6 +32,7 @@ mod branch_card;
 mod branch_decision;
 mod checkout_git;
 mod checks_wait;
+mod child_ends;
 mod clone;
 mod closed_registrations;
 pub(crate) use closed_registrations::settle_reopen;
@@ -2045,6 +2046,9 @@ pub struct Runtime {
     /// Each delegated child's block, and the note its parent is owed
     /// (`blocked_children.rs`); session-only.
     blocked_children: blocked_children::BlockedChildren,
+    /// What the last pass told parents of their children's ends
+    /// (`child_ends.rs`); session-only, re-read from rows and the ledger.
+    child_ends: child_ends::ChildEnds,
     /// Hide's own notices as one cell per subject, and what each agent saw
     /// of them (`status_cells.rs`).
     status_cells: status_cells::StatusCells,
@@ -2834,6 +2838,7 @@ impl Runtime {
             unreadable_letters: Default::default(),
             heal_letters: Default::default(),
             blocked_children: Default::default(),
+            child_ends: Default::default(),
             status_cells: Default::default(),
             pane_reopens: HashMap::new(),
             update_badges: HashMap::new(),

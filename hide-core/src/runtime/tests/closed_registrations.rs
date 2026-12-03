@@ -244,7 +244,9 @@ fn a_closed_agent_pushed_off_the_list_unreopened_ends_its_registration() {
     let gone = runtime.delivery_registrations_gone();
     assert_eq!(
         gone.get(AGENT),
-        Some(&crate::coordination::PaneGone::Left),
+        Some(&crate::coordination::PaneGone::Left {
+            working_since: None
+        }),
         "{gone:?}"
     );
     assert_eq!(gone.len(), 1, "the agents left open stay: {gone:?}");
@@ -260,7 +262,9 @@ fn a_reopen_that_starts_a_new_conversation_ends_the_closed_registration() {
     assert!(runtime.reopen_continuations.is_empty());
     assert_eq!(
         runtime.delivery_registrations_gone().get(AGENT),
-        Some(&crate::coordination::PaneGone::Left)
+        Some(&crate::coordination::PaneGone::Left {
+            working_since: None
+        })
     );
 }
 

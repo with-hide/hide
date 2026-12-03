@@ -531,6 +531,7 @@ pub(crate) mod tests {
             ended,
             forked: false,
             successor: None,
+            left: None,
         }
     }
 

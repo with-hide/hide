@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::jobs::CardIndex;
+use super::parent::Read;
 use super::seat::SeatOrder;
 use super::seats::{Close, Seat};
 use super::worker::Order;
@@ -1438,7 +1439,7 @@ impl Runtime {
             let Some(message) = message else {
                 return false;
             };
-            self.desk_start_turn(seat, number, agent, Some(message), answer, Vec::new());
+            self.desk_start_turn(seat, number, agent, Some(message), answer, Read::default());
             return true;
         };
         self.desk_fold_told(number, &fold);
@@ -1447,7 +1448,7 @@ impl Runtime {
             (Some(message), None) => format!("{}\n{}", fold.text, message.text),
             (None, None) => fold.text.trim_end().to_owned(),
         };
-        self.desk_start_turn(seat, number, agent, message, Some(sent), fold.letters);
+        self.desk_start_turn(seat, number, agent, message, Some(sent), fold.read);
         true
     }
 
@@ -1489,7 +1490,7 @@ impl Runtime {
                 once: false,
                 to_agent: None,
             });
-            self.desk_start_turn(seat, thread, agent, message, Some(sent), Vec::new());
+            self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
         }
         told

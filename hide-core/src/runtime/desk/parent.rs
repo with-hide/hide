@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde_json::json;
 
 use super::super::Runtime;
+use super::super::child_ends::ChildEnd;
 use super::threads::Facts;
 use crate::coordination::started::BotWork;
 use crate::delivery::Actor;
@@ -54,6 +55,10 @@ pub(super) struct Parent {
     unanswered: BTreeMap<u64, Vec<Owed>>,
     /// What the roots of each thread's work ask now.
     asks: BTreeMap<u64, Vec<SessionAsk>>,
+    /// The sessions of each thread that ended their turn without a letter
+    /// to it (`runtime::child_ends`), which its conversation holds as Hide's
+    /// lines.
+    ends: BTreeMap<u64, Vec<ChildEnd>>,
     /// What each thread's turns already read; memory only.
     told: BTreeMap<u64, Told>,
     /// Threads whose body is being read off the lock for their letters.
@@ -113,14 +118,26 @@ struct Told {
     /// them while the ledger has not confirmed them yet.
     taken: BTreeSet<String>,
     asks: BTreeSet<(String, u64)>,
+    /// The end lines (by item) handed to a turn: they wake the thread no
+    /// more; one a turn that ended done read is marked read in the file.
+    ends: BTreeSet<u64>,
 }
 
 /// What a thread's next turn reads besides the operator's post: the words
 /// before the post, and what it is to confirm and remember once read.
 pub(super) struct Fold {
     pub(super) text: String,
-    pub(super) letters: Vec<String>,
+    pub(super) read: Read,
     asks: Vec<(String, u64)>,
+}
+
+/// What of its sessions a turn of the thread was handed, which is the
+/// thread's own once that turn ends done: its letters, confirmed as its
+/// intake, and its end lines, marked read.
+#[derive(Default)]
+pub(in crate::runtime) struct Read {
+    pub(super) letters: Vec<String>,
+    pub(super) ends: Vec<u64>,
 }
 
 impl Runtime {
@@ -174,6 +191,14 @@ impl Runtime {
                 true
             })
             .collect()
+    }
+
+    /// Whether thread `thread` is there to hear of a session it started that
+    /// ended (`runtime::child_ends`): Hide Bot is on and the thread did not
+    /// leave, the same two of `bot_work_kept`'s rules an ended registration
+    /// can still meet.
+    pub(in crate::runtime) fn desk_thread_hears(&self, thread: u64) -> bool {
+        self.desk.stored.settings.enabled && self.desk.threads.line(thread).is_some()
     }
 
     /// Whether a Hide Bot thread started `conductor`'s session, by its
@@ -574,15 +599,121 @@ impl Runtime {
         for number in moved {
             self.desk.threads.moved(*number);
         }
-        self.desk
-            .parent
-            .told
-            .retain(|_, told| !(told.letters.is_empty() && told.asks.is_empty()));
+        self.desk.parent.told.retain(|_, told| {
+            !(told.letters.is_empty() && told.asks.is_empty() && told.ends.is_empty())
+        });
         self.desk_load_owed_bodies();
         if self.desk_dispatch() {
             self.compose_desk_live();
         }
         self.compose_desk_threads();
+    }
+
+    /// The ends each thread is owed now (`runtime::child_ends`): each one
+    /// its conversation does not hold yet joins it at once as Hide's line,
+    /// saved with the thread, and a thread with one no turn has read wakes
+    /// (or reads it with its next turn when it works), several together.
+    pub(in crate::runtime) fn desk_note_session_ends(
+        &mut self,
+        ends: BTreeMap<u64, Vec<ChildEnd>>,
+    ) {
+        let moved = moved_threads(&self.desk.parent.ends, &ends);
+        if moved.is_empty() {
+            return;
+        }
+        self.desk.parent.ends = ends;
+        for number in &moved {
+            self.desk_write_ends(*number);
+        }
+        self.desk_parent_moved(&moved);
+    }
+
+    /// Writes into thread `number`'s conversation, when its body is in
+    /// memory, each end it is owed that it does not hold yet: one it holds
+    /// is a line of the same session dated at or after the turn began, so a
+    /// restart, which may read the turn's start as its session's request
+    /// rather than the moment Hide saw it begin, never writes it twice.
+    fn desk_write_ends(&mut self, number: u64) -> bool {
+        let Some(ends) = self.desk.parent.ends.get(&number).cloned() else {
+            return false;
+        };
+        let Some(body) = self.desk.threads.body_mut(number) else {
+            return false;
+        };
+        let mut written = Vec::new();
+        for end in ends {
+            let held = body.conversation.items.iter().any(|item| {
+                matches!(item, DeskItem::SessionEnd { agent_id, at_ms, .. }
+                    if *agent_id == end.agent_id && *at_ms >= end.turn)
+            });
+            if held {
+                continue;
+            }
+            let id = body.conversation.next_id();
+            body.conversation.push(DeskItem::SessionEnd {
+                id,
+                agent_id: end.agent_id.clone(),
+                pane_id: end.pane_id.clone(),
+                name: end.name.clone(),
+                end: end.end,
+                turn: end.turn,
+                at_ms: end.at_ms.max(end.turn),
+                read: false,
+            });
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "child_end.told", "thread": number,
+                "agent_id": end.agent_id, "pane_id": end.pane_id, "end": end.end,
+            }));
+            written.push(id);
+        }
+        if written.is_empty() {
+            return false;
+        }
+        for id in written {
+            self.desk_mark_item(number, id);
+        }
+        self.desk.threads.changed(number);
+        self.request_republish();
+        true
+    }
+
+    /// Whether thread `number` has an end line no turn read that wakes it:
+    /// one in its conversation not read and not handed to a running turn,
+    /// or, while its body is not in memory, one it is owed (the body is read
+    /// in to see).
+    fn desk_ends_owed(&self, number: u64) -> bool {
+        let Some(body) = self.desk.threads.body(number) else {
+            return self.desk.parent.ends.contains_key(&number);
+        };
+        let told = self.desk.parent.told.get(&number);
+        body.conversation.items.iter().any(|item| {
+            matches!(item, DeskItem::SessionEnd { id, read: false, .. }
+                if told.is_none_or(|told| !told.ends.contains(id)))
+        })
+    }
+
+    /// A turn of thread `number` that read the end lines `ends` ended done:
+    /// they are marked read, saved with the thread, so they wake it no more.
+    fn desk_ends_read(&mut self, number: u64, ends: &[u64]) {
+        if ends.is_empty() {
+            return;
+        }
+        let Some(body) = self.desk.threads.body_mut(number) else {
+            return;
+        };
+        let mut changed = false;
+        for item in &mut body.conversation.items {
+            if let DeskItem::SessionEnd { id, read, .. } = item
+                && ends.contains(id)
+                && !*read
+            {
+                *read = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.desk.threads.changed(number);
+        }
     }
 
     /// Whether thread `line` has something of its sessions it has not read
@@ -601,6 +732,7 @@ impl Runtime {
         // the thread no more, after a restart too, until the answer.
         let asked = line.ask.as_ref().and_then(|ask| ask.pane());
         letter
+            || self.desk_ends_owed(line.number)
             || parent.asks.get(&line.number).is_some_and(|asks| {
                 asks.iter().any(|ask| {
                     !ask.human
@@ -634,6 +766,15 @@ impl Runtime {
             .chain(parent.unanswered.keys())
             .chain(parent.asks.keys())
             .copied()
+            // An end line counts while no turn read it: once read, a session
+            // resting on it gives the thread no work.
+            .chain(
+                self.desk
+                    .threads
+                    .lines()
+                    .map(|line| line.number)
+                    .filter(|number| self.desk_ends_owed(*number)),
+            )
             .collect()
     }
 
@@ -721,10 +862,12 @@ impl Runtime {
     }
 
     /// What thread `number`'s next turn reads of its sessions: its letters
-    /// awaiting intake, in the envelope a hook hands a pane agent, and the
+    /// awaiting intake, in the envelope a hook hands a pane agent, the
     /// prompt of each root of its work that asks, in the words a pane
-    /// parent's note has; each letter read for the first time joins the
-    /// conversation as its sender's line. None when it owes nothing.
+    /// parent's note has, and every end line no turn read yet, in the words
+    /// a pane parent's cell has (`child_ends::end_note`); each letter read
+    /// for the first time joins the conversation as its sender's line. None
+    /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);
@@ -733,7 +876,41 @@ impl Runtime {
             .get(&number)
             .map(|asks| asks.iter().filter(|ask| !ask.human).cloned().collect())
             .unwrap_or_default();
-        if !letters_open && asks.is_empty() {
+        let ends: Vec<(u64, ChildEnd)> = self
+            .desk
+            .threads
+            .body(number)
+            .map(|body| {
+                body.conversation
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        DeskItem::SessionEnd {
+                            id,
+                            agent_id,
+                            pane_id,
+                            name,
+                            end,
+                            turn,
+                            at_ms,
+                            read: false,
+                        } => Some((
+                            *id,
+                            ChildEnd {
+                                agent_id: agent_id.clone(),
+                                pane_id: pane_id.clone(),
+                                name: name.clone(),
+                                end: *end,
+                                turn: *turn,
+                                at_ms: *at_ms,
+                            },
+                        )),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !letters_open && asks.is_empty() && ends.is_empty() {
             return None;
         }
         let mut text = String::new();
@@ -774,12 +951,22 @@ impl Runtime {
             ));
             text.push('\n');
         }
+        for (_, end) in &ends {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&super::super::child_ends::end_note(end));
+            text.push('\n');
+        }
         if text.is_empty() {
             return None;
         }
         Some(Fold {
             text,
-            letters,
+            read: Read {
+                letters,
+                ends: ends.into_iter().map(|(id, _)| id).collect(),
+            },
             asks: asks.into_iter().map(|ask| ask.key).collect(),
         })
     }
@@ -842,15 +1029,23 @@ impl Runtime {
     /// wakes the thread no more while the turn runs or after it.
     pub(super) fn desk_fold_told(&mut self, number: u64, fold: &Fold) {
         let told = self.desk.parent.told.entry(number).or_default();
-        told.letters.extend(fold.letters.iter().cloned());
+        told.letters.extend(fold.read.letters.iter().cloned());
         told.asks.extend(fold.asks.iter().cloned());
+        told.ends.extend(fold.read.ends.iter().copied());
+    }
+
+    /// A turn of thread `number` that was handed `read` ended done: its
+    /// letters are the thread's intake and its end lines are read.
+    pub(in crate::runtime) fn desk_read_taken(&mut self, number: u64, read: &Read) {
+        self.desk_letters_taken(number, &read.letters);
+        self.desk_ends_read(number, &read.ends);
     }
 
     /// A turn of thread `number` that was handed `letters` ended done: the
     /// agent took them, so no later turn reads them, and they are confirmed
     /// as the thread's intake off the lock, with any an earlier done turn
     /// took that the ledger still holds, at most one bundle, oldest first.
-    pub(in crate::runtime) fn desk_letters_taken(&mut self, number: u64, letters: &[String]) {
+    fn desk_letters_taken(&mut self, number: u64, letters: &[String]) {
         let parent = &mut self.desk.parent;
         let Some(open) = parent.letters.get(&number) else {
             return;
@@ -959,6 +1154,8 @@ impl Runtime {
         if self.desk_thread_read_in(Some(read)).is_none() {
             return false;
         }
+        // The ends it is owed join it now that its conversation is here.
+        self.desk_write_ends(number);
         let changed = self.desk_dispatch();
         if changed {
             self.compose_desk_live();
@@ -1229,6 +1426,84 @@ pub(super) mod tests {
             doing(&mut row);
             self.runtime.snapshot.navigator.agents = vec![row];
             self.runtime.desk_note_session_asks();
+        }
+
+        /// A second session of thread 1 in `pane`, as the ledger starts it.
+        fn second(&mut self, pane: &'static str) -> Actor {
+            let origin = self
+                .ledger
+                .agents
+                .iter()
+                .find(|agent| agent.actor.same_identity(&self.thread))
+                .expect("thread 1 registered")
+                .id
+                .clone();
+            let at = Child {
+                machine: NODE,
+                pane,
+                session: pane,
+            };
+            spawn(
+                &mut self.ledger,
+                &self.thread,
+                &origin,
+                true,
+                None,
+                pane,
+                at,
+            )
+            .unwrap();
+            self.install();
+            pane_on(NODE, pane, pane)
+        }
+
+        /// The thread's sessions' rows: each `(pane, session, row)` at rest
+        /// after a turn that began at `turn` and ended `end`, or still at work.
+        fn ends(&mut self, rows: &[(&str, &Actor, Option<crate::model::TurnEnd>, u64)]) {
+            self.runtime.snapshot.navigator.agents = rows
+                .iter()
+                .map(|(pane, actor, end, turn)| {
+                    let mut row = crate::sidebar::project_agents(
+                        serde_json::from_value(json!({"agents": [{
+                            "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                            "state_change_seq": 1,
+                        }]}))
+                        .unwrap(),
+                    )
+                    .agents
+                    .remove(0);
+                    row.bot_thread = Some(1);
+                    row.lineage_session = actor.session.clone();
+                    row.changed_at_unix_ms = Some(turn + 5);
+                    match end {
+                        Some(end) => {
+                            row.set_activity("stopped");
+                            row.turn.ended = Some(*end);
+                            row.turn.rested_start_unix_ms = Some(*turn);
+                        }
+                        None => {
+                            row.set_activity("working");
+                            row.turn.started_at_unix_ms = Some(*turn);
+                        }
+                    }
+                    row
+                })
+                .collect();
+            self.runtime.drive_child_ends();
+        }
+
+        /// The end lines the thread holds: how each ended and whether a
+        /// turn read it.
+        fn end_lines(&self) -> Vec<(String, crate::model::SessionEnd, bool)> {
+            self.items()
+                .into_iter()
+                .filter_map(|item| match item {
+                    DeskItem::SessionEnd {
+                        pane_id, end, read, ..
+                    } => Some((pane_id, end, read)),
+                    _ => None,
+                })
+                .collect()
         }
 
         /// The texts sent to seats since the last read, each with its tag.
@@ -2268,5 +2543,120 @@ pub(super) mod tests {
         );
         assert!(live(&two));
         drop(worker);
+    }
+
+    /// Operator decision 2026-12-03 (c1): a session of the thread that ends
+    /// its turn without a letter to it leaves one Hide line in the thread at
+    /// once and wakes the resting thread, which reads it with the note a pane
+    /// parent gets; another read changes nothing, and once a turn that read
+    /// it ended done the line wakes nothing, after a restart too (c3).
+    #[test]
+    fn a_session_that_ends_without_a_letter_leaves_one_line_and_wakes_its_resting_thread() {
+        use crate::model::{SessionEnd, TurnEnd};
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        assert_eq!(
+            bot.end_lines(),
+            [(CHILD_PANE.to_owned(), SessionEnd::Done, false)]
+        );
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the line woke the thread: {sends:?}");
+        let (tag, text) = &sends[0];
+        assert!(
+            text.contains("✓ ") && text.contains("ended its turn without a report"),
+            "{text}"
+        );
+        assert_eq!(bot.state(), DeskThreadState::Thinking);
+
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        assert_eq!(bot.end_lines().len(), 1, "one line per end");
+        assert!(bot.sends().is_empty());
+
+        ended(&mut bot.runtime, 0, *tag);
+        assert_eq!(
+            bot.end_lines(),
+            [(CHILD_PANE.to_owned(), SessionEnd::Done, true)]
+        );
+        // A restart forgets what the core held in memory; the file keeps the
+        // line, read, and the session's start reads as its request, earlier.
+        bot.runtime.desk.parent = Parent::default();
+        bot.runtime.child_ends = Default::default();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 18)]);
+        assert_eq!(bot.end_lines().len(), 1, "never told twice");
+        assert!(bot.sends().is_empty(), "a read line wakes nothing");
+
+        // Its next turn ends too: a new end, a new line.
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Interrupted), 40)]);
+        assert_eq!(
+            bot.end_lines().last(),
+            Some(&(CHILD_PANE.to_owned(), SessionEnd::Interrupted, false))
+        );
+        assert_eq!(bot.sends().len(), 1);
+    }
+
+    /// c1: a report, a question or a block sent this turn is the session's
+    /// own word, so no line comes; a progress letter is not, and neither is
+    /// a report from an earlier turn; a session still at work, or asking,
+    /// gives none.
+    #[test]
+    fn a_session_that_wrote_its_thread_this_turn_or_still_works_gives_no_line() {
+        use crate::model::TurnEnd;
+        for kind in ["report", "request", "block"] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let child = bot.child.clone();
+            bot.letter(kind, "here it is");
+            bot.sends();
+            bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+            assert!(bot.end_lines().is_empty(), "{kind}");
+        }
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.letter("progress", "half way");
+        bot.ends(&[(CHILD_PANE, &child, None, 5)]);
+        assert!(bot.end_lines().is_empty(), "still at work");
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+        assert_eq!(bot.end_lines().len(), 1, "a progress letter is no report");
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.letter("report", "the first task");
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 30)]);
+        assert_eq!(
+            bot.end_lines().len(),
+            1,
+            "a report from an earlier turn is not this turn's"
+        );
+    }
+
+    /// c3: ends that come while the thread works wait for its turn to end,
+    /// each its own line at once, and its next turn reads them together.
+    #[test]
+    fn several_ends_while_the_thread_works_are_read_together_by_its_next_turn() {
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        let other = bot.second("w1:p3");
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "status?"})));
+        let (tag, _) = bot.sends().pop().expect("the reply went");
+        bot.ends(&[
+            (CHILD_PANE, &child, Some(TurnEnd::Done), 20),
+            ("w1:p3", &other, Some(TurnEnd::Interrupted), 20),
+        ]);
+        assert_eq!(bot.end_lines().len(), 2, "each line comes at once");
+        assert!(bot.sends().is_empty(), "the running turn goes on");
+
+        ended(&mut bot.runtime, 0, tag);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "one turn reads both: {sends:?}");
+        assert!(
+            sends[0].1.contains("✓ ") && sends[0].1.contains("■ "),
+            "{}",
+            sends[0].1
+        );
     }
 }

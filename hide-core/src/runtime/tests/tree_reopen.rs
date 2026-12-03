@@ -78,6 +78,7 @@ pub(super) fn registered_tree() -> Runtime {
             terminal_id: None,
             forked: false,
             successor: None,
+            left: None,
         });
     }
     ledger.next_id = 6;

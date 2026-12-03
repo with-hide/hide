@@ -253,6 +253,7 @@ fn register_root(runtime: &mut Runtime) {
         terminal_id: None,
         forked: false,
         successor: None,
+        left: None,
     });
     ledger.next_id = 2;
     runtime.delivery_ledger = Ok(Arc::new(ledger));
@@ -558,6 +559,7 @@ fn with_registrations(runtime: &mut Runtime) -> String {
             terminal_id: None,
             forked: false,
             successor: None,
+            left: None,
         });
     }
     ledger.next_id = 3;

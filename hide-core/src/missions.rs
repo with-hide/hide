@@ -2758,6 +2758,20 @@ impl MissionBook {
         changed
     }
 
+    /// Whether registration `agent` (as `actor`) takes part in a mission:
+    /// it conducts one, or a node binds it as its worker or a checker. The
+    /// mission tells its Conductor of these itself, so no parent is told of
+    /// their ends (`runtime::child_ends`).
+    pub(crate) fn takes_part(&self, agent: &str, actor: &Actor) -> bool {
+        self.missions.iter().any(|mission| {
+            mission.conductor.agent_id.as_deref() == Some(agent)
+                || mission.conductor.actor.same_identity(actor)
+                || mission
+                    .nodes()
+                    .any(|node| node.state.bound_agents().any(|bound| bound == agent))
+        })
+    }
+
     /// The line of a shelved mission `id`.
     pub(crate) fn shelf(&self, id: &str) -> Option<&MissionLine> {
         self.shelved.iter().find(|line| line.id == id)

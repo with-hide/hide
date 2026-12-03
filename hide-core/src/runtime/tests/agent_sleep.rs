@@ -2487,6 +2487,7 @@ impl SleepingChild {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                left: None,
             });
         }
         ledger.next_id = 3;

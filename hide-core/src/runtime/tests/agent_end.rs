@@ -292,6 +292,7 @@ fn registered(
                     ended: false,
                     forked: false,
                     successor: None,
+                    left: None,
                 },
                 check: false,
             },
