@@ -116,9 +116,46 @@ pub trait CoreLink: Send + Sync {
     /// store. Called off the core's lock.
     fn store(&self, key: &str, within: Duration) -> Result<Vec<u8>, String>;
 
+    /// Asks the core of machine `key` for the usage days it counted
+    /// (`crate::usage_ledger::peer_days`), from the first day `ask` names,
+    /// and waits for its answer at most `within`: the answer, or the
+    /// refusal's code. Asked only of a machine this one opens whose hello
+    /// named `usage_days`. Called off the core's lock.
+    fn usage(&self, key: &str, ask: Value, within: Duration) -> Result<Value, String>;
+
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
     fn outbox_moved(&self);
+}
+
+/// This machine's usage days as the ledger last read them, for a machine
+/// that opens it: [`UsageRead::run`] builds the answer off the core's
+/// thread and lock.
+pub struct UsageRead {
+    pub(crate) device: String,
+    pub(crate) own: crate::usage_ledger::worker::Own,
+}
+
+impl UsageRead {
+    /// The answer to `ask`, the asking machine's JSON.
+    pub fn run(self, ask: Value) -> Result<Value, String> {
+        let ask: crate::usage_ledger::peer_days::Ask =
+            serde_json::from_value(ask).map_err(|_| "invalid_request".to_owned())?;
+        if ask
+            .since
+            .as_deref()
+            .is_some_and(|day| day.parse::<jiff::civil::Date>().is_err())
+        {
+            return Err("invalid_request".to_owned());
+        }
+        let answer = crate::usage_ledger::peer_days::answer(
+            &self.own.daily,
+            &self.own.ai,
+            &self.device,
+            ask.since.as_deref(),
+        )?;
+        serde_json::to_value(answer).map_err(|_| "invalid_response".to_owned())
+    }
 }
 
 /// A copy of this machine's store another machine asked for, read on this

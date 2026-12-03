@@ -1088,6 +1088,16 @@ pub fn settings_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(),
     }
 }
 
+/// Whether this machine hands its usage days to `machine`: only while
+/// `machine` holds an active grant to open this one, which already shows it
+/// everything here, so the days tell it nothing new.
+pub fn usage_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    match machine.opened_by {
+        Some(crate::peer_machines::PeerOpenedBy::Active) => Ok(()),
+        _ => Err(MACHINE_NOT_PERMITTED),
+    }
+}
+
 /// What a delivery command another core's agent asks is, to a machine that
 /// only answers ([`CoreStanding::Answers`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1580,6 +1590,7 @@ mod tests {
             opened_by,
             connected: true,
             settings_copy: false,
+            usage_days: false,
             path: None,
             reason: None,
             update: None,
@@ -1611,6 +1622,22 @@ mod tests {
             assert_eq!(
                 core_standing(&machine(opens, opened_by)),
                 standing,
+                "{opens:?} {opened_by:?}"
+            );
+        }
+        // Usage days go only to a machine that may open this one, which
+        // already sees everything here; one this machine opens asks, and is
+        // not handed this machine's days.
+        for (opens, opened_by, admitted) in [
+            (None, Some(PeerOpenedBy::Active), true),
+            (Some(PeerOpens::Active), Some(PeerOpenedBy::Active), true),
+            (Some(PeerOpens::Active), None, false),
+            (None, Some(PeerOpenedBy::Paused), false),
+            (None, None, false),
+        ] {
+            assert_eq!(
+                usage_admit(&machine(opens, opened_by)).is_ok(),
+                admitted,
                 "{opens:?} {opened_by:?}"
             );
         }

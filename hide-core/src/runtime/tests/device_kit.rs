@@ -3001,6 +3001,7 @@ fn a_paired_machine_ready_over_ssh_sends_path_ssh_once() {
         opened_by: None,
         connected: true,
         settings_copy: false,
+        usage_days: false,
         path: Some(path),
         reason: None,
         update: None,

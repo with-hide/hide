@@ -144,6 +144,7 @@ fn days_counted_for_an_agent_hide_no_longer_reads_are_left_out_of_the_daily_read
         &daily,
         &crate::usage_ledger::query::Hide {
             rows: &[],
+            peers: &[],
             limited: false,
         },
         &[],

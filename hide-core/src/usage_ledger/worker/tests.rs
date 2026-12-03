@@ -64,7 +64,11 @@ fn finish(engine: &mut Engine, node: &OwnNode) -> Report {
                 open: true,
             },
         );
-        if engine.agents.iter().all(|work| !work.progress.reading) {
+        if engine.readers[0]
+            .agents
+            .iter()
+            .all(|work| !work.progress.reading)
+        {
             return engine.report(true, &Default::default());
         }
     }
@@ -97,7 +101,7 @@ fn usage_worker_resumes_a_partly_read_unchanged_file_after_restart() {
                 open: true,
             },
         );
-        if first.agents.iter().any(|work| {
+        if first.readers[0].agents.iter().any(|work| {
             work.active
                 .as_ref()
                 .is_some_and(|(_, saved)| saved.is_some())
@@ -126,7 +130,7 @@ fn usage_worker_resumes_a_partly_read_unchanged_file_after_restart() {
                 open: true,
             },
         );
-        if restarted
+        if restarted.readers[0]
             .agents
             .iter()
             .any(|work| work.progress.failure.is_some())
@@ -134,7 +138,7 @@ fn usage_worker_resumes_a_partly_read_unchanged_file_after_restart() {
             break;
         }
     }
-    assert!(restarted.agents.iter().any(|work| work.progress.reading && work.progress.failure == Some("usage_read_failed")));
+    assert!(restarted.readers[0].agents.iter().any(|work| work.progress.reading && work.progress.failure == Some("usage_read_failed")));
     drop(restarted);
     node.fail_read.store(false, Ordering::SeqCst);
     let mut restarted = Engine::open(&path, "physical-device".into(), AiUsageQueue::new()).unwrap();
@@ -508,7 +512,7 @@ fn a_projects_cost_moves_only_with_a_call_of_its_days() {
         roots: vec!["/work/hide".into()],
     }]);
     let published = |engine: &mut Engine| {
-        for work in &mut engine.agents {
+        for work in &mut engine.readers[0].agents {
             work.listed = None;
         }
         for _ in 0..60 {
@@ -669,4 +673,173 @@ fn a_version_3_store_is_converted_before_anything_reads_its_calls() {
         (built[0].workspace_id.as_str(), built[0].tokens),
         ("hide", 60)
     );
+}
+
+/// Another machine's core as the ledger asks it: it answers from rows it
+/// holds, the way `peer_days::answer` would there, and counts the asks.
+struct OtherCore {
+    rows: Vec<Daily>,
+    asks: Mutex<Vec<serde_json::Value>>,
+}
+
+impl CoreLink for OtherCore {
+    fn call(
+        &self,
+        _: &str,
+        _: &crate::core_calls::Party,
+        _: &crate::core_calls::Asked,
+        _: Duration,
+    ) -> Result<serde_json::Value, String> {
+        unreachable!("the ledger asks for usage only")
+    }
+    fn settings(&self, _: &str, _: Duration) -> Result<serde_json::Value, String> {
+        unreachable!("the ledger asks for usage only")
+    }
+    fn store(&self, _: &str, _: Duration) -> Result<Vec<u8>, String> {
+        unreachable!("the ledger asks for usage only")
+    }
+    fn usage(
+        &self,
+        key: &str,
+        ask: serde_json::Value,
+        _: Duration,
+    ) -> Result<serde_json::Value, String> {
+        assert_eq!(key, "mini-key");
+        self.asks.lock().unwrap().push(ask.clone());
+        let ask: peer_days::Ask = serde_json::from_value(ask).unwrap();
+        let answer = peer_days::answer(&self.rows, &[], "mini", ask.since.as_deref()).unwrap();
+        Ok(serde_json::to_value(answer).unwrap())
+    }
+    fn outbox_moved(&self) {}
+}
+
+fn visible() -> Activity {
+    Activity {
+        visible: true,
+        open: true,
+    }
+}
+
+// Usage across devices: a device with no Hide of its own is read through its
+// node as this machine is, under its own device; a machine that runs its own
+// Hide is asked for the days it counted. Both reach the headline and the
+// day's split, and a machine no longer named keeps its days.
+#[test]
+fn a_devices_files_are_read_and_a_paired_machines_days_are_asked() {
+    let home = tempfile::tempdir().unwrap();
+    let device_home = tempfile::tempdir().unwrap();
+    fixture(home.path(), "own-call");
+    fixture(device_home.path(), "device-call");
+    let path = home.path().join("ledger.sqlite3");
+    let own = OwnNode::new(home.path());
+    let device: Arc<dyn NodeLink> = Arc::new(OwnNode::new(device_home.path()));
+    let today =
+        super::super::local_day(crate::links::now_ms(), &jiff::tz::TimeZone::system()).unwrap();
+    let mini_day = {
+        let mut totals = super::super::store::Totals {
+            calls: 1,
+            missing_cost_calls: 1,
+            ..Default::default()
+        };
+        totals.tokens.input = 7;
+        Daily {
+            device: "mini".into(),
+            agent: "codex".into(),
+            day: today.clone(),
+            model: "fixture-model".into(),
+            totals,
+        }
+    };
+    let other = Arc::new(OtherCore {
+        rows: vec![mini_day.clone()],
+        asks: Mutex::new(Vec::new()),
+    });
+    let mut engine = Engine::open(&path, "physical-device".into(), AiUsageQueue::new()).unwrap();
+    engine.sources(&[
+        Source {
+            device: "ssh-box".into(),
+            reach: Reach::Read(Arc::clone(&device)),
+        },
+        Source {
+            device: "mini".into(),
+            reach: Reach::Ask {
+                key: "mini-key".into(),
+                link: Arc::clone(&other) as Arc<dyn CoreLink>,
+            },
+        },
+        // This machine named again is never read or asked twice.
+        Source {
+            device: "physical-device".into(),
+            reach: Reach::Read(Arc::clone(&device)),
+        },
+    ]);
+    assert_eq!(engine.readers.len(), 2);
+    assert_eq!(engine.asks.len(), 1);
+    // The ask runs on its own thread: step until both machines are counted,
+    // bounded by time rather than by turns, so a loaded runner still passes.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut report = None;
+    while std::time::Instant::now() < until {
+        engine.step(&own, visible());
+        engine.ask_step(visible());
+        let read = engine
+            .readers
+            .iter()
+            .all(|reader| reader.agents.iter().all(|work| !work.progress.reading));
+        if read && engine.asks[0].passed.is_some() {
+            report = Some(engine.report(true, &Default::default()));
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let report = report.expect("every machine was read and asked");
+    let mut devices: Vec<_> = report
+        .devices
+        .iter()
+        .map(|status| {
+            (
+                status.device.as_str(),
+                status.way,
+                status.as_of_ms.is_some(),
+                status.reading,
+            )
+        })
+        .collect();
+    devices.sort_by(|a, b| a.0.cmp(b.0));
+    assert_eq!(
+        devices,
+        [
+            ("mini", Way::Asked, true, false),
+            ("ssh-box", Way::Read, true, false)
+        ]
+    );
+    let range = report.projection.unwrap().year.all.clone();
+    let day = range.days.iter().find(|day| day.date == today).unwrap();
+    let mut split: Vec<_> = day
+        .devices
+        .iter()
+        .map(|device| (device.device.as_str(), device.amount.new_tokens))
+        .collect();
+    split.sort();
+    assert_eq!(
+        split,
+        [("mini", 7), ("physical-device", 60), ("ssh-box", 60)]
+    );
+    // The first ask was a pass over every kept day.
+    assert_eq!(other.asks.lock().unwrap()[0], serde_json::json!({}));
+    // What this machine hands on is its own rows only.
+    assert!(report.own.daily.iter().any(|row| row.device == "ssh-box"));
+    let own =
+        peer_days::answer(&report.own.daily, &report.own.ai, "physical-device", None).unwrap();
+    assert!(own.days.iter().all(|row| row.totals.tokens.input == 10));
+
+    // Unnamed, a machine is neither read nor asked; its days stay.
+    engine.sources(&[]);
+    assert_eq!((engine.readers.len(), engine.asks.len()), (1, 0));
+    let kept = engine.store.daily().unwrap();
+    assert!(
+        kept.iter()
+            .any(|row| row.device == "mini" && row.totals.tokens.input == 7)
+    );
+    assert!(kept.iter().any(|row| row.device == "ssh-box"));
 }
