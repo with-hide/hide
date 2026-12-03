@@ -923,6 +923,23 @@ it("draws a session's turns as a bot thread's messages: mine as 나 at the left,
   expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);
 });
 
+// A picture left out for its size (hide-session's B10) is a line of the operator's with nothing to show: it takes no
+// message and no room, so a page of them moves nothing (session-thread-older.spec.ts reads on past it), and the words
+// after it keep their own head.
+it("draws no message for an operator line whose only picture was left out, and the words after it keep their head", async () => {
+  const { container } = await mount(job);
+  const at = new Date(2026, 11, 3, 13, 0).getTime();
+  const left = { sessionUpdate: "user_message_chunk", content: { type: "image", data: "", mimeType: "image/png", _meta: { hide: { truncated: true, bytes: 3_800_000 } } }, messageId: "u1", _meta: { hide: { at_ms: at } } };
+  const words = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "중간 질문" }, messageId: "u2", _meta: { hide: { at_ms: at + 1_000 } } };
+  const tail = { record: "r1", start: 0, updates: [left, words], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
+  expect(messages.map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["me", null]]);
+  expect(messages[0]!.textContent).toContain("중간 질문");
+  expect(container.querySelectorAll("[data-thread-row]")).toHaveLength(2);
+  expect(container.querySelector("[data-thread-row]")!.textContent, "the left-out picture's row draws nothing").toBe("");
+});
+
 const operator = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
 const shell = (toolCallId: string, command: string, status = "completed") => ({ sessionUpdate: "tool_call", toolCallId, kind: "execute", title: command, status, rawInput: { command } });
 const edit = (toolCallId: string, path: string, oldText: string | null, newText: string, status = "completed") => ({ sessionUpdate: "tool_call", toolCallId, kind: "edit", title: `Edit ${path}`, status, content: [{ type: "diff", path, oldText, newText }] });

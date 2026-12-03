@@ -32,7 +32,7 @@ import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
-import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
+import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
@@ -257,7 +257,7 @@ function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { ro
 function rowWriter(row: ConversationRow): MessageWriter | null {
   switch (row.kind) {
     case "user":
-      return row.line.origin === "interrupted" ? null : { key: "me", at: row.line.atMs };
+      return row.line.origin === "interrupted" || drawsNothing(row) ? null : { key: "me", at: row.line.atMs };
     case "text":
       return { key: "agent", at: row.line.atMs };
     case "letter":
@@ -271,6 +271,17 @@ function rowWriter(row: ConversationRow): MessageWriter | null {
     case "foot":
       return { key: "agent", at: null };
   }
+}
+
+/**
+ * The operator's line that draws nothing: no words, no file it sent and no picture this window can show, as a picture
+ * left out for its size is. It takes no message and no room, so a page of them draws nothing and the read goes on past
+ * it, and the words after it keep their own head.
+ */
+function drawsNothing(row: ConversationRow): boolean {
+  if (row.kind !== "user" || row.handed || row.line.origin === "interrupted") return false;
+  const sent = sentWords(row.line.text);
+  return !sent.words && sent.files.length === 0 && !row.line.images.some((block) => threadImageSource(block) !== null);
 }
 
 /** A session's message offers its words copied; its box takes no quote (operator 2026-12-03). */
@@ -798,11 +809,12 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
               // A line of an opened run keeps its room inside the rail, so the rail runs on unbroken; a message's first
               // row takes the message's own room.
               const inRail = row.kind === "work" && row.gap === "member";
+              const empty = drawsNothing(row);
               const body = <RowBody row={row} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />;
               const copy = copiedWords(row);
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", grouped && !inRail && GAP[row.gap])} style={{ top: item.start }}>
-                  {writer === null ? <MessageAside>{body}</MessageAside> : (
+                  {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writer.key === "me" ? <MyFace /> : <AgentMark kind={agent} className="size-(--size-control)! rounded-md" />}
                       name={writer.key === "me" ? t("desk.list.me") : agentName}
