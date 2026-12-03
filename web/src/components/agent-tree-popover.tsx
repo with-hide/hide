@@ -348,7 +348,7 @@ function TreeItem({
         : ask.open_device_id ?? localDeviceId(rest);
   const askUnavailable = !deviceConnected(rest, askDevice);
   const branch = child.state.branch_badge;
-  // The same second line a tree row draws: a block's cause, a waiting ring's 대기 line, a sleep or unknown state (status-marks B29, B31).
+  // The same second line a tree row draws: a block's cause, a waiting row's 대기 line, a sleep or unknown state (status-marks B29, B31).
   // A child that declared a person's turn says it and keeps Done here (PRD ask-human B14).
   const human = unavailable ? null : child.human_turn ?? null;
   const childLine = ask || unavailable || human ? null : treeLine(child);

@@ -35,7 +35,7 @@ import { Hint } from "./ui/tooltip";
  * 2026-12-03): fainter than a read line, since a filled warning dot outweighs
  * a line of grey words and a read turn otherwise still asks for a look. A surface
  * with no second line passes `label`, the mark's words, so its hover and
- * accessible name tell a waiting ring from a working one, and say the turn's
+ * accessible name tell a still waiting dot from a working one, and say the turn's
  * verb, which the one turn mark leaves to words (B36). Who started a row (an
  * automation, Hide AI, a bot) stands where its logo stands, never in this
  * mark (`AutomationMark`, `AgentMark`).

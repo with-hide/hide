@@ -52,7 +52,7 @@ async function afterNextChange(daemon: Daemon, page: Page, pane: string) {
 
 /** The row is read: its mark dimmed and it is not among the Needs You rows. */
 async function expectRead(page: Page, pane: string, mark: string) {
-  await expect(sidebarRow(page, pane).locator(`[data-agent-status="${mark}"]`)).toHaveClass(/opacity-\(--opacity-read-status\)/);
+  await expect(sidebarRow(page, pane).locator(`[data-agent-status="${mark}"]`)).toHaveClass(/opacity-\(--opacity-read-turn\)/);
   await expect(page.locator(`[data-raised-group="needs_you"] [data-pane="${pane}"]`)).toHaveCount(0);
 }
 
@@ -76,7 +76,7 @@ test("a blocked turn draws the turn mark in Needs You that dims once read, and a
     await expect(page.locator(`[data-pane-view="${blocked}"]`)).toHaveAttribute("data-focused", "true");
     // Read (B2): the block leaves Needs You for Seen, its turn mark dims and its cause stays.
     const mark = row(blocked).locator('[data-agent-status="error"]');
-    await expect(mark).toHaveClass(/opacity-\(--opacity-read-status\)/);
+    await expect(mark).toHaveClass(/opacity-\(--opacity-read-turn\)/);
     await expect(page.locator(`[data-raised-group="needs_you"] [data-pane="${blocked}"]`)).toHaveCount(0);
     await expect(row(blocked)).toContainText("디스크가 가득 차 멈췄어요");
     // Still read after the engine's next change reaches the core (#901): the click's

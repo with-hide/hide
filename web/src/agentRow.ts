@@ -383,7 +383,7 @@ export function recordWords(t: TFunction<"translation">, agent: Pick<AgentRow, "
 }
 
 /**
- * The sentence a row's hover and accessible name end with: a waiting ring's
+ * The sentence a row's hover and accessible name end with: a waiting row's
  * whole line, so `대기 · …` tells it from a working dot without sight
  * (B29), else the agent's own sentence.
  */
