@@ -361,22 +361,21 @@ impl Runtime {
         }
         // A create sent again, before or after a restart, answers the bot
         // it made (B52).
-        if let Some(intent) = edit.intent.as_deref() {
-            if let Some(made) = self
+        if let Some(intent) = edit.intent.as_deref()
+            && let Some(made) = self
                 .desk
                 .bots
                 .list
                 .bots
                 .iter()
                 .find(|bot| bot.intent.as_deref() == Some(intent))
-            {
-                if made.deleting {
-                    return Err("desk_bot_unknown");
-                }
-                return Ok(DeskBotSaved {
-                    bot: made.id.clone(),
-                });
+        {
+            if made.deleting {
+                return Err("desk_bot_unknown");
             }
+            return Ok(DeskBotSaved {
+                bot: made.id.clone(),
+            });
         }
         let name = bot_name(edit.name.as_deref().unwrap_or_default())?;
         let list = &self.desk.bots.list;

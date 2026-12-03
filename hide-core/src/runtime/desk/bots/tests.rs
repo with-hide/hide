@@ -220,7 +220,7 @@ fn a_post_goes_on_the_box_s_pick_and_the_box_returns_to_the_bot_s_own() {
 #[test]
 fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick_is_once() {
     let root = tempfile::tempdir().unwrap();
-    let (mut runtime, received) = started(root.path());
+    let (mut runtime, _received) = started(root.path());
     assert!(event(
         &mut runtime,
         "desk_select",
@@ -415,7 +415,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
             &hide_platform::fs::identity::canonical(&folder).unwrap()
         )
     );
-    assert_eq!(memory_on(root.path()), [memory.id.clone()]);
+    assert_eq!(memory_on(root.path()), std::slice::from_ref(&memory.id));
     let mut guard = runtime.lock().unwrap();
     for adapter in AdapterId::all() {
         call(
