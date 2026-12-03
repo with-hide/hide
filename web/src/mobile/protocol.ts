@@ -458,18 +458,18 @@ export type ServerFrame =
   | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null }
   /** The missions this Mac holds, newest first in each state; `failed` when the record could not be read; `omitted` counts the ones past the frame's caps. */
   /** `asks`: the listed missions that are their own 내 차례 item, oldest first, as the computer counts them in Needs You; absent from a Mac before it. */
-  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[] }
+  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[]; own_groups?: OwnGroups }
   /** hided's answer to `answer_mission`, `ask_mission_material` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
   | { type: "mission_result"; request_id?: string; mission?: string | null; ok: boolean; reason: string | null }
   /** The open pull requests this Mac lists, the cards it read and its one feedback read; `omitted` counts the ones past the frame's cap. */
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
-  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; unreadable?: boolean }
+  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; own_groups?: OwnGroups; unreadable?: boolean }
   /**
    * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
    * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
    */
-  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
   | { type: "bot_thread_result"; request_id: string; ok: boolean; value?: unknown; code?: string }
   /** hided's answer to an `automation` press: whether it sent the core's event; what the core did comes back on the automation. */
@@ -693,11 +693,42 @@ export function noticeText(t: TFunction<"translation">, notice: Notice, words?: 
   return "limit" in notice ? t(notice.key, { limit: notice.limit }) : t(notice.key, words);
 }
 
-/** The groups to draw: the core's, in its order, with 내 차례 first and 읽을 것 after it where only lines with no agent row fill them (`asks` and `reads`, operator decision 2026-12-03). */
-export function ownGroups(ids: readonly GroupId[], asks: number, reads: number): GroupId[] {
+/**
+ * The group each kind of a computer's own lines, the items with no agent row, stands in, as its core decides and counts it
+ * (`own_groups` on its missions, automations and bots frames, operator decision 2026-12-03); the phone places them by it alone.
+ */
+export type OwnGroups = { mission_asks: GroupId; automation_asks: GroupId; automation_looks: GroupId; desk_asks: GroupId };
+export type OwnLineKind = keyof OwnGroups;
+
+/** The order a group draws its own lines in: a Hide Bot's question, an automation stopped for a person, a mission's item, a once automation's result. */
+export const OWN_LINE_KINDS: readonly OwnLineKind[] = ["desk_asks", "automation_asks", "mission_asks", "automation_looks"];
+
+/** What a computer of a build before `own_groups` counted, every own line in 내 차례, for its frames, which carry none. */
+export const LEGACY_OWN_GROUPS: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "needs_you", desk_asks: "needs_you" };
+
+/** One kind of own lines: the group its core puts it in and how many there are. */
+export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
+
+/** How many own lines stand in `group`. */
+export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
+  return lines.reduce((sum, line) => sum + (line.group === group ? line.count : 0), 0);
+}
+
+/** The mark an own line wears in `group`: the operator's turn in 내 차례, a result to read anywhere else. */
+export function ownMark(group: GroupId): "turn" | "done" {
+  return group === "needs_you" ? "turn" : "done";
+}
+
+const GROUP_ORDER: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
+
+/** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */
+export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): GroupId[] {
   const out = [...ids];
-  if (asks > 0 && !out.includes("needs_you")) out.unshift("needs_you");
-  if (reads > 0 && !out.includes("done")) out.splice(out.indexOf("needs_you") + 1, 0, "done");
+  for (const group of GROUP_ORDER) {
+    if (out.includes(group) || ownCount(lines, group) === 0) continue;
+    const after = out.findIndex((id) => GROUP_ORDER.indexOf(id) > GROUP_ORDER.indexOf(group));
+    out.splice(after === -1 ? out.length : after, 0, group);
+  }
   return out;
 }
 

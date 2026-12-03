@@ -324,6 +324,33 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
 // 읽을 것 until the core takes it away: a result to read, never the
 // operator's turn, so 내 차례 and the agents tab do not count it (operator
 // decision 2026-12-03).
+/** The core's one table of where each own line stands (`own_groups`, operator decision 2026-12-03). */
+const OWN_GROUPS = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" } as const;
+
+// The phone places an automation's lines by the group its computer's core names (`own_groups`), a section of their own included;
+// a computer of a build before it sends none and counted every line in 내 차례, so its result stands there.
+it("places a once automation's result in the group the core names, and in 내 차례 for a computer that names none", async () => {
+  const ended = automation("migration", {
+    name: "Check migration", schedule: { kind: "once", date: "2026-11-19", time: "07:56" }, next_run_at_unix_ms: null, done: true, look_run: 1,
+    records: [{ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: NOW - 4 * 60_000, ended_at_unix_ms: NOW, state: "succeeded", attempt: 1, seen: false }],
+  });
+  const { container, serve, unmount } = await connect(null);
+  try {
+    const placed = () => [...container.querySelectorAll("[data-phone-group]")].map((group) => [group.getAttribute("data-phone-group"), group.querySelector("[data-phone-automation-look]") ? group.querySelector("[data-mark]")?.getAttribute("data-mark") : null]);
+    const count = () => container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count");
+    await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"], own_groups: { ...OWN_GROUPS, automation_looks: "needs_you" } });
+    expect(placed()).toEqual([["needs_you", "turn"]]);
+    expect(count()).toBe("1");
+    await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"], own_groups: OWN_GROUPS });
+    expect(placed()).toEqual([["done", "done"]]);
+    expect(count()).toBeNull();
+    await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"] });
+    expect(placed()).toEqual([["needs_you", "turn"]]);
+  } finally {
+    await unmount();
+  }
+});
+
 it("lists a once automation by its date, a done one last, and the one whose run ended as a line of 읽을 것", async () => {
   const once = { kind: "once" as const, date: "2026-11-26", time: "09:00" };
   const waiting = automation("week", { name: "Check webhooks", schedule: once, next_run_at_unix_ms: NOW + 7 * 24 * HOUR });
@@ -333,7 +360,7 @@ it("lists a once automation by its date, a done one last, and the one whose run 
   });
   const { container, serve, click, sent, unmount } = await connect(null);
   try {
-    await serve({ type: "automations", items: [ended, automation("daily"), waiting], zone: ZONE, looks: ["migration"] });
+    await serve({ type: "automations", items: [ended, automation("daily"), waiting], zone: ZONE, looks: ["migration"], own_groups: OWN_GROUPS });
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     const look = container.querySelector('[data-phone-group="done"] [data-phone-automation-look="migration"]')!;
     expect(look.querySelector('[data-automation-mark="once"]')).not.toBeNull();

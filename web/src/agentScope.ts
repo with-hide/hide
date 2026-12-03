@@ -35,6 +35,10 @@ export type ProjectStray = {
   since_unix_ms?: number;
 };
 
+/** The group each kind of a scope's own lines, the items with no agent row, stands in. */
+export type OwnGroups = { mission_asks: OwnGroup; automation_asks: OwnGroup; automation_looks: OwnGroup; desk_asks: OwnGroup };
+export type OwnGroup = "needs_you" | "done" | "working" | "seen";
+
 export type AgentScope = {
   /** Needs You on this scope, agents and, on a device's scope, the missions in `mission_asks`. */
   overview_needs_you: number;
@@ -46,7 +50,9 @@ export type AgentScope = {
   automation_looks?: string[];
   /** On the scope of the machine that runs Hide Bot, the threads that ask the operator, each its own Needs You line (PRD hide-bot-threads D-29, B54), in `desk_threads.asks`' order, which holds each line's words; counted in `overview_needs_you` and `groups.needs_you` as `automation_asks` are, and never on the phone. Absent when there are none. */
   desk_asks?: number[];
-  /** How many lines 내 차례 lists: on a device's scope its `needs_you` `raised` rows and its own asks (`mission_asks`, `automation_asks`, `desk_asks`); on the navigator's scope every device's together, the one number the app icon shows (operator decision 2026-12-03). */
+  /** The group each list above stands in, the core's one decision, which its lines are counted in and drawn in (operator decision 2026-12-03). */
+  own_groups: OwnGroups;
+  /** How many lines 내 차례 lists: on a device's scope its `needs_you` `raised` rows and the own lines `own_groups` puts there; on the navigator's scope every device's together, the one number the app icon shows (operator decision 2026-12-03). */
   needs_you_lines: number;
   has_working: boolean;
   relations: Record<string, { issues: string[]; project_id: string; checkout_id: string; rows: { pane_id: string; occurrence: number; depth: number; tag: "here" | "parent" | null; caption_parent: string | null }[] }[]>;

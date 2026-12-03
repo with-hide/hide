@@ -140,7 +140,8 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const everyLook = useFrontAutomationLooks(deviceId);
   // A Hide Bot thread that asks stands there too (PRD hide-bot-threads D-29, B54); it is no project's either.
   const everyDesk = useFrontDeskAsks(deviceId);
-  const asks = useMemo(() => (filter ? missionOwnAsks(ownAsks) : [...missionOwnAsks(everyAsk), ...automationOwnAsks(everyAutomation, everyLook), ...deskOwnAsks(everyDesk)]), [filter, ownAsks, everyAsk, everyAutomation, everyLook, everyDesk]);
+  const ownGroups = deviceScope(rest, deviceId)?.own_groups;
+  const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk)]), [ownGroups, filter, ownAsks, everyAsk, everyAutomation, everyLook, everyDesk]);
   // An automation's run looked at after it came to 내 차례 rests in 쉬는 중 on the machine that runs it, whose core keeps
   // the automations this window reads; it is no project's, so a project filter leaves it out.
   const section = useShellStore((s) => s.automations);

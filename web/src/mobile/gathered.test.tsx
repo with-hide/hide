@@ -257,7 +257,7 @@ it("gathers another computer's once automation results into 읽을 것", async (
   const { watch, tell } = watcher();
   await render(watch);
   const run = { kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 0, ended_at_unix_ms: 60_000, state: "succeeded", attempt: 1, seen: false };
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }] } as never);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }], ownGroups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" } } as never);
   expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-gathered-look]')).toBeNull();
   const done = container.querySelector('[data-phone-group="done"]')!;
   expect(done.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
@@ -266,6 +266,12 @@ it("gathers another computer's once automation results into 읽을 것", async (
   expect(chip(look)).toBe("맥미니");
   await act(async () => look.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=once`);
+  // Each computer's lines stand where its own core puts them: a table that names 내 차례, or none from an older build, puts it there.
+  const lookIn = (group: string) => container.querySelector(`[data-phone-group="${group}"] [data-phone-gathered-look="${MINI.room}|once"]`);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }], ownGroups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "needs_you", desk_asks: "needs_you" } } as never);
+  expect([lookIn("done"), lookIn("needs_you")?.querySelector("[data-mark]")?.getAttribute("data-mark")]).toEqual([null, "turn"]);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }] } as never);
+  expect([lookIn("done"), lookIn("needs_you") !== null]).toEqual([null, true]);
 });
 
 // A list a computer cut to fit one relay message says so in 모두, per computer, as that computer's own list does.

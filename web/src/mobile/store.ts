@@ -8,8 +8,9 @@ import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
+import type { OwnGroups, OwnLines } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PairPayload, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, sameKey, type OwnListed } from "./protocol";
+import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
@@ -285,12 +286,14 @@ type PhoneState = {
   automationsOmitted: number;
   /** The zone the computer reads schedules in, so a time reads as the schedule does; undefined reads in the phone's own. */
   automationsZone: string | undefined;
-  /** The automations paused for a person to fix, oldest pause first: each is a line of 내 차례 on the agents tab (PRD automations D-12, B23). */
+  /** The automations paused for a person to fix, oldest pause first: each is a line of the agents tab in the group `ownLineGroups` names, 내 차례 (PRD automations D-12, B23). */
   automationAsks: string[];
-  /** The once automations whose run ended and waits to be opened, first ended first: each is a line of 내 차례 on the agents tab too (mission-104 S-5). */
+  /** The once automations whose run ended and waits to be opened, first ended first: each is a line of the agents tab in the group `ownLineGroups` names, 읽을 것 (mission-104 S-5). */
   automationLooks: string[];
-  /** The missions that are their own 내 차례 item (a merge due, a safety net, a raise no row carries), oldest first: each is a row of 내 차례 on the agents tab, counted where the desktop counts it. */
+  /** The missions that are their own item (a merge due, a safety net, a raise no row carries), oldest first: each is a row of the agents tab in the group `ownLineGroups` names, counted where the desktop counts it. */
   missionAsks: string[];
+  /** The group each kind of own line stands in, the computer's core's (`own_groups` on its frames; an older computer's frames carry none and count every one in 내 차례). */
+  ownLineGroups: OwnGroups;
   /** The computer could not read its automation list and set it aside: one line above the list. */
   automationsUnreadable: boolean;
   /** The automation whose page is open on the automations tab. */
@@ -402,6 +405,7 @@ const initial: PhoneState = {
   automationAsks: [],
   automationLooks: [],
   missionAsks: [],
+  ownLineGroups: LEGACY_OWN_GROUPS,
   automationsUnreadable: false,
   automationOpen: null,
   bots: null,
@@ -514,6 +518,7 @@ export function applyFrame(frame: ServerFrame): void {
         missionsFailed: frame.failed,
         missionsOmitted: frame.omitted ?? 0,
         missionAsks: frame.asks ?? [],
+        ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
         // A mission that left the record takes its page and its draft with it.
         missionOpen: state.missionOpen && listed.has(state.missionOpen) ? state.missionOpen : null,
         missionDrafts: Object.fromEntries(Object.entries(state.missionDrafts).filter(([id]) => listed.has(id))),
@@ -528,6 +533,7 @@ export function applyFrame(frame: ServerFrame): void {
       const thread = open === null ? null : state.threadOpen;
       patch({
         bots,
+        ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
         botOpen: open,
         threadOpen: thread,
         botPage: thread !== null && state.botPage?.thread === thread ? state.botPage : null,
@@ -545,6 +551,7 @@ export function applyFrame(frame: ServerFrame): void {
         automationsZone: frame.zone ?? undefined,
         automationAsks: frame.asks ?? [],
         automationLooks: frame.looks ?? [],
+        ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
         automationsUnreadable: frame.unreadable === true,
         // An automation that left the list takes its page and its line with it.
         automationOpen: state.automationOpen && listed.has(state.automationOpen) ? state.automationOpen : null,
@@ -777,4 +784,19 @@ export function missionOf(missions: readonly PhoneMission[] | null, id: string |
 export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null): PhoneAgent | null {
   if (!groups || !key) return null;
   return listedAgents(groups).find((candidate) => sameKey(candidate, key)) ?? null;
+}
+
+/** This computer's own lines, each kind in the group its core puts it in. */
+export function useOwnLines(): OwnLines[] {
+  const groups = usePhone((s) => s.ownLineGroups);
+  const desk = usePhone((s) => s.bots?.asks?.length ?? 0);
+  const asks = usePhone((s) => s.automationAsks.length);
+  const missions = usePhone((s) => s.missionAsks.length);
+  const looks = usePhone((s) => s.automationLooks.length);
+  return [
+    { kind: "desk_asks", group: groups.desk_asks, count: desk },
+    { kind: "automation_asks", group: groups.automation_asks, count: asks },
+    { kind: "mission_asks", group: groups.mission_asks, count: missions },
+    { kind: "automation_looks", group: groups.automation_looks, count: looks },
+  ];
 }

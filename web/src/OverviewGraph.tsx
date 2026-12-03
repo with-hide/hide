@@ -14,7 +14,7 @@ import { KindIcon } from "./components/kind-mark";
 import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } from "./components/sidebar-mission-row";
 import { AutomationAskChoices, AutomationAskLine, useAutomationAsks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
-import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
+import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
 import { AskFace, useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
 import { missionAskWhat, type MissionAsk } from "./missions";
 import { Button } from "./components/ui/button";
@@ -27,7 +27,7 @@ import { between, cloud, communicationLines, exchangeLines, lineageLines, projec
 import { Hint } from "./components/ui/tooltip";
 import { StatusMark } from "./components/status-mark";
 import { useInterfaceTranslation } from "./i18n/client";
-import type { ToolCell } from "./agentScope";
+import { deviceScope, type OwnGroups, type ToolCell } from "./agentScope";
 import { frontDeviceId } from "./devices";
 import { Input } from "./components/ui/input";
 import { LAYOUT_NODE_LIMIT } from "./dependencyLayout";
@@ -512,8 +512,9 @@ function ProjectColumn({ deviceId, projectId, tool, model, query, setQuery, hidd
   const missions = useMissionAsks(deviceId, projectId, tool);
   const automations = useOverviewAutomationAsks(deviceId, projectId, tool);
   const desks = useOverviewDeskAsks(deviceId, projectId, tool);
+  const ownGroups = useShellStore((s) => deviceScope(s.rest, deviceId)?.own_groups);
   // The asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
-  const lines = standOwnAsks(waiting, ownAsksOf(missions, automations, desks), deviceId, () => deviceId, (row) => row.agent.state.request_since);
+  const lines = standOwnAsks(waiting, ownAsksOf(ownGroups, missions, automations, desks), deviceId, () => deviceId, (row) => row.agent.state.request_since);
   const heading = t(tool ? "taskLens.tool.group.needs_you" : "overviewGraph.waiting");
   const waitingLine = (row: (typeof waiting)[number]) => <div key={row.id} className="og-ask" data-graph-ask={row.agent.pane_id}>
       <button type="button" className="og-ask-who" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={rowAccessibleName(t, row.agent, row.device)} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>
@@ -573,9 +574,9 @@ function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: 
   </div>;
 }
 
-/** What waits on the operator with no row to carry it; a once automation's result is to read, never waiting on the operator (operator decision 2026-12-03). */
-function ownAsksOf(missions: readonly MissionAsk[], automations: readonly AutomationAsk[], desks: readonly DeskAsk[]): OwnAsk[] {
-  return [...missionOwnAsks(missions), ...automationOwnAsks(automations), ...deskOwnAsks(desks)];
+/** What waits on the operator with no row to carry it: the items the core puts in Needs You (`own_groups`). */
+function ownAsksOf(groups: OwnGroups | undefined, missions: readonly MissionAsk[], automations: readonly AutomationAsk[], desks: readonly DeskAsk[]): OwnAsk[] {
+  return [...missionOwnAsks(groups, missions), ...automationOwnAsks(groups, automations), ...deskOwnAsks(groups, desks)].filter((own) => ownAskGroup(own) === "needs_you");
 }
 
 /** One own ask's line in the Overview's waiting list. */
@@ -618,12 +619,14 @@ function OverviewMissionAsks({ deviceId, projectId, tool, actions }: { deviceId:
   const missions = useMissionAsks(deviceId, projectId, tool);
   const automations = useOverviewAutomationAsks(deviceId, projectId, tool);
   const desks = useOverviewDeskAsks(deviceId, projectId, tool);
-  if (missions.length + automations.length + desks.length === 0) return null;
+  const ownGroups = useShellStore((s) => deviceScope(s.rest, deviceId)?.own_groups);
+  const own = ownAsksOf(ownGroups, missions, automations, desks);
+  if (own.length === 0) return null;
   const heading = t(tool ? "taskLens.tool.group.needs_you" : "overviewGraph.waiting");
   return <section className="og-waiting og-waiting-alone" aria-label={heading} data-graph-mission-asks="true">
-    <h3>{heading}{tool ? <> <span>{missions.length + automations.length + desks.length}</span></> : null}</h3>
+    <h3>{heading}{tool ? <> <span>{own.length}</span></> : null}</h3>
     <div className="og-ask-list">
-      {standOwnAsks([], ownAsksOf(missions, automations, desks), deviceId, () => deviceId, () => null).map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : null)}
+      {standOwnAsks([], own, deviceId, () => deviceId, () => null).map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : null)}
     </div>
   </section>;
 }

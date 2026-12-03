@@ -394,8 +394,8 @@ describe("a mission in Needs You (PRD mission-node-simple D-19, B14)", () => {
   const ask = { mission: { id: "m1", title: "Ship it" }, node: { key: "a", title: "API" }, attention: { reason: "pr_closed", pr: 7, to: "operator", since_unix_ms: 1, on_row: false, choices: ["leave", "drop"] }, more: 0 } as unknown as MissionAsk;
 
   it("opens Needs You for a mission no row carries, above the projects, with no agent raised", () => {
-    const rows = listRows([], {}, [], null, [], [{ kind: "mission", ask }]);
-    expect(rows[0]).toEqual({ kind: "raised", group: "needs_you", agents: [], more: [], expanded: false, asks: [{ kind: "mission", ask }] });
+    const rows = listRows([], {}, [], null, [], [{ kind: "mission", ask, group: "needs_you" }]);
+    expect(rows[0]).toEqual({ kind: "raised", group: "needs_you", agents: [], more: [], expanded: false, asks: [{ kind: "mission", ask, group: "needs_you" }] });
   });
 
   it("lists another device's Needs You rows after the front device's own, each device's fold behind 더 보기, and opens Needs You for them alone", () => {
@@ -407,13 +407,16 @@ describe("a mission in Needs You (PRD mission-node-simple D-19, B14)", () => {
     expect([raised.agents.map((row) => row.chip), raised.more.map((row) => row.agent.pane_id)]).toEqual([["Mac mini"], ["m2"]]);
   });
 
-  // Operator decision 2026-12-03: a once automation's ended run is to read, so it opens Done, right after Needs You.
+  // Operator decision 2026-12-03: a once automation's ended run is to read, so it opens Done, right after Needs You; each item
+  // stands in the group the core's own_groups gives it, which it carries.
   it("draws a once automation's result in Done, after Needs You, and opens Done for it alone", () => {
-    const look = { kind: "automation_look", ask: { automation: { id: "once" }, run: null, since_unix_ms: 4, device_id: "local" } } as unknown as OwnAsk;
-    const both = listRows([], {}, [], null, [], [{ kind: "mission", ask }, look]).filter((row) => row.kind === "raised");
+    const look = { kind: "automation_look", group: "done", ask: { automation: { id: "once" }, run: null, since_unix_ms: 4, device_id: "local" } } as unknown as OwnAsk;
+    const both = listRows([], {}, [], null, [], [{ kind: "mission", ask, group: "needs_you" }, look]).filter((row) => row.kind === "raised");
     expect(both.map((row) => [row.group, row.asks.map((own) => own.kind)])).toEqual([["needs_you", ["mission"]], ["done", ["automation_look"]]]);
     const alone = listRows([], {}, [], null, [], [look]).filter((row) => row.kind === "raised");
     expect(alone.map((row) => row.group)).toEqual(["done"]);
+    const moved = listRows([], {}, [], null, [], [{ ...look, group: "needs_you" } as OwnAsk]).filter((row) => row.kind === "raised");
+    expect(moved.map((row) => [row.group, row.asks.map((own) => own.kind)])).toEqual([["needs_you", ["automation_look"]]]);
   });
 
   it("leaves Needs You out with no mission and no agent in it", () => {

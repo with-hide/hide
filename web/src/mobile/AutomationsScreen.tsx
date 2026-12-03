@@ -24,7 +24,7 @@ import { cn } from "../lib/utils";
 import { pressAutomation, seeAutomationLook } from "./connection";
 import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
-import { noticeText, type PhoneAutomation } from "./protocol";
+import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
 import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead, TwoLineRow } from "./layout";
 import { automationOf, openAutomation, usePhone } from "./store";
@@ -178,7 +178,7 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
 
 /** The once automations whose run ended, the one that ended first first, each one line of 읽을 것 (mission-104 S-4, operator decision 2026-12-03): the finished mark, its name and how the run ended; the line looks at the run and opens its page. */
 /** `computer` is the gathered view's: the name of the computer these automations run on, drawn under each one's line. */
-export function AutomationLookRows({ computer }: { computer?: string } = {}) {
+export function AutomationLookRows({ computer, group = "done" }: { computer?: string; /** The group the core puts the results in, whose mark they wear. */ group?: GroupId } = {}) {
   const { t } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations);
   const looks = usePhone((s) => s.automationLooks);
@@ -195,7 +195,7 @@ export function AutomationLookRows({ computer }: { computer?: string } = {}) {
           <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
             <span className="flex min-w-0 flex-1">
               <TwoLineRow
-                lead={<StatusMark mark="done" />}
+                lead={<StatusMark mark={ownMark(group)} />}
                 head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
                 line={
                   <span className="min-w-0 break-keep wrap-anywhere">

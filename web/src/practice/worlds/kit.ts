@@ -338,6 +338,7 @@ function rootScope(members: { pane_id: string; place: PracticePlace }[]): AgentS
   return {
     overview_needs_you: 0,
     needs_you_lines: 0,
+    own_groups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" },
     has_working: ids.length > 0,
     relations: {},
     listed: ids.map((pane_id, index) => ({ pane_id, device_id: "local", device_label: null, remote: false, index })),

@@ -1,6 +1,6 @@
 import type { PairedHost } from "./hosts";
 import { asksOf, botAsksOf, gatheredOf, looksOf, missionAsksOf, type GatheredAsk, type GatheredBotAsk, type GatheredLook } from "./gather";
-import { refusalOf, type AgentGroup, type PhoneMission, type ServerFrame } from "./protocol";
+import { LEGACY_OWN_GROUPS, refusalOf, type AgentGroup, type OwnGroups, type PhoneMission, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 
 export type Presence = {
@@ -22,6 +22,8 @@ export type Presence = {
   missions?: PhoneMission[];
   /** Its Hide Bot threads' questions, from its last bots frame: more of 내 차례 in the gathered view (PRD Hide Bot 2 B37). */
   botAsks?: GatheredBotAsk[];
+  /** The group its core puts each kind of these lines in, from its last missions, automations or bots frame. */
+  ownGroups?: OwnGroups;
 };
 
 /**
@@ -47,7 +49,8 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let looks: GatheredLook[] | undefined;
     let missions: PhoneMission[] | undefined;
     let botAsks: GatheredBotAsk[] | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(botAsks ? { botAsks } : {}) });
+    let ownGroups: OwnGroups | undefined;
+    const tell = () => changed({ online: true, lastSeen, ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(botAsks ? { botAsks } : {}), ...(ownGroups ? { ownGroups } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -66,6 +69,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
           tell();
         }
         // Before its list, a computer is still connecting: its automations' and missions' asks wait for the list rather than stand alone.
+        if (frame.type === "automations" || frame.type === "missions" || frame.type === "bots") ownGroups = frame.own_groups ?? LEGACY_OWN_GROUPS;
         if (frame.type === "automations") {
           asks = asksOf(frame.items, frame.asks ?? []);
           looks = looksOf(frame.items, frame.looks ?? []);

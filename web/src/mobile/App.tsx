@@ -9,17 +9,18 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
 import { AutomationDetail } from "./AutomationDetail";
-import { AutomationAskRows, AutomationLookRows, AutomationsScreen } from "./AutomationsScreen";
+import { AutomationsScreen } from "./AutomationsScreen";
 import { Detail } from "./Detail";
 import { GroupRows } from "./ListRows";
 import { MissionDetail } from "./MissionDetail";
-import { MissionAskRows, MissionsScreen } from "./MissionsScreen";
+import { MissionsScreen } from "./MissionsScreen";
 import { PrDetail } from "./PrDetail";
 import { PrsScreen } from "./PrsScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { StartSheet } from "./StartSheet";
 import { SettingsButton, TabBar } from "./TabBar";
-import { BotAskRows, BotsTab } from "./BotsScreen";
+import { BotsTab } from "./BotsScreen";
+import { OwnRows } from "./OwnRows";
 import { ScreenHead } from "./layout";
 import {
   GROUP_TITLE,
@@ -28,11 +29,13 @@ import {
   headerLine,
   machinesName,
   noticeText,
+  OWN_LINE_KINDS,
+  ownCount,
   ownGroups,
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
-import { closeSettings, ownListed, patch, usePhone } from "./store";
+import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -158,11 +161,10 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const devices = usePhone((s) => s.devices);
   const installHint = usePhone((s) => s.installHint);
   const relayError = usePhone((s) => s.relayError);
-  // The automations that stopped for a person and the missions that are their own item are lines of 내 차례 too (PRD automations D-12, B23).
-  // A Hide Bot thread that asks is one line too, its bot's (PRD Hide Bot 2 B37).
-  const asks = usePhone((s) => s.automationAsks.length + s.missionAsks.length + (s.bots?.asks?.length ?? 0));
-  // A once automation's result is a line of 읽을 것, as the core counts it (operator decision 2026-12-03).
-  const reads = usePhone((s) => s.automationLooks.length);
+  // The lines with no agent row, each in the group the core puts it in: an automation stopped for a person, a mission's own item and a
+  // Hide Bot thread that asks in 내 차례 (PRD automations D-12, B23; Hide Bot 2 B37), a once automation's result in 읽을 것 (2026-12-03).
+  const own = useOwnLines();
+  const ownGroupsOf = usePhone((s) => s.ownLineGroups);
   const scope = usePhone((s) => s.listScope);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const hosts = useConnectableHosts();
@@ -203,28 +205,19 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} watch={gathered?.watch} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
-        {groups && groups.length === 0 && asks + reads === 0 ? (
+        {groups && groups.length === 0 && own.every((line) => line.count === 0) ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="true">
             {t("mobile.noAgents")}
           </p>
         ) : null}
-        {groups ? ownGroups(groups.map((group) => group.group), asks, reads).map((id) => {
+        {groups ? ownGroups(groups.map((group) => group.group), own).map((id) => {
           const group = groups.find((one) => one.group === id);
-          // An automation that stopped for a person, or a mission that is its own item, is one more line of 내 차례 (PRD automations D-12, B23);
-          // a once automation's result one more of 읽을 것.
-          const own = id === "needs_you" ? asks : id === "done" ? reads : 0;
-          const count = (group?.count ?? 0) + own;
+          const count = (group?.count ?? 0) + ownCount(own, id);
           if (count === 0) return null;
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GroupHead id={id} count={count} />
-              {id === "needs_you" ? (
-                <>
-                  <BotAskRows />
-                  <AutomationAskRows />
-                  <MissionAskRows />
-                </>
-              ) : id === "done" ? <AutomationLookRows /> : null}
+              {OWN_LINE_KINDS.filter((kind) => ownGroupsOf[kind] === id).map((kind) => <OwnRows key={kind} kind={kind} group={id} />)}
               {group && group.count > 0 ? <GroupRows group={group} /> : null}
             </section>
           );
@@ -297,3 +290,4 @@ function InstallHint() {
     </div>
   );
 }
+
