@@ -19,7 +19,7 @@ import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
+import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
@@ -50,7 +50,7 @@ import { leaveDesk } from "./keyboard";
 import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
-import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
+import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, ThreadMessage, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
 import { Separator } from "./components/ui/separator";
@@ -801,16 +801,20 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   }, [gone, actions, thread]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
-  const onMention = (mention: DeskMention) => threadMention(actions, thread, tabs, mention);
+  // The thread's head names its agent and model once, for every message under it (Doop `가독성 (Slack처럼) 12-03`).
+  const face = rowBotFace(row, desk);
+  const agentId = read.page?.agent ?? row.agent;
+  const agentDef = agentId ? (desk?.agents.find((one) => one.id === agentId) ?? null) : null;
+  const modelId = read.page?.model ?? null;
   return (
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <DeskThreadTop
         row={row}
-        page={read.page}
-        posts={posts}
+        bot={face.name || t("desk.name")}
+        agent={agentId ? { id: agentId, label: agentDef?.label ?? agentProductName(agentId) } : null}
+        model={modelId ? (agentDef?.models.find((one) => one.id === modelId)?.label ?? modelId) : null}
         onClose={() => actions.deskCloseSession()}
-        onMention={onMention}
         tabs={<ThreadTabStrip replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} />}
       />
       {session !== null ? (
@@ -907,11 +911,22 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback 1 c3).
   const turnLine = useMemo(() => (asks ? null : live ? { phase: deskPhase(live.step, live.text || null), since: live.started_at_ms } : row.state === "thinking" ? { phase: deskPhase(null, null), since: null } : null), [asks, live, row.state]);
   const agent = desk?.agents.find((one) => one.id === (page?.agent ?? row.agent)) ?? null;
+  // The bot its replies are written as, and the agent a message that names none ran on.
+  const face = rowBotFace(row, desk);
+  const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: page?.agent ?? row.agent }), [face, page?.agent, row.agent, t]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useConversationFoot(scroller, `desk:thread:${thread}`, page === null);
   const threadJobs = useMemo(() => tabs.flatMap((tab) => (tab.card ? [tab.card] : [])), [tabs]);
   useReadShownCards(scroller, threadJobs, actions.deskJobRead);
   useThreadSeen(thread, row.unread, items.at(-1)?.id ?? null, actions);
+  // Opened from 내 차례 to answer it (operator 2026-12-03): the reply box takes the keyboard once it stands, a waiting
+  // card staying above it, and the press is spent.
+  const wantsReply = useUiStore((s) => s.deskRoom.reply === thread && s.deskRoom.session === null);
+  useEffect(() => {
+    if (!wantsReply || !box.current) return;
+    box.current.focus();
+    useUiStore.getState().setDeskRoom((room) => takeReply(room, thread));
+  }, [wantsReply, thread, box]);
 
   const draft = useUiStore((s) => s.deskThreadDrafts[thread] ?? EMPTY_DRAFT);
   const setDraft = useCallback((next: DeskDraft) => useUiStore.getState().setDeskThreadDraft(thread, next), [thread]);
@@ -983,17 +998,24 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" data-desk-thread-scroll="true">
-        {page?.more ? (
-          <div className="flex justify-center pt-md">
-            <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button>
-          </div>
-        ) : null}
         {page === null ? <p className="m-auto px-md text-caption text-muted-foreground">{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p> : (
           <>
-            <DeskChat items={shown} jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions} />
+            <DeskChat
+              items={shown}
+              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies }}
+              bot={writer}
+              earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
+            />
             {quietLine && queued.length > 0 ? (
-              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg pb-lg" data-desk-thread-queue={queued.length}>
-                {queued.map((one) => <li key={one.id}><DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} /></li>)}
+              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col pb-sm" data-desk-thread-queue={queued.length}>
+                {queued.map((one, index) => (
+                  <li key={one.id}>
+                    <ThreadMessage writer={{ who: "me", at: null, agent: null }} grouped={index > 0} bot={writer}>
+                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
+                    </ThreadMessage>
+                  </li>
+                ))}
               </ol>
             ) : null}
           </>

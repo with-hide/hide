@@ -211,7 +211,7 @@ export function useAgentNotifications(actions: Actions) {
       const tag = id.slice(AGENT_NOTICE_PREFIX.length);
       if (tag.startsWith(DESK_TAG_PREFIX)) {
         const thread = Number(tag.slice(DESK_TAG_PREFIX.length).split("|")[0]);
-        if (Number.isInteger(thread)) actions.showScreen(null, () => actions.openDeskThread(thread));
+        if (Number.isInteger(thread)) actions.showScreen(null, () => actions.openDeskThread(thread, undefined, { reply: true }));
         return;
       }
       if (tag.startsWith(LOOK_TAG_PREFIX)) {

@@ -67,7 +67,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, .
           data-desk-ask-open={ask.thread}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openDeskThread(ask.thread)}
+          onClick={() => actions.openDeskThread(ask.thread, undefined, { reply: true })}
         />
       </Hint>
       <SessionRowBody

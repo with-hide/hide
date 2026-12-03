@@ -163,9 +163,9 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     await expect(row.locator("[data-desk-thread-dot]")).toHaveCount(0);
     await expect(row.locator('[data-desk-thread-state="asking"]')).toBeVisible();
 
-    // The first post's files stand in the thread's head while the post is folded.
-    await expect(page.locator("[data-desk-thread-head]")).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator('[data-desk-thread-head-files="2"] [data-desk-attachment]')).toHaveCount(2);
+    // The thread's head names its agent once; the first post stands whole with its files at the head of the replies.
+    await expect(page.locator("[data-desk-thread-head] [data-desk-thread-agent='claude']")).toBeVisible();
+    await expect(page.locator('[data-desk-thread-first] [data-desk-attachment]')).toHaveCount(2);
   } finally {
     daemon.stop();
     engine.stop();

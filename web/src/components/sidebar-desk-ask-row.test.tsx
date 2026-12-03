@@ -46,3 +46,16 @@ it("wears the asking bot's face and names it before what it asks, and stays Hide
   expect(document.querySelector("[data-hide-bot-face]")).not.toBeNull();
   expect(document.querySelector("[data-desk-ask-line]")?.textContent).toBe("서명 키를 새로 만들까요?");
 });
+
+// Operator 2026-12-03: a bot's line in 내 차례 is the operator's turn to answer it, so its press opens the thread with
+// the keyboard asked for in the reply box.
+it("opens its thread asking for the reply box's keyboard", async () => {
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection });
+    root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={ask()} inset="0" actions={actions} /></ul></TooltipProvider>);
+  });
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-ask-open='7']")!.click());
+  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+});

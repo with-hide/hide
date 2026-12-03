@@ -30,6 +30,7 @@ import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
+import { ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
@@ -62,12 +63,6 @@ function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>
     case "handed":
       return { text: t("desk.list.handed", { name: preview.name, line: preview.line }), summary: false };
   }
-}
-
-/** A clock time in the operator's language, in the drawing's figures (Doop `가독성 (Slack처럼) 12-03`: every time mono). */
-export function ThreadClock({ at, className }: { at: number; className?: string }) {
-  const { i18n } = useInterfaceTranslation();
-  return <time className={cn("shrink-0 font-mono text-micro tabular-nums text-muted-foreground", className)} dateTime={new Date(at).toISOString()}>{formatDateTime(requireInterfaceLanguage(i18n.language), at, { hour: "2-digit", minute: "2-digit", hour12: false })}</time>;
 }
 
 /** The face a room with no bot named stands its replies under: the default bot's, Hide's. */

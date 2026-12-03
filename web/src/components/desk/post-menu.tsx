@@ -2,7 +2,7 @@
 // 글 · 첨부`): the post's words copied or quoted over the thread's reply box, a file's own open, reveal and path, the
 // quote waiting over the box, and the quote block a sent reply carries.
 
-import { XIcon } from "lucide-react";
+import { CopyIcon, EllipsisIcon, ReplyIcon, XIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { DeskMention } from "../../desk";
 import type { DeskQuote, SentQuote } from "../../deskQuote";
@@ -11,7 +11,7 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { revealExternalEntry, type RevealHost } from "../../revealExternal";
 import type { DeskAttachment } from "../../snapshot";
-import { EntryContextMenu, type MenuEntry } from "../entry-menu";
+import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 
 /** A post of a thread as its menu and its quote read it; `who` is null for the operator's own. */
@@ -62,6 +62,23 @@ export function PostMenu({ post, menu, children }: { post: QuotedPost; menu: Des
     <EntryContextMenu label={t("deskBots.post.menu")} items={() => postEntries(t)} onSelect={(action) => menu.onPost(post, action as PostAction)} data-desk-post-menu={String(post.item)}>
       {children}
     </EntryContextMenu>
+  );
+}
+
+/**
+ * A post's tools over its top right while the message is hovered or holds the keyboard (Doop page `가독성 (Slack처럼)
+ * 12-03`, HoverTools): `글 복사`, `인용해 답글`, and `⋯`, the post's right-click as a menu. The message carries
+ * `group/message` and `relative`.
+ */
+export function PostTools({ post, menu }: { post: QuotedPost; menu: DeskPostMenu }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span className="absolute -top-xs right-md z-10 hidden h-(--size-control) items-center gap-xxs rounded-md bg-popover px-xxs shadow-overlay ring-1 ring-border group-focus-within/message:flex group-hover/message:flex" data-desk-post-tools={post.item}>
+      <Button variant="ghost" size="sm" className="gap-xxs px-xs text-caption" onClick={() => menu.onPost(post, "copy")} data-desk-post-tool="copy"><CopyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.copy")}</Button>
+      <Button variant="ghost" size="sm" className="gap-xxs px-xs text-caption" onClick={() => menu.onPost(post, "quote")} data-desk-post-tool="quote"><ReplyIcon aria-hidden="true" className="size-(--size-icon-sm)" />{t("deskBots.post.quote")}</Button>
+      <EntryDropdown label={t("deskBots.post.menu")} hint={t("deskBots.post.menu")} items={() => postEntries(t)} onSelect={(action) => menu.onPost(post, action as PostAction)}
+        trigger={<Button variant="ghost" size="icon-sm" aria-label={t("deskBots.post.menu")} data-desk-post-tool="more"><EllipsisIcon aria-hidden="true" className="size-(--size-icon-sm)" /></Button>} />
+    </span>
   );
 }
 
