@@ -244,6 +244,13 @@ mod tests {
 
     impl Calls for Recorded {
         fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
+            if let hide_core::DeskThreadCall::BotEdit(edit) = &call {
+                self.calls.lock().unwrap().push(json!({
+                    "photo": edit.photo,
+                    "photo_file": edit.photo_file.as_ref().map(|file| file.path.clone()),
+                }));
+                return Ok(json!({"bot": "b1"}));
+            }
             let hide_core::DeskThreadCall::Send(send) = &call else {
                 self.calls.lock().unwrap().push(json!("other"));
                 return Ok(json!({"rows": [], "more": false}));
@@ -283,6 +290,32 @@ mod tests {
 
     fn event(call: Value) -> Value {
         json!({"schema_version": 2, "kind": KIND, "payload": {"request_id": "r1", "call": call}})
+    }
+
+    /// PRD Hide Bot 2 B6: a bot's face picked as a picture reaches the core
+    /// as the file hided committed from the window's stage, never as a path
+    /// the window wrote.
+    #[test]
+    fn a_bot_s_picture_is_the_file_hided_committed_from_its_stage() {
+        let core = Recorded::default();
+        let frame = answer(
+            &event(json!({"bot_edit": {"id": "b1", "photo": "face.png"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["ok"], true, "{frame}");
+        assert_eq!(
+            *core.calls.lock().unwrap(),
+            [json!({"photo": null, "photo_file": "/desk/face.png"})]
+        );
+
+        let core = Recorded::default();
+        let written = json!({"name": "x.png", "bytes": 1, "path": "/etc/passwd"});
+        let frame = answer(
+            &event(json!({"bot_edit": {"id": "b1", "photo_file": written}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["code"], INVALID);
+        assert!(core.calls.lock().unwrap().is_empty());
     }
 
     #[test]

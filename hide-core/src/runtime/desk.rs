@@ -501,8 +501,12 @@ impl Runtime {
     pub(crate) fn install_desk_store(&mut self, desk: crate::desk::Restored) {
         self.desk.store = Some(desk.store);
         self.desk.stored = desk.stored;
-        self.desk.bots.install(desk.folder, desk.bots, desk.bots_restored);
-        self.desk.threads.install(desk.threads, desk.threads_restored);
+        self.desk
+            .bots
+            .install(desk.folder, desk.bots, desk.bots_restored);
+        self.desk
+            .threads
+            .install(desk.threads, desk.threads_restored);
         self.desk_bots_finish_deletes();
         self.compose_desk_sections();
     }
@@ -1152,7 +1156,14 @@ impl Runtime {
             .flatten()
             .chain(self.desk_kept_in_use())
             // A bot's face, while it has one (PRD Hide Bot 2 B6).
-            .chain(self.desk.bots.list.bots.iter().filter_map(|bot| bot.photo.as_ref()))
+            .chain(
+                self.desk
+                    .bots
+                    .list
+                    .bots
+                    .iter()
+                    .filter_map(|bot| bot.photo.as_ref()),
+            )
             .map(|file| file.path.clone())
             .collect()
     }
@@ -1314,7 +1325,7 @@ impl Runtime {
             }
         };
         let node = self.own_node();
-        let (work, brief, memory) = self.desk_bot_seat(thread);
+        let bot = Box::new(self.desk_bot_seat(thread));
         let open = self
             .desk
             .seats
@@ -1406,9 +1417,7 @@ impl Runtime {
                 files,
                 node,
                 ends: 0,
-                work,
-                brief,
-                memory,
+                bot,
             }),
         ));
         self.desk.threads.changed(thread);
@@ -3334,7 +3343,9 @@ mod tests {
             payload["thread"] = json!(thread);
         }
         let call = serde_json::from_value(json!({"send": payload})).expect("a send");
-        runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop).is_ok()
+        runtime
+            .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
+            .is_ok()
     }
 
     /// The box of the one thread these tests talk in: the first message

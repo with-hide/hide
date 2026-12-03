@@ -189,7 +189,8 @@ impl BotList {
     /// the ones being deleted.
     fn settle(&mut self, stored: &Stored) {
         let mut seen = std::collections::HashSet::new();
-        self.bots.retain(|bot| !bot.id.is_empty() && seen.insert(bot.id.clone()));
+        self.bots
+            .retain(|bot| !bot.id.is_empty() && seen.insert(bot.id.clone()));
         match self.bots.iter().position(Bot::is_default) {
             Some(0) => {}
             Some(at) => {
@@ -359,7 +360,6 @@ impl BotStore {
     pub(crate) fn save(&self, list: BotList) {
         self.file.save(list);
     }
-
 }
 
 #[cfg(test)]

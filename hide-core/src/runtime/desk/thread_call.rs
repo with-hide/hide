@@ -13,7 +13,6 @@ use super::jobs::item_panes;
 use super::threads::{self, Facts};
 use super::{DeskCleared, refused};
 use crate::desk::thread_store::ThreadLine;
-use crate::product_analytics::ActiveSurface;
 use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
@@ -21,6 +20,7 @@ use crate::model::{
     DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
     DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
 };
+use crate::product_analytics::ActiveSurface;
 
 /// The files of a cancelled post, held for the box that took it back.
 pub(super) struct Kept {
@@ -635,7 +635,8 @@ pub(super) mod tests {
                 body: crate::desk::thread_store::read_body(&dir, thread),
             });
         let loaded = runtime.desk_thread_read_in(read);
-        let answered = runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
+        let answered =
+            runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_let_go(loaded);
         answered.map(|(value, _)| value)
     }

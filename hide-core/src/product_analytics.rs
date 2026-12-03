@@ -899,7 +899,10 @@ mod tests {
             agent: Some(hide_session::Agent::Antigravity),
             bots: BotCount::of(5),
         };
-        assert_eq!(made.properties(), [("agent", "antigravity"), ("bots", "5+")]);
+        assert_eq!(
+            made.properties(),
+            [("agent", "antigravity"), ("bots", "5+")]
+        );
         assert_eq!(BotCount::of(2), BotCount::Two);
         assert_eq!(BotCount::of(4), BotCount::ThreeToFour);
         let answered = Event::DeskAskAnswered {
@@ -917,7 +920,11 @@ mod tests {
         };
         assert_eq!(started.properties(), [("nodes", "1"), ("from", "bot")]);
         let measures = measures();
-        for name in ["hide_desk_bot_created", "hide_desk_thread_started", "hide_desk_ask_answered"] {
+        for name in [
+            "hide_desk_bot_created",
+            "hide_desk_thread_started",
+            "hide_desk_ask_answered",
+        ] {
             assert!(measures.iter().any(|measure| measure == name), "{name}");
         }
     }

@@ -416,10 +416,16 @@ mod tests {
         }
         assert!(first.ends_with("The operator's message:\nreview it"));
         // Told once, with the session's first message.
-        assert_eq!(guide.message(Placement::PerTask, Kind::Message, "next"), "next");
+        assert_eq!(
+            guide.message(Placement::PerTask, Kind::Message, "next"),
+            "next"
+        );
 
-        let plain = Guide::new_session(None, Recent::default())
-            .message(Placement::PerTask, Kind::Message, "hi");
+        let plain = Guide::new_session(None, Recent::default()).message(
+            Placement::PerTask,
+            Kind::Message,
+            "hi",
+        );
         let default = Guide::new_session(None, Recent::default())
             .with_bot(BotBrief::default())
             .message(Placement::PerTask, Kind::Message, "hi");

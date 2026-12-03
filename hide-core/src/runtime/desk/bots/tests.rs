@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
-use super::FolderJob;
 use super::super::parent::tests::Bot as Fixture;
 use super::super::tests::{event, opened, sent};
 use super::super::thread_call::tests::{call, rows, started};
+use super::FolderJob;
 use crate::desk::AdapterId;
 use crate::model::{DeskSelection, MemoryAction};
 use crate::product_analytics::{ActiveSurface, BotCount, DeskBotKind, Event};
@@ -47,13 +47,19 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = started(root.path());
     let refused = |runtime: &mut Runtime, edit: Value| make(runtime, edit).unwrap_err();
-    assert_eq!(refused(&mut runtime, json!({"name": "  "})), "desk_bot_name_empty");
+    assert_eq!(
+        refused(&mut runtime, json!({"name": "  "})),
+        "desk_bot_name_empty"
+    );
     assert_eq!(
         refused(&mut runtime, json!({"name": "가".repeat(25)})),
         "desk_bot_name_long"
     );
     assert_eq!(
-        refused(&mut runtime, json!({"name": "Long", "words": "x".repeat(8 * 1024 + 1)})),
+        refused(
+            &mut runtime,
+            json!({"name": "Long", "words": "x".repeat(8 * 1024 + 1)})
+        ),
         "desk_bot_words_long"
     );
     assert_eq!(bots(&runtime).len(), 1, "a refusal makes nothing");
@@ -70,17 +76,31 @@ fn a_bot_is_made_with_its_settings_and_each_cap_refuses_with_its_code() {
     let bot = &listed[1];
     assert_eq!(
         (&bot["name"], &bot["agent"], &bot["model"], &bot["words"]),
-        (&json!("Reviewer"), &json!("codex"), &json!("gpt-5"), &json!("Answer in English."))
+        (
+            &json!("Reviewer"),
+            &json!("codex"),
+            &json!("gpt-5"),
+            &json!("Answer in English.")
+        )
     );
     assert_eq!(bot["look"], json!({"animal": "cat", "color": "teal"}));
-    assert_eq!((&bot["look_picked"], &bot["threads"]), (&json!(false), &json!(0)));
-    assert_eq!(bot["selection"]["agent"], "codex", "its box starts on its agent");
+    assert_eq!(
+        (&bot["look_picked"], &bot["threads"]),
+        (&json!(false), &json!(0))
+    );
+    assert_eq!(
+        bot["selection"]["agent"], "codex",
+        "its box starts on its agent"
+    );
 
     assert!(make(&mut runtime, json!({"name": "가".repeat(24)})).is_ok());
     for n in 3..=31 {
         make(&mut runtime, json!({"name": format!("bot {n}")})).unwrap();
     }
-    assert_eq!(refused(&mut runtime, json!({"name": "one more"})), "desk_bots_full");
+    assert_eq!(
+        refused(&mut runtime, json!({"name": "one more"})),
+        "desk_bots_full"
+    );
     drop(runtime);
 
     let (runtime, _received) = started(root.path());
@@ -107,9 +127,15 @@ fn a_post_goes_on_the_box_s_pick_and_the_box_returns_to_the_bot_s_own() {
         json!({"bot": "b1", "agent": "claude", "model": "opus"})
     ));
     assert_eq!(runtime.desk_selection("b1").agent, Some(AdapterId::CLAUDE));
-    assert_eq!(post(&mut runtime, Some("b1"), "review this"), Ok(json!({"thread": 1})));
+    assert_eq!(
+        post(&mut runtime, Some("b1"), "review this"),
+        Ok(json!({"thread": 1}))
+    );
     let send = sent(&received);
-    assert_eq!((send.adapter, send.model.as_deref()), (AdapterId::CLAUDE, Some("opus")));
+    assert_eq!(
+        (send.adapter, send.model.as_deref()),
+        (AdapterId::CLAUDE, Some("opus"))
+    );
     assert_eq!(
         runtime.desk_selection("b1"),
         &DeskSelection {
@@ -119,7 +145,10 @@ fn a_post_goes_on_the_box_s_pick_and_the_box_returns_to_the_bot_s_own() {
         }
     );
     assert_eq!(rows(&runtime)[0]["bot"], "b1");
-    assert_eq!(runtime.desk_selection("hide").agent, Some(AdapterId::CLAUDE));
+    assert_eq!(
+        runtime.desk_selection("hide").agent,
+        Some(AdapterId::CLAUDE)
+    );
     // A post to a bot that is not there makes nothing.
     assert_eq!(
         post(&mut runtime, Some("b9"), "lost").unwrap_err(),
@@ -146,8 +175,15 @@ fn a_bot_s_default_project_is_told_while_it_is_there_and_shown_gone_after() {
     );
     make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
     post(&mut runtime, Some("b1"), "deploy").unwrap();
-    let project = sent(&received).brief.project.expect("the default project");
-    assert_eq!((project.name.as_str(), project.path.as_str()), ("app", "/work/app"));
+    let project = sent(&received)
+        .bot
+        .brief
+        .project
+        .expect("the default project");
+    assert_eq!(
+        (project.name.as_str(), project.path.as_str()),
+        ("app", "/work/app")
+    );
 
     runtime.snapshot.navigator.workspaces.clear();
     runtime.compose_desk_sections();
@@ -158,7 +194,7 @@ fn a_bot_s_default_project_is_told_while_it_is_there_and_shown_gone_after() {
     // A thread of its own, so a new session opens.
     runtime.desk.stored.settings.threads_cap = 2;
     post(&mut runtime, Some("b1"), "again").unwrap();
-    assert_eq!(sent(&received).brief.project, None);
+    assert_eq!(sent(&received).bot.brief.project, None);
 }
 
 /// B25, B26, D-17: a made bot's session opens in its own folder and is
@@ -185,21 +221,25 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
         post(&mut runtime, Some("b1"), "a note").unwrap();
         let send = sent(&received);
         assert_eq!(send.adapter, adapter);
-        assert_eq!(send.work.as_deref(), Some(folder.as_path()));
-        assert_eq!(send.brief.name.as_deref(), Some("Writer"));
-        assert_eq!(send.brief.words, "Keep it short.");
-        let memory = send.memory.expect("its Memory is on");
+        assert_eq!(send.bot.work.as_deref(), Some(folder.as_path()));
+        assert_eq!(send.bot.brief.name.as_deref(), Some("Writer"));
+        assert_eq!(send.bot.brief.words, "Keep it short.");
+        let memory = send.bot.memory.clone().expect("its Memory is on");
         assert_eq!(memory.folder, folder);
     }
 
-    call(&mut runtime, json!({"bot_edit": {"id": "b1", "memory": false}})).unwrap();
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "memory": false}}),
+    )
+    .unwrap();
     post(&mut runtime, Some("b1"), "no memory").unwrap();
-    assert!(sent(&received).memory.is_none());
+    assert!(sent(&received).bot.memory.is_none());
 
     post(&mut runtime, None, "Hide's").unwrap();
     let send = sent(&received);
-    assert_eq!(send.work, None);
-    assert_eq!(send.brief, hide_desk::BotBrief::default());
+    assert_eq!(send.bot.work, None);
+    assert_eq!(send.bot.brief, hide_desk::BotBrief::default());
 }
 
 /// B27, D-36: the seats are every bot's together: with one seat, a made
@@ -217,9 +257,18 @@ fn the_seats_are_shared_by_every_bot() {
         .into_iter()
         .find(|row| row["number"] == 2)
         .unwrap();
-    assert_eq!((&row["bot"], &row["state"]), (&json!("b1"), &json!("waiting")));
+    assert_eq!(
+        (&row["bot"], &row["state"]),
+        (&json!("b1"), &json!("waiting"))
+    );
     let threads = &runtime.snapshot.desk_threads.as_deref().unwrap().bots;
-    assert_eq!(threads.iter().map(|bot| bot.bot.as_str()).collect::<Vec<_>>(), ["hide", "b1"]);
+    assert_eq!(
+        threads
+            .iter()
+            .map(|bot| bot.bot.as_str())
+            .collect::<Vec<_>>(),
+        ["hide", "b1"]
+    );
 }
 
 /// B28, D-16: deleting a bot takes its threads at once; the sessions they
@@ -240,7 +289,10 @@ fn a_deleted_bot_s_sessions_become_the_operator_s_and_its_threads_go() {
 
     assert_eq!(delete(runtime, "b1"), Ok(json!({"bot": "b1"})));
     assert!(runtime.desk.threads.line(1).is_none());
-    assert!(runtime.bot_work_kept().is_empty(), "the session is the operator's");
+    assert!(
+        runtime.bot_work_kept().is_empty(),
+        "the session is the operator's"
+    );
     assert!(runtime.desk.seats.of(1).is_none());
     assert_eq!(bots(runtime).len(), 1);
     assert!(runtime.desk.bots.list.get("b1").is_none());
@@ -263,13 +315,19 @@ fn a_delete_cut_short_is_finished_by_the_next_start() {
     drop(runtime);
 
     let (runtime, _received) = started(root.path());
-    let numbers: Vec<Value> = rows(&runtime).iter().map(|row| row["number"].clone()).collect();
+    let numbers: Vec<Value> = rows(&runtime)
+        .iter()
+        .map(|row| row["number"].clone())
+        .collect();
     assert_eq!(numbers, [json!(2)]);
     assert!(runtime.desk.bots.list.get("b1").is_none());
     assert_eq!(bots(&runtime).len(), 1);
     drop(runtime);
     let (runtime, _received) = started(root.path());
-    assert!(runtime.desk.bots.list.get("b1").is_none(), "the record left the file");
+    assert!(
+        runtime.desk.bots.list.get("b1").is_none(),
+        "the record left the file"
+    );
 }
 
 /// B28: off the lock, a delete removes the bot's folder and picture before
@@ -306,9 +364,16 @@ fn a_delete_removes_the_bot_s_folder_and_picture_then_its_record() {
 fn the_default_bot_is_renamed_but_never_deleted() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = started(root.path());
-    assert_eq!(delete(&mut runtime, "hide").unwrap_err(), "desk_bot_default");
+    assert_eq!(
+        delete(&mut runtime, "hide").unwrap_err(),
+        "desk_bot_default"
+    );
     assert_eq!(delete(&mut runtime, "b7").unwrap_err(), "desk_bot_unknown");
-    call(&mut runtime, json!({"bot_edit": {"id": "hide", "name": "Main"}})).unwrap();
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "hide", "name": "Main"}}),
+    )
+    .unwrap();
     assert_eq!(bots(&runtime)[0]["name"], "Main");
 }
 
@@ -320,13 +385,19 @@ fn an_upgrade_keeps_every_thread_and_the_choice_as_the_default_bot_s() {
     let (mut runtime, _received) = started(root.path());
     post(&mut runtime, None, "before many bots").unwrap();
     drop(runtime);
-    std::fs::remove_file(hide_kit::layout::desk_bots_store(&root.path().join("state"))).unwrap();
+    std::fs::remove_file(hide_kit::layout::desk_bots_store(
+        &root.path().join("state"),
+    ))
+    .unwrap();
 
     let (runtime, _received) = started(root.path());
     let row = &rows(&runtime)[0];
     assert_eq!((&row["number"], &row["bot"]), (&json!(1), &json!("hide")));
     let hide = &bots(&runtime)[0];
-    assert_eq!((&hide["name"], &hide["agent"], &hide["threads"]), (&json!("Hide"), &json!("claude"), &json!(1)));
+    assert_eq!(
+        (&hide["name"], &hide["agent"], &hide["threads"]),
+        (&json!("Hide"), &json!("claude"), &json!(1))
+    );
 }
 
 /// B31, D-31: Hide Bot's folder, where every bot's folder is, is never
@@ -352,7 +423,12 @@ fn a_bot_s_folder_is_never_a_project() {
     assert!(added, "the refusal is shown");
     assert!(runtime.snapshot.ui_state.workspace_registrations.is_empty());
     assert_eq!(
-        runtime.snapshot.status.last_error.as_ref().map(|error| error.kind.as_str()),
+        runtime
+            .snapshot
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.kind.as_str()),
         Some("workspace.create_bot_folder")
     );
 }
@@ -398,7 +474,10 @@ fn a_bot_s_memory_switch_turns_its_folder_s_memory_on_off_and_away() {
     job.run(MemoryAction::Disable).unwrap();
     assert!(!enabled());
     let store = hide_memory::MemoryStore::open(&database).unwrap();
-    assert!(store.project_state(&identity.id).is_ok(), "what was there stays");
+    assert!(
+        store.project_state(&identity.id).is_ok(),
+        "what was there stays"
+    );
     drop(store);
     job.run(MemoryAction::Delete).unwrap();
     let store = hide_memory::MemoryStore::open(&database).unwrap();
@@ -416,7 +495,11 @@ fn a_bot_made_and_each_thread_started_are_counted_once_with_closed_values() {
     runtime.install_product_analytics(statistics.clone());
     statistics.take();
 
-    make(&mut runtime, json!({"name": "Secret name", "agent": "codex", "words": "secret"})).unwrap();
+    make(
+        &mut runtime,
+        json!({"name": "Secret name", "agent": "codex", "words": "secret"}),
+    )
+    .unwrap();
     assert_eq!(
         statistics.take(),
         [Event::DeskBotCreated {
@@ -437,9 +520,20 @@ fn a_bot_made_and_each_thread_started_are_counted_once_with_closed_values() {
         .into_iter()
         .filter(|event| !matches!(event, Event::Active { .. }))
         .collect();
-    assert_eq!(events, [started(DeskBotKind::Hide), started(DeskBotKind::Made)]);
+    assert_eq!(
+        events,
+        [started(DeskBotKind::Hide), started(DeskBotKind::Made)]
+    );
     for event in events {
-        let values: Vec<&str> = event.properties().into_iter().map(|(_, value)| value).collect();
-        assert!(values.iter().all(|value| ["hide", "made", "desktop"].contains(value)));
+        let values: Vec<&str> = event
+            .properties()
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect();
+        assert!(
+            values
+                .iter()
+                .all(|value| ["hide", "made", "desktop"].contains(value))
+        );
     }
 }

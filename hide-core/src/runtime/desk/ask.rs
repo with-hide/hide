@@ -272,16 +272,24 @@ mod tests {
             way,
             surface: ActiveSurface::Desktop,
         };
-        for (answer, way) in [("Merge", AnswerWay::Choice), ("wait for CI", AnswerWay::Direct)] {
+        for (answer, way) in [
+            ("Merge", AnswerWay::Choice),
+            ("wait for CI", AnswerWay::Direct),
+        ] {
             let root = tempfile::tempdir().unwrap();
             let mut bot = Bot::new(root.path());
-            let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+            let statistics =
+                std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
             bot.runtime.install_product_analytics(statistics.clone());
             let caller = desk_caller_id(bot.grant);
             ask_as(&mut bot.runtime, &caller, &["Merge", "Not yet"], None).unwrap();
             statistics.take();
             assert!(send(&mut bot.runtime, Some(1), json!({"text": answer})));
-            assert!(send(&mut bot.runtime, Some(1), json!({"text": "and then?"})));
+            assert!(send(
+                &mut bot.runtime,
+                Some(1),
+                json!({"text": "and then?"})
+            ));
             let counted: Vec<Event> = statistics
                 .take()
                 .into_iter()

@@ -28,7 +28,10 @@ fn a_first_start_makes_the_default_bot_from_the_box_desk_json_kept() {
     assert_eq!((hide.id.as_str(), hide.name.as_str()), ("hide", "Hide"));
     assert_eq!(hide.model.as_deref(), Some("opus"));
     // Its agent and box stay `desk.json`'s, read by an older Hide too.
-    assert_eq!((hide.agent, hide.selection.clone()), (None, DeskSelection::default()));
+    assert_eq!(
+        (hide.agent, hide.selection.clone()),
+        (None, DeskSelection::default())
+    );
 
     // A default agent the box did not pick keeps no model of another agent.
     let mut other = stored(Some(AdapterId::CLAUDE), Some("opus"));
@@ -70,7 +73,10 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     assert_eq!(named[1].0, "b3");
     assert_eq!(named[2], ("b4", "가".repeat(DESK_BOT_NAME_CHARS).as_str()));
     let old = list.get("b3").unwrap();
-    assert_eq!((old.agent, old.selection.agent, old.memory), (None, None, true));
+    assert_eq!(
+        (old.agent, old.selection.agent, old.memory),
+        (None, None, true)
+    );
     assert!(list.get("b2").is_none());
 }
 

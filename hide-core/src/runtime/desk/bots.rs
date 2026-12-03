@@ -18,9 +18,9 @@ use serde_json::{Value, json};
 use super::super::Runtime;
 use crate::desk::bots::{Bot, BotList, BotProject, BotStore, BotsRestored, DEFAULT_BOT};
 use crate::model::{
-    DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_WORDS_BYTES, DESK_BOTS_MAX,
-    DeskAgentState, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved, DeskBotSnapshot,
-    DeskBotThreads, DeskSelection, DeskThreadState, MemoryAction,
+    DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_WORDS_BYTES, DESK_BOTS_MAX, DeskAgentState,
+    DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved, DeskBotSnapshot, DeskBotThreads,
+    DeskSelection, DeskThreadState, MemoryAction,
 };
 
 /// The bots as the runtime holds them.
@@ -109,17 +109,14 @@ impl Runtime {
     /// which keeps Desk's own), what a new session is told, and where its
     /// Memory is read while it is on. A default project that is gone from
     /// the catalog is not told (B9).
-    pub(super) fn desk_bot_seat(
-        &self,
-        thread: u64,
-    ) -> (Option<PathBuf>, hide_desk::BotBrief, Option<super::seat::SeatMemory>) {
+    pub(super) fn desk_bot_seat(&self, thread: u64) -> super::seat::SeatBot {
         let named = self
             .desk
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
         let Some(bot) = self.desk.bots.list.get(self.desk.bots.owner(named)) else {
-            return (None, hide_desk::BotBrief::default(), None);
+            return super::seat::SeatBot::default();
         };
         let folder = self.desk_bot_dir(&bot.id);
         let project = bot.project.as_ref().and_then(|project| {
@@ -136,17 +133,20 @@ impl Runtime {
             project,
             memory: None,
         };
-        let memory = bot
-            .memory
-            .then(|| folder.clone())
-            .flatten()
-            .map(|folder| super::seat::SeatMemory {
-                database: self.memory_database_path(),
-                node: self.node.clone(),
-                folder,
-            });
-        let work = folder.filter(|_| !bot.is_default());
-        (work, brief, memory)
+        let memory =
+            bot.memory
+                .then(|| folder.clone())
+                .flatten()
+                .map(|folder| super::seat::SeatMemory {
+                    database: self.memory_database_path(),
+                    node: self.node.clone(),
+                    folder,
+                });
+        super::seat::SeatBot {
+            work: folder.filter(|_| !bot.is_default()),
+            brief,
+            memory,
+        }
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage
@@ -161,7 +161,11 @@ impl Runtime {
 
     /// Thread `thread` was started by a post from `surface`: counted once,
     /// as the post made it (D-48).
-    pub(super) fn desk_count_thread(&self, thread: u64, surface: crate::product_analytics::ActiveSurface) {
+    pub(super) fn desk_count_thread(
+        &self,
+        thread: u64,
+        surface: crate::product_analytics::ActiveSurface,
+    ) {
         let Some(line) = self.desk.threads.line(thread) else {
             return;
         };
@@ -236,7 +240,10 @@ impl Runtime {
 
     /// A bot's settings changed (B8, B9, B25, B26, B29): only the fields
     /// the window names; the default bot is renamed like any other.
-    pub(super) fn desk_bot_edit(&mut self, edit: DeskBotEdit) -> Result<DeskBotSaved, &'static str> {
+    pub(super) fn desk_bot_edit(
+        &mut self,
+        edit: DeskBotEdit,
+    ) -> Result<DeskBotSaved, &'static str> {
         if self.desk.bots.unreadable.is_some() {
             return Err("desk_bots_unreadable");
         }
@@ -262,7 +269,8 @@ impl Runtime {
         if bot == before {
             return Ok(DeskBotSaved { bot: id });
         }
-        let own = (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
+        let own =
+            (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
         if bot.is_default() {
             if bot.agent != before.agent {
                 self.desk.stored.settings.default_agent = bot.agent;
@@ -393,7 +401,9 @@ impl Runtime {
         }
         bot.deleting = true;
         self.desk.bots.save();
-        crate::diagnostic!(json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id}));
+        crate::diagnostic!(
+            json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
+        );
         self.desk_bot_finish_delete(&delete.id);
         self.desk_changed();
         Ok(json!({"bot": delete.id}))
@@ -532,7 +542,10 @@ impl Runtime {
         let desk = hide_platform::path::to_wire_lossy(desk);
         let desk = desk.trim_end_matches('/');
         let path = path.trim_end_matches('/');
-        path == desk || path.strip_prefix(desk).is_some_and(|rest| rest.starts_with('/'))
+        path == desk
+            || path
+                .strip_prefix(desk)
+                .is_some_and(|rest| rest.starts_with('/'))
     }
 
     /// The Memory change of bot `id`'s folder, to run off the lock.

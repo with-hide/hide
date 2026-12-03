@@ -353,11 +353,18 @@ pub(super) struct Send {
     /// which [`Runner::send`] writes over what the runtime put here: an end
     /// asked after it means the runtime gave the turn up.
     pub ends: u64,
-    /// The folder a made bot's sessions open in (PRD Hide Bot 2 D-17),
-    /// made here if it is not there yet; none for the default bot, whose
-    /// sessions open in Desk's own working folder.
+    /// What the thread's bot gives its session (PRD Hide Bot 2 D-09, D-17).
+    pub bot: Box<SeatBot>,
+}
+
+/// What a turn takes from its thread's bot.
+#[derive(Clone, Default)]
+pub(super) struct SeatBot {
+    /// The folder a made bot's sessions open in, made here if it is not
+    /// there yet; none for the default bot, whose sessions open in Desk's
+    /// own working folder.
     pub work: Option<PathBuf>,
-    /// What the thread's bot adds to a new session's first message.
+    /// What the bot adds to a new session's first message.
     pub brief: hide_desk::BotBrief,
     /// Where the bot's Memory is read for a new session, while it is on.
     pub memory: Option<SeatMemory>,
@@ -379,7 +386,12 @@ const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
 impl SeatMemory {
     /// What the bot's Memory gives session `session_id` of `adapter`; none
     /// when it holds nothing or cannot be read in time.
-    fn context(&self, link: &dyn crate::node_access::NodeLink, adapter: AdapterId, session_id: &str) -> Option<String> {
+    fn context(
+        &self,
+        link: &dyn crate::node_access::NodeLink,
+        adapter: AdapterId,
+        session_id: &str,
+    ) -> Option<String> {
         let until = std::time::Instant::now() + MEMORY_READ;
         let identity = crate::memory_hook::project_identity(
             link,
@@ -684,12 +696,13 @@ impl SeatWorker {
             return false;
         }
         if send.resume.is_none() || resume_failed {
-            let mut brief = send.brief.clone();
-            brief.memory = send.memory.as_ref().and_then(|memory| {
+            let mut brief = send.bot.brief.clone();
+            brief.memory = send.bot.memory.as_ref().and_then(|memory| {
                 memory.context(send.node.as_ref(), send.adapter, &running.session_id)
             });
-            running.guide = hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
-                .with_bot(brief);
+            running.guide =
+                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+                    .with_bot(brief);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -748,7 +761,7 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
-        let work = match &send.work {
+        let work = match &send.bot.work {
             Some(work) => {
                 if let Err(error) = hide_platform::fs::private::create_dir_all(work) {
                     return Err(close(
