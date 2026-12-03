@@ -59,6 +59,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "keys_not_sent"
             | "send_unconfirmed"
             | "operator_typing"
+            | crate::access::DESK_NO_PROMPT
             | crate::agent_start::SHELL_STARTING
             | hide_node_link::holders::HOLDER_CAP_REFUSAL
             | "card_not_processed"

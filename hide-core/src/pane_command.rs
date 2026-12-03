@@ -401,10 +401,44 @@ pub struct Prepared {
     /// person's draft right before the write; none for a pane with no agent.
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
-    /// The Hide Bot thread whose agent sends, and the registration of its
-    /// work the pane runs, none while that session is still starting: a send
-    /// that landed leaves its line in the thread (PRD Hide Bot 2 B17).
-    pub(crate) thread_answer: Option<(u64, Option<String>)>,
+    /// The prompt a Hide Bot thread's agent answers with this send: the
+    /// keys go only while its session still shows it, and a send that
+    /// landed leaves its line in the thread (PRD Hide Bot 2 B17).
+    pub(crate) thread_answer: Option<ThreadAnswer>,
+}
+
+/// The prompt a Hide Bot thread's agent answers with a send, as the
+/// session's row showed it when the send was admitted: the thread, the
+/// registration of its work the pane runs (none while that session is still
+/// starting), the pane as the core names it, and the session and the state
+/// change that prompt stands on. Right before each write the row must still
+/// show that same prompt of that same session, so a key never answers a
+/// prompt that moved on, or another one that took its place, while the send
+/// waited for its turn, its permit or the composer read (review round 2, S4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ThreadAnswer {
+    pub thread: u64,
+    pub agent_id: Option<String>,
+    pub pane: String,
+    pub session: Option<String>,
+    pub state_change: Option<u64>,
+    pub changed_at_ms: Option<u64>,
+    pub asked: Option<String>,
+}
+
+impl ThreadAnswer {
+    /// Whether the prompt it answers still stands in the core that admitted
+    /// it, judged under that core's lock for this check alone.
+    fn still(
+        &self,
+        runtime: &std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
+    ) -> Result<(), &'static str> {
+        let runtime = runtime.upgrade().ok_or(crate::access::DESK_NO_PROMPT)?;
+        let runtime = runtime
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        runtime.desk_thread_answer_still(self)
+    }
 }
 
 /// What a send typed, as a Hide Bot thread's line keeps it: the text, then
@@ -446,22 +480,21 @@ impl Prepared {
                 terminals,
                 text,
                 enter,
-            } => return send_to_guest(terminals.as_ref(), &caller, pane, text, enter),
+            } => {
+                let still = || match &thread_answer {
+                    Some(answer) => answer.still(&runtime),
+                    None => Ok(()),
+                };
+                return send_to_guest(terminals.as_ref(), &caller, pane, text, enter, still);
+            }
+            // A Hide Bot thread never reaches another core's pane: that
+            // core's boundary passes on no code-owned identity.
+            Step::Core(_) if thread_answer.is_some() => {
+                return Err(crate::access::DESK_NOT_OWN_PANE.into());
+            }
             Step::Core(forward) => return forward.run(CORE_WAIT),
             step => step,
         };
-        // A Hide Bot thread's agent types only into a prompt its session
-        // still shows, judged again right before the keys go, on this
-        // machine or a device alike (PRD Hide Bot 2 B17).
-        if let (Step::Send { .. }, Some((thread, _)), Some(typed_into), Some(shared)) =
-            (&step, &thread_answer, noted.as_deref(), runtime.upgrade())
-        {
-            shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .desk_thread_prompt_open(*thread, typed_into)
-                .map_err(str::to_owned)?;
-        }
         let engine = engine.ok_or_else(|| "engine_unavailable".to_owned())?;
         let engine = engine.as_ref();
         let wait = Wait::Each(CALL_WAIT);
@@ -503,6 +536,7 @@ impl Prepared {
                     gate: gate.as_ref(),
                     agent_kind: agent_kind.as_deref(),
                     runtime: &runtime,
+                    answer: thread_answer.as_ref(),
                 };
                 let outcome = send.run(text.as_deref(), &keys, enter, paste);
                 let landed = match &outcome {
@@ -524,13 +558,18 @@ impl Prepared {
                     enter_sent: landed.keys && enter,
                 };
                 if outcome.is_ok()
-                    && let (Some((thread, agent)), Some(pane), Some(runtime)) =
+                    && let (Some(answer), Some(pane), Some(runtime)) =
                         (thread_answer, noted.as_deref(), runtime.upgrade())
                 {
                     let mut runtime = runtime
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    runtime.desk_answered_line(thread, agent.as_deref(), pane, &typed);
+                    runtime.desk_answered_line(
+                        answer.thread,
+                        answer.agent_id.as_deref(),
+                        pane,
+                        &typed,
+                    );
                 }
                 match outcome {
                     Ok(_) => serde_json::to_value(sent),
@@ -653,6 +692,8 @@ struct Send<'a> {
     gate: Option<&'a std::sync::Arc<crate::input_gate::PaneInputGate>>,
     agent_kind: Option<&'a str>,
     runtime: &'a std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
+    /// The prompt a Hide Bot thread answers, judged again before each write.
+    answer: Option<&'a ThreadAnswer>,
 }
 
 /// One lock per stripe of panes, so two senders never interleave their
@@ -680,19 +721,24 @@ struct Landed {
 /// guest's node is there to take them. The bytes go as keys typed on this
 /// machine's screen go; nothing here reads the pane, so a send's checks of
 /// what is in it (a person's draft, someone typing) are not made, and the
-/// answer says what was handed to the node.
+/// answer says what was handed to the node. `still` is asked once the
+/// permit came, right before the bytes go: a refusal sends none.
 fn send_to_guest(
     terminals: &dyn hide_node_link::terminal::TerminalRoutes,
     caller: &str,
     pane: String,
     text: Option<String>,
     enter: bool,
+    still: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<Value, String> {
     let mut bytes = text.clone().map(String::into_bytes).unwrap_or_default();
     if enter {
         bytes.push(b'\r');
     }
     let permitted = hide_node_link::terminal::wait_for_input_permit(terminals, &pane, bytes.len());
+    if permitted.is_ok() {
+        still().map_err(str::to_owned)?;
+    }
     crate::diagnostic!(
         json!({"component":"pane_command","kind":"pane_command.sent",
         "caller":caller,"pane_id":pane,
@@ -718,7 +764,12 @@ fn send_to_guest(
 
 /// The refusals of a send that may have landed part of itself; each carries
 /// what did land (`sent`) as its detail.
-pub const PARTIAL: [&str; 3] = ["keys_not_sent", "send_unconfirmed", "operator_typing"];
+pub const PARTIAL: [&str; 4] = [
+    "keys_not_sent",
+    "send_unconfirmed",
+    "operator_typing",
+    crate::access::DESK_NO_PROMPT,
+];
 
 impl Send<'_> {
     /// What landed, or the refusal's code with what landed before it.
@@ -775,6 +826,7 @@ impl Send<'_> {
         }
         if let Some(text) = text {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
+            self.prompt_still().map_err(|code| refused(code, landed))?;
             let written = if paste {
                 // As a terminal pastes: each line break a CR, so no program
                 // reads one as the LF some take for Enter.
@@ -798,6 +850,7 @@ impl Send<'_> {
         }
         if !pressed.is_empty() {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
+            self.prompt_still().map_err(|code| refused(code, landed))?;
             let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
             self.wrote(fence, &written);
             let later = if landed.text {
@@ -823,6 +876,13 @@ impl Send<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Some(act(&mut runtime, pane))
+    }
+
+    /// Refuses the next write when the prompt a Hide Bot thread answers is
+    /// no longer the one its session shows.
+    fn prompt_still(&self) -> Result<(), &'static str> {
+        self.answer
+            .map_or(Ok(()), |answer| answer.still(self.runtime))
     }
 
     /// Refuses the next write with `operator_typing` when input came to the

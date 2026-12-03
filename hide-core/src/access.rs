@@ -908,7 +908,7 @@ pub const DESK_OPERATOR_STEP_NEXT: &str = "This session waits on a step only the
 /// session's own waits there (PRD Hide Bot 2 B17).
 pub const DESK_NO_PROMPT: &str = "desk_pane_no_prompt";
 /// What a thread refused [`DESK_NO_PROMPT`] is told.
-pub const DESK_NO_PROMPT_NEXT: &str = "This session shows no approval, choice or question now, and Hide Bot types only into one of those; answer the session's letter with hide letter reply, or tell it something with hide letter send";
+pub const DESK_NO_PROMPT_NEXT: &str = "This session no longer shows the approval, choice or question you answered, and Hide Bot types only into the one it shows now; read it again with hide pane read and answer what it shows, or, with none showing, answer the session's letter with hide letter reply or tell it something with hide letter send";
 /// What only the operator does, such as adding or removing a device.
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a bot refused [`NOT_OWN_WORK`] is told, by the core's refusals and

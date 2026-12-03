@@ -62,8 +62,7 @@ impl Runtime {
                     let thread = self
                         .desk_grant_thread(grant)
                         .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
-                    let work = self.desk_thread_send_target(thread, device, pane)?;
-                    thread_answer = Some((work.thread, work.agent_id.clone()));
+                    thread_answer = Some(self.desk_thread_send_target(thread, device, pane)?);
                 }
                 self.broad_authority(device, broad, crate::access::pane_need(&command))?;
                 own = self.own_work(caller);
@@ -423,7 +422,7 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::runtime) mod tests {
     use std::sync::Arc;
 
     use serde_json::json;
@@ -562,9 +561,9 @@ mod tests {
     }
 
     /// The routes of a host whose guest's tap takes input or does not.
-    struct GuestRoutes {
-        tap_connected: bool,
-        typed: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
+    pub(in crate::runtime) struct GuestRoutes {
+        pub(in crate::runtime) tap_connected: bool,
+        pub(in crate::runtime) typed: std::sync::Mutex<Vec<(String, Vec<u8>)>>,
     }
 
     impl hide_node_link::terminal::TerminalNode for GuestRoutes {

@@ -217,37 +217,67 @@ impl Runtime {
         })
     }
 
-    /// The registration whose prompt thread `thread`'s agent types into at
-    /// `key` (D-34, B17): one of its work whose prompt is open now
-    /// ([`Runtime::desk_thread_prompt_open`]).
+    /// The prompt thread `thread`'s agent answers by typing at `key` (D-34,
+    /// B17): one of its work whose prompt is open now
+    /// ([`Runtime::desk_thread_prompt_row`]), as its row shows it, which each
+    /// write of the send must still find ([`Runtime::desk_thread_answer_still`]).
     pub(in crate::runtime) fn desk_thread_send_target(
         &self,
         thread: u64,
         device: &str,
         key: &str,
-    ) -> Result<&BotWork, &'static str> {
+    ) -> Result<crate::pane_command::ThreadAnswer, &'static str> {
         let work = self
             .desk_thread_work_in(thread, device, key)
             .ok_or(crate::access::DESK_NOT_OWN_PANE)?;
-        self.desk_thread_prompt_open(thread, &work.pane(self.node.as_str()))?;
-        Ok(work)
+        let pane = work.pane(self.node.as_str());
+        let row = self.desk_thread_prompt_row(thread, &pane)?;
+        Ok(crate::pane_command::ThreadAnswer {
+            thread,
+            agent_id: work.agent_id.clone(),
+            pane,
+            session: row.session_id.clone(),
+            state_change: row.state_change_seq,
+            changed_at_ms: row.changed_at_unix_ms,
+            asked: row.asked.as_ref().map(|asked| asked.command.clone()),
+        })
     }
 
-    /// Whether thread `thread`'s agent may type into `pane` (as the core
-    /// names it) now, asked when the send is prepared and again under the
-    /// lock right before its keys are written, on this machine or a device
-    /// alike (B17): the pane's row, on a machine that answers, is still the
-    /// thread's (the registration's session, or its start before the first
-    /// session), so a pane whose session ended, now another agent's or a
-    /// shell, is not; it shows a prompt of its own (an approval, a
-    /// question, a block, a starting session's trust prompt among them), so
-    /// an input box at rest is not; and a person's step its agent declared
-    /// is the operator's alone.
-    pub(crate) fn desk_thread_prompt_open(
+    /// Whether the prompt `answer` was admitted for still stands, asked
+    /// under the lock right before each write of the send, on this machine
+    /// or a guest's pane alike: the same session's row shows the same
+    /// prompt, so a prompt that closed, moved on, or gave its place to
+    /// another one is not answered (review round 2, S4).
+    pub(crate) fn desk_thread_answer_still(
+        &self,
+        answer: &crate::pane_command::ThreadAnswer,
+    ) -> Result<(), &'static str> {
+        let row = self.desk_thread_prompt_row(answer.thread, &answer.pane)?;
+        let same = row.session_id == answer.session
+            && row.state_change_seq == answer.state_change
+            && row.changed_at_unix_ms == answer.changed_at_ms
+            && row.asked.as_ref().map(|asked| asked.command.as_str())
+                == answer.asked.as_deref();
+        if same {
+            Ok(())
+        } else {
+            Err(crate::access::DESK_NO_PROMPT)
+        }
+    }
+
+    /// The row of `pane` (as the core names it) thread `thread`'s agent may
+    /// type into now (B17): on a machine that answers, still the thread's
+    /// (the registration's session, or its start before the first session),
+    /// so a pane whose session ended, now another agent's or a shell, is not;
+    /// showing a prompt of its own (an approval, a question, a block, a
+    /// starting session's trust prompt among them), so an input box at rest
+    /// is not; and no person's step its agent declared, which is the
+    /// operator's alone.
+    fn desk_thread_prompt_row(
         &self,
         thread: u64,
         pane: &str,
-    ) -> Result<(), &'static str> {
+    ) -> Result<&SidebarAgentSnapshot, &'static str> {
         let node = self.node.as_str();
         let row = self
             .reachable_agent_rows()
@@ -262,7 +292,7 @@ impl Runtime {
         if !own_prompt(row) {
             return Err(crate::access::DESK_NO_PROMPT);
         }
-        Ok(())
+        Ok(row)
     }
 
     /// A send the thread's agent typed into one of its sessions' panes
@@ -988,7 +1018,11 @@ fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
             agent_id: row.id.clone(),
             pane_id: raised.raised_pane_id.clone(),
             name: raised.origin_title.clone(),
-            human: raised.human_turn(),
+            // A prompt on another machine's core is the operator's too: the
+            // thread cannot type there, since that core passes on no
+            // code-owned identity (review round 2, S4).
+            human: raised.human_turn()
+                || crate::address::CoreAddress::parse(&raised.raised_pane_id).is_some(),
             line: raised
                 .what
                 .as_deref()
@@ -1810,12 +1844,13 @@ pub(super) mod tests {
         );
     }
 
-    /// Review round 1, S4 (B17): the thread types into its session only
-    /// while the session shows a prompt of its own; an input box at rest
-    /// is not one, a sign-in the session declared is the operator's, and a
-    /// pane another thread's work runs in is not its own. The same check
-    /// runs again right before the keys are written, so a prompt that
-    /// closed after the send was prepared takes nothing.
+    /// Review rounds 1 and 2, S4 (B17): the thread types into its session
+    /// only while the session shows a prompt of its own; an input box at
+    /// rest is not one, a sign-in the session declared is the operator's,
+    /// and a pane another thread's work runs in is not its own. Right before
+    /// each write, here and on a guest's pane, the session must still show
+    /// the same prompt, so one that moved on or gave its place to another
+    /// takes no further key.
     #[test]
     fn the_thread_types_only_into_a_prompt_its_session_shows_now() {
         let root = tempfile::tempdir().unwrap();
@@ -1850,43 +1885,103 @@ pub(super) mod tests {
 
         bot.row(asking);
         assert_eq!(bot.send_refusal(CHILD_PANE), None, "a prompt is open");
-        // Prepared while it was open, the send meets the closed prompt
-        // under the lock before its keys go.
-        let prepared =
-            |runtime: &std::sync::Arc<std::sync::Mutex<Runtime>>| crate::pane_command::Prepared {
-                engine: None,
-                step: crate::pane_command::Step::Send {
-                    pane: CHILD_PANE.into(),
-                    raw: CHILD_PANE.into(),
-                    text: Some("1".into()),
-                    keys: Vec::new(),
-                    enter: true,
-                    paste: false,
-                },
-                noted: Some(CHILD_PANE.into()),
-                caller: String::new(),
-                gate: None,
-                agent_kind: None,
-                runtime: std::sync::Arc::downgrade(runtime),
-                thread_answer: Some((1, None)),
-            };
-        bot.row(|row| row.set_activity("working"));
+
+        // Admitted while that prompt stood, each write meets what the
+        // session shows by then: another prompt in its place, or none, takes
+        // no key, on this machine and on a guest's pane alike.
+        let node = bot.runtime.node.as_str().to_owned();
+        let answer = bot
+            .runtime
+            .desk_thread_send_target(1, &node, CHILD_PANE)
+            .unwrap();
         let shared = std::sync::Arc::new(std::sync::Mutex::new(bot.runtime));
+        let weak = std::sync::Arc::downgrade(&shared);
+        let next_prompt = move |runtime: &std::sync::Weak<std::sync::Mutex<Runtime>>| {
+            let runtime = runtime.upgrade().unwrap();
+            let mut runtime = runtime.lock().unwrap();
+            let row = &mut runtime.snapshot.navigator.agents[0];
+            row.state_change_seq = row.state_change_seq.map(|seq| seq + 1);
+        };
+        let replaced_during_text = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let engine = {
+            let (weak, replaced) = (weak.clone(), replaced_during_text.clone());
+            crate::engine::fake::FakeEngine::start(move |method, _| {
+                if method == "send_text" && replaced.load(std::sync::atomic::Ordering::SeqCst) {
+                    next_prompt(&weak);
+                }
+                crate::engine::fake::reply(())
+            })
+        };
+        let local = || crate::pane_command::Prepared {
+            engine: Some(engine.engine()),
+            step: crate::pane_command::Step::Send {
+                pane: CHILD_PANE.into(),
+                raw: CHILD_PANE.into(),
+                text: Some("1".into()),
+                keys: Vec::new(),
+                enter: true,
+                paste: false,
+            },
+            noted: Some(CHILD_PANE.into()),
+            caller: String::new(),
+            gate: None,
+            agent_kind: None,
+            runtime: weak.clone(),
+            thread_answer: Some(answer.clone()),
+        };
+        let writes = || {
+            engine
+                .calls()
+                .iter()
+                .filter(|(method, _)| *method != "read_screen")
+                .count()
+        };
+
+        assert!(local().run().is_ok(), "the prompt it saw still stands");
+        assert_eq!(writes(), 2, "the text, then Enter");
+
+        replaced_during_text.store(true, std::sync::atomic::Ordering::SeqCst);
+        let refused = local().run().unwrap_err();
+        let (code, sent) = crate::coordination::split_refusal(&refused);
         assert_eq!(
-            prepared(&shared).run().err().as_deref(),
+            code,
+            crate::access::DESK_NO_PROMPT,
+            "another prompt took its place while the text was written"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(sent.unwrap()).unwrap(),
+            json!({"text_sent": true, "keys_sent": [], "enter_sent": false}),
+            "the refusal says what landed"
+        );
+        assert_eq!(writes(), 3, "its Enter never went");
+
+        let guest = super::super::super::pane_command::tests::GuestRoutes {
+            tap_connected: true,
+            typed: std::sync::Mutex::default(),
+        };
+        let guest = std::sync::Arc::new(guest);
+        let routes: std::sync::Arc<dyn hide_node_link::terminal::TerminalRoutes> = guest.clone();
+        let on_guest = crate::pane_command::Prepared {
+            engine: None,
+            step: crate::pane_command::Step::GuestSend {
+                pane: "guest:macbook:pane:w1:p2".into(),
+                terminals: routes,
+                text: Some("1".into()),
+                enter: true,
+            },
+            noted: None,
+            caller: String::new(),
+            gate: None,
+            agent_kind: None,
+            runtime: weak.clone(),
+            thread_answer: Some(answer),
+        };
+        assert_eq!(
+            on_guest.run().err().as_deref(),
             Some(crate::access::DESK_NO_PROMPT),
-            "the prompt closed before the keys went"
+            "the prompt moved on before the guest's permit came"
         );
-        let mut runtime = shared.lock().unwrap();
-        let mut row = runtime.snapshot.navigator.agents[0].clone();
-        asking(&mut row);
-        runtime.snapshot.navigator.agents = vec![row];
-        drop(runtime);
-        assert_eq!(
-            prepared(&shared).run().err().as_deref(),
-            Some("engine_unavailable"),
-            "an open prompt lets it go on to the engine"
-        );
+        assert!(guest.typed.lock().unwrap().is_empty(), "no key reached the guest");
     }
 
     /// Review round 1, S6 (B38): a device that is not connected keeps its
