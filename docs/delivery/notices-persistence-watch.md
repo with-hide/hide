@@ -30,18 +30,23 @@ Known limit: the cells of the notices judged in memory (a blocked child, an unco
 
 ## A child that ends without a word
 
-A delegated child whose turn finished or stopped with nothing of its own still running (`agent_state::turn::turn_end`, over the rest rule `rests_on_nothing` a mission's stopped worker shares), and that sent its parent no report, request, block or reply since that turn began (`Letter::rings`), is told to its parent at once, once per turn (`hide-core/src/runtime/child_ends.rs`, operator decision 2026-12-03); the watch's quiet warning twenty minutes on stays as it is.
-A program that ended mid-turn counts too: the pane read that finds a registration's pane gone while its turn worked marks the registration in the ledger (`AgentRecord::left`: the turn's start and when the pane went, written only by `coordination::end_gone`), and the end is told as exited; a ledger an older build wrote has no mark, so its ended children tell nothing.
-The mark is its record's, so it goes only when a full ledger makes room and drops the ended record itself (`coordination::room`: `AGENT_LIMIT`, 2048 registrations, or the file's size cap, oldest ended records nothing names first); an exit not yet told then is not told.
+A delegated child whose turn finished or stopped with nothing of its own still running (`agent_state::turn::turn_end`, over the rest rule `rests_on_nothing` a mission's stopped worker shares), and that sent its parent no report, request, block or reply during that turn (`Letter::rings`), is told to its parent at once, once per turn (`hide-core/src/runtime/child_ends.rs`, operator decision 2026-12-03); the watch's quiet warning twenty minutes on stays as it is.
+A program that ended mid-turn counts too: a pane that goes, or that the operator closes though Reopen closed keeps its registration, while its row still works and asks nothing (`turn::exited_mid_turn`) is an end told as exited, once nothing it delegated still works or asks.
+The core hands each end it sees to the delivery store, which judges it once, in the ledger change that records it on the registration (`AgentRecord::end`: the turn's start, how it ended, when, and whether the child spoke; `coordination::turn_end`), while the turn's letters are still in the ledger, so a report the ledger lets go of a day after it finished (`RETENTION_MS`) never turns the end silent; a turn that began longer ago than that, which only a core that was off as long sees, counts as spoken, and a ledger an older build wrote has no record, so it tells nothing.
+The record is its registration's, so it goes only when a full ledger makes room and drops the ended record itself (`coordination::room`: `AGENT_LIMIT`, 2048 registrations, or the file's size cap, oldest ended records nothing names first); an end not yet told then is not told.
 A mission's Conductor, workers and checkers (read from the mission book, never from a brief), a session with no parent, and a child still at work or asking are left out.
 
 An agent parent in a pane gets one standing cell, `end:<pane>`, whose revision is the turn's start, and is rung once while it rests; its first line is the end as a conversation draws it (`✓ <name>`, or `■ <name> (<reason>)` with `interrupted`, `error`, `limit` or `exited`), and the rest says what happened and the commands to read the child's screen, send it the next step or end it.
-The cell is taken back once the end is no longer owed: the child moved, wrote its parent, or went.
-A Hide Bot thread parent gets a `session_end` item in its conversation, which wakes it at rest the way a request letter does; a thread at work reads every unread end with its next turn, together, and the ends are marked read in the thread's file once a turn that read them ended done ([Hide Bot](../ui-behavior/hide-bot.md)).
+The conversation draws that first line as the end's divider when it is the line Hide typed to ring the parent; an end handed with others, or taken through the prompt hook or `hide inbox`, reaches the agent as its cell's text.
+The cell stands while the child rests on that turn or its program is gone, and is taken back once the child starts another turn.
+A full set of cells (1024) refuses the cell; it is posted again, alone, once a cell is taken back.
+A Hide Bot thread parent gets a `session_end` item in its conversation, which wakes it at rest the way a request letter does; a thread at work reads every unread end with its next turn, together ([Hide Bot](../ui-behavior/hide-bot.md)).
 
-Nothing owed is stored: the core reads the ends again whenever the rows or the ledger moved.
-What was told is kept where the parent reads it, the cell's seen revision in the ledger's `seen` table and the thread's item with its `read` mark in the thread's file, so a restart neither repeats a told end (it reads the turn's start as the session's request, never later than before) nor loses one owed.
-Each pass logs a newly told end once (`child_end.told`, with the child's registration and pane, the parent's pane or thread, and the end).
+What is owed is the ledger's record, read again whenever the rows or the ledger moved, and after a restart.
+What was told is kept where the parent reads it: the cell's seen revision in the ledger's `seen` table, and the thread's record of its ends (`thread_store::ThreadEnds`: the newest turn told of each session, and the ends no turn read yet, at most 64, oldest dropped first) in the thread's file with the item that drew it, summarized on its index line, apart from the conversation, which lets its oldest items go.
+An end owed to a thread whose body is not in memory waits until a read brings the body in, whoever asked for it, and is written then; a thread's turn that read the ends and ended done lets them go from the record.
+So a restart neither writes a told end twice nor loses one owed; it repeats a pane parent's cell once only when it lands between the parent reading the cell and the store saving that it saw it, the limit every status cell shares.
+The store logs each end it records (`child_end.judged`, with the registration, the turn, the end and whether it spoke), and each newly told end once (`child_end.told`, with the child's registration and pane, the parent's pane or thread, and the end).
 
 ## Persistence, clocks and limits
 

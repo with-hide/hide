@@ -3531,10 +3531,9 @@ export type DeskItem =
   /**
    * Hide's line for a session the thread started that ended its turn without a report, a question or a block to the
    * thread (operator decision 2026-12-03): `end` is how (`contracts/snapshot-wire-enums.json`: `session_end`; `done`,
-   * or stopped: `interrupted`, `error`, `limit`, and `exited` when its program ended mid-turn), `turn` when the turn that ended began, `at_ms` when it ended; `read` once
-   * a turn of the thread read it.
+   * or stopped: `interrupted`, `error`, `limit`, and `exited` when its program ended mid-turn), `turn` when the turn that ended began, `at_ms` when it ended.
    */
-  | { kind: "session_end"; id: number; agent_id: string; pane_id: string; name: string; end: "done" | "interrupted" | "error" | "limit" | "exited"; turn: number; at_ms: number; read?: boolean }
+  | { kind: "session_end"; id: number; agent_id: string; pane_id: string; name: string; end: "done" | "interrupted" | "error" | "limit" | "exited"; turn: number; at_ms: number }
   /** The thread's agent answered a prompt of one of its sessions in that session's pane (B17): `sent` is what it typed or pressed, one line. */
   | { kind: "answered"; id: number; agent_id: string | null; pane_id: string; name: string; sent: string; at_ms: number }
   /**
