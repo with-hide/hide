@@ -571,7 +571,10 @@ fn a_childs_unseen_view_turns_its_ancestors_unread_until_one_reads_it_or_the_ope
     // to show now (B24).
     open(&mut guard, "sender", "src/report.md");
     let parent = row(&guard, "sender");
-    assert_eq!(parent.group, "working", "its work in progress keeps it there");
+    assert_eq!(
+        parent.group, "working",
+        "its work in progress keeps it there"
+    );
     assert_eq!(parent.look.as_ref().unwrap().view_id, view);
     // (2) The operator looks at it: seen, and nothing is left on either.
     keyboard(&mut guard, Some("sender"));

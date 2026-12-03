@@ -1829,7 +1829,13 @@ mod row_tests {
             crate::agent_state::rederive(&mut agent);
             let mut counts = crate::model::MarkCountsSnapshot::default();
             agent.mark.count_into(&mut counts);
-            (agent.group, agent.mark, counts.turn, counts.unread, agent.look.is_some())
+            (
+                agent.group,
+                agent.mark,
+                counts.turn,
+                counts.unread,
+                agent.look.is_some(),
+            )
         };
         use crate::agent_state::RowMark;
         assert_eq!(

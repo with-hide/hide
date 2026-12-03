@@ -3036,11 +3036,7 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_open
         let (needs, done) = lines(&mut runtime);
         assert_eq!(needs, needs_before, "no line of 내 차례");
         assert_eq!(needs_you(&mut runtime).1, overview_before);
-        assert_eq!(
-            (done_before, done),
-            (0, 1),
-            "counted with the rows to read"
-        );
+        assert_eq!((done_before, done), (0, 1), "counted with the rows to read");
     }
     let phone = harness.phone();
     assert_eq!(

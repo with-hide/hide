@@ -282,7 +282,11 @@ fn each_row_reaches_the_operators_lists_by_whose_work_it_is() {
         (Owner::HideAi, Doing::HumanTurn, called_out(false)),
         // A View to look at is to read, never the operator's turn
         // (operator decision 2026-12-03).
-        (Owner::Operator, Doing::Look, everywhere("done", Some("done"))),
+        (
+            Owner::Operator,
+            Doing::Look,
+            everywhere("done", Some("done")),
+        ),
         (Owner::HideAi, Doing::Look, pool_only()),
     ];
     for (owner, doing, expected) in cases {
