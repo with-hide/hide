@@ -4652,8 +4652,12 @@ mod tests {
             {
                 base.push(exported_sample(&argument["value"]));
             }
-            // Every form comes with the options the command requires.
-            for option in options.iter().filter(|option| option["required"] == true) {
+            // Every form comes with the options the command requires, each
+            // once: a retired spelling is the same option (`--task` is `--brief`).
+            for option in options
+                .iter()
+                .filter(|option| option["required"] == true && option["retired_for"].is_null())
+            {
                 base.push(option["name"].as_str().unwrap().to_owned());
                 if !option["value"].is_null() {
                     base.push(exported_sample(&option["value"]));

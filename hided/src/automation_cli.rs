@@ -256,7 +256,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             let worktree = on.contains("--worktree");
             let runs = match take("--bot") {
                 Some(bot) => {
-                    bot_picks(&bot, &agent, profile.is_some(), worktree)?;
+                    bot_picks(&bot, profile.is_some(), worktree)?;
                     Runs::Bot(Bot {
                         bot,
                         agent,
@@ -302,7 +302,6 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                     }
                     bot_picks(
                         &bot,
-                        &agent,
                         profile.is_some(),
                         on.contains("--worktree") || on.contains("--no-worktree"),
                     )?;
@@ -384,15 +383,10 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
 }
 
 /// What goes with `--bot` (PRD bot-automation B7): a bot named as `key`
-/// admits it, and the agent its posts take named by `--kind`, `--model` and
-/// `--effort` as Hide Bot names them, never a profile or a worktree, which
-/// only an agent automation's run has.
-fn bot_picks(
-    bot: &str,
-    agent: &Option<Agent>,
-    profile: bool,
-    worktree: bool,
-) -> Result<(), String> {
+/// admits it, never a profile or a worktree, which only an agent
+/// automation's run has. The agent its posts take is read when the command
+/// runs (`bot_json`).
+fn bot_picks(bot: &str, profile: bool, worktree: bool) -> Result<(), String> {
     if !key(bot) {
         return Err("--bot needs a bot's id or name, as hide thread list prints them".to_owned());
     }
@@ -404,14 +398,6 @@ fn bot_picks(
     }
     if worktree {
         return Err("--worktree goes with an agent automation; --repo with --bot names the project its post goes to".to_owned());
-    }
-    if let Some(agent) = agent
-        && hide_desk::AdapterId::parse(&agent.kind).is_none()
-    {
-        return Err(format!(
-            "--kind {} is not an agent Hide Bot talks with",
-            agent.kind
-        ));
     }
     Ok(())
 }
@@ -675,6 +661,8 @@ fn agent_json(agent: &Agent) -> Value {
 fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
     let mut value = json!({"id": bot.bot});
     if let Some(agent) = &bot.agent {
+        // A bot's post goes to an agent Hide Bot talks with, by its name there.
+        hide_desk::AdapterId::parse(&agent.kind).ok_or("automation_agent_unknown")?;
         value["agent"] = json!({"agent": agent.kind, "model": agent.model, "effort": agent.effort});
     }
     if let Some(path) = &bot.project {
@@ -1316,6 +1304,13 @@ mod tests {
             call_json(&request(&base)).unwrap()["bot"],
             json!({"id": "triage"})
         );
+        let mut unknown = base.to_vec();
+        unknown.extend(["--kind", "no-such-agent"]);
+        assert_eq!(
+            call_json(&request(&unknown)),
+            Err("automation_agent_unknown"),
+            "an agent Hide Bot does not talk with"
+        );
         for (extra, why) in [
             (
                 &["--kind", "claude", "--profile", "work"][..],
@@ -1324,10 +1319,6 @@ mod tests {
             (
                 &["--repo", "/p", "--worktree"][..],
                 "--worktree is an agent run's",
-            ),
-            (
-                &["--kind", "no-such-agent"][..],
-                "an agent Hide Bot does not talk with",
             ),
         ] {
             let mut words_ = base.to_vec();

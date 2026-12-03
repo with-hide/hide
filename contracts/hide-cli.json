@@ -10007,6 +10007,10 @@
             ],
             "arguments": [],
             "command": "automation add",
+            "needs_one_of": [
+                "--kind",
+                "--bot"
+            ],
             "options": [
                 {
                     "name": "--name",
@@ -10034,13 +10038,28 @@
                 },
                 {
                     "name": "--kind",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
                 },
                 {
+                    "conflicts": [
+                        "--profile",
+                        "--worktree"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -10079,6 +10098,9 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--worktree",
                     "required": false,
                     "requires": [
@@ -10136,7 +10158,11 @@
                 "automation_home_unknown",
                 "automation_cap",
                 "automation_running",
-                "automation_changed_unread"
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -10260,7 +10286,9 @@
                 "--own-folder",
                 "--no-repo",
                 "--worktree",
-                "--no-worktree"
+                "--no-worktree",
+                "--bot",
+                "--no-bot"
             ],
             "options": [
                 {
@@ -10296,6 +10324,36 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--no-bot",
+                        "--profile",
+                        "--own-folder",
+                        "--no-repo",
+                        "--worktree",
+                        "--no-worktree"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--no-bot",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -10340,7 +10398,8 @@
                 {
                     "conflicts": [
                         "--folder",
-                        "--repo"
+                        "--repo",
+                        "--bot"
                     ],
                     "name": "--no-repo",
                     "required": false,
@@ -10349,7 +10408,8 @@
                 },
                 {
                     "conflicts": [
-                        "--no-worktree"
+                        "--no-worktree",
+                        "--bot"
                     ],
                     "name": "--worktree",
                     "required": false,
@@ -10358,7 +10418,8 @@
                 },
                 {
                     "conflicts": [
-                        "--worktree"
+                        "--worktree",
+                        "--bot"
                     ],
                     "name": "--no-worktree",
                     "required": false,
@@ -10390,7 +10451,8 @@
                 {
                     "conflicts": [
                         "--folder",
-                        "--repo"
+                        "--repo",
+                        "--bot"
                     ],
                     "name": "--own-folder",
                     "required": false,
@@ -10424,7 +10486,11 @@
                 "automation_home_unknown",
                 "automation_cap",
                 "automation_running",
-                "automation_changed_unread"
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -12711,7 +12777,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5ee300548b987b58aa99a9b5f1a9242d1be666add03451ce80c5da253a379649",
+    "digest": "sha256:e183f19cb6fd164d508e2bfe22358c09923f63692e4ec13a38e70d0e67ea0583",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -844,15 +844,29 @@ impl Runtime {
     /// A registered project of this machine, by its id, as the `@project`
     /// chip of a post names it.
     fn automation_project(&self, id: &str) -> Option<crate::model::DeskMention> {
+        self.automation_workspace(id).map(|(_, mention)| mention)
+    }
+
+    /// A registered project of this machine named by its id, as the form
+    /// names it, or by its folder, as `hide automation --repo` does: its id,
+    /// which the book keeps, and its `@project` chip.
+    fn automation_workspace(&self, key: &str) -> Option<(String, crate::model::DeskMention)> {
         let node = self.node.as_str();
         self.catalog_workspaces()
             .find(|workspace| {
-                workspace.registered && workspace.device_id == node && workspace.id == id
+                workspace.registered
+                    && workspace.device_id == node
+                    && (workspace.id == key || workspace.path == key)
             })
-            .map(|workspace| crate::model::DeskMention {
-                kind: crate::model::DeskMentionKind::Project,
-                id: workspace.path.clone(),
-                name: workspace.label.clone(),
+            .map(|workspace| {
+                (
+                    workspace.id.clone(),
+                    crate::model::DeskMention {
+                        kind: crate::model::DeskMentionKind::Project,
+                        id: workspace.path.clone(),
+                        name: workspace.label.clone(),
+                    },
+                )
             })
     }
 
@@ -3173,8 +3187,8 @@ impl Runtime {
         let project = match &bot.project {
             None => None,
             Some(project) => Some(
-                self.automation_project(project)
-                    .map(|_| project.clone())
+                self.automation_workspace(project)
+                    .map(|(id, _)| id)
                     .ok_or("automation_project_unknown")?,
             ),
         };
