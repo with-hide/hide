@@ -63,7 +63,7 @@ The new wire fields (`kind`, `count`) are additive; an older reader ignores them
 ### Phone notices
 
 A close rides as a `clear` tag on each phone's next push, which the PWA's worker, the iOS app's notification extension and the Android app's message service close (the apps only among that computer's notices), and a later notice of the same line replaces it by tag and APNs collapse id.
-The iOS app keeps the 내 차례 count a notice carries per computer and shows on its icon every computer's count added.
+The iOS app keeps the 내 차례 count a notice carries (`needs_you_lines`) per computer and shows on its icon every computer's count added.
 When the page connects, the PWA closes the notices of agents no longer waiting; the apps settle each computer's notices once that computer's list came, the open computer's on its connection and every other computer they take notices from on a short connection each time the app comes to the front, closing that computer's notices whose lines its list no longer holds and, on iOS, setting the icon number again (`web/src/mobile/appNotices.ts`, mission-126).
 Mobile keeps closes per phone until transport preparation succeeds, separately from the notice carrying them, so withdrawing a queued job or closing, replacing, capping or expiring a held notice loses no close.
 Preparation failure restores the reserved closes alongside newer ones; crypto, signing and network work stay outside the Mobile lock.
