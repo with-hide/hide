@@ -3630,6 +3630,8 @@ pub(super) mod tests {
                 "before {before}: {}",
                 sends[0].1
             );
+            ended(&mut bot.runtime, 0, sends[0].0);
+            assert!(bot.sends().is_empty(), "before {before}: told once");
             assert_eq!(bot.end_lines().len(), 1, "before {before}");
         }
     }
