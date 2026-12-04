@@ -1,3 +1,4 @@
+import { useSidebarAsks } from "./useSidebarAsks";
 import { botTiles } from "./deskBots";
 import { useCenterReconnect } from "./centerReconnect";
 import { computerName, shownComputer } from "./computers";
@@ -31,10 +32,10 @@ import { cn } from "./lib/utils";
 import { agentNumber, sidebarAgentNumbers } from "./numbering";
 import { checkoutAgentRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
-import { SidebarMissionRow, useFrontMissionAsks } from "./components/sidebar-mission-row";
-import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks } from "./ownAsks";
-import { SidebarDeskAskRow, useFrontDeskAsks } from "./components/sidebar-desk-ask-row";
+import { SidebarMissionRow } from "./components/sidebar-mission-row";
+import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sidebar-automation-row";
+import { ownAskKey, standOwnAsks } from "./ownAsks";
+import { SidebarDeskAskRow } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
@@ -79,6 +80,8 @@ import { SidebarMenus } from "./components/sidebar-menus";
 import { useShellStore } from "./store";
 import { deskReturn, deskReturnWords, pressBotTile } from "./keyboard";
 import { GroupMark } from "./components/group-mark";
+import { StatusMark } from "./components/status-mark";
+import { botGroupTurn, isBotGroup, threadTabName, useThreadTab } from "./threadTabs";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
 import { useUiStore } from "./ui";
 import { revealSidebarFocus, sidebarFocusPane, sidebarPanes } from "./sidebarFocus";
@@ -326,15 +329,15 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
       off={off}
       onOpen={(bot) => pressBotTile(actions, bot)}
       onFold={(next) => actions.deskBotsFold(next)}
-      onAdd={() => ui().setBotSettings({ kind: "create" })}
+      onAdd={() => actions.openBotSettings({ kind: "create" })}
       onAction={(bot, action) => {
         switch (action) {
           case "open":
             return actions.openDeskBot(bot);
           case "settings":
-            return ui().setBotSettings({ kind: "edit", id: bot });
+            return actions.openBotSettings({ kind: "edit", id: bot });
           case "rename":
-            return ui().setBotSettings({ kind: "edit", id: bot, rename: true });
+            return actions.openBotSettings({ kind: "edit", id: bot, rename: true });
           case "read_all":
             return actions.deskBotSeen(bot);
           case "delete":
@@ -557,13 +560,7 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const catalogLine = catalogState && catalogText ? { state: catalogState, text: catalogText } : null;
   const raisedOpen = useUiStore((s) => s.raisedOpen);
   // Needs You lists what the front device's tile counts (`tileDevices`): another device's turn is its own tile's number.
-  const missionAsks = useFrontMissionAsks(frontId);
-  const automationAsks = useFrontAutomationAsks(frontId);
-  const automationLooks = useFrontAutomationLooks(frontId);
-  // A Hide Bot thread that asks is its own line too (PRD hide-bot-threads D-29, B54).
-  const deskAsked = useFrontDeskAsks(frontId);
-  const ownGroups = useShellStore((s) => deviceScope(s.rest, frontId)?.own_groups);
-  const asks = useMemo(() => [...missionOwnAsks(ownGroups, missionAsks), ...automationOwnAsks(ownGroups, automationAsks, automationLooks), ...deskOwnAsks(ownGroups, deskAsked)], [ownGroups, missionAsks, automationAsks, automationLooks, deskAsked]);
+  const asks = useSidebarAsks(frontId);
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
   // A tool's cell raises nothing: its Needs You and Done would be the operator's (PRD hide-external-control B41).
@@ -1663,8 +1660,6 @@ function PurposeLine({ purpose, origin, age, raisedFrom }: { purpose: string | n
  * rooted on it. A dormant conversation has no pane or numbered shortcut.
  */
 function OpenAgentRows({ checkout, groupTabs, deviceId, agentRows, sleeping, inset, glyphColumn, context }: { checkout: Checkout; groupTabs: boolean; deviceId: string; agentRows: BoardRow[]; sleeping: SleepingSession[]; inset: string; glyphColumn: string; context: TreeContext }) {
-  const { t } = useInterfaceTranslation();
-  const closed = useGroupFolds((state) => state.closed);
   const groups = useMemo(() => sidebarTabGroups(checkout, deviceId, agentRows, context.agents), [checkout, deviceId, agentRows, context.agents]);
   const named = useMemo(() => sidebarNamedGroups(checkout, groups), [checkout, groups]);
   // The core publishes the ungrouped collection first, and a header names a
@@ -1672,34 +1667,21 @@ function OpenAgentRows({ checkout, groupTabs, deviceId, agentRows, sleeping, ins
   // its ungrouped rows alone under the checkout, with no header at all
   // (docs/UI_BEHAVIOR.md, Sidebar hierarchy).
   const ungrouped = named.find((collection) => collection.group.id === null);
-  const hasNamed = named.some((collection) => collection.group.id !== null);
+  // A bot's group is not one of the operator's named groups (operator 2026-12-04): with bot groups alone the
+  // ungrouped rows stay under the checkout with no header, and each bot group follows them.
+  const hasNamed = named.some((collection) => collection.group.id !== null && !isBotGroup(collection.group));
   // An empty, unselected ungrouped collection draws no header: the row would
-  // name a collection with nothing under it (docs/UI_BEHAVIOR.md).
-  const shown = named.filter((collection) => collection.group.id !== null || collection.group.id === checkout.agent_groups?.selected || collection.segments.length > 0 || collection.drafts.length > 0);
+  // name a collection with nothing under it (docs/UI_BEHAVIOR.md); a bot group with no tab draws nothing either.
+  const shown = named.filter((collection) => (collection.group.id !== null && !isBotGroup(collection.group)) || collection.group.id === checkout.agent_groups?.selected || collection.segments.length > 0 || collection.drafts.length > 0);
   if (groupTabs && checkout.agent_groups && ungrouped && hasNamed) return <ul className="isolate mt-xxs mb-sm" data-checkout-agents-open={checkout.id}>
-    {shown.map((collection, index) => {
-      const { group } = collection;
-      const foldKey = groupFoldKey(deviceId, checkout.id, group.id);
-      const open = !closed.has(foldKey);
-      const name = group.name ?? t("groups.ungrouped");
-      const selected = group.id === checkout.agent_groups!.selected;
-      const childInset = `calc(${inset} + var(--spacing-md))`;
-      return <li key={group.id ?? "ungrouped"} data-sidebar-named-group={group.id ?? "ungrouped"} className={cn(index > 0 && "mt-sm")}>
-        {/* The header stands one step in from the checkout's own row: its chevron on the checkout's glyph column
-            and its briefcase where its rows' own column starts, so a collection never reads deeper than its rows. */}
-        <div className="flex h-(--size-control-compact) min-w-0 items-center gap-xs rounded-sm pr-xs text-caption hover:bg-accent" style={{ paddingLeft: glyphColumn }}>
-          <Button variant="text" size="inline" aria-label={t(open ? "groups.fold" : "groups.unfold", { name })} aria-expanded={open} onClick={() => useGroupFolds.getState().toggle(foldKey)}>{open ? <ChevronDownIcon className="size-(--size-icon-sm)" /> : <ChevronRightIcon className="size-(--size-icon-sm)" />}</Button>
-          <Hint label={name} reveals><Button variant="text" size="inline" data-sidebar-group-select={group.id ?? "ungrouped"} aria-current={selected ? "true" : undefined} className={cn("min-w-0 flex-1 justify-start", selected && "font-medium text-foreground")} onClick={() => context.actions.agentGroup({ device_id: deviceId, path: checkout.path }, group.id, { action: "select" })}><GroupMark group={group} className={selected ? "text-foreground" : "text-muted-foreground"} /><span className="truncate">{name}</span></Button></Hint>
-        </div>
-        {open ? <ul className="mt-xxs"><CollectionRows checkout={checkout} deviceId={deviceId} collection={collection} inset={childInset} guideColumn={GROUP_GLYPH_COLUMN} guideSize="var(--size-icon-sm)" context={context} /></ul> : null}
-      </li>;
-    })}
+    {shown.map((collection, index) => <NamedCollection key={collection.group.id ?? "ungrouped"} checkout={checkout} deviceId={deviceId} collection={collection} first={index === 0} inset={inset} glyphColumn={glyphColumn} context={context} />)}
     {sleeping.map((session) => <SleepingSessionRow key={session.sleep_id} session={session} actions={context.actions} inset={inset} />)}
   </ul>;
   // A checkout with no named group keeps the core's own order for its ungrouped
-  // collection, at the column a checkout's own tabs have always stood on.
+  // collection, at the column a checkout's own tabs have always stood on, and its bot groups under it.
   if (groupTabs && ungrouped && !hasNamed && checkout.agent_groups) return <ul className="isolate mt-xxs mb-sm" data-checkout-agents-open={checkout.id}>
     <CollectionRows checkout={checkout} deviceId={deviceId} collection={ungrouped} inset={inset} guideColumn={glyphColumn} guideSize="var(--size-checkout-icon)" context={context} />
+    {shown.filter((collection) => collection.group.id !== null).map((collection, index) => <NamedCollection key={collection.group.id} checkout={checkout} deviceId={deviceId} collection={collection} first={index === 0 && ungrouped.segments.length === 0 && ungrouped.drafts.length === 0} inset={inset} glyphColumn={glyphColumn} context={context} />)}
     {sleeping.map((session) => <SleepingSessionRow key={session.sleep_id} session={session} actions={context.actions} inset={inset} />)}
   </ul>;
   // The list before any catalog answered for its groups: one segment per tab, in
@@ -1713,6 +1695,37 @@ function OpenAgentRows({ checkout, groupTabs, deviceId, agentRows, sleeping, ins
     ))}
     {sleeping.map((session) => <SleepingSessionRow key={session.sleep_id} session={session} actions={context.actions} inset={inset} />)}
   </ul>;
+}
+
+/**
+ * A collection under its header: the operator's own group with its briefcase, the ungrouped one, or a bot's group
+ * with the bot's face, name and an orange dot while one of its threads stands in 내 차례 (`botGroupTurn`). A bot
+ * group none of whose tabs holds a session stands folded until opened (operator 2026-12-04), and the operator's
+ * fold of it is kept apart from the fold of the same group while it works, so neither undoes the other.
+ */
+function NamedCollection({ checkout, deviceId, collection, first, inset, glyphColumn, context }: { checkout: Checkout; deviceId: string; collection: SidebarCollection; first: boolean; inset: string; glyphColumn: string; context: TreeContext }) {
+  const { t } = useInterfaceTranslation();
+  const closed = useGroupFolds((state) => state.closed);
+  const { group } = collection;
+  const bot = isBotGroup(group);
+  const turn = useShellStore((s) => bot && botGroupTurn(group, s.deskThreads));
+  const resting = bot && !collection.segments.some((segment) => segment.rows.length > 0);
+  const foldKey = groupFoldKey(deviceId, checkout.id, group.id) + (resting ? "\0resting" : "");
+  // A resting bot group's key marks it opened; every other key marks its group folded.
+  const open = resting ? closed.has(foldKey) : !closed.has(foldKey);
+  const name = group.name ?? t("groups.ungrouped");
+  const selected = group.id === checkout.agent_groups!.selected;
+  const childInset = `calc(${inset} + var(--spacing-md))`;
+  return <li data-sidebar-named-group={group.id ?? "ungrouped"} data-sidebar-bot-group={bot ? (group.bot ?? "") : undefined} className={cn(!first && "mt-sm")}>
+    {/* The header stands one step in from the checkout's own row: its chevron on the checkout's glyph column
+        and its mark where its rows' own column starts, so a collection never reads deeper than its rows. */}
+    <div className="flex h-(--size-control-compact) min-w-0 items-center gap-xs rounded-sm pr-xs text-caption hover:bg-accent" style={{ paddingLeft: glyphColumn }}>
+      <Button variant="text" size="inline" aria-label={t(open ? "groups.fold" : "groups.unfold", { name })} aria-expanded={open} onClick={() => useGroupFolds.getState().toggle(foldKey)}>{open ? <ChevronDownIcon className="size-(--size-icon-sm)" /> : <ChevronRightIcon className="size-(--size-icon-sm)" />}</Button>
+      <Hint label={turn ? t("deskBots.turn", { name }) : name} reveals><Button variant="text" size="inline" data-sidebar-group-select={group.id ?? "ungrouped"} aria-current={selected ? "true" : undefined} className={cn("min-w-0 flex-1 justify-start", selected && "font-medium text-foreground")} onClick={() => context.actions.agentGroup({ device_id: deviceId, path: checkout.path }, group.id, { action: "select" })}><GroupMark group={group} className={selected ? "text-foreground" : "text-muted-foreground"} /><span className="truncate">{name}</span></Button></Hint>
+      {turn ? <StatusMark mark="turn" data-sidebar-bot-group-turn="true" /> : null}
+    </div>
+    {open ? <ul className="mt-xxs"><CollectionRows checkout={checkout} deviceId={deviceId} collection={collection} inset={childInset} guideColumn={GROUP_GLYPH_COLUMN} guideSize="var(--size-icon-sm)" context={context} /></ul> : null}
+  </li>;
 }
 
 /**
@@ -1735,6 +1748,27 @@ function CollectionRows({ checkout, deviceId, collection, inset, guideColumn, gu
   </>;
 }
 
+/**
+ * A thread tab's own line (operator 2026-12-04): drawn whatever the tab holds, since its sessions do not tell which
+ * thread they work for. The thread's number muted, its first line, and at the right the thread's mark as Hide Bot
+ * draws it (`desk_threads.rows[].mark`), the one place a session it started asks the operator from; it wears the
+ * selected fill while the row in front is one of its sessions, and a press opens the tab.
+ */
+function ThreadTabLine({ tabId, thread, front, inset, disabled, onOpen }: { tabId: string; thread: NonNullable<ReturnType<typeof useThreadTab>>; front: boolean; inset: string; disabled: boolean; onOpen: () => void }) {
+  const number = thread.tab.thread;
+  const label = threadTabName(number, thread.title);
+  return <div data-sidebar-tab-line={tabId} data-sidebar-thread-tab={number} className={cn("group/row relative rounded-sm", front ? "bg-secondary" : "hover:bg-accent")} style={{ height: TAB_LINE }}>
+    <Hint label={label} reveals>
+      <RowOverlayButton hover={false} data-sidebar-tab={tabId} disabled={disabled} aria-label={label} aria-current={front ? "true" : undefined} className="rounded-sm" onClick={onOpen} />
+    </Hint>
+    <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs" style={{ left: inset }}>
+      <span className="shrink-0 text-caption text-muted-foreground tabular-nums">#{number}</span>
+      <span data-sidebar-tab-name="true" className="min-w-0 flex-1 truncate text-body text-foreground">{thread.title ?? ""}</span>
+      <StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} data-sidebar-thread-mark={thread.row?.mark ?? undefined} />
+    </span>
+  </div>;
+}
+
 /** The center of a guide column: a tab's guide hangs there, and a root's chevron stands on it. */
 function guideCenter(column: string, size: string): string {
   return `calc(${column} + ${size} / 2)`;
@@ -1754,6 +1788,7 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
   const { t } = useInterfaceTranslation();
   const removing = useShellStore((s) => checkoutRemoving(s.rest?.worktree_removal, deviceId, checkout.path, localDeviceId(s.rest)));
   const tab = group.tab;
+  const thread = useThreadTab(checkout, tab?.id);
   const naming = tab?.sidebar;
   const name = naming ? naming.manual_name ?? t("sidebar.tabNumber", { number: naming.number }) : checkout.strip.find((entry) => entry.source_id === tab?.id)?.label ?? t("groups.newTab");
   // A tab the operator kept with no agent left says its name alone, never a count of none.
@@ -1782,7 +1817,7 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
     <>
       {/* It stands above a selected or hovered row's fill, so only a tab boundary breaks it; the list isolates its stacking so it never rises over the sticky section header. */}
       {alone ? null : <span ref={guide} aria-hidden="true" data-sidebar-tab-guide={tab!.id!} className={cn("pointer-events-none absolute top-xs z-10", RAIL_ELBOW)} style={{ left: `calc(${center} - var(--size-hairline) / 2)`, width: `calc(${inset} - ${center} - var(--spacing-xxs))`, height: guideEnd === null ? 0 : `calc(${guideEnd}px + var(--size-lineage-elbow-y) - var(--spacing-xs))`, visibility: guideEnd === null ? "hidden" : undefined }} />}
-      {group.line ? <div data-sidebar-tab-line={tab!.id!} className="group/row relative rounded-sm hover:bg-accent" style={{ height: TAB_LINE }}>
+      {thread ? <ThreadTabLine tabId={tab!.id!} thread={thread} front={tab!.panes.some((pane) => pane.id === context.focusRowPane)} inset={inset} disabled={removing} onOpen={open} /> : group.line ? <div data-sidebar-tab-line={tab!.id!} className="group/row relative rounded-sm hover:bg-accent" style={{ height: TAB_LINE }}>
           <Hint label={label} reveals>
             <RowOverlayButton hover={false} data-sidebar-tab={tab!.id!} disabled={removing} aria-label={label} className="rounded-sm" onClick={open} />
           </Hint>

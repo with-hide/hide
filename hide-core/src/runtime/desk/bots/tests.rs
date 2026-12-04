@@ -29,6 +29,42 @@ fn post(runtime: &mut Runtime, bot: Option<&str>, text: &str) -> Result<Value, S
     call(runtime, json!({"send": {"text": text, "bot": bot}}))
 }
 
+#[test]
+fn a_conversation_places_a_letter_to_the_owner_of_its_bot_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Review"})).unwrap();
+    assert_eq!(
+        post(&mut runtime, Some("b1"), "review this"),
+        Ok(json!({"thread": 1}))
+    );
+    let node = runtime.node.as_str();
+    let mut ledger = crate::delivery::ledger::Ledger::default();
+    let bot = crate::delivery::Actor::desk_thread(1, node);
+    let id = crate::coordination::started::tests::register(&mut ledger, &bot);
+    let parts = std::collections::BTreeMap::from([(
+        "call".into(),
+        hide_session::thread::HideCall::Letter {
+            to: Some(id.clone()),
+            body: Some("Done".into()),
+            letter_kind: Some("report".into()),
+            reply_to: None,
+            intent: None,
+        },
+    )]);
+    let mut placed = crate::runtime::page_sessions(&[], &parts, &ledger, node);
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(
+        serde_json::to_value(&placed[&id]).unwrap(),
+        json!({"pane_id": "", "machine": node, "name": "Review"})
+    );
+    let other = placed.get_mut(&id).unwrap();
+    other.name = None;
+    other.machine = "other-node".into();
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(placed[&id].name, None);
+}
+
 fn delete(runtime: &mut Runtime, bot: &str) -> Result<Value, String> {
     call(runtime, json!({"bot_delete": {"id": bot}}))
 }
@@ -1288,7 +1324,18 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         memory_on(root.path()).is_some_and(|on| on.len() == 1)
     });
     std::fs::write(folder.join("note.md"), "kept").unwrap();
-    let guard = Arc::try_unwrap(runtime).ok().unwrap();
+    // A worker that answered may still hold the core for a moment after its
+    // answer applied; the core is taken once it is the last holder.
+    let mut runtime = runtime;
+    let guard = loop {
+        wait_for("the core's last holder", || {
+            Arc::strong_count(&runtime) == 1
+        });
+        match Arc::try_unwrap(runtime) {
+            Ok(guard) => break guard,
+            Err(shared) => runtime = shared,
+        }
+    };
     drop(guard);
     assert!(threads_dir.join("1.json").exists());
 
@@ -1722,8 +1769,9 @@ fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
 
 /// PRD Hide Bot 2 B3, B11: the sidebar's bot section's fold and each
 /// room's project filter are the lane's, the same in every window and
-/// after a restart; a filter names a live bot and a registered project, a
-/// `null` clears it, and a bot's delete takes its filter with it.
+/// after a restart; a filter names a live bot and a registered project or one
+/// the bot's threads record, a `null` clears it, and a bot's delete takes its
+/// filter with it.
 #[test]
 fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     let root = tempfile::tempdir().unwrap();
@@ -1759,6 +1807,30 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         "desk_lane",
         filter("b1", json!({"kind": "project", "id": "ws-none"}))
     ));
+    // A project the catalog no longer lists that one of the bot's threads
+    // records is still its threads' filter; another bot's room refuses it.
+    let thread = post(&mut runtime, Some("b1"), "옛 일").unwrap()["thread"]
+        .as_u64()
+        .unwrap();
+    let gone = crate::desk::thread_store::ThreadProject {
+        id: "ws-gone".into(),
+        label: "gone".into(),
+    };
+    assert!(runtime.desk.threads.record_project(thread, gone, |_| false));
+    let removed = json!({"kind": "project", "id": "ws-gone"});
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", removed.clone())
+    ));
+    assert!(event(&mut runtime, "desk_lane", filter("b1", removed)));
+    assert_eq!(
+        runtime.desk.stored.lane.bot_filters.get("b1"),
+        Some(&crate::model::DeskBotFilter::Project {
+            id: "ws-gone".into()
+        })
+    );
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
     let lane = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
     };
@@ -1822,6 +1894,113 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
         "codex",
         "a refusal changes nothing"
     );
+}
+
+/// The projects each of bot `bot`'s threads records, by number.
+fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
+    runtime
+        .desk
+        .threads
+        .lines()
+        .map(|line| {
+            (
+                line.number,
+                line.projects
+                    .iter()
+                    .map(|project| project.id.clone())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Operator decision 2026-12-04 (drawing ⑫): a thread records its bot's
+/// working project as it is posted and keeps it: a later change of the
+/// bot's project leaves the threads before it, which a new thread does
+/// not, a project removed from Hide stays recorded, a working project gone
+/// from Hide starts a new thread in none, and the record outlives a start.
+#[test]
+fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
+    let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    let creator = crate::runtime::tests::workspace(
+        "ws-creator",
+        "creator",
+        "/work/creator",
+        vec![checkout("ws-creator", "/work/creator")],
+    );
+    let app = crate::runtime::tests::workspace(
+        "ws-hide-app",
+        "hide-app",
+        "/work/hide-app",
+        vec![checkout("ws-hide-app", "/work/hide-app")],
+    );
+    runtime.snapshot.navigator.workspaces = vec![creator.clone(), app];
+    make(
+        &mut runtime,
+        json!({"name": "Creator", "project": "ws-creator"}),
+    )
+    .unwrap();
+    post(&mut runtime, Some("b1"), "one").unwrap();
+    post(&mut runtime, None, "Hide's, with no working project").unwrap();
+
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "project": "ws-hide-app"}}),
+    )
+    .unwrap();
+    post(&mut runtime, Some("b1"), "two").unwrap();
+    assert_eq!(
+        thread_projects(&runtime),
+        [
+            (1, vec!["ws-creator".to_owned()]),
+            (2, vec![]),
+            (3, vec!["ws-hide-app".to_owned()]),
+        ],
+        "the change leaves the thread before it"
+    );
+    let row = rows(&runtime)
+        .into_iter()
+        .find(|row| row["number"] == 1)
+        .unwrap();
+    assert_eq!(
+        row["projects"],
+        json!([{"id": "ws-creator", "label": "creator"}])
+    );
+
+    // `creator` is the working project again, then removed from Hide: the
+    // threads keep it, and a new one starts in none.
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "project": "ws-creator"}}),
+    )
+    .unwrap();
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .retain(|workspace| workspace.id != "ws-creator");
+    runtime.compose_desk_sections();
+    post(&mut runtime, Some("b1"), "three").unwrap();
+    let recorded = thread_projects(&runtime);
+    assert_eq!(recorded[0], (1, vec!["ws-creator".to_owned()]));
+    assert_eq!(recorded[3], (4, vec![]));
+
+    let runtime = shared(runtime);
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard
+            .desk
+            .threads
+            .changed_written(4)
+            .expect("a store keeps the threads")
+            .wait(DISK)
+            .unwrap();
+    }
+    let (runtime, _received) = restart(root.path(), runtime);
+    assert_eq!(thread_projects(&runtime.lock().unwrap()), recorded);
 }
 
 /// ADR 0068: a seat's hooks are answered for its bot's default project, a

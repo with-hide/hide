@@ -36,6 +36,7 @@ import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage } from "./protocol";
 import { closeThread, openMission, setBotDraft, usePhone } from "./store";
+import { LETTER_ARROW } from "../components/letter-mark";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 type BotReply = Extract<PhoneItem, { kind: "reply" }>;
@@ -249,6 +250,8 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
       return (
         <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item={item.kind}>
           <MailIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+          {/* The arrows every letter line draws: the bot got a session's letter, it handed one on. */}
+          <span aria-hidden="true" className="shrink-0" data-letter-arrow="true">{LETTER_ARROW[item.kind === "letter" ? "received" : "sent"]}</span>
           <SessionName name={item.name} agent={item.agent_kind} />
           <span aria-hidden="true">·</span>
           <span className="min-w-0 truncate text-foreground">{item.line}</span>

@@ -424,6 +424,7 @@ mod tests {
             summary: None,
             replies: 2,
             projects: Vec::new(),
+            projects_cut: false,
             sessions: 1,
             running: 0,
             state: DeskThreadState::Done,
