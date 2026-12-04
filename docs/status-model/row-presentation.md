@@ -27,8 +27,11 @@ The notifier keeps five rules for every kind of line:
 1. A line that enters the list rings once, after the settle window (`notifier::SETTLE`, 3 s from the first line of the window).
 2. Right before it rings, the line is read again from the list as it is then; one that left, or whose asks were all rung meanwhile, rings nothing (`notice.not_listed`).
 3. When a line leaves the list, the notice that stood for it is withdrawn wherever it went: this machine's windows, the computer that was handed it, the phones as a `clear` tag on their next push.
-   An agent line whose root left the projection (a device that dropped) keeps its notice for the ten-minute grace (`notifier::VANISHED_TTL`) and is the same line when it comes back.
-4. A line never rings again for an ask already rung, across a restart too: the rung asks are kept in `notices-rung.json` in the state folder (`hide_kit::layout::notices_rung`), written off every lock, the oldest dropped first past 4,096 (`notifier::RUNG_CAP`).
+   An agent line whose root left the projection (a device that dropped) keeps its notice for the ten-minute grace (`notifier::VANISHED_TTL`) and is the same line when it comes back; the grace's end is the notifier's own deadline (`Notifier::next_due`), so the follower wakes for it with nothing else changed.
+   Each line belongs to the newest notice that rang for it: a line that rings again, alone or in a batch, leaves the notice it stood in, and a notice left standing for no line is withdrawn, so the notices that stand are never more than the lines listed and those in their grace.
+   Each place is told the tag it was sent: a computer that reads no batch showed the batch's first line, and its close names that line's tag.
+4. A line never rings again for an ask already rung, across a restart too: the rung asks and the notices that stand (each with its lines, its first line and where it went) are kept in `notices-rung.json` in the state folder (`hide_kit::layout::notices_rung`), written off every lock.
+   The file keeps at most 4,096 asks and as many notices (`notifier::RUNG_CAP`): to make room the oldest ask no listed line stands for is dropped first, and when every ask kept still stands a line that would add one is refused and rings nothing (`notice.rung_full`, once until there is room), since dropping a standing ask would ring it again; a file past the cap is read to its newest.
 5. Every send and every withdrawal is one structured diagnostic, `notice.sent` (channel, line kind, an opaque `line_id`, the line's age and the batch's size) or `notice.withdrawn`, with no text of the line.
 
 The core names every ask a line stands for, by keys that stay the same across a restart (`TurnRow::asks`).
@@ -36,6 +39,8 @@ An agent's are `RowState::ask_keys`: each question the core laid on the row by t
 A mission's are each thing it asks by kind, nodes and since when; a Hide Bot question's is its ask id, new for each question; an automation's is when it stopped.
 So a mission decision rings once however often its Conductor's row turns unread again (the operator's report of 2026-11-25: one decision rang nine times in eight minutes), a root back in 내 차례 with only asks already rung rings nothing, and a new ask on a line rings it once more, worded by the new person's turn when the row still leads with one already rung.
 The first pass after the follower starts, or after no one could be told anything, seeds: what stands then never rings, and every ask it stands for is kept rung.
+After a restart, a notice kept in the file stands on for its lines; a line of one that the first read does not list yet (a pane restored later, a section read a pass later) keeps it through the grace, so its leaving withdraws it under the tag it was shown by, a batch's included, and nothing rings again.
+Which other computer showed a kept notice went with the last run, so its close is told to every computer that told its seat, under the notice's tag and its first line's; a tag a computer does not show closes nothing there.
 
 Lines that enter within one settle window go as one notice: "내 차례 N건" as the title and "<first line> 외 N-1건" as the body (`LineKind::List`, tag `hide:list|<id>`), whose tap opens 내 차례 and which is withdrawn once none of its lines stands.
 A single line keeps its own words and tap target.
