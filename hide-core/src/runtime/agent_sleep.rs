@@ -74,6 +74,11 @@ pub(super) struct AgentWakePayload {
     /// Start new session rather than resuming the conversation (B14).
     #[serde(default)]
     pub(super) fresh: bool,
+    /// Wake it on this profile of its agent, by name, rather than the one it
+    /// slept with: its conversation is carried to that profile's account
+    /// first (with-hide/hide#3359).
+    #[serde(default)]
+    pub(super) profile: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -631,6 +636,19 @@ impl Runtime {
         } else {
             WakeMode::Resume
         };
+        if let Some(name) = payload.profile.as_deref()
+            && let Err(code) = self.wake_on_profile(&payload.pane_id, name)
+        {
+            self.set_error(
+                code.clone(),
+                format!(
+                    "Pane {} was not woken on the profile {name}: {code}",
+                    payload.pane_id
+                ),
+                false,
+            );
+            return true;
+        }
         let Some(record) = self
             .snapshot
             .ui_state
@@ -656,6 +674,50 @@ impl Runtime {
                 self.begin_agent_wake(&payload.pane_id, mode, "request")
             }
         }
+    }
+
+    /// Has the agent asleep in `pane_id` wake on the profile `name` of its
+    /// agent rather than the one it slept with (with-hide/hide#3359): its
+    /// record keeps the profile, and the account its conversation is in
+    /// until a wake carries it there (`SleepRecord::carry_from`). Naming the
+    /// profile it sleeps with changes nothing; naming the one it was moved
+    /// from takes the move back. Refused while it wakes, and with the
+    /// profile's own code when the machine does not list it as one a start
+    /// may take.
+    pub(super) fn wake_on_profile(&mut self, pane_id: &str, name: &str) -> Result<(), String> {
+        let machine = crate::address::pane_device(pane_id)
+            .unwrap_or(self.node.as_str())
+            .to_owned();
+        let record = self
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .get(pane_id)
+            .ok_or("agent_wake_not_asleep")?;
+        if record.phase == SleepPhase::Waking {
+            return Err("agent_wake_waking".into());
+        }
+        let target = self
+            .wake_profile(&machine, &record.kind, name)
+            .map_err(|refusal| refusal.code.to_owned())?;
+        let Some(record) = self.snapshot.ui_state.agent_sleep.records.get_mut(pane_id) else {
+            return Err("agent_wake_not_asleep".into());
+        };
+        let now = crate::launch::LaunchProfile::account_of(record.profile.as_ref());
+        let to = crate::launch::LaunchProfile::account_of(target.as_ref());
+        let held = record.carry_from.clone().unwrap_or(now);
+        record.carry_from = (held != to).then_some(held);
+        record.profile = target;
+        crate::diagnostic!(serde_json::json!({
+            "component": "agent_sleep",
+            "kind": "agent_sleep.profile_chosen",
+            "pane_id": pane_id,
+            "provider": record.kind,
+            "carries": record.carry_from.is_some(),
+        }));
+        self.persist_ui_state();
+        Ok(())
     }
 
     /// The end worker's answer. A refusal or a timeout leaves the agent awake
@@ -775,6 +837,10 @@ impl Runtime {
                 }));
                 self.agent_wake_started
                     .insert(pane_id.to_owned(), unix_milliseconds());
+                // The start was typed after its conversation was carried
+                // (`carry_conversation`), so the conversation is in the
+                // account of the profile it runs with now.
+                record.carry_from = None;
                 false
             }
             WakeOutcome::Failed {
@@ -1067,6 +1133,7 @@ impl Runtime {
         };
         args.extend(launch);
         let request = WakeRequest {
+            carry_from: record.carry_from.clone(),
             pane_id: pane_id.to_owned(),
             kind: record.kind.clone(),
             name: record

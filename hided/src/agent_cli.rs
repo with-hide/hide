@@ -3,7 +3,7 @@
 use crate::env::Env;
 use hide_core::{coordination::Command, delivery::Command as Delivery};
 use std::collections::BTreeMap;
-pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
+pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent wake <id> [--profile <name>] [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
 
 pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
 
@@ -345,6 +345,72 @@ pub fn run_sleep(env: &Env, id: String, actor: Option<String>) -> Result<(), Str
     run_action(env, "agent_sleep", &id, actor.as_deref())
 }
 
+/// `hide agent wake <id> [--profile <name>] [--actor <id>]`: the sleeping
+/// registration to wake, the profile of its agent to wake it on instead of
+/// the one it slept with (with-hide/hide#3359), and the caller's own
+/// registration when it names one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WakeCli {
+    pub id: String,
+    pub profile: Option<String>,
+    pub actor: Option<String>,
+}
+
+/// Reads `hide agent wake`'s words after `wake`, in any order.
+pub fn parse_wake(args: &[String]) -> Result<WakeCli, String> {
+    let value = |value: &String| {
+        (!value.is_empty()
+            && value.len() <= 256
+            && !value.starts_with("--")
+            && !value.chars().any(char::is_control))
+        .then(|| value.clone())
+    };
+    let (mut id, mut profile, mut actor) = (None, None, None);
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let slot = match word.as_str() {
+            "--profile" => &mut profile,
+            "--actor" => &mut actor,
+            _ => {
+                if id.is_some() {
+                    return Err(USAGE.to_owned());
+                }
+                id = Some(value(word).ok_or_else(|| USAGE.to_owned())?);
+                continue;
+            }
+        };
+        if slot.is_some() {
+            return Err(USAGE.to_owned());
+        }
+        *slot = Some(
+            words
+                .next()
+                .and_then(value)
+                .ok_or_else(|| USAGE.to_owned())?,
+        );
+    }
+    Ok(WakeCli {
+        id: id.ok_or_else(|| USAGE.to_owned())?,
+        profile,
+        actor,
+    })
+}
+
+/// Runs `hide agent wake`, printed in the same envelope as every `hide
+/// agent` answer.
+pub fn run_wake(env: &Env, cli: WakeCli) -> Result<(), String> {
+    let result = (|| {
+        let mut credential = crate::workspace_cli::Credential::acquire(env)?;
+        crate::workspace_cli::request_agent_wake(
+            &mut credential,
+            &cli.id,
+            cli.actor.as_deref(),
+            cli.profile.as_deref(),
+        )
+    })();
+    print_answer(result)
+}
+
 /// Runs `hide agent archive`, printed in the same envelope as every `hide
 /// agent` answer.
 pub fn run_archive(env: &Env, id: String, actor: Option<String>) -> Result<(), String> {
@@ -599,6 +665,62 @@ mod tests {
                 id: "agent-2".into(),
                 actor: None
             })
+        );
+    }
+
+    /// `hide agent wake` takes the id, and the profile to wake it on and the
+    /// caller's own registration in any order, each once.
+    #[test]
+    fn wake_takes_an_id_an_optional_profile_and_an_optional_actor() {
+        let args = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_wake(&args(&["agent-2"])),
+            Ok(WakeCli {
+                id: "agent-2".into(),
+                profile: None,
+                actor: None
+            })
+        );
+        for order in [
+            &["agent-2", "--profile", "work", "--actor", "agent-1"][..],
+            &["--actor", "agent-1", "--profile", "work", "agent-2"],
+            &["--profile", "work", "agent-2", "--actor", "agent-1"],
+        ] {
+            assert_eq!(
+                parse_wake(&args(order)),
+                Ok(WakeCli {
+                    id: "agent-2".into(),
+                    profile: Some("work".into()),
+                    actor: Some("agent-1".into())
+                }),
+                "{order:?}"
+            );
+        }
+        for refused in [
+            &[][..],
+            &["--profile", "work"],
+            &["agent-2", "agent-3"],
+            &["agent-2", "--profile"],
+            &["agent-2", "--profile", "--actor"],
+            &["agent-2", "--profile", "a", "--profile", "b"],
+            &["--now"],
+        ] {
+            assert!(parse_wake(&args(refused)).is_err(), "{refused:?}");
+        }
+        assert_eq!(
+            crate::cli::parse_args(&args(&[
+                "hide",
+                "agent",
+                "wake",
+                "agent-2",
+                "--profile",
+                "work"
+            ])),
+            Ok(crate::cli::CommandKind::AgentWake(WakeCli {
+                id: "agent-2".into(),
+                profile: Some("work".into()),
+                actor: None
+            }))
         );
     }
 

@@ -2041,6 +2041,14 @@ enum ScopedRequest {
         id: String,
         actor: Option<String>,
     },
+    /// `hide agent wake <id> [--profile <name>] [--actor <id>]`: the
+    /// runtime's own wake of a sleeping registered agent, on another profile
+    /// of its agent when it names one (with-hide/hide#3359).
+    AgentWake {
+        id: String,
+        actor: Option<String>,
+        profile: Option<String>,
+    },
     /// `hide device`: the core's own device registrations.
     Device(hide_core::device_command::DeviceCommand),
     /// `hide pane`, `hide agent read` and `hide checkout purpose`: run
@@ -2078,6 +2086,7 @@ impl ScopedRequest {
                 | Self::Store(..)
                 | Self::Ps { .. }
                 | Self::AgentSleep { .. }
+                | Self::AgentWake { .. }
                 | Self::AgentArchive { .. }
                 | Self::Device(..)
                 | Self::Pane(..)
@@ -2102,7 +2111,10 @@ impl ScopedRequest {
             Self::Device(command) => access::device_need(command),
             // The core lists an own-mode bot's own work only, and holds the
             // agent the rest name to it.
-            Self::Ps { .. } | Self::AgentSleep { .. } | Self::AgentArchive { .. } => Need::Work,
+            Self::Ps { .. }
+            | Self::AgentSleep { .. }
+            | Self::AgentWake { .. }
+            | Self::AgentArchive { .. } => Need::Work,
             // Which agents and models a machine offers is no one's work,
             // and a spawn into any project on any device takes it.
             Self::AgentCatalog(..) => Need::Work,
@@ -2335,6 +2347,28 @@ async fn scoped_client_loop(
                                     ScopedRequest::AgentArchive { id, actor }
                                 }
                             })
+                        }
+                        Some("agent_wake") => {
+                            let text = |value: &Value| -> Option<String> {
+                                value
+                                    .as_str()
+                                    .filter(|text| {
+                                        !text.is_empty()
+                                            && text.len() <= 256
+                                            && !text.chars().any(char::is_control)
+                                    })
+                                    .map(str::to_owned)
+                            };
+                            let optional = |field: &str| match value.get(field) {
+                                None | Some(Value::Null) => Some(None),
+                                Some(given) => text(given).map(Some),
+                            };
+                            match (text(&value["id"]), optional("actor"), optional("profile")) {
+                                (Some(id), Some(actor), Some(profile)) => {
+                                    Some(ScopedRequest::AgentWake { id, actor, profile })
+                                }
+                                _ => None,
+                            }
                         }
                         Some("device") => serde_json::from_value::<
                             hide_core::device_command::DeviceCommand,
@@ -2587,6 +2621,13 @@ async fn scoped_client_loop(
                                     core.agent_sleep(&cap.context.device_id, &cap.pane_id, &cap.context, id, actor)
                                         .map_err(|code| {
                                             let next = hide_core::coordination::sleep_next_action(&code);
+                                            (code, next)
+                                        })?
+                                }
+                                ScopedRequest::AgentWake { id, actor, profile } => {
+                                    core.agent_wake(&cap.context.device_id, &cap.pane_id, &cap.context, id, actor, profile)
+                                        .map_err(|code| {
+                                            let next = hide_core::coordination::wake_next_action(&code);
                                             (code, next)
                                         })?
                                 }

@@ -164,6 +164,7 @@ pub const RENAMES: &[Renames] = &[
     answer(&["agent", "ask-human"], OWN),
     answer(&["agent", "end"], &["", "spawn"]),
     answer(&["agent", "sleep"], OWN),
+    answer(&["agent", "wake"], OWN),
     Renames {
         command: &["agent", "spawn"],
         fields: OWN,

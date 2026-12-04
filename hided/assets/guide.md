@@ -51,6 +51,7 @@ hide agent list [--all]
 hide agent show <id|here|spawn id|intent>
 hide agent catalog [--device <device id>]
 hide agent sleep <id> [--actor <id>]
+hide agent wake <id> [--profile <name>] [--actor <id>]
 hide agent archive <id> [--actor <id>]
 hide agent end <id> [--actor <id>] [--keep-pane]
 ```
@@ -72,6 +73,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 - `hide agent sleep <id>` puts a resting child of yours (or yourself) to sleep: its process ends, its conversation is kept, and a `request` or `block` letter wakes it; it answers `{"state":"ending"}`, or `asleep` when asked again, and refuses with a reason while the agent works, waits for the operator or is on the operator's screen.
   `hide agent end <id>` instead ends its registration and closes its pane, which ends the agent and every program it started; its conversation waits under Archived, where Resume brings it back, and `--keep-pane` ends only the registration.
   To end yourself, run `hide agent end <your id> --keep-pane`: without it your own pane closes, and the command never gets its answer.
+- `hide agent wake <id>` wakes a sleeping child of yours in its pane, resuming its conversation, and answers `{"state":"waking"}`. With `--profile <name>` it wakes it on that profile of its agent instead of the one it slept with (`hide agent profile list`; `default` is the built-in one): Hide first copies its conversation, and nothing else of the account, to that profile's account, so a Claude Code or Codex agent whose account reached its usage limit (`hide agent catalog`) goes on in another account with its history, under the same id, pane and mission node. Put it to sleep first with `hide agent sleep`. The wake goes on after the answer: if the copy or the resume fails (for example the other account already holds a version of the conversation that went on by itself), `hide agent show <id>` shows the agent still asleep with the reason, and nothing was typed.
 - `hide agent archive <id>` does what the screen's `Archive session` does for that session: its conversation is saved, its panes close, and the operator resumes it from Archived; it answers `{"archived":"<id>","pane_id":"<pane>"}`, and refuses a session that is working with `archive_confirmation_required`, which only the operator confirms, from Hide's screen.
 
 ## Waiting

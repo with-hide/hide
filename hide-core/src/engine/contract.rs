@@ -2096,6 +2096,7 @@ fn an_own_engine_claude_slept_with_its_hooked_conversation_wakes_resuming_it() {
         engine,
         &node,
         &WakeRequest {
+            carry_from: None,
             pane_id: pane.clone(),
             kind: "claude".into(),
             name: "sleeper".into(),

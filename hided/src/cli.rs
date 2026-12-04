@@ -49,6 +49,8 @@ pub enum CommandKind {
         id: String,
         actor: Option<String>,
     },
+    /// `hide agent wake <id> [--profile <name>] [--actor <id>]`.
+    AgentWake(crate::agent_cli::WakeCli),
     /// `hide checkout remove <path> [--delete-branch] [--force]`.
     WorkspaceRemove(crate::worktree_cli::RemoveCli),
     /// `hide agent archive <id> [--actor <id>]`.
@@ -751,6 +753,18 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 })
                 .map_err(wrong_agent)
         }
+        Some("agent") if args.get(2).map(String::as_str) == Some("wake") => {
+            crate::cli_contract::admit(&args[1..])
+                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::agent_cli::USAGE)))?;
+            let args = args[3..]
+                .iter()
+                .filter(|arg| *arg != "--json")
+                .cloned()
+                .collect::<Vec<_>>();
+            crate::agent_cli::parse_wake(&args)
+                .map(CommandKind::AgentWake)
+                .map_err(wrong_agent)
+        }
         Some("agent") if args.get(2).map(String::as_str) == Some("read") => {
             crate::cli_contract::admit(&args[1..])
                 .map_err(|refusal| format!("{refusal}\n{}", usage(crate::agent_cli::USAGE)))?;
@@ -1403,6 +1417,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::Store(_)
                     | CommandKind::Ps(_)
                     | CommandKind::AgentSleep { .. }
+                    | CommandKind::AgentWake(_)
                     | CommandKind::AgentArchive { .. }
                     | CommandKind::FoldAsk { .. }
                     | CommandKind::Device(_)
@@ -1443,6 +1458,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::Store(command) => crate::store_cli::run(&env, command),
         CommandKind::Ps(options) => crate::ps_cli::run(&env, &options),
         CommandKind::AgentSleep { id, actor } => crate::agent_cli::run_sleep(&env, id, actor),
+        CommandKind::AgentWake(cli) => crate::agent_cli::run_wake(&env, cli),
         CommandKind::AgentArchive { id, actor } => crate::agent_cli::run_archive(&env, id, actor),
         CommandKind::FoldAsk { id, reason } => crate::session_cli::run_fold_ask(&env, &id, &reason),
         CommandKind::Device(cli) => crate::device_cli::run(&env, &cli),

@@ -1209,6 +1209,43 @@ pub const COMMANDS: &[Spec] = &[
             "agent_sleep_not_started",
         ],
     },
+    // The answer is `{id, state}`, state `waking` (with-hide/hide#3359):
+    // the wake runs on, and a carry or resume that fails after the answer
+    // is on the agent's row (`hide agent show`). `--profile` wakes it on
+    // another profile of its agent, its conversation carried there first.
+    Spec {
+        words: &["agent", "wake"],
+        arguments: AGENT_ID,
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            optional("--profile", Text),
+            optional("--actor", Text),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &["agent"],
+        refusals: &[
+            "agent_pane_required",
+            "agent_unavailable",
+            "agent_ended",
+            "parent_authority_required",
+            "actor_identity_conflict",
+            "agent_wake_not_asleep",
+            "agent_wake_ending",
+            "agent_wake_waking",
+            "agent_wake_pane_closed",
+            "agent_wake_not_started",
+            "agent_wake_not_ready",
+            "agent_wake_launch_choice_refused",
+            "profile_gone",
+            "profile_refused",
+            "profile_invalid",
+            "profiles_unread",
+            "profile_unanswered",
+            "profiles_unsupported",
+        ],
+    },
     // The answer is `{archived, pane_id}`: the archive has begun, its save
     // first and its closes after. A working session is refused
     // `archive_confirmation_required`, for the operator to confirm from
@@ -3566,6 +3603,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "fetch a newer version of the thing; mcp update replaces a server's reach",
     ),
     ("wait", "wait until a page shows a text or an element"),
+    (
+        "wake",
+        "wake a sleeping agent, on another profile when asked",
+    ),
 ];
 
 /// The verb of `words`, the words after `hide`: the word after the topic
@@ -4421,6 +4462,7 @@ mod tests {
                 | CommandKind::AgentProfile(_)
                 | CommandKind::Ps(_)
                 | CommandKind::AgentSleep { .. }
+                | CommandKind::AgentWake(_)
                 | CommandKind::AgentArchive { .. }
                 | CommandKind::FoldAsk { .. }
                 | CommandKind::Device(_)

@@ -1557,6 +1557,48 @@ pub fn sleep_next_action(code: &str) -> &'static str {
     }
 }
 
+/// What a caller does about each refusal `hide agent wake` gives
+/// (with-hide/hide#3359): its own codes, a profile's, and the codes for who
+/// may ask and for which registration.
+pub fn wake_next_action(code: &str) -> &'static str {
+    match code {
+        "agent_wake_not_asleep" => {
+            "The agent is not asleep; put it to sleep first with hide agent sleep, then wake it"
+        }
+        "agent_wake_ending" => "The agent is still going to sleep; ask again once it sleeps",
+        "agent_wake_waking" => "The agent is waking; ask again once it is awake or its wake failed",
+        "agent_wake_pane_closed" => "The agent's pane was closed; reopen it from Hide's screen",
+        "agent_wake_not_started" => {
+            "The wake did not start; check the agent with hide agent show <id> and retry in a moment"
+        }
+        "agent_wake_not_ready" => "The wake's worker did not start; retry in a moment",
+        "agent_wake_launch_choice_refused" => {
+            "The model or effort the agent was started with is no longer offered; start a new agent instead"
+        }
+        crate::agent_profiles::GONE => {
+            "No profile of the agent has that name on its machine; list them with hide agent profile list"
+        }
+        crate::agent_profiles::REFUSED => {
+            "The profile cannot be started now; check it with hide agent profile list"
+        }
+        crate::agent_profiles::UNREAD | crate::agent_profiles::UNANSWERED => {
+            "Hide has not read the machine's profiles yet; retry in a moment"
+        }
+        crate::agent_profiles::UNSUPPORTED => {
+            "The agent's machine keeps no profiles; update Hide there"
+        }
+        crate::agent_profiles::INVALID => "This kind of agent keeps no profiles",
+        "agent_ended" => "The registration has ended; there is no agent to wake",
+        "agent_unavailable" => "Check the id with hide agent list",
+        "parent_authority_required" => {
+            "Only the agent itself or its parent can wake it; ask its parent"
+        }
+        "actor_identity_conflict" => "--actor must name your own registration; leave it out",
+        "agent_pane_required" => "Run hide agent wake from an agent's own Hide pane",
+        _ => "Retry; the reason is in Hide's diagnostic log",
+    }
+}
+
 /// What a caller does about each refusal `hide agent archive` gives: the
 /// screen's `archive.*` error kinds written with an underscore for the dot,
 /// then the codes for who may ask and for which registration.

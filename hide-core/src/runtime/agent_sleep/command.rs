@@ -166,6 +166,84 @@ impl Runtime {
     }
 }
 
+impl Runtime {
+    /// Wakes registration `id`, asleep in its pane, for the agent in
+    /// `caller`'s pane (`hide agent wake <id> [--profile <name>]`,
+    /// with-hide/hide#3359): the same authority as `hide agent sleep`, and
+    /// the same wake as the pane's Wake agent. With `profile`, the agent
+    /// wakes on that profile of its agent, its conversation carried to the
+    /// profile's account first, so an agent whose account reached its usage
+    /// limit goes on in another with its history, in the same pane and
+    /// under the same registration. Returns the answer and whether anything
+    /// changed.
+    pub(crate) fn agent_wake_command(
+        &mut self,
+        device: &str,
+        caller: &str,
+        expected: &Context,
+        id: &str,
+        acting: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<(Value, bool), String> {
+        let actor = self.registered_agent_for(device, caller, expected, id, acting, false)?;
+        let answer = |state: &str| json!({"id": id, "state": state});
+        let pane = match self.asleep_route(&actor) {
+            Some((super::letters::Route::Pane(pane), Stage::Sleeping | Stage::Failed(_))) => pane,
+            // A wake already running keeps the profile it started with: a
+            // `--profile` for another one would be answered as done while
+            // the agent wakes in the account it slept in.
+            Some((super::letters::Route::Pane(pane), Stage::Waking)) => {
+                let same = profile.is_none_or(|name| {
+                    let shown = self.snapshot.ui_state.agent_sleep.records[&pane]
+                        .profile
+                        .as_ref()
+                        .map_or("default", |profile| profile.name.as_str());
+                    shown.eq_ignore_ascii_case(name)
+                });
+                return if same {
+                    Ok((answer("waking"), false))
+                } else {
+                    Err("agent_wake_waking".into())
+                };
+            }
+            Some((super::letters::Route::Pane(_), Stage::Ending)) => {
+                return Err("agent_wake_ending".into());
+            }
+            Some((super::letters::Route::Dormant(_), _)) => {
+                return Err("agent_wake_pane_closed".into());
+            }
+            None => return Err("agent_wake_not_asleep".into()),
+        };
+        if let Some(name) = profile {
+            self.wake_on_profile(&pane, name)?;
+        }
+        let changed = self.request_agent_wake(super::AgentWakePayload {
+            pane_id: pane,
+            fresh: false,
+            profile: None,
+        });
+        // Only this call's wake answers: a wake that did not begin leaves an
+        // earlier failure on the record, and a record gone because another
+        // pane runs the conversation woke nothing here.
+        match self.asleep_route(&actor).map(|(_, stage)| stage) {
+            Some(Stage::Waking) if changed => Ok((answer("waking"), true)),
+            // The screen's `agent_wake.*` reason, with an underscore for the
+            // dot, as every refusal of a command is spelled; a wake refused
+            // before its worker started (its launch choice) lands here.
+            Some(Stage::Failed(reason))
+                if changed
+                    && matches!(
+                        reason.as_str(),
+                        "agent_wake.launch_choice_refused" | "agent_wake.not_ready"
+                    ) =>
+            {
+                Err(reason.replace('.', "_"))
+            }
+            _ => Err("agent_wake_not_started".into()),
+        }
+    }
+}
+
 fn refusal_code(refused: SleepRefused) -> &'static str {
     match refused {
         SleepRefused::NoAgent => "agent_unavailable",

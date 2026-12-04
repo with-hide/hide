@@ -2364,3 +2364,138 @@ fn a_cell_wake_that_fails_is_tried_again_and_then_raised_to_the_conductor() {
         "the same cell wakes nothing more"
     );
 }
+
+fn wake_command(
+    runtime: &mut Runtime,
+    id: &str,
+    profile: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let context = runtime
+        .workspace_control_query(crate::node::TEST_NODE, LEAD, Query::Info)
+        .unwrap()
+        .context;
+    runtime
+        .agent_wake_command(crate::node::TEST_NODE, LEAD, &context, id, None, profile)
+        .map(|(answer, _)| answer)
+}
+
+/// This machine lists one Claude Code profile, `spare`, whose account is
+/// `/accounts/spare`.
+fn list_spare_profile(runtime: &mut Runtime) {
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    kit.profiles = Some(crate::model::ProfilesSnapshot {
+        state: crate::model::ProfilesState::Listed,
+        version: 1,
+        profiles: vec![crate::model::ProfileSnapshot {
+            id: "p-spare".to_owned(),
+            kind: "claude-code".to_owned(),
+            name: "spare".to_owned(),
+            account: Some("/accounts/spare".to_owned()),
+            program: None,
+            env_keys: Vec::new(),
+            empty_env_keys: Vec::new(),
+            version: 1,
+            install: None,
+            folder: None,
+            hook: None,
+            skill: None,
+            login: None,
+            wrapper_folder: false,
+            startable: true,
+            account_key: Some(hide_agent_adapter::AccountKey::Folder(
+                "/accounts/spare".to_owned(),
+            )),
+            account_variables: Vec::new(),
+        }],
+        defaults: Default::default(),
+    });
+    runtime.set_kit_state(&node, kit);
+}
+
+/// with-hide/hide#3359: `hide agent wake <id> --profile <name>` wakes a
+/// sleeping child on another profile of its agent, in the same pane and
+/// under the same registration: its record takes the profile and keeps the
+/// account its conversation is in until the wake carries it over. A name
+/// the machine does not list changes nothing, and waking it back on the
+/// profile it slept with carries nothing.
+#[test]
+fn hide_agent_wake_moves_a_sleeping_agent_to_another_profile_with_its_conversation() {
+    let (mut runtime, _views) = views(sleepers(&[WORKER]));
+    list_spare_profile(&mut runtime);
+    let kept = |runtime: &Runtime| {
+        let record = &runtime.snapshot.ui_state.agent_sleep.records[WORKER];
+        (
+            record.profile.as_ref().map(|profile| profile.name.clone()),
+            record.carry_from.clone(),
+        )
+    };
+
+    assert_eq!(
+        wake_command(&mut runtime, "agent-2", Some("gone")).unwrap_err(),
+        "profile_gone"
+    );
+    assert_eq!(kept(&runtime), (None, None));
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+
+    assert_eq!(
+        wake_command(&mut runtime, "agent-2", Some("spare")).unwrap()["state"],
+        "waking"
+    );
+    assert_eq!(
+        kept(&runtime),
+        (
+            Some("spare".to_owned()),
+            Some(hide_agent_adapter::AccountKey::Default)
+        )
+    );
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+    assert_eq!(
+        wake_command(&mut runtime, "agent-2", Some("spare")).unwrap()["state"],
+        "waking",
+        "asking again while it wakes answers the same"
+    );
+    assert_eq!(
+        wake_command(&mut runtime, "agent-2", Some("default")).unwrap_err(),
+        "agent_wake_waking",
+        "a wake already running keeps its profile"
+    );
+
+    // The carry was refused: the wake failed and the record still names
+    // where the conversation is, so the operator can wake it back there.
+    runtime.ingest_agent_wake(
+        WORKER,
+        WakeMode::Resume,
+        WakeOutcome::Failed {
+            reason: crate::agent_sleep_engine::WAKE_NOT_RESUMED.to_owned(),
+            detail: "session_carry_diverged".to_owned(),
+            passing: false,
+        },
+    );
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Failed));
+    assert_eq!(
+        wake_command(&mut runtime, "agent-2", Some("default")).unwrap()["state"],
+        "waking"
+    );
+    assert_eq!(kept(&runtime), (None, None));
+
+    // Woken on the spare profile for good: the start was typed after the
+    // carry, so the conversation is in that account from now on.
+    runtime.ingest_agent_wake(
+        WORKER,
+        WakeMode::Resume,
+        WakeOutcome::Failed {
+            reason: crate::agent_sleep_engine::WAKE_NOT_READY.to_owned(),
+            detail: String::new(),
+            passing: false,
+        },
+    );
+    wake_command(&mut runtime, "agent-2", Some("spare")).unwrap();
+    runtime.ingest_agent_wake(WORKER, WakeMode::Resume, WakeOutcome::Started);
+    assert_eq!(kept(&runtime), (Some("spare".to_owned()), None));
+
+    assert_eq!(
+        wake_command(&mut runtime, "agent-1", None).unwrap_err(),
+        "agent_wake_not_asleep"
+    );
+}
