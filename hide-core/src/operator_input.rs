@@ -517,41 +517,55 @@ pub enum Asking {
     Approval,
 }
 
-/// The choice of `ask` that keys `pressed` in one write pick, read from
-/// `visible`, the agent's screen right before they went: the first key that
-/// answers (Enter, Esc, Ctrl-C) takes the row the highlight stands on there
-/// after the downs and ups before it, and is that choice where the agent's key
-/// table reads the same keys from the first row; an Esc is the table's Esc
-/// choice wherever the highlight stands. `None` when the screen shows no row
-/// of the ask highlighted, another key moves the highlight first, nothing
-/// answers, or no choice is that row: the choice is then not proven, and
-/// what the keys did is said in general words. `labels` are a question's
-/// choices, which a table may name its rows by.
-pub fn picked(
-    agent_kind: &str,
-    ask: Ask,
-    labels: &[String],
-    visible: &str,
-    pressed: &[&str],
-) -> Option<String> {
+/// What a Hide Bot thread's send is checked against before its line names
+/// a choice: the prompt's ask, a question's choices and whether the record
+/// asks one question of one pick, and an approval's command, as the
+/// session's row showed them.
+pub struct PickedOn<'a> {
+    pub agent_kind: &'a str,
+    pub ask: Ask,
+    pub labels: &'a [String],
+    pub one_pick: bool,
+    pub command: Option<&'a str>,
+}
+
+/// The choice of the ask that keys `pressed` in one write pick, read from
+/// `visible`, the agent's screen right before they went, and proven as the
+/// phone proves the choice it types (`choice_screen`, `Screen::shows`): the
+/// first key that answers (Enter, Esc, Ctrl-C) takes the row the highlight
+/// stands on there after the downs and ups before it, and is the choice the
+/// agent's key table reads the same keys as from the first row; an Esc is the
+/// table's Esc choice wherever the highlight stands. The screen must show the
+/// ask's rows and, for an approval, the command it was asked for, and a row
+/// the table names by its words must read them. `None`, not proven, for a
+/// question that is not one question of one pick (the record's choices then
+/// run on across questions), a permission whose command is not known, no row
+/// highlighted, another key moving first, a row the table does not name, or
+/// any check the screen fails: the line then says only what the keys did.
+pub fn picked(on: &PickedOn, visible: &str, pressed: &[&str]) -> Option<String> {
+    let PickedOn {
+        agent_kind,
+        ask,
+        labels,
+        one_pick,
+        command,
+    } = *on;
+    match ask {
+        Ask::Question(_) if !one_pick => return None,
+        Ask::Permission if command.is_none() && !permission_by_hook(agent_kind) => return None,
+        _ => {}
+    }
     let answer = answer_table(agent_kind)?;
     let at = pressed
         .iter()
         .position(|key| matches!(*key, "enter" | "esc" | "ctrl-c"))?;
     let commit = pressed[at];
-    let lands = |keys: &[String], place: Option<usize>| match keys.split_last() {
-        Some((last, moves)) if last == commit => match place {
-            Some(place) => moves.len() == place && moves.iter().all(|key| key == "down"),
-            None => moves.is_empty(),
-        },
-        _ => false,
+    let rows = Rows {
+        marker: answer.marker.clone()?,
+        row: row_of(answer, ask)?.to_owned(),
+        labels: labels.to_vec(),
     };
     let place = if counts_from_highlight(commit) {
-        let rows = Rows {
-            marker: answer.marker.clone()?,
-            row: row_of(answer, ask)?.to_owned(),
-            labels: labels.to_vec(),
-        };
         let places = if rows.row.contains(hide_agent_adapter::definition::ROW_LABEL) {
             labels.len()
         } else {
@@ -569,9 +583,26 @@ pub fn picked(
     } else {
         None
     };
-    offered(answer, ask)
+    let lands = |keys: &[String]| match keys.split_last() {
+        Some((last, moves)) if last == commit => match place {
+            Some(place) => moves.len() == place && moves.iter().all(|key| key == "down"),
+            None => moves.is_empty(),
+        },
+        _ => false,
+    };
+    let choice = offered(answer, ask)
         .into_iter()
-        .find(|choice| keys_of(answer, ask, choice).is_some_and(|keys| lands(&keys, place)))
+        .find(|choice| keys_of(answer, ask, choice).is_some_and(|keys| lands(&keys)))?;
+    let screen = choice_screen(agent_kind, ask, &choice, labels);
+    let screen = match (ask, command) {
+        (Ask::Permission, Some(command)) => screen.showing(command),
+        _ => screen,
+    };
+    let named = match (&screen.pick, place) {
+        (Some((at, words)), Some(place)) if *at == place => rows.reads(visible, place, words),
+        _ => true,
+    };
+    (screen.shows(visible, None) && named).then_some(choice)
 }
 
 /// The choices the agent's key table lets a screen that is not its terminal
@@ -740,6 +771,16 @@ impl Screen {
 }
 
 impl Rows {
+    /// Whether `screen` draws row `place` (0 for the first) reading
+    /// `words`, highlighted or not.
+    fn reads(&self, screen: &str, place: usize, words: &str) -> bool {
+        screen.lines().any(|line| {
+            let line = line.trim_start_matches(BORDER);
+            let line = line.strip_prefix(self.marker.as_str()).unwrap_or(line);
+            self.is_row(line, place, Some(words))
+        })
+    }
+
     /// Whether `screen` shows the highlight on any row of the ask.
     fn any_highlighted(&self, screen: &str) -> bool {
         let labelled = self.row.contains(hide_agent_adapter::definition::ROW_LABEL);
@@ -1900,9 +1941,10 @@ mod tests {
         assert!(Unwritten::Unready("stale").certain());
     }
 
-    /// Operator 2026-12-04 and review round 2: what a Hide Bot's keys
+    /// Operator 2026-12-04 and review rounds 2 and 3: what a Hide Bot's keys
     /// picked is read from the screen right before they went, the highlight
-    /// where it stood then, never assumed on the first row.
+    /// where it stood then, never assumed on the first row, and proven as the
+    /// phone proves the choice it types.
     #[test]
     fn a_send_picks_the_row_the_screen_highlighted_before_its_keys() {
         let labels = [
@@ -1921,48 +1963,90 @@ mod tests {
                 .collect();
             format!("● 계속할까요?\n{}\n", rows.join("\n"))
         };
-        let picked =
-            |ask, visible: &str, keys: &[&str]| picked("claude", ask, &labels, visible, keys);
-        let ask = Ask::Question(3);
+        let on = |ask, one_pick, command| PickedOn {
+            agent_kind: "claude",
+            ask,
+            labels: &labels,
+            one_pick,
+            command,
+        };
+        let one = on(Ask::Question(3), true, None);
         // On the first row, Enter picks it and a down before it the second.
-        assert_eq!(picked(ask, &question(0), &["enter"]).as_deref(), Some("1"));
+        assert_eq!(picked(&one, &question(0), &["enter"]).as_deref(), Some("1"));
         assert_eq!(
-            picked(ask, &question(0), &["down", "enter"]).as_deref(),
+            picked(&one, &question(0), &["down", "enter"]).as_deref(),
             Some("2")
         );
         // Where an earlier send or the operator moved the highlight, Enter
         // picks that row, and the keys count from it.
-        assert_eq!(picked(ask, &question(1), &["enter"]).as_deref(), Some("2"));
+        assert_eq!(picked(&one, &question(1), &["enter"]).as_deref(), Some("2"));
         assert_eq!(
-            picked(ask, &question(1), &["down", "enter"]).as_deref(),
+            picked(&one, &question(1), &["down", "enter"]).as_deref(),
             Some("3")
         );
         assert_eq!(
-            picked(ask, &question(2), &["up", "up", "enter"]).as_deref(),
+            picked(&one, &question(2), &["up", "up", "enter"]).as_deref(),
             Some("1")
         );
         // The first key that answers decides; keys after it answer nothing.
         assert_eq!(
-            picked(ask, &question(1), &["enter", "down"]).as_deref(),
+            picked(&one, &question(1), &["enter", "down"]).as_deref(),
             Some("2")
         );
         // Unproven: no row highlighted, another key moving first, a row the
         // ask does not list, nothing that answers.
-        assert_eq!(picked(ask, "● 계속할까요?\n", &["enter"]), None);
-        assert_eq!(picked(ask, &question(0), &["tab", "enter"]), None);
-        assert_eq!(picked(ask, &question(2), &["down", "enter"]), None);
-        assert_eq!(picked(ask, &question(0), &["down"]), None);
-        // An Esc is the table's Esc choice wherever the highlight stands.
-        let plan = " ❯ 1. Yes, and use auto mode\n   2. Yes, manually approve edits\n   3. No, keep planning\n";
+        assert_eq!(picked(&one, "● 계속할까요?\n", &["enter"]), None);
+        assert_eq!(picked(&one, &question(0), &["tab", "enter"]), None);
+        assert_eq!(picked(&one, &question(2), &["down", "enter"]), None);
+        assert_eq!(picked(&one, &question(0), &["down"]), None);
+        // Several questions in one call, whose choices the record runs on
+        // across them: the second question's first row is no place in them.
+        let several = on(Ask::Question(3), false, None);
+        assert_eq!(picked(&several, &question(0), &["enter"]), None);
+        // An Esc is the table's Esc choice wherever the highlight stands, and
+        // the approve row is proven only while it reads its own words.
+        let plan = |second: &str| {
+            format!(" ❯ 1. Yes, and use auto mode\n   2. {second}\n   3. No, keep planning\n")
+        };
+        let manual = plan("Yes, manually approve edits");
+        let approval = on(Ask::PlanApproval, false, None);
         assert_eq!(
-            picked(Ask::PlanApproval, plan, &["esc"]).as_deref(),
+            picked(&approval, &manual, &["esc"]).as_deref(),
             Some("keep_planning")
         );
         assert_eq!(
-            picked(Ask::PlanApproval, plan, &["down", "enter"]).as_deref(),
+            picked(&approval, &manual, &["down", "enter"]).as_deref(),
             Some("approve")
         );
+        assert_eq!(
+            picked(
+                &approval,
+                &plan("Yes, and bypass permissions"),
+                &["down", "enter"]
+            ),
+            None
+        );
         // The first row of the plan is no choice of the table: not proven.
-        assert_eq!(picked(Ask::PlanApproval, plan, &["enter"]), None);
+        assert_eq!(picked(&approval, &manual, &["enter"]), None);
+        // A permission is proven only on the dialog of the command it asked.
+        let dialog = |command: &str| {
+            format!(
+                " Bash command\n\n╌╌╌╌╌╌\n {command}\n╌╌╌╌╌╌\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again\n   3. No\n"
+            )
+        };
+        let asked = on(Ask::Permission, false, Some("rm -rf build"));
+        assert_eq!(
+            picked(&asked, &dialog("rm -rf build"), &["down", "enter"]).as_deref(),
+            Some("allow_always")
+        );
+        assert_eq!(picked(&asked, &dialog("rm -rf dist"), &["enter"]), None);
+        assert_eq!(
+            picked(
+                &on(Ask::Permission, false, None),
+                &dialog("rm -rf build"),
+                &["enter"]
+            ),
+            None
+        );
     }
 }

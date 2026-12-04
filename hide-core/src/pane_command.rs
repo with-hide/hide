@@ -444,12 +444,14 @@ pub(crate) struct AnsweredLine {
 /// A prompt's ask and the words of its choices, as the session's row showed
 /// them when a send to it was admitted: the agent's kind, whose key table
 /// reads the keys, the ask (none when the record does not say it), and, for
-/// a question, its choices' words in their order.
+/// a question, its choices' words in their order and whether the record asks
+/// one question of one pick, the only one whose choices a place names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Offered {
     pub agent_kind: String,
     pub ask: Option<crate::operator_input::Ask>,
     pub choices: Vec<String>,
+    pub one_pick: bool,
 }
 
 impl Offered {
@@ -472,6 +474,7 @@ impl Offered {
             choices: content
                 .map(|content| content.choices().to_vec())
                 .unwrap_or_default(),
+            one_pick: content.is_some_and(hide_session::turns::UserTurnContent::pick_one),
         }
     }
 
@@ -965,7 +968,8 @@ impl Send<'_> {
     /// ([`crate::operator_input::picked`]); none for another send, typed
     /// text, keys that answer nothing, or a screen that does not prove it.
     fn picked(&self, text: Option<&str>, pressed: &[PaneKey]) -> Option<String> {
-        let offered = &self.answer?.offered;
+        let answer = self.answer?;
+        let offered = &answer.offered;
         let ask = offered.ask?;
         if text.is_some_and(|text| !text.is_empty()) || !pressed.iter().any(|key| answers(*key)) {
             return None;
@@ -979,7 +983,14 @@ impl Send<'_> {
             }
         };
         let names: Vec<&str> = pressed.iter().map(|key| key.name()).collect();
-        crate::operator_input::picked(&offered.agent_kind, ask, &offered.choices, &visible, &names)
+        let on = crate::operator_input::PickedOn {
+            agent_kind: &offered.agent_kind,
+            ask,
+            labels: &offered.choices,
+            one_pick: offered.one_pick,
+            command: answer.asked.as_deref(),
+        };
+        crate::operator_input::picked(&on, &visible, &names)
     }
 
     /// `act` on the runtime and the observed pane, when there are both.
@@ -1098,6 +1109,7 @@ mod tests {
             agent_kind: "claude".to_owned(),
             ask,
             choices: vec!["예".to_owned(), "예, 이번만".to_owned()],
+            one_pick: true,
         };
         let line = |ask, text: Option<&str>, keys: &[PaneKey], picked: Option<&str>| {
             offered(ask)

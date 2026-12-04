@@ -319,6 +319,10 @@ describe("answeredLine", () => {
     expect(answeredLine({ sent: "다시 해 줘 [enter]" })).toEqual({ words: "다시 해 줘" });
     expect(answeredLine({ sent: "[enter] 키를 눌러 [x]" })).toEqual({ words: "[enter] 키를 눌러 [x]" });
     expect(answeredLine({ sent: `${"x".repeat(508)} [en…` })).toEqual({ words: "x".repeat(508) });
+    expect(answeredLine({ sent: `${"x".repeat(504)} [enter]…` })).toEqual({ words: "x".repeat(504) });
+    expect(answeredLine({ sent: `${"x".repeat(511)}…` })).toEqual({ words: `${"x".repeat(511)}…` });
+    expect(answeredLine({ sent: "[enter]…" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[down]…" })).toEqual({ answer: "chose" });
     expect(answeredLine({ sent: "[down] [enter]" })).toEqual({ answer: "chose" });
     expect(answeredLine({ sent: "[enter] [down]" })).toEqual({ answer: "chose" });
     expect(answeredLine({ sent: "[esc]" })).toEqual({ answer: "refused" });

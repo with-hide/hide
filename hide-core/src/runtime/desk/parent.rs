@@ -3506,17 +3506,19 @@ pub(super) mod tests {
     #[test]
     fn a_bot_send_says_the_row_its_session_screen_highlighted() {
         use crate::model::DeskAnswered;
-        use hide_session::turns::{UserTurnContent, UserTurnFact, UserTurnKind};
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         bot.row(|row| {
             row.set_activity("stopped");
             row.demand = "question".into();
             row.blocked = true;
-            row.user_turn = Some(UserTurnFact {
-                kind: UserTurnKind::Question,
-                content: Some(UserTurnContent::new("계속할까요?", ["예", "예, 이번만"])),
-            });
+            // One question of one pick, as the session's record reads it.
+            row.user_turn = Some(
+                serde_json::from_value(json!({"kind": "question", "content": {
+                    "text": "계속할까요?", "choices": ["예", "예, 이번만"],
+                    "pick_one": true, "truncated": false}}))
+                .unwrap(),
+            );
         });
         let node = bot.runtime.node.as_str().to_owned();
         let answer = bot

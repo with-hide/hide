@@ -47,10 +47,10 @@ export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: s
 export type SessionEnd = { session: DeskSessionRef; stopped: boolean; reason: string | null; atMs: number | null };
 
 /**
- * The keys a line kept before 2026-12-04 named after its text, by `PaneKey`'s names, the last perhaps cut short by the
- * line's cap (`[en…`), and those that only move a prompt's highlight.
+ * The keys a line kept before 2026-12-04 named after its text, by `PaneKey`'s names, where the line's cap may have cut
+ * one short (`[en…`) or cut the rest right after one (`[enter]…`), and those that only move a prompt's highlight.
  */
-const OLD_KEYS = /^(.*?)((?:\s*\[(?:esc|enter|tab|shift-tab|up|down|left|right|backspace|ctrl-c)\])*)(\s*\[[a-z-]*…)?$/s;
+const OLD_KEYS = /^(.*?)((?:\s*\[(?:esc|enter|tab|shift-tab|up|down|left|right|backspace|ctrl-c)\])*)(\s*\[[a-z-]*…|…)?$/s;
 const MOVING_KEYS = new Set(["up", "down", "left", "right", "tab", "shift-tab", "backspace"]);
 
 /**
@@ -63,7 +63,8 @@ const MOVING_KEYS = new Set(["up", "down", "left", "right", "tab", "shift-tab", 
 export function answeredLine(item: { sent: string; answer?: DeskAnswered; words?: string }): { words: string } | { answer: DeskAnswered } | null {
   if (item.answer) return item.words ? { words: item.words } : { answer: item.answer };
   const old = OLD_KEYS.exec(item.sent);
-  if (!old || (!old[2] && !old[3])) return { words: item.sent };
+  // A bare `…` after no key is the cap cutting the text itself, which stays as it is.
+  if (!old || (!old[2] && !old[3]?.includes("["))) return { words: item.sent };
   const text = old[1]!.trim();
   if (text) return { words: text };
   const answering = Array.from(old[2]!.matchAll(/\[([a-z-]+)\]/g), (key) => key[1]!).find((key) => !MOVING_KEYS.has(key));
