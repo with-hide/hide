@@ -30,7 +30,7 @@ import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-f
 import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
 import { connectButton, forgetPhoneFrames, phoneFrames, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, THIS_MACHINE } from "./wire";
+import { enterWorkspace, screenshot, sendEvent, THIS_MACHINE } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
 import { deskStore } from "./hide-bot-stack";
@@ -1206,10 +1206,13 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await expect(phone.locator("[data-phone-automation]").nth(1).locator('[data-phone-automation-once="true"]')).toContainText(`${date.slice(5)} 09:00 · once`);
 
     // PRD bot-automation B20: an automation that writes to a Hide Bot bot leads its line, and its page, with the bot's face and name.
-    await withControl(daemon, async (control) => {
-      control.send("desk_thread_call", { request_id: "e2e-bot", call: { bot_create: { name: "Morning triage", agent: "claude" } } });
-      control.send("automation_add", { name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } });
-    });
+    // Each call's answer is read, so a refusal names its code here rather than as a row that never comes.
+    const answered = async (kind: string, payload: Record<string, unknown>, answer: string) => {
+      const frame = (await sendEvent(page, daemon!, kind, payload, answer))?.payload as { ok?: boolean; code?: string } | undefined;
+      expect(frame?.ok, `${kind}: ${frame?.code}`).toBe(true);
+    };
+    await answered("desk_thread_call", { request_id: "e2e-bot", call: { bot_create: { name: "Morning triage" } } }, "desk_thread_result");
+    await answered("automation_call", { request_id: "e2e-bot-automation", call: { call: "add", name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } } }, "automation_result");
     const botRow = phone.locator("[data-phone-automation]").filter({ hasText: "Triage issues" });
     await expect(botRow).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the automation reaches the phone's frame
     // The phone draws a bot it lists, which its bot tab asks for.
