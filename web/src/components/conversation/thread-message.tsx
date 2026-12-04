@@ -91,7 +91,7 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
  */
 export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, children, ...data }: {
   face: ReactNode;
-  name: string;
+  name: ReactNode;
   at: number | null;
   grouped: boolean;
   ends: boolean;

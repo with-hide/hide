@@ -310,7 +310,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
 function letterWriter(peer: DeskSessionRef | null, at: number | null, bots: SessionBots): SessionWriter | null {
   if (peer === null) return null;
   // Hide's own notices and letters are Hide's message, its face and name; `>_` stays for a sender nothing names.
-  if (letterFromHide(peer.name)) return botWriter(HIDE_FACE, at);
+  if (letterFromHide(peer)) return botWriter(HIDE_FACE, at);
   const thread = letterThread(peer.name);
   if (thread === null) return { key: `session:${peer.pane_id ?? peer.name}`, at, sender: { kind: "session", session: peer } };
   const bot = bots.ofThread(thread);
@@ -337,7 +337,7 @@ function writerFace(sender: Sender, agent: string | null): ReactNode {
 }
 
 /** The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. */
-function writerName(sender: Sender, names: { me: string; agent: string }): string {
+function writerName(sender: Sender, names: { me: string; agent: string }, onSession: ThreadPartActions["onSession"]): ReactNode {
   switch (sender.kind) {
     case "me":
       return names.me;
@@ -345,8 +345,10 @@ function writerName(sender: Sender, names: { me: string; agent: string }): strin
       return names.agent;
     case "bot":
       return sender.bot.name;
-    case "session":
-      return sender.session.name;
+    case "session": {
+      const { session } = sender;
+      return <SessionChip session={session} look="band" className="align-baseline font-semibold" onPress={() => onSession(session)} />;
+    }
   }
 }
 
@@ -902,7 +904,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                   {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
-                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
+                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName }, actions.onSession)}
                       at={at}
                       grouped={grouped}
                       ends={ends}

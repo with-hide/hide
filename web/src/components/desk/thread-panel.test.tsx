@@ -9,7 +9,7 @@ import { forgetSentPictures } from "../../sentPictures";
 import { keepSent, letGoTrays } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
-import type { DeskJob } from "../../desk";
+import type { DeskJob, DeskSessionRef } from "../../desk";
 import type { AgentRow, AgentSleep, DeskMentions, DeskSection, DeskThreadRow, DeskThreadsSection, SessionThreadSection, SleepingSession, SnapshotRest, ThreadPage } from "../../snapshot";
 import { SCENE_BOTS } from "../../gallery/botFixtures";
 import { useShellStore } from "../../store";
@@ -94,7 +94,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
+async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
   const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
@@ -104,7 +104,7 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { hande
   const answered = vi.fn();
   const draw = (asked: boolean, shownCard: DeskJob | null = card) => root.render(
     <TooltipProvider>
-      <ThreadPanel job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={onCopy} />
+      <ThreadPanel job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
     </TooltipProvider>,
   );
   await act(async () => draw(answer));
@@ -176,6 +176,57 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   expect(band("session")).toEqual([null]);
   expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
   expect(band("agent")).toEqual(["리뷰어"]);
+});
+
+it("keeps placed sessions named Hide and hide as session writers", async () => {
+  const letter = (from: string, summary: string) => ({
+    sessionUpdate: "user_message_chunk",
+    content: { type: "text", text: `🦉 ${from} request: ${summary}` },
+    _meta: { hide: { origin: "letter", from, kind: "request", summary } },
+  });
+  const updates = [
+    letter("Hide", "Review this"),
+    letter("hide", "Read this"),
+  ];
+  const sessions = { Hide: { pane_id: "w1:p5", machine: "mac" }, hide: { pane_id: "w1:p6", machine: "mac" } };
+  const { container } = await mount();
+  await act(async () => useShellStore.setState({
+    sessionThread: section({ tail: { record: "r1", start: 0, updates, parts: {}, sessions } }),
+    sessionThreadHistory: { generation: 4, pages: [] },
+    agents: [
+      { ...claudeRow, pane_id: "w1:p5", identity_label: "Hide" },
+      { ...claudeRow, pane_id: "w1:p6", identity_label: "hide" },
+    ],
+  }));
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"))
+    .filter((message) => message.querySelector('[data-conversation-letter="received"]'))
+    .map((message) => [
+      message.dataset.deskMessage,
+      message.querySelector("[data-desk-message-head] b")?.textContent,
+      message.querySelector("[data-agent-mark='claude']") !== null,
+    ]);
+  expect(messages).toEqual([["session", "Hide", true], ["session", "hide", true]]);
+});
+
+it("opens the received letter's sender by the name in the message head", async () => {
+  const onSession = vi.fn();
+  const updates = [{
+    sessionUpdate: "user_message_chunk",
+    content: { type: "text", text: "🦉 Review session request: Check the tests" },
+    _meta: { hide: { origin: "letter", from: "Review session", kind: "request", summary: "Check the tests" } },
+  }];
+  const sessions = { "Review session": { pane_id: "w1:p5", machine: "mac" } };
+  const { container } = await mount(job, null, { onSession });
+  await act(async () => useShellStore.setState({
+    sessionThread: section({ tail: { record: "r1", start: 0, updates, parts: {}, sessions } }),
+    sessionThreadHistory: { generation: 4, pages: [] },
+  }));
+  const head = container.querySelector('[data-desk-message="session"] [data-desk-message-head]');
+  const sender = head?.querySelector<HTMLButtonElement>('button[aria-label="Open Review session"]');
+  expect(sender?.textContent).toBe("Review session");
+  expect(container.querySelector('[data-conversation-letter="received"] [data-letter-peer]')).toBeNull();
+  await act(async () => sender!.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "Review session", pane_id: "w1:p5" }));
 });
 
 // Review of mission-124 polish: a writer is told apart by who it is, and a held window is read for what it holds.
