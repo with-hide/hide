@@ -1288,7 +1288,16 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         memory_on(root.path()).is_some_and(|on| on.len() == 1)
     });
     std::fs::write(folder.join("note.md"), "kept").unwrap();
-    let guard = Arc::try_unwrap(runtime).ok().unwrap();
+    // A worker that answered may still hold the core for a moment after its
+    // answer applied; the core is taken once it is the last holder.
+    let mut runtime = runtime;
+    let guard = loop {
+        wait_for("the core's last holder", || Arc::strong_count(&runtime) == 1);
+        match Arc::try_unwrap(runtime) {
+            Ok(guard) => break guard,
+            Err(shared) => runtime = shared,
+        }
+    };
     drop(guard);
     assert!(threads_dir.join("1.json").exists());
 
