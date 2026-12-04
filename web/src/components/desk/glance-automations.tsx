@@ -57,10 +57,11 @@ export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutoma
   const next = automation.paused ? null : automation.next_run_at_unix_ms;
   const parts = [automation.name, scheduleText(automation.reads_as, words.language, t), next != null ? whenText(next, words.now, words.zone, words.language, t) : null].filter(Boolean);
   return (
-    <button
-      type="button"
+    <Button
+      variant="text"
+      size="inline"
       aria-label={parts.join(" · ")}
-      className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-xxs rounded-xs bg-secondary px-xs align-middle text-caption text-subtle-foreground outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring"
+      className="relative z-10 inline-flex max-w-full min-w-0 gap-xxs bg-secondary px-xs align-middle text-caption text-subtle-foreground hover:fill-hovered"
       onClick={(event) => {
         event.stopPropagation();
         onOpen(automation.id);
@@ -70,7 +71,7 @@ export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutoma
       <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       <span className="truncate font-semibold text-foreground">{automation.name}</span>
       <span className="truncate">· {parts.slice(1).join(" · ")}</span>
-    </button>
+    </Button>
   );
 }
 

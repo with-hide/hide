@@ -399,9 +399,9 @@ function RecentRuns({ automation, words, actions = null }: { automation: Automat
           const thread = shown.thread;
           return (
             <Hint key={index} label={shown.text}>
-              <button type="button" className="flex rounded-xs" aria-label={words.t("automationScreen.run.openThread", { thread })} onClick={(event) => { event.stopPropagation(); actions.openDeskThread(thread, shown.bot); }} data-automation-thread={thread}>
+              <Button variant="text" size="inline" aria-label={words.t("automationScreen.run.openThread", { thread })} onClick={(event) => { event.stopPropagation(); actions.openDeskThread(thread, shown.bot); }} data-automation-thread={thread}>
                 <ToneMark tone={shown.tone} />
-              </button>
+              </Button>
             </Hint>
           );
         })}
