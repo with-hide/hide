@@ -23,7 +23,7 @@ import { QuickAdd } from "./QuickAdd";
 import { Palette } from "./Palette";
 import { usePracticeChannel } from "./practice/channel";
 import { installProbe, probeEnabled } from "./probe";
-import { configurePlaceVisits, expectPlace, expectSurface, focusSignature } from "./recent";
+import { configurePlaceVisits, expectPlace, expectSurface, focusSignature, observePaletteVisit } from "./recent";
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
@@ -188,6 +188,9 @@ export function App() {
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
+      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.session !== previous.deskRoom.session) {
+        observePaletteVisit(useShellStore.getState().rest, state.screen, state.deskRoom);
+      }
     });
     // A failure the operator can act on is a notice rather than only a diagnostic (design 13); it is raised
     // before the rest of this subscriber runs, as it always was.
@@ -219,7 +222,12 @@ export function App() {
         expectPlace(null);
       }
       if (state.rest?.navigator === previous.rest?.navigator && state.rest?.workspace_view === previous.rest?.workspace_view && state.rest?.focused === previous.rest?.focused) return;
-      observeRecent(state.rest, focusSignature(state.rest) !== focusSignature(previous.rest));
+      const moved = focusSignature(state.rest) !== focusSignature(previous.rest);
+      if (moved) {
+        const { screen, deskRoom } = useUiStore.getState();
+        observePaletteVisit(state.rest, screen, deskRoom);
+      }
+      observeRecent(state.rest, moved);
       const cycle = useUiStore.getState().cycle;
       if (cycle) useUiStore.getState().setCycle(reconcileHeldCycle(cycle, state.rest));
     });
