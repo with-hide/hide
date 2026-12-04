@@ -973,11 +973,8 @@ impl Runtime {
     /// row, so a reply that arrives while its thread shows is never
     /// published unread.
     pub(super) fn desk_read_shown_threads(&mut self) -> bool {
-        if self.reading_threads().is_empty() {
-            return false;
-        }
-        let shown = self.reading_threads().clone();
-        self.desk_read_through_last_reply(shown)
+        let looked = self.reading_threads();
+        !looked.is_empty() && self.desk_read_through_last_reply(looked)
     }
 
     /// The look moved: the threads it reached are read and projected again;

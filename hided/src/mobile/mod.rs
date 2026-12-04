@@ -458,6 +458,8 @@ struct LivePhone {
     /// The road its session came by, which Settings › Devices shows.
     road: Road,
     viewing: Option<AgentKey>,
+    /// The Hide Bot thread this connection has open (`bot_viewing`).
+    thread: Option<u64>,
     close: Arc<Notify>,
     /// When it registered, so a phone's newest connection wins.
     since: u64,
@@ -595,7 +597,7 @@ pub struct Mobile {
     /// The agents the core was last told the phones have open
     /// (`announce_viewing`); held while the core is told, so two changes
     /// reach it in the order they happened.
-    viewing_announced: Mutex<BTreeSet<String>>,
+    viewing_announced: Mutex<(BTreeSet<String>, BTreeSet<u64>)>,
     vapid: Option<push::Vapid>,
     wake: Notify,
     stopping: watch::Sender<bool>,
@@ -727,7 +729,7 @@ impl Mobile {
             .0,
             notice_moves: watch::channel(()).0,
             live: Mutex::new(HashMap::new()),
-            viewing_announced: Mutex::new(BTreeSet::new()),
+            viewing_announced: Mutex::default(),
             vapid,
             wake: Notify::new(),
             stopping: watch::channel(false).0,
@@ -1822,6 +1824,7 @@ impl Mobile {
                     phone_id: phone_id.to_owned(),
                     road,
                     viewing: None,
+                    thread: None,
                     close: Arc::clone(&close),
                     since: now_ms(),
                 },
@@ -1844,7 +1847,7 @@ impl Mobile {
         let removed = self.live().remove(&connection);
         if removed
             .as_ref()
-            .is_some_and(|phone| phone.viewing.is_some())
+            .is_some_and(|phone| phone.viewing.is_some() || phone.thread.is_some())
         {
             self.announce_viewing();
         }
@@ -1966,8 +1969,17 @@ impl Mobile {
         self.announce_viewing();
     }
 
-    /// Tells the core every agent the phones have open now, when that
-    /// changed (`phone_viewing`). The list is read and sent under
+    /// The Hide Bot thread this connection has open, or none, read on every
+    /// surface for as long as it stays open, as an agent is.
+    pub fn set_viewing_thread(&self, connection: u64, thread: Option<u64>) {
+        if let Some(phone) = self.live().get_mut(&connection) {
+            phone.thread = thread;
+        }
+        self.announce_viewing();
+    }
+
+    /// Tells the core every agent and Hide Bot thread the phones have open
+    /// now, when that changed (`phone_viewing`). The list is read and sent under
     /// `viewing_announced`, so whichever change is told last tells the
     /// latest list; a list the core did not take is told again with the
     /// next change.
@@ -1976,18 +1988,25 @@ impl Mobile {
             .viewing_announced
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let viewing = self
-            .live()
-            .values()
-            .filter_map(|phone| phone.viewing.as_ref())
-            .map(|key| key.pane_id.clone())
-            .collect::<BTreeSet<_>>();
+        let viewing = {
+            let live = self.live();
+            let panes = live
+                .values()
+                .filter_map(|phone| phone.viewing.as_ref())
+                .map(|key| key.pane_id.clone())
+                .collect::<BTreeSet<_>>();
+            let threads = live
+                .values()
+                .filter_map(|phone| phone.thread)
+                .collect::<BTreeSet<_>>();
+            (panes, threads)
+        };
         if *announced == viewing {
             return;
         }
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION, "kind": "phone_viewing",
-            "payload": {"pane_ids": viewing},
+            "payload": {"pane_ids": viewing.0, "threads": viewing.1},
         });
         match self.config.core.dispatch(event.to_string().into_bytes()) {
             Ok(()) => *announced = viewing,
@@ -1999,8 +2018,13 @@ impl Mobile {
     }
 
     #[cfg(test)]
+    fn threads_announced(&self) -> BTreeSet<u64> {
+        self.viewing_announced.lock().unwrap().1.clone()
+    }
+
+    #[cfg(test)]
     fn viewing_announced(&self) -> BTreeSet<String> {
-        self.viewing_announced.lock().unwrap().clone()
+        self.viewing_announced.lock().unwrap().0.clone()
     }
 
     /// Whether any phone has this root agent's detail open (no push then).

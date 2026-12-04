@@ -1240,6 +1240,10 @@ async fn run(
     // the `automations` frame, before that frame comes; an older bundle
     // ignores the field.
     hello["automations"] = json!(true);
+    // This computer reads the Hide Bot thread the phone says it has open
+    // (`bot_viewing`), as it reads an open agent; to an older one the phone
+    // keeps marking the replies it shows (`bot_seen`). An addition.
+    hello["thread_look"] = json!(true);
     // This computer's product device id, which another computer's
     // `machines` names it by, so the phone knows which of those it has.
     hello["machine"] = json!(mobile.node().as_str());
@@ -1529,6 +1533,17 @@ async fn handle(
                 mobile.note_phone_active(connection);
             }
             super::bots::bot_thread(mobile, phone_id, message, frames, &mut open.bot_calls)
+        }
+        // The thread whose page the phone shows, or none once it leaves it.
+        "bot_viewing" => {
+            match message.get("thread") {
+                Some(Value::Null) => mobile.set_viewing_thread(connection, None),
+                Some(thread) if thread.as_u64().is_some() => {
+                    mobile.set_viewing_thread(connection, thread.as_u64());
+                }
+                _ => refusal_logged("scope.refused", Some(phone_id), "bot_viewing"),
+            }
+            None
         }
         "bot_seen" => {
             match super::bots::seen_event(message, &mobile.bots()) {
@@ -5051,6 +5066,20 @@ mod tests {
         );
         mobile.unregister(2);
         assert!(mobile.viewing_announced().is_empty());
+
+        // An open Hide Bot thread is a look too, until the phone leaves it or
+        // goes.
+        let thread = |thread: Value| json!({"type": "bot_viewing", "thread": thread});
+        send(1, &mut first, thread(json!(3))).await;
+        assert_eq!(
+            mobile.threads_announced(),
+            std::collections::BTreeSet::from([3])
+        );
+        send(1, &mut first, thread(Value::Null)).await;
+        assert!(mobile.threads_announced().is_empty());
+        send(1, &mut first, thread(json!(3))).await;
+        mobile.unregister(1);
+        assert!(mobile.threads_announced().is_empty());
         mobile.shutdown().await;
     }
 

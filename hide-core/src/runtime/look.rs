@@ -2,9 +2,9 @@
 //! here so nothing else writes them, what each feature reads of it, and the
 //! one boundary a selection completes at (`Runtime::change_look`).
 //!
-//! A Hide Bot thread open at a room's right is read by the same look as a
-//! pane (`shown_threads`): through its last reply while a window shows it,
-//! and a reply that arrives meanwhile as it arrives.
+//! An open Hide Bot thread is read by the same look as a pane
+//! (`looked_threads`): through its last reply while a window or a phone shows
+//! it, and a reply that arrives meanwhile as it arrives.
 //!
 //! The operator looks at this machine on screens: this machine's own
 //! windows, together, and each paired machine's view of this one
@@ -196,6 +196,9 @@ pub(super) struct LookInputs {
     /// or closes an agent's detail or disconnects (`phone_viewing`). Memory
     /// only; a launch starts with no phone looking.
     phones: BTreeSet<String>,
+    /// The Hide Bot threads a phone has open now, by number, told with the
+    /// agents (`phone_viewing`). Memory only.
+    phone_threads: BTreeSet<u64>,
     /// This machine's panes that a paired machine's screen shows now in a
     /// window of this machine, by the core's pane id: this machine's work
     /// that runs on that machine, opened in its tile on the page that reads
@@ -230,6 +233,7 @@ impl LookInputs {
             own: OwnWindows::LAUNCH,
             views: BTreeMap::new(),
             phones: BTreeSet::new(),
+            phone_threads: BTreeSet::new(),
             shown_there: BTreeSet::new(),
             shown_threads: BTreeSet::new(),
             sent_from: None,
@@ -330,12 +334,18 @@ impl LookInputs {
         &self.phones
     }
 
+    pub(super) fn phone_threads(&self) -> &BTreeSet<u64> {
+        &self.phone_threads
+    }
+
     pub(super) fn shown_there(&self) -> &BTreeSet<String> {
         &self.shown_there
     }
 
-    pub(super) fn shown_threads(&self) -> &BTreeSet<u64> {
-        &self.shown_threads
+    /// Every Hide Bot thread looked at now: those windows and views show,
+    /// and those phones have open.
+    pub(super) fn looked_threads(&self) -> BTreeSet<u64> {
+        &self.shown_threads | &self.phone_threads
     }
 
     /// Whether a selection is under way: its values are not the look yet.
@@ -586,14 +596,23 @@ impl Runtime {
         self.settle_seen_views() | read | woke
     }
 
-    /// The phones have exactly `panes` open now. Outside a selection this is
+    /// The phones have exactly `panes` and the Hide Bot threads `threads`
+    /// open now. Outside a selection this is
     /// one by itself and reads at once; answers whether that read moved a
     /// row.
-    pub(super) fn set_phone_look(&mut self, panes: BTreeSet<String>) -> bool {
-        if self.look.phones == panes {
+    pub(super) fn set_phone_look(
+        &mut self,
+        panes: BTreeSet<String>,
+        threads: BTreeSet<u64>,
+    ) -> bool {
+        if self.look.phones == panes && self.look.phone_threads == threads {
             return false;
         }
-        self.change_look(|runtime| runtime.look.phones = panes).1
+        self.change_look(|runtime| {
+            runtime.look.phones = panes;
+            runtime.look.phone_threads = threads;
+        })
+        .1
     }
 
     /// Windows and views show exactly the Hide Bot threads `threads` now

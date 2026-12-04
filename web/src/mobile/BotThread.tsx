@@ -29,7 +29,7 @@ import { BotBoxComposer, botRefusalText } from "./BotBox";
 import { missionEntries } from "./missionModel";
 import { PhoneChip } from "./parts";
 import { BotFace } from "./BotFace";
-import { boxKey, openThreadPage, pageItems, readThread, sendBot, seeThread } from "./botThreads";
+import { boxKey, openThreadPage, pageItems, readThread, sendBot, seeThread, viewThread } from "./botThreads";
 import { renderMarkdown, type InlinePart } from "./markdown";
 import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
@@ -81,10 +81,17 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   }, [connected, thread, rev, unlistedRev]);
   const items = page ? pageItems(page) : [];
   const through = page?.page ? Math.max(page.page.head.item, ...items.map((item) => item.id)) : null;
-  // Shown here, its replies are read on the desktop too.
+  // The computer reads the thread while its page stands, as it reads an open agent.
+  const looks = usePhone((s) => s.threadLook);
   useEffect(() => {
-    if (connected && through !== null && row?.unread) seeThread(thread, through);
-  }, [connected, thread, through, row?.unread]);
+    if (!connected || !looks) return;
+    viewThread(thread);
+    return () => viewThread(null);
+  }, [connected, looks, thread]);
+  // A computer that reads no open thread is told the replies shown here.
+  useEffect(() => {
+    if (connected && !looks && through !== null && row?.unread) seeThread(thread, through);
+  }, [connected, looks, thread, through, row?.unread]);
   const scroller = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
   // Whether the reader is at the newest line, so a reply that comes in follows into sight (as the desktop's thread does).

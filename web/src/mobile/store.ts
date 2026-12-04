@@ -256,6 +256,8 @@ type PhoneState = {
   deviceConnect: boolean | null;
   /** Whether the open computer sends `automations` frames, as its hello on this page said; null until it said hello, when its saved answer stands (`PairedHost.automations`). */
   automationsOffered: boolean | null;
+  /** Whether the open computer reads the thread the phone has open (`thread_look` in its hello on this page). */
+  threadLook: boolean;
   /**
    * Whether the open computer answers from the phone (`answer` in its hello on this page): a reply of several lines, the open detail's
    * question card and running line, a pick of a choice. False until it says so, so a computer before it keeps the one-line reply.
@@ -394,6 +396,7 @@ const initial: PhoneState = {
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   automationsOffered: null,
+  threadLook: false,
   answer: false,
   takesFiles: false,
   queues: false,
@@ -496,6 +499,7 @@ export function applyFrame(frame: ServerFrame): void {
         notifications: frame.notifications,
         deviceConnect: frame.device_connect === true,
         automationsOffered: frame.automations === true,
+        threadLook: frame.thread_look === true,
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
         queues: frame.queue === true,

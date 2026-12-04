@@ -481,6 +481,9 @@ pub(super) struct HumanTurnDonePayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
+    /// The Hide Bot threads phones have open, by number.
+    #[serde(default)]
+    pub(super) threads: Vec<u64>,
 }
 
 /// Every paired machine whose view of this one shows now, by its key, and
@@ -4529,7 +4532,9 @@ impl Runtime {
                 changed || payload.refresh
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
-            Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
+            Event::PhoneViewing(payload) => {
+                self.set_phone_viewing(payload.pane_ids, payload.threads)
+            }
             Event::RemoteViews(payload) => {
                 self.set_remote_views(payload.machines, payload.keyboards)
             }
