@@ -48,7 +48,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
   const own = chosen ? ownPick(desk, chosen) : desk.selection;
   const selection = bot.pick ?? own;
   const ownText = deskAgentText(desk.agents, own.agent, own.model);
-  const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.id === bot.project) ?? null), [bot.project, folders]);
+  const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.path === bot.project) ?? null), [bot.project, folders]);
   return (
     <>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_max-content] items-start gap-sm">
@@ -113,7 +113,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
               {chosen?.project && !chosen.project.gone ? t("automationScreen.form.projectBot", { name: chosen.project.name }) : t("automationScreen.form.projectNone")}
             </SelectItem>
             {bot.project !== null && !project ? <SelectItem value={bot.project}>{bot.project}</SelectItem> : null}
-            {folders.map((workspace) => <SelectItem key={workspace.id} value={workspace.id} description={workspace.path}>{workspace.label}</SelectItem>)}
+            {folders.map((workspace) => <SelectItem key={workspace.id} value={workspace.path} description={workspace.path}>{workspace.label}</SelectItem>)}
           </SelectContent>
         </Select>
         {field("project")}

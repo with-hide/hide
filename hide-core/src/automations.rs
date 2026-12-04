@@ -797,6 +797,13 @@ impl Automation {
             .unwrap_or(self.created_at_unix_ms)
     }
 
+    /// Stops it for a person to fix (D-12, B23): paused for `reason`, with
+    /// no next time until a person turns it on again.
+    pub fn stop_for_person(&mut self, reason: PauseReason, at_unix_ms: u64) {
+        self.paused = Some(Pause { reason, at_unix_ms });
+        self.next_due_unix_ms = None;
+    }
+
     /// Finished runs the operator has not looked at (B1, B14).
     pub fn unseen(&self) -> usize {
         self.runs()
@@ -1477,7 +1484,9 @@ pub struct AutomationSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<Folder>,
     /// A bot automation's bot and its own picks (PRD bot-automation B1,
-    /// B4); none for an agent automation.
+    /// B4), its project as its folder, as an agent automation's folder is
+    /// shown, or as the id the book keeps once no project has it; none for
+    /// an agent automation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot: Option<BotRun>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1604,6 +1613,8 @@ pub struct SectionReads<'a> {
     pub opened_pane: &'a dyn Fn(&Opened) -> Option<String>,
     pub shown: &'a dyn Fn(&str, u64) -> bool,
     pub bot_agent: &'a dyn Fn(&BotRun) -> AgentChoice,
+    /// A registered project's folder by the id the book keeps.
+    pub project_folder: &'a dyn Fn(&str) -> Option<String>,
     pub thread_state: &'a dyn Fn(u64) -> Option<crate::model::DeskThreadState>,
 }
 
@@ -1624,6 +1635,7 @@ impl AutomationsSnapshot {
             opened_pane,
             shown,
             bot_agent,
+            project_folder,
             thread_state,
         } = reads;
         let items: Vec<AutomationSnapshot> = book
@@ -1641,7 +1653,13 @@ impl AutomationsSnapshot {
                     Runner::Bot(bot) => bot_agent(bot),
                 },
                 folder: automation.agent_run().map(|(_, folder)| folder.clone()),
-                bot: automation.bot().cloned(),
+                bot: automation.bot().map(|bot| BotRun {
+                    project: bot
+                        .project
+                        .as_ref()
+                        .map(|id| project_folder(id).unwrap_or_else(|| id.clone())),
+                    ..bot.clone()
+                }),
                 paused: automation.paused,
                 running: automation.active_run().is_some(),
                 done: automation.done(),
@@ -1897,6 +1915,7 @@ mod tests {
             opened_pane: &|_| None,
             shown,
             bot_agent: &|_| AgentChoice::default(),
+            project_folder: &|_| None,
             thread_state: &|_| None,
         }
     }

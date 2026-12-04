@@ -423,11 +423,11 @@ function useRunner(automation: Automation): RunnerView | null {
     const bot = automation.bot;
     if (!bot) return null;
     const face = desk?.bots?.find((one) => one.id === bot.id) ?? null;
-    const own = face?.agent ? { agent: face.agent, model: face.model } : (desk?.selection ?? null);
-    const pick = bot.agent?.agent ? { agent: bot.agent.agent, model: bot.agent.model } : own;
-    const agent = desk && pick ? deskAgentText(desk.agents, pick.agent, pick.model) : null;
+    // What its next post takes, as the core reads it for the post itself (`automation.agent`).
+    const next = automation.agent.kind ? automation.agent : null;
+    const agent = desk && next ? deskAgentText(desk.agents, next.kind, next.model ?? null) : null;
     return { id: bot.id, name: face?.name ?? t("automationScreen.botGone"), face, agent, off: !deskOn(desk) };
-  }, [automation.bot, desk, t]);
+  }, [automation.bot, automation.agent, desk, t]);
 }
 
 function RunnerFace({ runner }: { runner: RunnerView }) {

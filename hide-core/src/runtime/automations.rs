@@ -27,6 +27,7 @@ use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::desk::DeskPosts;
 use super::workspace_view::WorkspaceKey;
 use crate::automations::{
     AgentChoice, Ask, Automation, Call, Changes, Conversation, Draft, Entry, Folder,
@@ -579,6 +580,10 @@ impl Runtime {
         let zone = self.zone();
         let mut changed = false;
         for index in 0..self.automations.book.automations.len() {
+            if let Some(noted) = self.hold_once_bot(index, now) {
+                changed |= noted;
+                continue;
+            }
             let due = self.automations.book.automations[index].take_due(now, &zone, notice);
             if let Some(due) = due {
                 self.fire(index, due, now);
@@ -749,17 +754,19 @@ impl Runtime {
 
     /// A bot automation's time (PRD bot-automation D-13, D-17, D-30): a new
     /// post every time, whether its last post still works or its agent is
-    /// at its usage limit; only while Hide Bot is off is the time skipped,
-    /// which nothing in Needs You says, and the next one posts by itself
-    /// once it is on.
+    /// at its usage limit; only while Hide Bot is off is a repeating
+    /// automation's time skipped, which nothing in Needs You says, and the
+    /// next one posts by itself once it is on (a once automation's one time
+    /// is kept instead, `hold_once_bot`). While Hide Bot's worker starts the
+    /// run is made and waits for it (`drive_bot_run`).
     fn fire_bot(&mut self, index: usize, due: crate::automations::Due, now: u64) {
-        let posts_on = self.desk_posts_on();
+        let posts = self.desk_posts();
         let automation = &mut self.automations.book.automations[index];
         let missed = due.missed.is_some();
         if let Some(line) = due.missed {
             automation.push(line);
         }
-        if !posts_on {
+        if posts == DeskPosts::Off {
             automation.skip(now, SkipReason::BotOff);
             return;
         }
@@ -770,7 +777,38 @@ impl Runtime {
         };
         let number = automation.new_run(trigger, Some(due.due_unix_ms), now);
         let id = automation.id.clone();
-        self.post_bot_run(&(id, number), now);
+        if posts == DeskPosts::On {
+            self.post_bot_run(&(id, number), now);
+        }
+    }
+
+    /// A once bot automation whose one time came while Hide Bot is off
+    /// (PRD bot-automation D-17, D-23): the time is kept, so it posts as a
+    /// missed time once Hide Bot is on, and one skipped line says why it
+    /// waits, written once rather than on every tick. `None` for any other
+    /// automation, whose time `take_due` takes; else whether the line was
+    /// written now.
+    fn hold_once_bot(&mut self, index: usize, now: u64) -> Option<bool> {
+        let off = self.desk_posts() == DeskPosts::Off;
+        let automation = &mut self.automations.book.automations[index];
+        if !off
+            || automation.bot().is_none()
+            || !automation.schedule.is_once()
+            || automation.next_due_unix_ms.is_none_or(|due| due > now)
+        {
+            return None;
+        }
+        let noted = matches!(
+            automation.records.last(),
+            Some(Entry::Skipped {
+                reason: SkipReason::BotOff,
+                ..
+            })
+        );
+        if !noted {
+            automation.skip(now, SkipReason::BotOff);
+        }
+        Some(!noted)
     }
 
     /// The key bot run `key`'s post is placed under: a scheduled or missed
@@ -789,7 +827,9 @@ impl Runtime {
     /// Follows bot run `key` until its post is on disk (PRD bot-automation
     /// D-28): a run with no post yet (one a stop cut between the run and its
     /// post) posts under its own key, which finds the thread a post before
-    /// the stop made; while Hide Bot's worker starts it waits.
+    /// the stop made; while Hide Bot's worker starts it waits, for at most
+    /// `START_DEADLINE_MS`, after which the run fails (a worker that never
+    /// started, `desk_not_started`, which the diagnostic log has).
     fn drive_bot_run(&mut self, key: &RunKey, now: u64) -> bool {
         let Some(intent) = self.bot_post_intent(key) else {
             return false;
@@ -804,8 +844,23 @@ impl Runtime {
             }
             return self.settle_bot_run(key, now) || changed;
         }
-        if self.desk_posts_waking() {
-            return false;
+        if self.desk_posts() == DeskPosts::Waking {
+            let started = self.run_of(key).map_or(now, |run| run.started_at_unix_ms);
+            if now.saturating_sub(started) < START_DEADLINE_MS {
+                return false;
+            }
+            crate::diagnostic!(json!({
+                "component": "automations", "kind": "automation.post_never_placed",
+                "automation": key.0, "run": key.1, "waited_ms": now.saturating_sub(started),
+            }));
+            self.finish_run(
+                key,
+                RunState::Failed,
+                Some("desk_not_started"),
+                Close::Now,
+                now,
+            );
+            return true;
         }
         self.post_bot_run(key, now);
         true
@@ -895,7 +950,7 @@ impl Runtime {
             Err("desk_agent_missing") => {
                 self.pause_for_person(key, PauseReason::AgentMissing, now);
             }
-            Err("desk_off") if self.desk_posts_waking() => {}
+            Err("desk_off") if self.desk_posts() == DeskPosts::Waking => {}
             Err(code) => {
                 crate::diagnostic!(json!({
                     "component": "automations", "kind": "automation.post_refused",
@@ -963,11 +1018,7 @@ impl Runtime {
         if automation.paused.is_some() {
             return;
         }
-        automation.paused = Some(Pause {
-            reason: PauseReason::LoginExpired,
-            at_unix_ms: super::unix_milliseconds(),
-        });
-        automation.next_due_unix_ms = None;
+        automation.stop_for_person(PauseReason::LoginExpired, super::unix_milliseconds());
         crate::diagnostic!(json!({
             "component": "automations", "kind": "automation.paused_for_person",
             "automation": id, "reason": PauseReason::LoginExpired.code(),
@@ -986,11 +1037,7 @@ impl Runtime {
                     .paused
                     .is_none_or(|pause| pause.reason != PauseReason::BotDeleted)
             {
-                automation.paused = Some(Pause {
-                    reason: PauseReason::BotDeleted,
-                    at_unix_ms: now,
-                });
-                automation.next_due_unix_ms = None;
+                automation.stop_for_person(PauseReason::BotDeleted, now);
                 stopped.push(automation.id.clone());
             }
         }
@@ -1058,11 +1105,7 @@ impl Runtime {
             return;
         };
         if !automation.schedule.is_once() || automation.next_due_unix_ms.is_some() {
-            automation.paused = Some(Pause {
-                reason,
-                at_unix_ms: now,
-            });
-            automation.next_due_unix_ms = None;
+            automation.stop_for_person(reason, now);
         }
         self.finish_run(key, RunState::Failed, Some(reason.code()), Close::Now, now);
         crate::diagnostic!(json!({
@@ -1121,15 +1164,17 @@ impl Runtime {
             return;
         };
         let once = automation.schedule.is_once();
-        // A bot automation's results live in the bot alone (PRD
-        // bot-automation D-18): its runs count in no unseen number and wait
-        // in no Needs You line of their own.
+        // A bot automation's results live in the bot (PRD bot-automation
+        // D-18): a run that placed its post counts in no unseen number and
+        // waits in no Needs You line of its own. One that ended with no post
+        // left nothing in the bot, so it waits as an agent run does.
         let bot = automation.bot().is_some();
         let Some(run) = automation.run_mut(key.1) else {
             return;
         };
         let ended = run.state.active() && !state.active();
-        if bot {
+        let posted = bot && run.thread.is_some();
+        if posted {
             run.seen = true;
         }
         let trigger = run.trigger;
@@ -1146,7 +1191,7 @@ impl Runtime {
             .paused
             .as_ref()
             .is_some_and(|pause| pause.reason.asks());
-        if ended && once && !viewed && !stopped && !bot {
+        if ended && once && !viewed && !stopped && !posted {
             automation.look_run = Some(key.1);
         }
         if ended && let Some(sink) = &self.product_analytics {
@@ -3236,7 +3281,7 @@ impl Runtime {
         &self,
         bot: &crate::automations::BotRun,
     ) -> Result<crate::automations::BotRun, &'static str> {
-        if !self.desk_posts_on() {
+        if self.desk_posts() == DeskPosts::Off {
             return Err("automation_bot_off");
         }
         let id = self
@@ -3351,14 +3396,18 @@ impl Runtime {
         }
         // A bot automation's run is its post (PRD bot-automation D-23).
         let Some((agent, _)) = self.automations.book.automations[index].agent_run() else {
-            if !self.desk_posts_on() {
+            let posts = self.desk_posts();
+            if posts == DeskPosts::Off {
                 return Err("automation_bot_off");
             }
             let automation = &mut self.automations.book.automations[index];
             let number = automation.new_run(Trigger::Manual, None, now);
             let id = automation.id.clone();
             let key = (id.clone(), number);
-            self.post_bot_run(&key, now);
+            // While Hide Bot's worker starts the run waits for it (`drive_bot_run`).
+            if posts == DeskPosts::On {
+                self.post_bot_run(&key, now);
+            }
             let mut answer = json!({"id": id, "run": number});
             if let Some(pause) = self
                 .automations
@@ -3635,6 +3684,7 @@ impl Runtime {
                 .contains_key(&(id.to_owned(), number))
         };
         let bot_agent = |bot: &crate::automations::BotRun| self.automation_bot_agent(bot);
+        let project_folder = |id: &str| self.automation_project(id).map(|project| project.id);
         let thread_state = |number: u64| self.desk_thread_state_of(number);
         crate::automations::AutomationsSnapshot::of(
             &self.automations.book,
@@ -3647,19 +3697,17 @@ impl Runtime {
                 opened_pane: &opened_pane,
                 shown: &shown,
                 bot_agent: &bot_agent,
+                project_folder: &project_folder,
                 thread_state: &thread_state,
             },
         )
     }
 
     /// What a bot automation's next post takes (PRD bot-automation B4,
-    /// D-20): its own pick, else its bot's settings now, as an agent
-    /// choice; an empty kind while neither names an agent.
+    /// D-20), as the post itself reads it (`desk_post_selection`), as an
+    /// agent choice; an empty kind while nothing names an agent.
     fn automation_bot_agent(&self, bot: &crate::automations::BotRun) -> AgentChoice {
-        let picked = bot
-            .agent
-            .clone()
-            .unwrap_or_else(|| self.desk_bot_own(&bot.id));
+        let picked = self.desk_post_selection(&bot.id, bot.agent.clone());
         AgentChoice {
             kind: picked
                 .agent

@@ -79,6 +79,14 @@ struct Post<'a> {
     surface: Option<crate::product_analytics::ActiveSurface>,
 }
 
+/// Whether Hide Bot takes posts on this machine (`Runtime::desk_posts`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::runtime) enum DeskPosts {
+    Off,
+    Waking,
+    On,
+}
+
 /// An automation's post (`Runtime::desk_automation_post`).
 pub(in crate::runtime) struct AutomationPost {
     pub bot: String,
@@ -1088,7 +1096,7 @@ impl Runtime {
         &mut self,
         post: AutomationPost,
     ) -> Result<u64, &'static str> {
-        if !self.desk_posts_on() {
+        if self.desk_posts() != DeskPosts::On {
             return Err("desk_off");
         }
         if let Some(made) = self.desk.threads.by_intent(&post.intent) {
@@ -1122,7 +1130,9 @@ impl Runtime {
     }
 
     /// The agent a post to `bot` takes: `picked`, else the bot's own, else
-    /// the room's.
+    /// what its room's box has chosen, as the operator's own post there
+    /// would take; the one answer for an automation's post and for what its
+    /// card and 개요 row show (`automation_bot_agent`).
     pub(in crate::runtime) fn desk_post_selection(
         &self,
         bot: &str,
@@ -1139,16 +1149,19 @@ impl Runtime {
         }
     }
 
-    /// Whether Hide Bot takes posts on this machine: on in Settings › Labs,
-    /// with its worker running.
-    pub(in crate::runtime) fn desk_posts_on(&self) -> bool {
-        self.desk.stored.settings.enabled && self.desk.worker.is_some()
-    }
-
-    /// Hide Bot is on but its worker has not started yet (a launch): a post
-    /// waits for it rather than being refused.
-    pub(in crate::runtime) fn desk_posts_waking(&self) -> bool {
-        self.desk.stored.settings.enabled && self.desk.worker.is_none()
+    /// Whether Hide Bot takes posts on this machine, the one answer every
+    /// automation post reads (ADR 0031): off in Settings › Labs, on with its
+    /// worker not started yet (a launch, or a start that failed), or on and
+    /// taking posts.
+    pub(in crate::runtime) fn desk_posts(&self) -> DeskPosts {
+        match (
+            self.desk.stored.settings.enabled,
+            self.desk.worker.is_some(),
+        ) {
+            (false, _) => DeskPosts::Off,
+            (true, false) => DeskPosts::Waking,
+            (true, true) => DeskPosts::On,
+        }
     }
 
     /// The thread a post keyed `intent` opened and the bot whose room it is

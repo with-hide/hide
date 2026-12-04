@@ -378,6 +378,97 @@ fn times_while_hide_bot_is_off_are_skipped_and_the_next_after_it_is_on_posts() {
     assert_eq!(records(&mut runtime, &id)[0]["thread"]["number"], 1);
 }
 
+/// A once bot automation, its one time twelve hours from now on a minute.
+fn add_once_bot(runtime: &mut Runtime) -> (String, u64) {
+    let at = (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(12))
+        .to_zoned(jiff::tz::TimeZone::UTC);
+    let added = automations(
+        runtime,
+        json!({
+            "call": "add", "name": "Once", "task": TASK, "bot": {"id": "hide"},
+            "schedule": {
+                "kind": "once",
+                "date": at.strftime("%Y-%m-%d").to_string(),
+                "time": at.strftime("%H:%M").to_string(),
+            },
+        }),
+    )
+    .expect("the automation is made");
+    (
+        added["id"].as_str().unwrap().to_owned(),
+        added["next_run_at_unix_ms"].as_u64().unwrap(),
+    )
+}
+
+/// D-17, D-23: a once bot automation's one time while Hide Bot is off is
+/// kept, with one line saying why it waits however many ticks pass, and
+/// posts as a missed time once Hide Bot is on.
+#[test]
+fn a_once_time_while_hide_bot_is_off_waits_and_posts_once_it_is_on() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let (id, due) = add_once_bot(&mut runtime);
+    runtime.desk.stored.settings.enabled = false;
+
+    assert!(runtime.tick_automations(due));
+    runtime.tick_automations(due + MINUTE_MS);
+    runtime.tick_automations(due + 2 * MINUTE_MS);
+    let held = show(&mut runtime, &id);
+    let lines = held["records"].as_array().unwrap();
+    assert_eq!(lines.len(), 1, "one line while it waits: {lines:?}");
+    assert_eq!(
+        (&lines[0]["kind"], &lines[0]["reason"]["kind"]),
+        (&json!("skipped"), &json!("bot_off"))
+    );
+    assert_eq!(held["next_run_at_unix_ms"], due, "its time is kept");
+    assert_eq!(held["done"], false);
+
+    runtime.desk.stored.settings.enabled = true;
+    assert!(runtime.tick_automations(due + 60 * MINUTE_MS));
+    let run = records(&mut runtime, &id)[0].clone();
+    assert_eq!(
+        (&run["trigger"], &run["thread"]["number"]),
+        (&json!("missed"), &json!(1))
+    );
+}
+
+/// ADR 0031: while Hide Bot's worker starts, a time makes its run, which
+/// waits for it; a worker that never starts fails the run once the start
+/// deadline passes, and a run that placed no post left nothing in the bot,
+/// so it waits for the operator as an agent run does.
+#[test]
+fn a_run_waits_for_hide_bot_s_worker_and_a_run_with_no_post_is_left_to_open() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let (id, due) = add_once_bot(&mut runtime);
+    let _worker = runtime.desk.worker.take();
+
+    assert!(runtime.tick_automations(due));
+    let run = records(&mut runtime, &id)[0].clone();
+    assert_eq!(
+        (&run["state"], &run["thread"]),
+        (&json!("starting"), &Value::Null)
+    );
+    runtime.tick_automations(due + MINUTE_MS);
+    assert_eq!(records(&mut runtime, &id)[0]["state"], "starting");
+
+    assert!(runtime.tick_automations(due + 4 * MINUTE_MS));
+    let shown = show(&mut runtime, &id);
+    assert_eq!(
+        (
+            &shown["records"][0]["state"],
+            &shown["records"][0]["reason"]
+        ),
+        (&json!("failed"), &json!("desk_not_started"))
+    );
+    assert_eq!(shown["unseen"], 1);
+    runtime.snapshot_delta_payload(0);
+    assert_eq!(
+        runtime.snapshot.navigator.agent_scope.automation_looks,
+        std::slice::from_ref(&id)
+    );
+}
+
 /// D-14: deleting the bot stops its automations for the operator; resume
 /// is refused until another bot is chosen.
 #[test]
@@ -479,6 +570,46 @@ fn a_bot_automation_takes_no_agent_or_folder_of_its_own() {
         ),
         Err("automation_runs_bot".to_owned())
     );
+}
+
+/// B7: a bot automation's project is kept by its id and shown as its
+/// folder, as `hide automation show` prints an agent automation's folder,
+/// whether `--repo` named the folder or the form named the id; once no
+/// project has the id, the id it keeps is what is shown.
+#[test]
+fn a_bot_automation_s_project_is_shown_as_its_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "w-shop",
+        "shop",
+        "/srv/shop",
+        Vec::new(),
+    )];
+    let (by_folder, _) = add_bot(&mut runtime, json!({"id": "hide", "project": "/srv/shop"}));
+    assert_eq!(
+        show(&mut runtime, &by_folder)["bot"]["project"],
+        "/srv/shop"
+    );
+    let kept = runtime
+        .automation_book()
+        .iter()
+        .find(|automation| automation.id == by_folder)
+        .and_then(|automation| automation.bot().cloned())
+        .and_then(|bot| bot.project);
+    assert_eq!(kept.as_deref(), Some("w-shop"));
+    let by_id = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "By id", "task": TASK, "schedule": {"kind": "daily", "time": later()},
+            "bot": {"id": "hide", "project": "w-shop"},
+        }),
+    )
+    .expect("the automation is made");
+    let by_id = by_id["id"].as_str().unwrap().to_owned();
+    assert_eq!(show(&mut runtime, &by_id)["bot"]["project"], "/srv/shop");
+    runtime.snapshot.navigator.workspaces.clear();
+    assert_eq!(show(&mut runtime, &by_folder)["bot"]["project"], "w-shop");
 }
 
 /// D-25, D-27: a bot automation is counted with its runner, its run with

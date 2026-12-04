@@ -3727,7 +3727,8 @@ export type AutomationPauseReason = "operator" | "login_expired" | "folder_missi
 
 /**
  * A bot automation's bot and its own picks (PRD bot-automation B1, D-04, D-15): the agent, model and effort its posts take,
- * absent to follow the bot's settings, and a registered project's id, absent to follow the bot's default project.
+ * absent to follow the bot's settings, and a registered project's folder (the core also takes its id, and shows the id it
+ * keeps once no project has it), absent to follow the bot's default project.
  */
 export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null }; project?: string };
 
