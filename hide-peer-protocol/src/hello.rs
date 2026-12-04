@@ -32,7 +32,13 @@ pub const NEWEST_LINK: u32 = 1;
 
 /// What this build can do beyond its device connection number. A sender
 /// uses an act only when the peer listed its capability.
-pub const CAPABILITIES: &[&str] = &[SSH_PATH, SETTINGS_COPY, USAGE_DAYS];
+pub const CAPABILITIES: &[&str] = &[
+    SSH_PATH,
+    SETTINGS_COPY,
+    USAGE_DAYS,
+    NOTICE_LINES,
+    NOTICE_STATE,
+];
 
 /// A connection may run over SSH: this build names each
 /// connection it dials and the one a move replaces ([`Hello::dial`],
@@ -55,6 +61,16 @@ pub const SETTINGS_COPY: &str = "settings_copy";
 /// asks a machine it opens for theirs. A machine never asks one that does
 /// not name it.
 pub const USAGE_DAYS: &str = "usage_days";
+
+/// A notice handed to this build may be a line of 내 차례 no agent row
+/// carries (a mission's, a Hide Bot thread's, an automation's) or a batch
+/// of lines, named by [`crate::core::Notice::kind`] and
+/// [`crate::core::Notice::count`] (mission-126). A machine never hands one
+/// to a build that does not name it: that build is handed an agent's line
+/// alone, as before.
+pub const NOTICE_LINES: &str = "notice_lines";
+/// Reads the sender's full set of standing notification tags.
+pub const NOTICE_STATE: &str = "notice_state";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRange {

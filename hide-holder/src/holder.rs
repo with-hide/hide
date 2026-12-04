@@ -2443,6 +2443,12 @@ impl Asked {
                 .unwrap_or_else(PoisonError::into_inner)
                 .read(lines)
                 .map_err(|error| format!("the screen could not be read: {error}")),
+            Ask::ReadWithScreen { lines } => self
+                .pane
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .read_with_screen(lines)
+                .map_err(|error| format!("the screen could not be read: {error}")),
             Ask::Screen => self
                 .pane
                 .lock()

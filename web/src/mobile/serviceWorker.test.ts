@@ -136,6 +136,23 @@ it("words a new phone paired with a computer, under that computer's name", async
   expect(phone.shown.map(({ title, body }) => `${title}: ${body}`)).toEqual(["build-box: 새 폰이 연결됐어요 · Pixel 9", "build-box: Pixel 9"]);
 });
 
+// mission-126: lines that enter 내 차례 within one window are one notice, worded by the page's batch words with its count and
+// first line; a page from before them words it as its first line, and a single line keeps its own words.
+it("words several lines at once as one notice of 내 차례 with its count and first line", async () => {
+  const phone = phoneWorker();
+  const batch = { title: "Add a dark mode switch", state: "needs_you", status_code: "question", detail: "배포할 환경을 골라 주세요", place: "my-app", kind: "list", count: 3, tag: "hide:list|1700000000000-3" };
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "확인할 것", notice_batch_title: "내 차례 {{count}}건", notice_batch_body: "{{first}} 외 {{rest}}건" });
+  await phone.push(batch);
+  await phone.push({ ...batch, kind: "agent", count: undefined, tag: "node|w1:p1" });
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "확인할 것" });
+  await phone.push(batch);
+  expect(phone.shown).toEqual([
+    { title: "내 차례 3건", body: "Add a dark mode switch 외 2건", tag: "hide:list|1700000000000-3" },
+    { title: "Add a dark mode switch", body: "확인할 것 · 배포할 환경을 골라 주세요 · my-app", tag: "node|w1:p1" },
+    { title: "Add a dark mode switch", body: "확인할 것 · 배포할 환경을 골라 주세요 · my-app", tag: "hide:list|1700000000000-3" },
+  ]);
+});
+
 it("a hosted push stays bound to its registration's device and opens that agent in the loader", async () => {
   for (const room of ["a".repeat(43), "b".repeat(43)]) {
     const handlers = new Map<string, (event: unknown) => void>();

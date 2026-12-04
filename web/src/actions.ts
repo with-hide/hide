@@ -103,7 +103,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, stepBack as stepDeskBack, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -111,7 +111,7 @@ import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
-import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
+import { isRemoteView, remoteBridge, remoteClipboard, type OwnLine, type RemoteWork, type ShownGuestPane } from "./remoteView";
 import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
@@ -1931,12 +1931,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     setRailCounts(shown: boolean) {
       dispatch({ schema_version: 2, kind: "rail_counts_set", payload: { shown } });
     },
-    setDesktopNotifications(enabled: boolean, doneEnabled?: boolean) {
-      dispatch({ schema_version: 2, kind: "desktop_notifications_set", payload: doneEnabled === undefined ? { enabled } : { enabled, done_enabled: doneEnabled } });
-    },
-
-    setDesktopNotificationsDone(enabled: boolean) {
-      dispatch({ schema_version: 2, kind: "desktop_notifications_done_set", payload: { enabled } });
+    setDesktopNotifications(enabled: boolean) {
+      dispatch({ schema_version: 2, kind: "desktop_notifications_set", payload: { enabled } });
     },
 
     /** A screen's one-line introduction was shown, so it is not shown again (B43). */
@@ -1944,9 +1940,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "screen_intro_seen", payload: { screen } });
     },
 
-    /** This desktop window shows agent notifications, or stops; hided judges agent changes only while one does. */
-    wantAgentNotices(wanted: boolean, needsYou = wanted) {
-      dispatch({ schema_version: 2, kind: "desktop_notices", payload: { wanted, needs_you: needsYou } });
+    /** This desktop window shows the notices of 내 차례, or stops; hided rings this computer only while one does. */
+    wantAgentNotices(wanted: boolean) {
+      dispatch({ schema_version: 2, kind: "desktop_notices", payload: { wanted } });
     },
 
     reportComputerUse(inUse: boolean) {
@@ -2157,6 +2153,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openComputerAgent(deviceId: string, pane: string) {
       if (this.openComputerWork(deviceId, { op: "show", pane }) !== "handed") this.focusDevice(deviceId);
+    },
+
+    /** A line of a paired computer's 내 차례 no agent row carries, opened on that computer's screen as its notice opens there; its tile where none can be drawn. */
+    openComputerLine(deviceId: string, line: OwnLine) {
+      if (this.openComputerWork(deviceId, { op: "open", line }) !== "handed") this.focusDevice(deviceId);
     },
 
     focusTool(connection: string) {
@@ -3144,11 +3145,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */
     deskCloseSession() {
       ui().setDeskRoom(closeDeskSession);
-    },
-
-    /** `‹` above a quick view, or Escape with no layer open: one step back (PRD Hide Bot 2 B24, `stepBack`). */
-    deskStepBack() {
-      ui().setDeskRoom(stepDeskBack);
     },
 
     /** `▯|` on 개요, or the same icon in the room's head: this bot room's 개요 folds or unfolds, which the core keeps. */
@@ -4399,7 +4395,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * ⌘E in Desk's room (operator decision 2026-11-27, replacing 2026-11-25's close and reopen of the session): Desk's
      * desk shows, with the keyboard in its area in front, as a work tab's ⌘E opens its right lane, and pressed again
      * folds it, its tabs kept, the keyboard going back to where it was. The session beside Desk stays as it is; `‹ 한눈에`
-     * and Escape close it. A desk with no tab has nothing to show, which only the log says.
+     * closes it. A desk with no tab has nothing to show, which only the log says.
      */
     deskToggleDesk() {
       const view = deskViewOf(rest(), deskThread(ui().deskRoom));

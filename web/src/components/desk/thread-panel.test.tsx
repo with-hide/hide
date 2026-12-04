@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { installKeyboard } from "../../keyboard";
+import { createActions } from "../../actions";
 import { Blob as NodeBlob } from "node:buffer";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -94,7 +96,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
+async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, paneConversation = false, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; paneConversation?: boolean; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
   const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
@@ -104,7 +106,7 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { hande
   const answered = vi.fn();
   const draw = (asked: boolean, shownCard: DeskJob | null = card) => root.render(
     <TooltipProvider>
-      <ThreadPanel job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
+      <ThreadPanel paneConversation={paneConversation} job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
     </TooltipProvider>,
   );
   await act(async () => draw(answer));
@@ -1078,6 +1080,30 @@ it("draws a session's turns as a bot thread's messages: mine as 나 at the left,
   expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);
 });
 
+it.each(["session tab", "terminal conversation"])("copies the source of a question's explanation in the %s", async (place) => {
+  const copied: string[] = [];
+  const { container } = await mount(place === "session tab" ? { ...job, activity: "done" } : null, null, {
+    paneConversation: place === "terminal conversation",
+    onCopy: async (text) => { copied.push(text); return true; },
+  });
+  const explanation = "서명 키는 **내일** 만료돼요.";
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("서명을 확인해 줘"),
+      said(explanation),
+      { sessionUpdate: "tool_call", toolCallId: "choose", title: "AskUserQuestion", kind: "other", status: "pending",
+        _meta: { hide: { question: [{ text: "새 서명 키를 만들까요?", choices: ["새로 만들기", "유지"] }] } } },
+    ],
+    parts: {},
+    sessions: {},
+  });
+  const progress = container.querySelector("[data-rail-progress]");
+  const copy = progress?.closest("[data-desk-message]")?.querySelector<HTMLElement>('[data-desk-post-tool="copy"]');
+  expect(copy).toBeDefined();
+  await act(async () => copy!.click());
+  expect(copied).toEqual([explanation]);
+});
+
 // A picture left out for its size (hide-session's B10) is a line of the operator's with nothing to show: it takes no
 // message and no room, so a page of them moves nothing (session-thread-older.spec.ts reads on past it), and the words
 // after it keep their own head.
@@ -1251,6 +1277,27 @@ it("opens a background end's line in place and folds it with one press", async (
   expect(line().getAttribute("data-conversation-background-line")).toBe("folded");
 });
 
+// Where the agent compacted stands between the messages as no one's divider, ending the agent's message before it,
+// and the messages before it stay (operator 2026-12-04).
+it("draws where the agent compacted as a divider between its messages, the ones before it kept", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("로그인 고쳐 줘"),
+      said("테스트가 실패해요."),
+      { sessionUpdate: "tool_call_update", toolCallId: "compaction:5000", _meta: { hide: { at_ms: 5_000, compaction: true } } },
+      said("고쳤어요."),
+    ],
+    parts: {}, sessions: {},
+  } as ThreadPage);
+  const lines = container.querySelectorAll<HTMLElement>("[data-conversation-compaction]");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]!.textContent).toBe("Conversation summarized");
+  expect(lines[0]!.closest("[data-desk-message]")).toBeNull();
+  const words = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-text]"), (node) => node.textContent);
+  expect(words).toEqual(["테스트가 실패해요.", "고쳤어요."]);
+});
+
 it("tells parts apart by what they lead to, not by how they are drawn or typed", async () => {
   const { container } = await mount({ ...job, activity: "done" });
   await shown({
@@ -1298,11 +1345,11 @@ it("draws a message's steps on one rail its words break, and a session's end as 
   const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
   // The operator's words stand on no rail.
   expect(messages.filter((one) => one.dataset.deskMessage === "me").flatMap(rail)).toEqual([]);
-  // The agent's message: a thought, the run's counts and the new session on one rail, then the words, then one step alone.
+  // The agent's intermediate words join the activity rail with the calls on both sides.
   expect(messages.filter((one) => one.dataset.deskMessage === "agent").flatMap(rail)).toEqual([
-    ["step", "down"], ["step", "up down"], ["agent", "up"],
-    ["step", "alone"],
+    ["step", "down"], ["step", "up down"], ["agent", "up down"], ["step", "up down"], ["step", "up"],
   ]);
+  expect(container.querySelector("[data-rail-progress]")?.textContent).toBe("세션 하나를 띄웠어요");
   // Each step's line has no kind icon of its own; the rail's mark leads it.
   expect(container.querySelector("[data-desk-message] [data-tool-mark]")).toBeNull();
   // The end is a check in release-check's own message, whose head names it, so the node says only how it ended.
@@ -1837,13 +1884,13 @@ it("folds several questions to 확인할 것 N and the first, unfolds them under
   expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
 });
 
-it("folds the unfolded question list on Esc before Esc reaches the panel it stands in", async () => {
+it("folds the unfolded question list on Esc before Esc reaches what is under it", async () => {
   const asks: AskLine[] = [
     { id: "missed-1-0", text: "다크도 찍을지", at_unix_ms: 1_500 },
     { id: "missed-2-0", text: "본인 확인을 직접 해 줄 수 있는지", at_unix_ms: 2_500 },
   ];
-  const panel = vi.fn();
-  const pop = useUiStore.getState().pushEscape(panel);
+  const under = vi.fn();
+  const pop = useUiStore.getState().pushEscape(under);
   try {
     const { container } = await mount(job, null, { asks });
     await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
@@ -1853,9 +1900,9 @@ it("folds the unfolded question list on Esc before Esc reaches the panel it stan
     // Esc runs the innermost layer, as keyboard.ts does.
     await act(async () => useUiStore.getState().escapeLayers.at(-1)!());
     expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
-    expect(panel).not.toHaveBeenCalled();
-    // Folded, the next Esc is the panel's again.
-    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(panel);
+    expect(under).not.toHaveBeenCalled();
+    // Folded, the next Esc is the layer's under it again.
+    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(under);
   } finally {
     pop();
   }
@@ -2197,21 +2244,35 @@ it("draws no working line and no ■ while the agent rests and its row waits on 
   expect(container.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
-// Mission-115 (stop-sync): Esc in the conversation's box stops the turn as ■ does while the agent works, and does
-// nothing new at rest or while it asks, where Escape keeps closing the session beside Desk.
-it("stops the turn with Esc in the box while the agent works, and leaves Esc alone at rest and while it asks", async () => {
+// Mission-115 (stop-sync), operator decision 2026-12-04: Escape is ■'s press while the agent works and nothing at rest or
+// while it asks. Beside Desk it reaches ■ from anywhere on the screen, through the shell's one Escape owner; over a pane,
+// whose screen holds other agents' terminals, only from the box.
+it.each(["desk", "workspace"] as const)("stops the turn with Escape as ■ does while the agent works, and does nothing at rest or while it asks (%s)", async (screen) => {
+  await act(async () => useUiStore.setState({ screen: { kind: screen }, escapeLayers: [], escapeStops: [] }));
   const { actions, box } = await mount();
-  // The shell's one Escape owner answers the innermost layer first (`keyboard.ts`), as it is called here.
-  const esc = async () => act(async () => { box().focus(); useUiStore.getState().escapeLayers.at(-1)?.(); });
-  await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
-  await esc();
-  expect(actions.interruptThread).not.toHaveBeenCalled();
-  await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
-  await esc();
-  expect(actions.interruptThread).not.toHaveBeenCalled();
-  await act(async () => useShellStore.setState({ agents: [workingRow()] }));
-  await esc();
-  expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
+  const remove = installKeyboard(createActions(() => true));
+  // The box's focus is drawn before the press, as a person's is.
+  const esc = async (from: HTMLElement) => {
+    await act(async () => from.focus());
+    await act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  };
+  try {
+    await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
+    await esc(box());
+    await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
+    await esc(box());
+    expect(actions.interruptThread).not.toHaveBeenCalled();
+    await act(async () => useShellStore.setState({ agents: [workingRow()] }));
+    await act(async () => box().blur());
+    await esc(document.body);
+    expect(actions.interruptThread).toHaveBeenCalledTimes(screen === "desk" ? 1 : 0);
+    if (screen === "workspace") {
+      await esc(box());
+      expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
+    }
+  } finally {
+    remove();
+  }
 });
 
 // CR-08/F9: a lost stop answer must recover like another accepted command,

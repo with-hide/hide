@@ -1,11 +1,12 @@
 //! The approved human cause, an inactivity warning its observer did not
-//! confirm, takes the durable store reservation and the existing external
-//! channels. No retry can follow a consumed reservation. A letter that ends
+//! confirm, takes the durable store reservation once per quiet episode; the
+//! watched row then stands in the operator's turn (`agent_state::escalation`),
+//! which is the only notice of it. A letter that ends
 //! with no recipient tells only its sender (PRD letters-missions-simplify
 //! B7), never the operator.
 use super::ledger::Ledger;
 use super::watch::Watch;
-use super::worker::{HumanNotice, HumanNoticeKind};
+use super::worker::HumanNotice;
 
 const NOTICE_LIMIT: usize = 8;
 
@@ -43,9 +44,6 @@ pub(super) fn claim(ledger: &mut Ledger, now: u64) -> Vec<HumanNotice> {
         notices.push(HumanNotice {
             id: watch.id.clone(),
             actor: watch.target.clone(),
-            kind: HumanNoticeKind::ObserverUnconfirmed,
-            recipient: watch.parent.name.clone(),
-            about: watch.target.name.clone(),
         });
         ledger.watches[index].operator_notified = true;
     }
@@ -108,11 +106,6 @@ mod tests {
         let notices = claim(&mut ledger, due);
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].actor.pane_id, "target");
-        assert_eq!(notices[0].kind, HumanNoticeKind::ObserverUnconfirmed);
-        assert_eq!(
-            (notices[0].recipient.as_str(), notices[0].about.as_str()),
-            ("parent", "target")
-        );
         assert!(ledger.letters.is_empty(), "a warning is no letter");
         let mut restored: Ledger = serde_json::from_slice(&ledger.bytes().unwrap()).unwrap();
         assert!(claim(&mut restored, due + SECOND_WARNING_MS).is_empty());

@@ -22,11 +22,13 @@ function shape(rows: readonly DeskRow[]): string[] {
       case "item":
         return [`item:${row.item.kind}`];
       case "segment":
-        return row.segment.rows.map((one) => (one.kind === "text" ? `text:${one.line.text}` : one.kind === "run" ? `run:${one.run.lines.length}` : one.kind === "letter" ? `letter:${one.letter.text}` : one.kind === "foot" ? `foot:${one.live?.id ?? ""}` : one.kind));
+        return row.segment.rows.map((one) => (one.kind === "text" || one.kind === "progress" ? `${one.kind}:${one.line.text}` : one.kind === "run" ? `run:${one.run.lines.length}` : one.kind === "letter" ? `letter:${one.letter.text}` : one.kind === "foot" ? `foot:${one.live?.id ?? ""}` : one.kind));
       case "end":
         return ["end"];
       case "cut":
         return [`cut:${row.source.cut}`];
+      case "compaction":
+        return ["compaction"];
     }
   });
 }
@@ -55,7 +57,7 @@ describe("deskRows", () => {
   });
 
   it("draws where background work ended as its own line, joined to the call that started it in an earlier turn, and draws its start nowhere", () => {
-    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_background`), in the reader's shape.
+    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_mark`), in the reader's shape.
     const started: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "toolu_1", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "make candidate" }, _meta: { hide: { at_ms: 1_000 } } } };
     const mark: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call_update", toolCallId: "bg:b1", _meta: { hide: { at_ms: 1_100, background_start: { kind: "command", call: "toolu_1" } } } } };
     const ended: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "bg:b1", title: "", kind: "execute", status: "failed", _meta: { hide: { at_ms: 16_000, background_end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } } } } };
@@ -67,6 +69,52 @@ describe("deskRows", () => {
     expect({ command: line.line.command, durationMs: line.line.durationMs, end: line.line.end }).toEqual({ command: "make candidate", durationMs: 15_000, end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } });
   });
 
+  it("keeps streamed code whole when a background command ends while the live turn writes it", () => {
+    const opening = "확인 중이에요.\n\n```sh";
+    const body = `${opening}\n  printf ok`;
+    const code = `${body}\n\`\`\``;
+    const end: DeskTurnLine = { kind: "tool", at: bytes(opening), call: { sessionUpdate: "tool_call", toolCallId: "bg:1", title: "", _meta: { hide: { at_ms: 105, background_end: { result: "ended", kind: "command", description: "Build the candidate" } } } } };
+    const live: DeskTurnSource = { key: "live", text: body, lines: [end], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    const working = { ...closed, working: true };
+    expect(shape(deskRows([], live, working).rows)).toEqual([`text:${body}`, "background", "foot:"]);
+    expect(shape(deskRows([], { ...live, text: `${code}\n\n다음 확인.` }, working).rows)).toEqual([`text:${code}`, "background", "text:다음 확인.", "foot:"]);
+  });
+
+  it("keeps a fence whole whether a canceled task's start is in the conversation or outside it", () => {
+    const opening = "확인 중이에요.\n\n```sh";
+    const body = `${opening}\n  printf ok`;
+    const code = `${body}\n\`\`\``;
+    const done = `${code}\n\n다음 확인.`;
+    const start: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call_update", toolCallId: "bg:cancel", _meta: { hide: { at_ms: 100, background_start: { kind: "command" } } } } };
+    const end: DeskTurnLine = { kind: "tool", at: bytes(opening), call: { sessionUpdate: "tool_call", toolCallId: "bg:cancel", title: "", _meta: { hide: { at_ms: 105, background_end: { result: "stopped" } } } } };
+    const live: DeskTurnSource = { key: "live", text: body, lines: [end], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    const working = { ...closed, working: true };
+    expect(shape(deskRows([], live, working).rows)).toEqual([`text:${body}`, "foot:"]);
+    expect(shape(deskRows([], { ...live, text: done }, working).rows)).toEqual([`text:${done}`, "foot:"]);
+    const earlier = reply(1, "명령을 시작했어요.", [start]);
+    expect(shape(deskRows([earlier], live, working).rows)).toEqual(["text:명령을 시작했어요.", `text:${body}`, "background", "foot:"]);
+    expect(shape(deskRows([earlier], { ...live, text: done }, working).rows)).toEqual(["text:명령을 시작했어요.", `text:${code}`, "background", "text:다음 확인.", "foot:"]);
+    const saved = reply(2, done, [end]);
+    expect(shape(deskRows([saved], null, closed).rows)).toEqual([`text:${done}`]);
+    expect(shape(deskRows([earlier, saved], null, closed).rows)).toEqual(["text:명령을 시작했어요.", `text:${code}`, "background", "text:다음 확인."]);
+  });
+
+  // Mission-124 compaction-line: the core keeps where the agent compacted beside the reply's lines, with the place
+  // among them it decided (`before`), so a call or a card at the same place in the words keeps its side of the line.
+  it("draws where the bot's agent compacted as a line between the answer's lines, before the one the core placed it before", () => {
+    const at = bytes("앞 말. ");
+    const items = [approval(5), reply(1, "앞 말. 뒷 말.", [call(0, "a"), call(at, "b"), { kind: "item", at, id: 5 }, call(at, "c")], { compactions: [{ at, before: 2, at_ms: 2_000 }] })];
+    const { rows } = deskRows(items, null, closed);
+    expect(shape(rows)).toEqual(["run:1", "text:앞 말.", "run:1", "compaction", "item:approval", "run:1", "text:뒷 말."]);
+    expect(rows.filter((row) => row.kind === "compaction")).toHaveLength(1);
+    // A reply from before the field, or with none, draws as it did.
+    expect(shape(deskRows([reply(2, "앞 말. 뒷 말.", [call(0, "a"), call(at, "b")])], null, closed).rows)).toEqual(["run:1", "text:앞 말.", "run:1", "text:뒷 말."]);
+  });
+
+  it("keeps a wordless answer's end row beside where its agent compacted", () => {
+    expect(shape(deskRows([reply(1, "", [], { compactions: [{ at: 0, before: 0, at_ms: 1 }] })], null, closed).rows)).toEqual(["compaction", "end"]);
+  });
+
   it("opens a run the operator unfolded under its gray line", () => {
     const items = [reply(1, "끝.", [call(0, "a"), call(0, "b")])];
     const first = deskRows(items, null, closed).rows[0];
@@ -76,8 +124,8 @@ describe("deskRows", () => {
   });
 
   it("puts the call running now under the owl while the turn works, out of its gray line", () => {
-    const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
-    expect(shape(deskRows([user(1)], live, { open: new Set(), working: true }).rows)).toEqual(["item:user", "run:1", "text:찾았어요.", "foot:live~b"]);
+    const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    expect(shape(deskRows([user(1)], live, { open: new Set(), working: true }).rows)).toEqual(["item:user", "run:1", "progress:찾았어요.", "foot:live~b"]);
     // With nothing written or run yet, the owl stands alone.
     expect(shape(deskRows([user(1)], { ...live, text: "", lines: [] }, { open: new Set(), working: true }).rows)).toEqual(["item:user", "foot:"]);
   });

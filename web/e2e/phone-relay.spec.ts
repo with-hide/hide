@@ -693,13 +693,13 @@ test("an already subscribed phone gives its subscription again once a connection
   await pair(page, relay);
   const subscriptions = () => relay.received.filter((frame) => frame.type === "push_subscription");
   await expect.poll(() => subscriptions().length).toBe(1);
-  expect(subscriptions()[0]).toMatchObject({ opens: ["own"] });
+  expect(subscriptions()[0]).toMatchObject({ opens: ["own", "list"] });
   await page.reload();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
   await expect.poll(() => subscriptions().length).toBe(2);
   // The same subscription, not a new one; that a later sync on the same connection gives nothing more is
   // `reconnecting reconciles a subscription after unchanged`.
-  expect(subscriptions()[1]).toMatchObject({ subscription: subscriptions()[0]!.subscription, opens: ["own"] });
+  expect(subscriptions()[1]).toMatchObject({ subscription: subscriptions()[0]!.subscription, opens: ["own", "list"] });
 });
 
 test("a receiving choice that cannot be saved survives visibility and Settings remount", async ({ page, relay }) => {
@@ -818,7 +818,7 @@ for (const reason of ["unchanged", "gone", "key_changed"]) test(`reconnecting re
     // No new subscription: the same one is given again once on the new connection, saying what this phone opens.
     const given = relay.received.filter((frame) => frame.type === "push_subscription");
     expect(given).toHaveLength(2);
-    expect(given[1]).toMatchObject({ subscription: before, opens: ["own"] });
+    expect(given[1]).toMatchObject({ subscription: before, opens: ["own", "list"] });
     return;
   }
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_subscription").length).toBe(2);
@@ -978,6 +978,9 @@ test.describe("the Android app's notifications", () => {
         "HidePush.registration": () => granted() ? answer() : { found: false },
         "HidePush.forget": () => ({}),
         "HidePush.takeOpen": () => ({}),
+        // No notification is shown in this page's stand-in, so there is nothing to close.
+        "HidePush.notices": () => ({ rooms: [], delivered: [] }),
+        "HidePush.settle": () => ({ closed: 0 }),
       };
       Object.assign(window, { Capacitor: {
         getPlatform: () => "android",
@@ -1005,7 +1008,7 @@ test.describe("the Android app's notifications", () => {
     const receive = await openAndroidApp(page, relay);
     await expect(page.locator('[data-phone-notifications="off"]')).toBeVisible();
     await receive.click();
-    await expect.poll(() => registrations(relay)).toEqual([{ type: "fcm_registration", token: REGISTRATION.token, key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth }, opens: ["own"] }]);
+    await expect.poll(() => registrations(relay)).toEqual([{ type: "fcm_registration", token: REGISTRATION.token, key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth }, opens: ["own", "list", "notice_state"] }]);
     await expect(page.locator('[data-phone-notifications="on"]')).toBeVisible();
     await expect(receive).toHaveAttribute("aria-checked", "true");
   });

@@ -46,7 +46,7 @@ function bot(id: string, over: Partial<PhoneBot> = {}): PhoneBot {
 }
 
 function row(number: number, over: Partial<PhoneThreadRow> = {}): PhoneThreadRow {
-  return { number, bot: "deploy", at_unix_ms: NOW - 60_000, last_at_unix_ms: NOW - 30_000, agent: "claude", title: "Check the 1.3.1 signing", files: 0, replies: 1, sessions: 0, state: "asking", wait: null, unread: false, mark: "turn", mark_read: false, blocked: null, rev: 3, line: { kind: "text", text: "Make a new signing key?" }, ...over };
+  return { number, bot: "deploy", at_unix_ms: NOW - 60_000, last_at_unix_ms: NOW - 30_000, last_reply_at_unix_ms: NOW - 30_000, agent: "claude", title: "Check the 1.3.1 signing", files: 0, replies: 1, sessions: 0, state: "asking", wait: null, unread: false, mark: "turn", mark_read: false, blocked: null, rev: 3, line: { kind: "text", text: "Make a new signing key?" }, ...over };
 }
 
 const ASK: PhoneBotAsk = { id: "desk:12:40", thread: 12, bot: "deploy", title: "Check the 1.3.1 signing", since_unix_ms: NOW - 30_000, ask: { kind: "bot", line: "Make a new signing key?" } };
@@ -140,6 +140,8 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
     expect(q('[data-phone-tab="bots"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await click('[data-phone-tab="bots"]');
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);
+    // A reply not read is green, as the desktop's tile (operator 2026-12-04); blue means work in progress.
+    expect(document.querySelector('[data-phone-bot="notes"] [data-bot-dot="unread"]')?.className).toContain("bg-success");
     expect(q("[data-phone-bot=hide] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("hide");
     expect(q("[data-phone-bot=deploy] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("fox:teal");
     expect(q("[data-phone-start]")).toBeNull();
@@ -148,6 +150,43 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
     await serve({ type: "bots", bots: [], rows: [] });
     expect(q('[data-phone-tab="bots"]')).toBeNull();
     expect(q("[data-phone-bots]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows a green unread dot alongside an open question and keeps the question's mark after reading", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, rows: [row(12, { unread: true })] });
+    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-bot="deploy"] button');
+    const thread = () => q('[data-phone-thread-row="12"]')!;
+    const left = () => thread().querySelector('[data-bot-dot="unread"]');
+    const face = () => thread().querySelector('[data-bot-face-with-dot="reply"]')!;
+    const status = () => face().querySelector("[data-phone-thread-state]");
+    expect(left()?.className).toContain("bg-success");
+    expect(face().querySelector("[data-bot-face]")).not.toBeNull();
+    expect(face().querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
+    expect(status()?.getAttribute("data-mark")).toBe("turn");
+    const replies = thread().querySelector('[data-phone-thread-replies="1"]');
+    expect(replies?.textContent).toBe("1 reply");
+    const clock = thread().querySelector("[data-phone-thread-line] time");
+    expect(clock?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
+    expect(clock?.nextElementSibling?.textContent).toBe("Make a new signing key?");
+
+    await serve(BOTS);
+    expect(left()).toBeNull();
+    expect(status()?.getAttribute("data-mark")).toBe("turn");
+
+    await serve({ ...BOTS, rows: [row(12, { state: "thinking", mark: "going", replies: 2, last_at_unix_ms: NOW, rev: 4 })] });
+    const duringFollowup = thread().querySelector("[data-phone-thread-line] time");
+    expect(duringFollowup?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
+    expect(duringFollowup?.nextElementSibling?.textContent).toBe("Make a new signing key?");
+
+    await serve({ ...BOTS, rows: [row(12, { last_reply_at_unix_ms: undefined, rev: 5 })] });
+    expect(thread().querySelector("[data-phone-thread-line] time")).toBeNull();
+    expect(thread().querySelector("[data-phone-thread-line]")?.textContent).toContain("Make a new signing key?");
   } finally {
     await unmount();
   }
@@ -178,6 +217,52 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
     expect(q("[data-phone-bot-answer]")!.getAttribute("data-phone-bot-answer")).toBe("sending");
     await answer({ ok: true });
     expect(q("[data-phone-bot-answer]")!.getAttribute("data-phone-bot-answer")).toBe("true");
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows a question's explanation on the rail even when there is no closing reply", async () => {
+  const { q, all, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "done" as const, sessions: [], missions: [] };
+    const items = [
+      ...page().items,
+      { ...reply, progress: [{ text: "The **signing key** expires tomorrow.", before: 40 }], command_finished: false },
+      { ...reply, id: 42, command_finished: true },
+    ];
+    await answer({ ok: true, value: { ...page(), items } });
+    const explanation = q("[data-phone-bot-progress] [data-rail-progress]")!;
+    const question = q("[data-phone-bot-card=waiting]")!;
+    expect(explanation.textContent).toContain("The signing key expires tomorrow.");
+    expect(explanation.querySelector("strong")?.textContent).toBe("signing key");
+    expect(explanation.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const replies = all('[data-phone-bot-item="reply"]');
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.textContent).toContain("Command finished");
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows that an empty reply was stopped, with or without saved progress", async () => {
+  const { all, q, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const saved = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "stopped" as const, sessions: [], missions: [] };
+    const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped] } });
+    const replies = all('[data-phone-bot-reply="stopped"]');
+    expect(replies.map((reply) => reply.textContent)).toEqual([
+      expect.stringMatching(/ · Stopped$/),
+      expect.stringMatching(/ · Stopped$/),
+    ]);
+    const progress = q('[data-phone-bot-progress="42"]')!;
+    expect(progress.textContent).toContain("Checking the existing key.");
+    expect(progress.compareDocumentPosition(replies[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   } finally {
     await unmount();
   }

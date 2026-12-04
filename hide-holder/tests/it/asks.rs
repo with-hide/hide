@@ -33,7 +33,10 @@ fn refusal(holder: &Holder, question: Ask) -> CloseReason {
 fn a_read_leaves_the_screen_connection_and_its_scroll_position_as_they_were() {
     let home = Home::new();
     let lines: String = (0..300).map(|line| format!("line-{line:04}\r\n")).collect();
-    let script = Script::new(&home, vec![format!("{lines}marker-end").into_bytes()]);
+    let script = Script::new(
+        &home,
+        vec![format!("{lines}\x1b[2mmarker-end\x1b[0m").into_bytes()],
+    );
     let holder = script.start(&home);
     let mut connection = holder.open();
     connection.wait_for_drawn("marker-end");
@@ -69,7 +72,26 @@ fn a_read_leaves_the_screen_connection_and_its_scroll_position_as_they_were() {
         connection.fragments.len() > before
     });
     let scrolled = connection.fragments.clone();
-    let _ = holder.read(MAX_READ_LINES);
+    let (plain, cut) = holder.read(MAX_READ_LINES);
+    let read = ask(
+        &holder.socket,
+        Ask::ReadWithScreen {
+            lines: MAX_READ_LINES,
+        },
+        PROTOCOL_VERSION,
+        Instant::now() + HANG_LIMIT,
+    )
+    .unwrap();
+    let Answer::ReadWithScreen {
+        text,
+        truncated,
+        screen: Some(screen),
+    } = read
+    else {
+        panic!("missing active screen: {read:?}");
+    };
+    assert_eq!((text, truncated), (plain, cut));
+    assert!(screen.contains("\x1b[2mmarker-end"), "{screen:?}");
     let _ = ask(
         &holder.socket,
         Ask::Processes,

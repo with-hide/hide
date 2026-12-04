@@ -144,6 +144,12 @@ pub(crate) struct ThreadLine {
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The instructions `session` was told, by their digest
+    /// (`hide_desk::instructions_digest`): a session loaded again under
+    /// another is told the current ones once. None for a session kept before
+    /// the digest was, which was told older instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<String>,
     /// The first post, cut at [`LINE_TEXT_BYTES`] on a character.
     pub text: String,
     #[serde(default)]
@@ -163,6 +169,9 @@ pub(crate) struct ThreadLine {
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
+    /// The same reply's time, when known in the persisted index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_ms: Option<u64>,
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
@@ -371,6 +380,7 @@ impl ThreadLine {
             model: None,
             effort: None,
             session: None,
+            guide: None,
             text: text[..end].to_owned(),
             text_cut: end < text.len(),
             files: file_count(files),
@@ -379,6 +389,7 @@ impl ThreadLine {
             replies: 0,
             spawned: Vec::new(),
             last_reply: None,
+            last_reply_at_ms: None,
             seen: 0,
             verdict: None,
             line_since_ms: None,
@@ -482,11 +493,13 @@ impl ThreadLine {
                 _ => false,
             })
             .count() as u32;
-        let last = items
-            .iter()
-            .rposition(|item| matches!(item, DeskItem::Reply { .. }));
-        self.last_reply = last.map(|at| items[at].id());
-        self.preview = last.and_then(|at| preview(&items[at], items));
+        let last = items.iter().rev().find_map(|item| match item {
+            DeskItem::Reply { id, at_ms, .. } => Some((*id, *at_ms, item)),
+            _ => None,
+        });
+        self.last_reply = last.map(|(id, _, _)| id);
+        self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
+        self.preview = last.and_then(|(_, _, item)| preview(item, items));
         self.queued = body.queued.len() as u32;
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;
         if body.queued.is_empty() {

@@ -1,7 +1,7 @@
 // A clock time on a Hide Bot post or message (Doop page `가독성 (Slack처럼) 12-03`: every time in mono figures).
 
 import { formatDateTime } from "../../i18n/format";
-import { useInterfaceTranslation } from "../../i18n/client";
+import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 

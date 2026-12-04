@@ -29,6 +29,19 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, header: &Value, thread: &mut Thread) {
+    // Where Codex compacted; the history it kept is not drawn again.
+    if crate::codex_compacted(record) {
+        thread.compacted();
+        return;
+    }
+    if matches!(
+        record["method"].as_str(),
+        Some("configWarning" | "deprecationNotice")
+    ) {
+        thread.skip("program_notice");
+        return;
+    }
+
     let payload = &record["payload"];
     let paginated = header["payload"]["history_mode"] == "paginated";
     let cwd = header["payload"]["cwd"].as_str().unwrap_or_default();
@@ -45,6 +58,9 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
         (Some("response_item"), Some("message")) => message(payload, thread),
         (Some("response_item"), Some("reasoning")) => reasoning(payload, thread),
         (Some("event_msg"), Some("item_completed")) => item(payload, paginated, cwd, thread),
+        (Some("event_msg"), Some("warning" | "error" | "deprecation_notice")) => {
+            thread.skip("program_notice");
+        }
         (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
             if let Some(turn) = payload["turn_id"].as_str() {
                 thread.turn_ended(turn);
@@ -229,8 +245,9 @@ fn item(payload: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
             thread.result(id, Outcome::default());
         }
         // The operator's and the agent's messages and the reasoning are
-        // read from their `response_item` records; the rest (compaction,
-        // sleep, subagent activity) is not conversation.
+        // read from their `response_item` records, and a compaction from its
+        // `compacted` record; the rest (sleep, subagent activity) is not
+        // conversation.
         Some(
             "UserMessage" | "AgentMessage" | "Reasoning" | "ContextCompaction" | "Extension"
             | "SubAgentActivity" | "FunctionCallOutput",
