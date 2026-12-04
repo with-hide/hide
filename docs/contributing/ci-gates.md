@@ -126,6 +126,16 @@ The checker does not stage, stash, restore or modify files.
 When a check fails, reuse the documented owner (`web/src/components/ui` for a `System /` part, `web/src/components` for a `Component /`) or fix the source; see [docs/DESIGN_WORKFLOW.md](../../docs/DESIGN_WORKFLOW.md) for the token/System-part/Component procedures.
 Keep visual acceptance separate: a passing check proves the public source contracts, not that a composition looks right; human review of gallery or app captures, recorded under `agents/runs/<slug>/`, is what proves that.
 
+### Agent hooks
+
+The `PreToolUse` hooks under `scripts/hooks/` are registered for Claude Code in `.claude/settings.json` and for Codex in `~/.codex/hooks.json`; the guide named beside each owns its rule.
+
+| Hook | Refuses | Guide |
+| --- | --- | --- |
+| `docs-size-cap.sh` | an agent's edit that would leave a Markdown file over 60 KB and larger than before | [docs/README.md, Splitting a document](../README.md#splitting-a-document) |
+| `design-guide-first.sh` | the first edit of a web source or the tokens in an agent session until `docs/DESIGN_GUIDE.md` has been read in that session | [docs/DESIGN_GUIDE.md](../DESIGN_GUIDE.md) |
+| `root-worktree-main-only.sh` | a `git checkout`/`git switch` off `main` in the root worktree, answered with the `git worktree add` form to use instead | [docs/build/build-output.md](../build/build-output.md) |
+
 ## Local gates
 
 `merge-order.py` runs in no CI job, and a green `verify` says nothing about it.
