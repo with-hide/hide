@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -151,6 +151,14 @@ An ownership or link refusal logs the reason and lets the delete finish with the
 A disappearing child, a permission error or another removal error leaves the bot marked for a retry.
 A step that fails keeps the mark, and the next start goes on from what is on disk, never while the bots or the thread index cannot be read.
 The sessions they started run on as the operator's by the rule a thread that left already follows (`Runtime::bot_work_kept`); `running` counts every live one, a mission's Conductor that one of them became and its workers among them.
+
+### A thread's tab
+
+Each bot has one reserved group in a checkout, and each of its threads one tab in it (operator decision 2026-12-04, ADR 0050, Agent groups): the thread's first session in that checkout makes its own tab the thread's tab, moved into the bot's group by membership alone, and every later session of the thread is split into that tab, halving its largest pane across its long side (down when the pane is less than twice as wide as tall), the newest of equal ones; a tab no window measured reads as 160 by 44 (`runtime/desk/thread_tab.rs`, `desk_thread_place`).
+The one step that moves a delegated child to its own tab (`relocate_delegated_child_panes`) places them, a session of a bot thread being its second target: it asks the engine for `PaneControlAction::MoveBeside` (the engine's `move_pane_beside`, which closes the emptied tab), one move per thread tab at a time, since the engine runs one geometry operation per tab, so sessions starting together go in one after another; a move is done when the engine's layout shows the pane in the tab, and a refused one is asked again after 5 seconds.
+A closed thread tab is forgotten, so the thread's next session makes its tab again; a session the operator moved out of the bot's group stays where they put it, a Conductor a thread started is the operator's own and never placed (D-39, `bot_work_kept` lays no thread on it), and a session on a connected device stays in its own tab (`docs/INSTALL.md`, What each system supports).
+The one shared group of an older Hide is read as the default bot's, and each session in it of another bot moves, by membership, into its own bot's group, the first of each thread becoming the thread's tab; no pane is moved in the engine for the update.
+A thread tab's sessions are drawn in its checkout's sidebar tree under the tab and nowhere else among the operator's lists (`docs/status-model/ownership.md`).
 
 ### The old room on `main` until the screen lands
 

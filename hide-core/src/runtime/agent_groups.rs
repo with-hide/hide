@@ -230,6 +230,9 @@ impl Runtime {
                 GroupError::DuplicateName => "A group with that name already exists.",
                 GroupError::GroupLimit => "At most 32 groups can belong to a checkout.",
                 GroupError::NoUndo => "The group can no longer be restored.",
+                GroupError::BotNamed => {
+                    "A bot's group is named after its bot. Rename the bot in its room instead."
+                }
                 GroupError::StartPending => {
                     "A start is still being confirmed in this tab. Check its result before moving or closing it."
                 }

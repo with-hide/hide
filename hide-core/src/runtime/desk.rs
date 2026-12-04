@@ -31,6 +31,7 @@ mod seat;
 mod seats;
 mod thread_call;
 pub(super) mod thread_cards;
+pub(super) mod thread_tab;
 mod threads;
 pub(super) mod views;
 mod worker;
@@ -3375,6 +3376,32 @@ impl Runtime {
                 settled_ask: 0,
             },
         )
+    }
+
+    /// A made bot `id` named `name`, beside the default one.
+    pub(in crate::runtime) fn test_make_bot(&mut self, id: &str, name: &str) {
+        // A list with a made bot was read, from a folder of the test's own.
+        let folder = self.test_dirs.first().expect("a test's own folder").path().join("desk");
+        self.desk.bots.test_read_from(folder);
+        let mut bot = self.desk.bots.list.bots[0].clone();
+        bot.id = id.to_owned();
+        bot.name = name.to_owned();
+        self.desk.bots.list.bots.push(bot);
+    }
+
+    /// Thread `thread` started the session `intent`, as its admission
+    /// records it; `bot` is the bot whose room it is in, none for the
+    /// default bot's.
+    pub(in crate::runtime) fn test_thread_started(
+        &mut self,
+        thread: u64,
+        bot: Option<&str>,
+        intent: &str,
+    ) {
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.bot = bot.map(str::to_owned);
+        }
+        self.desk_thread_spawned(thread, intent);
     }
 
     /// The newest thread's conversation, for a test that writes one.

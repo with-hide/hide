@@ -399,7 +399,7 @@ impl Runtime {
     /// Thread `thread` started the session `intent`: its line keeps it,
     /// within its cap, the sessions still waiting or holding a place kept
     /// first.
-    fn desk_thread_spawned(&mut self, thread: u64, intent: &str) {
+    pub(super) fn desk_thread_spawned(&mut self, thread: u64, intent: &str) {
         let full = self.desk.threads.line(thread).is_some_and(|line| {
             line.spawned.len() >= crate::desk::thread_store::MAX_SPAWNED
                 && !line.spawned.iter().any(|spawned| spawned.intent == intent)
@@ -1715,8 +1715,8 @@ fn output_kind(display: &crate::view_layout::Display) -> crate::model::DeskOutpu
 }
 
 impl Runtime {
-    /// Follows Desk's jobs as a publish moves their rows: a new session's
-    /// tab goes into its checkout's reserved Desk group once, the operator's
+    /// Follows Desk's jobs as a publish moves their rows: a session's
+    /// placement in its bot's group (`desk_thread_place`), the operator's
     /// close, move out of the group and typing are remembered, a watch
     /// follows each, a freed place starts the next in the queue, and the
     /// section is sent again only when a card moved.
@@ -1788,16 +1788,21 @@ impl Runtime {
                 next.joined = true;
             }
             if spawn.machine.is_none() && !next.closed && !next.moved_out {
-                // Its pane's tab is placed once, from whatever group it
-                // opened in; out of the group after that is the operator's
-                // move.
-                match self.desk_tab_group(&pane) {
-                    Some((_, _, Some(true))) => next.grouped = true,
-                    Some((path, tab, _)) if !next.grouped => {
-                        next.grouped = self.desk_place_in_group(&path, &tab);
+                // Its pane is placed once, in its bot's group, by the step
+                // that places panes (`desk_thread_place`); out of the group
+                // after that is the operator's move. A session that is no
+                // thread's work (a handoff, a Conductor: D-39) is never
+                // placed, and stays the operator's wherever it opened.
+                let bot = self
+                    .desk_intent_thread(&spawn.intent)
+                    .and_then(|thread| self.desk_thread_bot(thread))
+                    .unwrap_or_else(|| crate::desk::bots::DEFAULT_BOT.to_owned());
+                match self.desk_job_standing(&pane, &bot) {
+                    Some((_, _, super::thread_tab::Standing::Own)) => next.grouped = true,
+                    Some((_, _, super::thread_tab::Standing::Operator)) if next.grouped => {
+                        next.moved_out = true;
                     }
-                    Some(_) => next.moved_out = true,
-                    None => {}
+                    _ => {}
                 }
             }
             // A session the thread started as its child already has the
@@ -2058,7 +2063,7 @@ impl Runtime {
     }
 
     /// Whether the operator is closing or closed the pane.
-    fn desk_pane_closed(&self, pane: &str) -> bool {
+    pub(super) fn desk_pane_closed(&self, pane: &str) -> bool {
         use crate::recent_closed::ClosedItem;
         self.panes_closing.contains(pane)
             || self
@@ -2071,67 +2076,6 @@ impl Runtime {
                 }
                 _ => false,
             })
-    }
-
-    /// The checkout path and tab holding `pane` on this machine, and whether
-    /// that tab is in the reserved Desk group (`None` while it is in no group).
-    fn desk_tab_group(&self, pane: &str) -> Option<(String, String, Option<bool>)> {
-        let (checkout_id, tab) = self.checkout_tab_holding_pane(pane)?;
-        let path = self
-            .catalog_workspaces()
-            .filter(|workspace| workspace.device_id == self.node.as_str())
-            .flat_map(|workspace| &workspace.checkouts)
-            .find(|checkout| checkout.id == checkout_id)?
-            .path
-            .clone();
-        let view = self
-            .workspace_views
-            .as_ref()?
-            .views
-            .get(self.node.as_str(), &path)?;
-        let group = view.agent_tab_group(&tab)?;
-        let desk = view
-            .reserved_agent_group(crate::agent_groups::GroupRole::Desk)
-            .map(|item| item.id.as_str());
-        let in_desk = group.map(|group| Some(group) == desk);
-        Some((path, tab, in_desk))
-    }
-
-    /// Puts the tab in its checkout's reserved Desk group, made when missing,
-    /// without changing the screen in front (B20): the group in front stays,
-    /// unless the tab is the one it shows, which the front then follows into
-    /// the group rather than leaving the screen to another tab or to none.
-    fn desk_place_in_group(&mut self, path: &str, tab: &str) -> bool {
-        let key = (self.node.as_str().to_owned(), path.to_owned());
-        let Some(store) = self.workspace_views.as_mut() else {
-            return false;
-        };
-        let view = store.views.entry(&key.0, &key.1);
-        let selected = view.agent_groups.selected.clone();
-        let shown = view.selected_agent_layout().active() == Some(tab);
-        let group = match view.ensure_reserved_agent_group(crate::agent_groups::GroupRole::Desk) {
-            Ok(id) => id,
-            Err(error) => {
-                view.agent_groups.selected = selected;
-                crate::diagnostic!(json!({
-                    "component": "desk",
-                    "kind": "desk.group_refused",
-                    "checkout": path,
-                    "error": format!("{error:?}"),
-                }));
-                return false;
-            }
-        };
-        let moved = view
-            .move_agent_to_group(tab, Some(&group), super::super::unix_milliseconds())
-            .is_ok();
-        // A move selects its target group; only the tab on screen keeps that.
-        if !(moved && shown) {
-            view.agent_groups.selected = selected;
-        }
-        self.prune_agent_group_canvases(&key);
-        self.persist_workspace_views();
-        moved
     }
 
     /// Asks for a watch on a Desk session with `hide:desk` as its observer,
