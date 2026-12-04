@@ -318,7 +318,13 @@ impl Runtime {
         self.reconcile_attachment_target();
         self.wheel_before_attach.retain(|pane_id, _| keep(pane_id));
         self.terminal_sizes.retain(|pane_id, _| keep(pane_id));
-        self.pane_tab_cells.retain(|pane_id, _| keep(pane_id));
+        let tabs: HashSet<&str> = self
+            .snapshot
+            .pane_layouts
+            .iter()
+            .map(|layout| layout.tab_id.as_str())
+            .collect();
+        self.tab_cells.retain(|tab, _| tabs.contains(tab.as_str()));
         self.floor_reports.retain(&keep);
         let close_held_panes = self
             .close_operations
