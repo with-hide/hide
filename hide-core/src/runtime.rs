@@ -156,6 +156,7 @@ pub(crate) use status_cells::{
     StatusRing, child_subject as status_subject_child, letter_subject as status_subject_letter,
     recipient_key as status_recipient, render as status_text, with_status,
 };
+mod html_views;
 mod unreadable_letters;
 mod unseen_views;
 pub(crate) mod usage_ledger;
@@ -2360,6 +2361,10 @@ impl Runtime {
                     persistence::UnrecognizedField::ColorTheme => (
                         "ui_state.color_theme_unknown",
                         "The stored color theme was not recognized; Hide was used",
+                    ),
+                    persistence::UnrecognizedField::LinkOpen => (
+                        "ui_state.link_open_unknown",
+                        "The stored link opening choice was not recognized; Hide was used",
                     ),
                     persistence::UnrecognizedField::AgentLogoMode => (
                         "ui_state.agent_logo_mode_unknown",

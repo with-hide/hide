@@ -12,6 +12,8 @@ import { badgeVariants } from "./components/ui/badge";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "./components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { Hint } from "./components/ui/tooltip";
+import { DocumentFormSwitch } from "./components/DocumentFormSwitch";
+import { filePageOf } from "./address";
 import { BROWSER_DEVICES, deviceLabel, devicePlacement, type BrowserDevice } from "./browserDevice";
 import { cn } from "./lib/utils";
 import { browserBridge, hostBridge, type BrowserCommand } from "./host";
@@ -171,6 +173,7 @@ function HostedPage({ display, workspace, actions, external = false }: { display
               trailing={size || !zoomed(page?.zoom ?? 1) ? null : <ZoomBadge zoom={page?.zoom ?? 1} command={command} />}
             />
             <DeviceButton device={device} drawn={drawn} onChoose={(next) => useUiStore.getState().setBrowserDevice(key, next)} />
+            {view && filePageOf(address) !== null ? <DocumentFormSwitch formatted hint={t("documents.sourceOfPageHint")} onChange={() => actions.showViewAs(view, display.id, "source")} /> : null}
             {commented ? <BrowserCommentButton display={display} workspace={workspace} areaId={areaId} address={address} actions={actions} /> : null}
             {/* Desk's pages are loaded where its core runs. */}
             <OpenDefaultBrowserButton address={address} pageDevice={isDeskWorkspace(view) ? coreDevice : (view?.device_id ?? "")} actions={actions} />

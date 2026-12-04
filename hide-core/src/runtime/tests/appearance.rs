@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::model::{AgentLogoMode, ColorTheme, PaneTurnRowMode, ThemePreference};
+use crate::model::{AgentLogoMode, ColorTheme, LinkOpen, PaneTurnRowMode, ThemePreference};
 
 pub(super) fn runtime_at(path: &std::path::Path) -> Runtime {
     Runtime::new(
@@ -369,6 +369,119 @@ fn an_unknown_color_theme_event_is_refused_and_changes_nothing() {
     assert_eq!(
         runtime_at(&path).snapshot().ui_state.color_theme,
         ColorTheme::Neutral
+    );
+}
+
+fn link_open_set(link_open: serde_json::Value) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "link_open_set",
+        "payload": {"link_open": link_open}
+    }))
+    .expect("link open event")
+}
+
+/// Settings > General > Opening (operator decision 2026-12-04): Hide is the
+/// default, one event changes where a web link opens and nothing else, the
+/// same choice again is no change, an unrelated UI save carries it through,
+/// a value outside the two is refused, and a restart keeps it.
+#[test]
+fn link_open_set_changes_only_where_a_link_opens_and_a_restart_keeps_it() {
+    assert_eq!(runtime().snapshot().ui_state.link_open, LinkOpen::Hide);
+    let (_state, path) = state_path("link-open-roundtrip");
+    let mut runtime = runtime_at(&path);
+    let before = runtime.snapshot().ui_state.clone();
+    assert!(runtime.dispatch_json(&link_open_set(serde_json::json!("browser"))));
+    let after = runtime.snapshot().ui_state.clone();
+    assert_eq!(after.link_open, LinkOpen::Browser);
+    assert_eq!(
+        crate::model::UiStateSnapshot {
+            link_open: before.link_open,
+            ..after.clone()
+        },
+        before,
+        "nothing but where a link opens moved"
+    );
+    assert_eq!(
+        serde_json::to_value(runtime.snapshot()).unwrap()["ui_state"]["link_open"],
+        "browser"
+    );
+    assert!(
+        !runtime.dispatch_json(&link_open_set(serde_json::json!("browser"))),
+        "the same choice again is no change"
+    );
+    for invalid in [serde_json::json!("finder"), serde_json::json!(null)] {
+        runtime.dispatch_json(&link_open_set(invalid.clone()));
+        assert_eq!(
+            runtime.snapshot().ui_state.link_open,
+            LinkOpen::Browser,
+            "{invalid} is refused"
+        );
+    }
+    let stale = ui_state_update(&runtime, serde_json::json!({"font_size": 15}));
+    let mut stale: serde_json::Value = serde_json::from_slice(&stale).unwrap();
+    stale["payload"]["link_open"] = serde_json::json!("hide");
+    assert!(runtime.dispatch_json(&serde_json::to_vec(&stale).unwrap()));
+    assert_eq!(
+        runtime.snapshot().ui_state.link_open,
+        LinkOpen::Browser,
+        "a shared UI save never writes where a link opens"
+    );
+    drop(runtime);
+
+    let mut restarted = runtime_at(&path);
+    assert_eq!(restarted.snapshot().ui_state.link_open, LinkOpen::Browser);
+    assert!(restarted.dispatch_json(&link_open_set(serde_json::json!("hide"))));
+    drop(restarted);
+    assert_eq!(
+        runtime_at(&path).snapshot().ui_state.link_open,
+        LinkOpen::Hide
+    );
+}
+
+/// A stored choice this build does not know opens Hide and is recorded only
+/// as a diagnostic; a store written before the choice existed opens Hide
+/// with none.
+#[test]
+fn an_unknown_stored_link_open_falls_back_to_hide_with_a_diagnostic() {
+    let (_state, path) = state_path("link-open-unknown");
+    let mut runtime = runtime_at(&path);
+    assert!(runtime.dispatch_json(&link_open_set(serde_json::json!("browser"))));
+    drop(runtime);
+    let mut stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["link_open"], "browser");
+    stored["link_open"] = serde_json::json!("finder");
+    std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+    let runtime = runtime_at(&path);
+    assert_eq!(runtime.snapshot().ui_state.link_open, LinkOpen::Hide);
+    let kinds: Vec<&str> = runtime
+        .snapshot()
+        .status
+        .diagnostics
+        .iter()
+        .map(|entry| entry.kind.as_str())
+        .collect();
+    assert!(kinds.contains(&"ui_state.link_open_unknown"), "{kinds:?}");
+    assert!(
+        runtime.snapshot().status.last_error.is_none(),
+        "nothing reaches the screen"
+    );
+    drop(runtime);
+
+    stored.as_object_mut().unwrap().remove("link_open");
+    std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let updated = runtime_at(&path);
+    assert_eq!(updated.snapshot().ui_state.link_open, LinkOpen::Hide);
+    assert!(
+        !updated
+            .snapshot()
+            .status
+            .diagnostics
+            .iter()
+            .any(|entry| entry.kind == "ui_state.link_open_unknown"),
+        "an absent choice is not an unknown one"
     );
 }
 

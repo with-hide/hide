@@ -32,8 +32,8 @@ export type FoundPath = NonNullable<ProbedPath>;
 
 /** Where a clicked link goes; `actions.ts` implements it. */
 export type TerminalLinkActions = {
-  /** `pane` is the terminal the link was clicked in: its agent becomes the View's opener (PRD view-opener-feedback D-02). */
-  openLink(url: string, external: boolean, pane?: string): void;
+  /** A URL clicked with or without the modifier; `pane` is the terminal it was clicked in: its agent becomes the View's opener (PRD view-opener-feedback D-02). */
+  openClickedLink(url: string, modifier: boolean, pane?: string): void;
   openTerminalPath(found: FoundPath, line: number | null, column: number | null, external: boolean, mode?: "auto" | "source", pane?: string): void;
 };
 
@@ -222,7 +222,7 @@ function open(actions: TerminalLinkActions, resolved: TerminalContextLink, event
   if (selecting || !opens(event)) return;
   const external = holdsCommandKey(event);
   const { target, found } = resolved;
-  if (target.kind === "url") actions.openLink(target.url, external, paneId);
+  if (target.kind === "url") actions.openClickedLink(target.url, external, paneId);
   else if (found) actions.openTerminalPath(found, target.line, target.column, external, "auto", paneId);
 }
 
