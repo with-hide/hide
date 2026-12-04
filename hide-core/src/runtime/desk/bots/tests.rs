@@ -1813,7 +1813,10 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     let b1 = json!({"bot": "b1", "thread": 2, "session": null, "from": null});
     assert!(front(&mut runtime, b1.clone()));
     assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
-    assert!(!front(&mut runtime, b1), "the same room again moves nothing");
+    assert!(
+        !front(&mut runtime, b1),
+        "the same room again moves nothing"
+    );
     assert!(event(
         &mut runtime,
         "desk_lane",

@@ -87,7 +87,8 @@ export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, on its replies or a
  * session tab, or the one a quick view came out of; null for the room's own desk, behind 개요 and a session opened
- * from it. The window names it to the core (`desk_front`), and an open in the room lands on it.
+ * from it. The window names its room to the core, which brings this thread's desk in front (`desk_front`,
+ * `deskSides.ts`), and an open in the room lands on it.
  */
 export function deskThread(room: Pick<DeskRoomWindow, "thread" | "from">): number | null {
   return room.thread ?? room.from;

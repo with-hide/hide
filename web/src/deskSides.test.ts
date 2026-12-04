@@ -105,6 +105,11 @@ describe("each bot room's right side", () => {
     useShellStore.setState({ connection: "live" } as never);
     expect(named.at(-1)).toEqual({ bot: "b1", thread: 9, session: null, from: null });
     expect(kept.b1).toEqual({ thread: 9 });
+    // A daemon that started again holds no desk in front: the same room is named again.
+    named = [];
+    useShellStore.setState({ connection: "connecting" } as never);
+    useShellStore.setState({ connection: "live" } as never);
+    expect(named).toEqual([{ bot: "b1", thread: 9, session: null, from: null }]);
   });
 
   it("folds one bot room's 개요 alone", () => {

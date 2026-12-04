@@ -194,7 +194,10 @@ fn a_file_desks_agent_opens_is_listed_as_desks_to_look_at_until_seen_on_its_desk
     // With another thread's desk in front, a file the seat opens on its own
     // thread's desk waits to be looked at (operator decision 2026-12-04).
     let elsewhere = runtime.test_new_thread();
-    runtime.dispatch_json(&explorer_event("desk_front", json!({"bot": "hide", "thread": elsewhere})));
+    runtime.dispatch_json(&explorer_event(
+        "desk_front",
+        json!({"bot": "hide", "thread": elsewhere}),
+    ));
     let notes = other.join("notes.md");
     std::fs::write(&notes, "notes\n").expect("fixture");
     agent_open(&mut runtime, "r-4", &notes).expect("Desk opens another file");

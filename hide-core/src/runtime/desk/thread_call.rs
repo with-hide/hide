@@ -910,7 +910,11 @@ pub(super) mod tests {
             .map(|desk| desk.thread)
             .collect();
         assert_eq!(kept, [1]);
-        assert!(event(&mut runtime, "desk_front", json!({"bot": "hide", "thread": 1})));
+        assert!(event(
+            &mut runtime,
+            "desk_front",
+            json!({"bot": "hide", "thread": 1})
+        ));
         assert_eq!(runtime.desk.front, DeskSlot::Thread(1));
         let paths: Vec<String> = runtime.desk.stored.thread_views[0]
             .views

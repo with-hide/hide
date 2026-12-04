@@ -864,7 +864,10 @@ impl Runtime {
     /// side goes to the room the thread opens in (logged). A bot no longer
     /// kept keeps none. Saves and publishes the lane when it changed, and
     /// returns whether it did.
-    pub(in crate::runtime) fn desk_bot_side_keep(&mut self, room: super::views::FrontPayload) -> bool {
+    pub(in crate::runtime) fn desk_bot_side_keep(
+        &mut self,
+        room: super::views::FrontPayload,
+    ) -> bool {
         let super::views::FrontPayload {
             bot: named,
             thread,
@@ -874,7 +877,9 @@ impl Runtime {
         let shown = thread.or(from);
         let bot = shown
             .and_then(|number| self.desk.threads.line(number))
-            .map_or(named.as_str(), |line| self.desk.bots.owner(line.bot.as_deref()))
+            .map_or(named.as_str(), |line| {
+                self.desk.bots.owner(line.bot.as_deref())
+            })
             .to_owned();
         if bot != named {
             crate::diagnostic!(json!({

@@ -18,8 +18,8 @@
 //! it; a card reads its data while it is in front.
 //!
 //! One desk is in front, as one Workspace is (`desk_front`): the window
-//! names the thread its room shows, and an open names the thread it was
-//! made in. Only the desk in front is in the snapshot's `desk_view`, has its
+//! names the room it shows, whose thread's desk that is, and an open names
+//! the thread it was made in. Only the desk in front is in the snapshot's `desk_view`, has its
 //! documents and its card read, and has its tab in front seen; every desk
 //! holds its documents and loads its pages. Whether the desk is drawn is the
 //! window's: the core keeps the tabs, the areas and each area's tab in
