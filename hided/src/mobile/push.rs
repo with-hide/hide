@@ -475,6 +475,14 @@ pub fn with_ask(payload: &mut Value, agent: &super::projection::PhoneAgent) {
     payload["ask"] = json!({"kind": agent.demand, "turn": at.to_string()});
 }
 
+/// How many lines 내 차례 has as the notice leaves (`needs_you_lines`), the
+/// number the phone's app shows on its icon for this computer: an older app
+/// ignores it, and a notice that is no line of 내 차례 (a phone paired)
+/// carries none, so the app keeps the number it had.
+pub fn with_lines(payload: &mut Value, lines: usize) {
+    payload["needs_you_lines"] = json!(lines);
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
