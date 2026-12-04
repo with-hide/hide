@@ -5407,7 +5407,7 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "desk_view_open"
             if matches!(
                 event.pointer("/payload/kind").and_then(Value::as_str),
-                Some("file" | "page")
+                Some("file")
             ) =>
         {
             explorer_open(boundary, event, &kind)
@@ -7584,6 +7584,7 @@ mod tests {
         assert!(
             ScopedRequest::Action(hide_core::workspace_control::Action::OpenFile {
                 path: "/srv/a".into(),
+                source: false,
             })
             .needs_renderer()
         );
@@ -7733,7 +7734,7 @@ mod tests {
         }]);
         let page = |path: &std::path::Path| {
             json!({"schema_version": 2, "kind": "desk_view_open", "payload": {
-                "kind": "page", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
+                "kind": "file", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
             }})
         };
         let mut inside = page(&checkout.join("목업.html"));

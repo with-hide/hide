@@ -20,7 +20,7 @@ import { MissionChipOf } from "../mission-chip";
 import { useShellStore } from "../../store";
 import { localDeviceId } from "../../snapshot";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
-import { useFilePathChips } from "./file-path-chip";
+import { AnswerFolders, useFilePathChips } from "./file-path-chip";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -234,13 +234,15 @@ function useSameList<T>(list: readonly T[], key: (one: T) => string): readonly T
  * without a word, which the core keeps only for one, and it says the command
  * finished.
  */
-export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
+export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath, external: boolean) => void; copy?: CopyText }) {
   const { t } = useInterfaceTranslation();
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
-  // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths name nothing to chip.
+  // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths are read under
+  // the projects its thread's sessions went to, where it has any (`AnswerFolders`), and name nothing to chip elsewhere.
   const here = useShellStore((s) => localDeviceId(s.rest));
-  const place = useMemo<AnswerPlace | null>(() => (onFile ? { device: here, cwd: null } : null), [onFile, here]);
+  const folders = useContext(AnswerFolders);
+  const place = useMemo<AnswerPlace | null>(() => (onFile ? { device: here, cwd: null, folders } : null), [onFile, here, folders]);
   const files = useFilePathChips(text, place, live, onFile ?? noFile);
   // A mission the app does not hold keeps the answer's title with no chip. The selector returns the ids of this answer's held
   // missions as one string, so a mission changing, or one this answer does not name, never redraws the answer (its text selection stays).
@@ -496,7 +498,7 @@ export type DeskChatActions = DeskJobCardActions & {
   onMention: (mention: DeskMention) => void;
   onHanded: (paneId: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
-  onFile?: (file: FoundAnswerPath) => void;
+  onFile?: (file: FoundAnswerPath, external: boolean) => void;
 };
 
 const noFile = () => undefined;

@@ -451,7 +451,8 @@ impl ThreadLine {
 
     /// Whether its waiting messages are held until the operator acts: its
     /// process stopped under it or its agent refused it for the sign-in
-    /// (`다시 시작`, a reply to it or a session that opens answers that).
+    /// (`다시 시작` or a reply to it answers that, and for the sign-in a turn
+    /// of its agent answered in any thread, `desk_signed_in`).
     pub(crate) fn held(&self) -> bool {
         matches!(
             self.stopped,
