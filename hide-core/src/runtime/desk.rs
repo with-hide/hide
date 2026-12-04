@@ -5738,9 +5738,10 @@ mod tests {
     /// letter-47232: a login file can outlive its sign-in, so Hide AI's
     /// read says signed in while the agent refuses Desk for its sign-in.
     /// Once it refused, the bar says what the refusal said, `로그인 필요`,
-    /// until a session of that agent opens again.
+    /// until a message turn of that agent is answered: a session that opens
+    /// proves nothing, since Claude's adapter opens one signed out.
     #[test]
-    fn an_agent_that_refused_for_its_sign_in_reads_signed_out_until_a_session_opens() {
+    fn an_agent_that_refused_for_its_sign_in_reads_signed_out_until_a_turn_is_answered() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         runtime.ingest_background_ai(read(&[("codex", "ready", true)]));
@@ -5766,8 +5767,13 @@ mod tests {
         });
         assert_eq!(word(&runtime), Some(false));
         say(&mut runtime, json!({"text": "after codex login"}));
-        sent(&received);
+        let second = sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
+        assert_eq!(word(&runtime), Some(false));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: second.tag,
+            outcome: TurnOutcome::Done,
+        });
         assert_eq!(word(&runtime), Some(true));
     }
 

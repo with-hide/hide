@@ -2280,11 +2280,8 @@ pub(super) mod tests {
             agent: AdapterId,
             opens: bool,
         ) -> u64 {
-            assert!(event(
-                runtime,
-                "desk_select",
-                json!({"agent": agent.as_str()})
-            ));
+            // Whether it changed the box's agent: not for the one chosen.
+            event(runtime, "desk_select", json!({"agent": agent.as_str()}));
             let thread = post(runtime, "hello");
             let (seat, send) = sends(received).pop().expect("the post went");
             assert_eq!((send.thread, send.adapter), (thread, agent));
@@ -2320,11 +2317,8 @@ pub(super) mod tests {
             received: &Receiver<Order>,
             agent: AdapterId,
         ) -> Vec<u64> {
-            assert!(event(
-                runtime,
-                "desk_select",
-                json!({"agent": agent.as_str()})
-            ));
+            // Whether it changed the box's agent: not for the one chosen.
+            event(runtime, "desk_select", json!({"agent": agent.as_str()}));
             let thread = post(runtime, "hello");
             let (seat, send) = sends(received).pop().expect("the post went");
             assert_eq!((send.thread, send.adapter), (thread, agent));
