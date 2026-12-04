@@ -25,18 +25,21 @@ export function AgentGroupSelector({ layout, workspace, actions }: { layout: Age
   const groups = layout.groups ?? [];
   const selected = layout.group_id ?? null;
   const name = groups.find((group) => group.id === selected)?.name ?? t("groups.ungrouped");
+  // A bot's group is named after its bot and follows the bot's name, so it has no rename of its own
+  // (`agent_group.bot_named`), and its tab bar draws no chooser: each thread tab names its bot (operator 2026-12-04).
+  const botGroup = groups.some((group) => group.id === selected && isBotGroup(group));
+  const failed = failure ? <Hint label={failure} reveals><span role="alert" data-core-error={error?.kind} className="my-auto max-w-(--size-tab-preferred) truncate px-xs text-caption text-destructive">{failure}</span></Hint> : null;
+  if (botGroup) return failed;
   const items: MenuEntry[] = groups.map((group) => ({ id: `select:${group.id ?? ""}`, label: group.name ?? t("groups.ungrouped"), icon: groupSymbol(group), unavailable: null }));
   items.push({ id: "create", label: t("groups.create"), icon: "add", separated: true, unavailable: groups.filter((group) => group.id !== null).length >= 32 ? t("groups.limit") : null });
-  // A bot's group is named after its bot and follows the bot's name, so it has no rename of its own (`agent_group.bot_named`).
-  const botGroup = groups.some((group) => group.id === selected && isBotGroup(group));
-  if (selected !== null && !botGroup) items.push({ id: "rename", label: t("groups.rename"), icon: "rename", unavailable: null });
+  if (selected !== null) items.push({ id: "rename", label: t("groups.rename"), icon: "rename", unavailable: null });
   if (selected !== null) items.push({ id: "dissolve", label: t("groups.dissolve"), unavailable: null });
   if (layout.can_undo_group) items.push({ id: "undo", label: t("groups.undo"), unavailable: null, separated: true });
   return <><EntryDropdown label={t("groups.select")} title={name} hint={name} items={items} onSelect={(id) => {
     if (id.startsWith("select:")) actions.agentGroup(workspace, id.slice(7) || null, { action: "select" });
     else if (id === "create" || id === "rename") useGroupName.getState().open({ workspace, groupId: id === "rename" ? selected : null, name: id === "rename" ? name : "" });
     else actions.agentGroup(workspace, selected, { action: id });
-  }} trigger={<button type="button" data-agent-group-selector={selected ?? "ungrouped"} aria-label={`${t("groups.select")}: ${name}`} className="flex min-w-0 max-w-(--size-tab-preferred) shrink items-center gap-xs border-r border-border px-sm text-caption text-foreground outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"><GroupMark group={groups.find((group) => group.id === selected)} /><span className="truncate">{name}</span><ChevronDownIcon className="size-(--size-icon-sm) shrink-0" /></button>} />{failure ? <Hint label={failure} reveals><span role="alert" data-core-error={error?.kind} className="my-auto max-w-(--size-tab-preferred) truncate px-xs text-caption text-destructive">{failure}</span></Hint> : null}</>;
+  }} trigger={<button type="button" data-agent-group-selector={selected ?? "ungrouped"} aria-label={`${t("groups.select")}: ${name}`} className="flex min-w-0 max-w-(--size-tab-preferred) shrink items-center gap-xs border-r border-border px-sm text-caption text-foreground outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"><GroupMark group={groups.find((group) => group.id === selected)} /><span className="truncate">{name}</span><ChevronDownIcon className="size-(--size-icon-sm) shrink-0" /></button>} />{failed}</>;
 }
 
 export function GroupNameDialog({ actions }: { actions: Actions }) {

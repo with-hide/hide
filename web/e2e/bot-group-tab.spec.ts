@@ -125,7 +125,12 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   for (const { pane } of started) await expect(group.locator(`[data-agent-open="${pane}"]`)).toBeVisible();
   // The tab strip names the thread tab after its thread.
   await line.locator("[data-sidebar-tab]").click();
-  await expect(page.locator(`[data-tab="${threadTab}"] [data-tab-thread="${THREAD}"]`)).toContainText(TITLE);
+  const title = page.locator(`[data-tab="${threadTab}"] [data-tab-thread="${THREAD}"]`);
+  await expect(title).toContainText(TITLE);
+  // Whole, with no count of its sessions, and the bot group's bar draws no group chooser (operator 2026-12-04).
+  await expect.poll(() => title.evaluate((node) => [...node.querySelectorAll<HTMLElement>(".truncate")].every((part) => part.scrollWidth <= part.clientWidth))).toBe(true);
+  await expect(page.locator(`[data-tab="${threadTab}"] [data-agent-pane-count]`)).toHaveCount(0);
+  await expect(page.locator("[data-agent-group-selector]")).toHaveCount(0);
   for (const theme of ["dark", "light"] as const) {
     await chooseTheme(page, theme);
     await screenshot(page, `bot-group-tab-${theme}`);

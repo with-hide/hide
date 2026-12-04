@@ -1,5 +1,6 @@
 import type { AgentGroup } from "./agentLayout";
 import type { Checkout, DeskBot, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { useMemo } from "react";
 import { useShellStore } from "./store";
 
 /**
@@ -41,6 +42,15 @@ export function botGroupTurn(group: Pick<AgentGroup, "threads">, section: DeskTh
     const row = threadRowOf(section, entry.thread);
     return row?.mark === "turn" && !row.mark_read;
   });
+}
+
+/**
+ * Each of a checkout's thread tabs by tab id, named as `threadTabName` names it: the name the tab bar measures, drags and
+ * lists for it. One string is compared, so a thread's other changes (its mark, its replies) redraw nothing here.
+ */
+export function useThreadTabNames(checkout: Pick<Checkout, "agent_groups">): ReadonlyMap<string, string> {
+  const key = useShellStore((s) => JSON.stringify((checkout.agent_groups?.groups ?? []).flatMap((group) => (group.threads ?? []).map((entry) => [entry.tab_id, threadTabName(entry.thread, threadRowOf(s.deskThreads, entry.thread))]))));
+  return useMemo(() => new Map(JSON.parse(key) as [string, string][]), [key]);
 }
 
 /** The thread a tab stands for, with its row and its bot as this window holds them. */

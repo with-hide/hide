@@ -26,7 +26,7 @@ import { numberOf, numberedTabs } from "./numbering";
 import { useUiStore } from "./ui";
 import { useInterfaceTranslation } from "./i18n/client";
 import { groupSymbol } from "./components/group-mark";
-import { threadTabOf } from "./threadTabs";
+import { threadTabOf, useThreadTabNames } from "./threadTabs";
 
 const SharedAgentTree = createAreaTree<AgentItem>("agent");
 /** `remoteBody` draws a device tab's panes: the tab an area shows, or `null` for the one its engine has in front. */
@@ -40,6 +40,7 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
   const entries = agentEntries(checkout);
   const operations = useShellStore(s => s.rest?.status?.async_operations);
   const node = useShellStore((s) => localDeviceId(s.rest));
+  const threadNames = useThreadTabNames(checkout);
   const device = deviceId ?? node;
   const remote = device !== node;
   const remoteLayout = useMemo<AgentLayout>(() => ({
@@ -57,7 +58,8 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
   const tabNumber = (id: string) => tabNumbers ? numberOf(tabNumbers, id) : null;
   const isDraft = (id: string) => layout.drafts?.includes(id) ?? false;
   const groupName = layout.groups?.find((group) => group.id === (layout.group_id ?? null))?.name ?? t("groups.ungrouped");
-  const label = (id: string) => isDraft(id) ? t("groups.newTab") : entries.find((entry) => entry.source_id === id)?.label ?? id;
+  // A thread tab is named after its thread wherever the strip names it: measured, dragged and listed.
+  const label = (id: string) => isDraft(id) ? t("groups.newTab") : threadNames.get(id) ?? entries.find((entry) => entry.source_id === id)?.label ?? id;
   const startForm = (tabId: string | null, areaId: string) => <AgentTabStart key={`${layout.group_id}\0${tabId}\0${areaId}`} workspace={workspace} target={{ group_id: layout.group_id ?? null, area_id: areaId, tab_id: tabId, add_pane: false }} groupName={groupName} actions={actions} />;
   const adapter: AreaAdapter<AgentItem> = {
     words: AGENT_WORDS,
