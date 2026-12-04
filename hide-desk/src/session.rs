@@ -78,7 +78,11 @@ pub fn signs_in(error: &CallError, signed_out: bool) -> bool {
 pub fn initialize_params() -> Value {
     json!({
         "protocolVersion": 1,
-        "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+        "clientCapabilities": {
+            "fs": {"readTextFile": false, "writeTextFile": false},
+            "terminal": false,
+            "session": {"notices": {}}
+        },
         "clientInfo": {"name": "hide-desk", "version": env!("CARGO_PKG_VERSION")},
     })
 }
@@ -301,6 +305,37 @@ pub fn read_update(params: &Value) -> Update {
     let Some(update) = params.get("update") else {
         return Update::Other;
     };
+    // Ask for typed notices at initialize so adapters that support them
+    // don't send their own words as agent_message_chunk. Older updates
+    // carrying a notice's provenance are safe to distinguish as well.
+    let notice = match update["sessionUpdate"].as_str() {
+        Some("notice") => Some("acp"),
+        Some("agent_message_chunk")
+            if update
+                .pointer("/_meta/claudeCode/kind")
+                .and_then(Value::as_str)
+                == Some("informational") =>
+        {
+            Some("informational")
+        }
+        Some("agent_message_chunk")
+            if update
+                .pointer("/_meta/piAcp/notify")
+                .is_some_and(Value::is_object) =>
+        {
+            Some("notification")
+        }
+        _ => None,
+    };
+    if let Some(source) = notice {
+        hide_platform::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.program_notice",
+            "session_id": params["sessionId"].as_str(),
+            "source": source,
+        }));
+        return Update::Other;
+    }
     match update.get("sessionUpdate").and_then(Value::as_str) {
         Some("agent_message_chunk") => update
             .pointer("/content/text")
@@ -487,6 +522,12 @@ impl TurnReader {
             && self.prelude.as_deref() == Some(text.as_str())
         {
             self.prelude = None;
+            hide_platform::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.program_notice",
+                "source": "startup",
+                "turn": self.owner(number),
+            }));
             return None;
         }
         if number < self.from {
@@ -811,6 +852,29 @@ mod tests {
 
     fn said(text: &str) -> Value {
         json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+    }
+
+    #[test]
+    fn program_notices_do_not_add_reply_text_or_split_a_message() {
+        assert!(
+            initialize_params()
+                .pointer("/clientCapabilities/session/notices")
+                .is_some_and(Value::is_object)
+        );
+        let text = reply(&[
+            said("답"),
+            json!({"sessionUpdate": "notice", "severity": "warning", "title": "Configuration warning"}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Program warning"},
+                "_meta": {"claudeCode": {"kind": "informational", "level": "warning"}}}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Extension warning"},
+                "_meta": {"piAcp": {"notify": {"level": "warning"}}}}),
+            said("글"),
+        ]);
+        assert_eq!(text, "답글");
+        assert_eq!(
+            reply(&[said("**Warning:** The build failed.")]),
+            "**Warning:** The build failed."
+        );
     }
 
     #[test]

@@ -507,7 +507,7 @@ export type ThreadLine =
    */
   | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
-  | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
+  | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null; progress?: boolean }
   | { kind: "thought"; id: string; message: string | null; text: string }
   /**
    * `at` is the call's lasting place in its record, as a message line's `id` is (a call id alone repeats in a record

@@ -131,6 +131,8 @@ pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// built to fit (its parts below add up under it), a thought is cut shorter,
 /// and a line read from a saved record past it is dropped and counted.
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+/// Progress text leaves room in the line for its ACP fields and truncation mark.
+const MAX_PROGRESS_TEXT_BYTES: usize = MAX_LINE_BYTES - 256;
 /// A call's title, its inputs together and its place; longer ones are cut
 /// with `…`.
 const MAX_CALL_TEXT_BYTES: usize = 2 * 1024;
@@ -376,6 +378,9 @@ pub(crate) struct TurnLines {
     pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
     pub cut: u32,
     bytes: usize,
+    /// Newest tool identities, even if their lines have been dropped.
+    calls: std::collections::VecDeque<String>,
+    closing_start: usize,
     /// When each piece of the words began, with where in them: kept only
     /// while the turn runs (and for the read that lands as it ends), so a
     /// mark the agent's record dates is placed where the words stood then;
@@ -401,6 +406,7 @@ impl TurnLines {
             cut,
             bytes,
             words,
+            ..Self::default()
         }
     }
 
@@ -433,10 +439,12 @@ impl TurnLines {
     /// `at` in its words: a new one joins the end, one it holds is replaced
     /// where it stands. Answers whether anything changed.
     pub(crate) fn call(&mut self, at: usize, call: serde_json::Value) -> bool {
-        let id = call.get("toolCallId").cloned();
+        let Some(id) = call.get("toolCallId").and_then(serde_json::Value::as_str) else {
+            return false;
+        };
         let lines = std::sync::Arc::make_mut(&mut self.lines);
         if let Some(held) = lines.iter_mut().find(|line| {
-            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId") == id.as_ref())
+            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id))
         }) {
             let DeskTurnLine::Tool { call: held, .. } = held else {
                 unreachable!("found as a tool line");
@@ -452,10 +460,65 @@ impl TurnLines {
             self.bytes = self.bytes - crate::model::desk_value_bytes(held) + crate::model::desk_value_bytes(&call);
             *held = call;
         } else {
+            if self.calls.iter().any(|held| held == id) {
+                return false;
+            }
+            if self.calls.len() == hide_desk::session::MAX_TURN_CALLS {
+                self.calls.pop_front();
+            }
+            self.calls.push_back(id.to_owned());
+            self.closing_start = at;
             self.push(DeskTurnLine::Tool { at, call });
         }
         self.trim();
         true
+    }
+
+    /// Moves the words up to the last new call to their own activity lines and
+    /// returns the remaining text, with every stored position now relative to it.
+    pub(crate) fn finish<'a>(&mut self, text: &'a str) -> &'a str {
+        let boundary = self.closing_start;
+        if boundary == 0 {
+            return text;
+        }
+        let closing = text[boundary..].trim_start_matches(['\r', '\n']);
+        let start = text.len() - closing.len();
+        let mut cursor = 0;
+        let mut words = self.words.iter().copied().peekable();
+        let mut lines = Vec::new();
+        let mut progress = |until: usize, lines: &mut Vec<DeskTurnLine>| {
+            let end = until.min(boundary);
+            let piece = text[cursor..end].trim();
+            let at_ms = words
+                .peek()
+                .filter(|(_, offset)| *offset < end)
+                .map(|(when, _)| *when);
+            while words.next_if(|(_, offset)| *offset < end).is_some() {}
+            cursor = end;
+            if !piece.is_empty() {
+                lines.push(DeskTurnLine::Tool {
+                    at: 0,
+                    call: serde_json::json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": cut_text(piece, MAX_PROGRESS_TEXT_BYTES)},
+                        "_meta": {"hide": {"at_ms": at_ms}},
+                    }),
+                });
+            }
+        };
+        for mut line in std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.lines)) {
+            progress(line.at(), &mut lines);
+            line.rebase(start);
+            lines.push(line);
+        }
+        progress(boundary, &mut lines);
+        self.bytes = lines.iter().map(DeskTurnLine::bytes).sum();
+        self.lines = std::sync::Arc::new(lines);
+        for (_, at) in &mut self.words {
+            *at = at.saturating_sub(start);
+        }
+        self.trim();
+        closing
     }
 
     /// Where background work started or ended, `line` (already
@@ -2091,6 +2154,13 @@ mod tests {
         assert!(
             matches!(&turn.lines[45], DeskTurnLine::Tool { at: 50, call } if call["status"] == "failed")
         );
+        // A late update of a dropped call must not move the start of the reply.
+        let mut dropped = call(0);
+        dropped["status"] = "completed".into();
+        let progress = "x".repeat(MAX_TURN_LINES + 4);
+        let full = format!("{progress}\n\nDone.");
+        assert!(!turn.call(full.len(), dropped));
+        assert_eq!(turn.finish(&full), "Done.");
 
         // Bytes cap too: a few large calls push the oldest out.
         let mut heavy = TurnLines::default();

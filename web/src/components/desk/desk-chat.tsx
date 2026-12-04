@@ -35,7 +35,7 @@ import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { useSentPictures } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
@@ -633,6 +633,8 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
   const { source } = segment;
   const { actions } = context;
   switch (row.kind) {
+    case "progress":
+      return <RailProgress link={link}><MarkedText text={row.line.text} mentions={source.mentions} pressOf={actions.onMention} /></RailProgress>;
     case "text": {
       const last = row.key === segment.lastWords;
       const menu = context.post(source.key);

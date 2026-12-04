@@ -1298,11 +1298,11 @@ it("draws a message's steps on one rail its words break, and a session's end as 
   const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
   // The operator's words stand on no rail.
   expect(messages.filter((one) => one.dataset.deskMessage === "me").flatMap(rail)).toEqual([]);
-  // The agent's message: a thought, the run's counts and the new session on one rail, then the words, then one step alone.
+  // The agent's intermediate words join the activity rail with the calls on both sides.
   expect(messages.filter((one) => one.dataset.deskMessage === "agent").flatMap(rail)).toEqual([
-    ["step", "down"], ["step", "up down"], ["agent", "up"],
-    ["step", "alone"],
+    ["step", "down"], ["step", "up down"], ["agent", "up down"], ["step", "up down"], ["step", "up"],
   ]);
+  expect(container.querySelector("[data-rail-progress]")?.textContent).toBe("세션 하나를 띄웠어요");
   // Each step's line has no kind icon of its own; the rail's mark leads it.
   expect(container.querySelector("[data-desk-message] [data-tool-mark]")).toBeNull();
   // The end is a check in release-check's own message, whose head names it, so the node says only how it ended.

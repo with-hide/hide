@@ -9,6 +9,7 @@ import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
 import { SessionEndLine } from "../components/conversation/session-end-line";
 import { QuestionLineView } from "../components/conversation/question-line";
+import { RAIL_ALONE, RailProgress } from "../components/conversation/rail";
 import { BackgroundEndLine, ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
 import type { ConversationRow, RowGap, UserLine } from "../components/conversation/rows";
@@ -172,6 +173,8 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       }
       case "text":
         return <PhoneAgentText text={row.line.text} at={timed ? row.line.atMs : null} />;
+      case "progress":
+        return <RailProgress link={RAIL_ALONE}>{row.line.text}</RailProgress>;
       case "run":
         return <ToolRunLine run={row.run} open={false} />;
       case "question":

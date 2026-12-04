@@ -26,8 +26,12 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
-    if record["type"] == "custom_message" && record["customType"] == "async-result" {
-        async_results(record, thread);
+    if record["type"] == "custom_message" {
+        if record["customType"] == "async-result" {
+            async_results(record, thread);
+        } else {
+            thread.skip("program_notice");
+        }
         return;
     }
     // A change of the model or the thinking level is written when it is
@@ -81,8 +85,9 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         }
         (Some("toolResult"), Value::Array(blocks)) => result(message, blocks, session, thread),
         (Some("user" | "assistant" | "toolResult"), _) => thread.unreadable("pi_message_shape"),
-        // Pi's own records (bash runs the operator typed, custom messages,
-        // compaction summaries) are not the conversation drawn here.
+        (Some("custom"), _) => thread.skip("program_notice"),
+        // Bash runs the operator typed and compaction summaries are
+        // not the conversation drawn here.
         _ => {}
     }
 }

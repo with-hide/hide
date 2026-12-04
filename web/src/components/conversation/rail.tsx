@@ -46,8 +46,7 @@ export function railLinks(units: readonly { rail: boolean; joins: boolean }[]): 
 
 /**
  * Whether a conversation row stands on the rail: a run's line and an opened run's calls, a new session or a mission, a
- * letter, a session's end, and where background work ended. The operator's words, the agent's words, a question, a
- * plan, the outputs and Views it opened and the foot stand off it.
+ * letter, a session's end, the agent's progress and where background work ended. Replies and questions stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
@@ -59,6 +58,7 @@ export function onRail(row: ConversationRow): boolean {
     case "letter":
     case "end":
     case "background":
+    case "progress":
       return true;
     case "user":
     case "text":
@@ -70,6 +70,10 @@ export function onRail(row: ConversationRow): boolean {
 }
 
 const plainWords = (text: string): ReactNode => text;
+
+export function RailProgress({ link, children, ...rest }: { link: RailLink; children: ReactNode } & ComponentPropsWithRef<"div">) {
+  return <RailItem {...rest} mark="step" link={link} data-rail-progress="true"><span className="min-w-0 whitespace-pre-wrap wrap-anywhere text-foreground">{children}</span></RailItem>;
+}
 
 /** A step's mark in its box, one line of the rail's text high. */
 function Mark({ mark }: { mark: RailMark }) {

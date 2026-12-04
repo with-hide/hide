@@ -80,6 +80,10 @@ The replies tab is the thread's first post whole with its files and chips, `답�
 A post there, the operator's or the bot's, shows the icons of `글 복사`, `인용해 답글` and `⋯` over its top right, each named in its tooltip, on hover, while the keyboard is in it (never after a mouse press) or while its `⋯` is open (`PostTools`, operator 2026-12-04), and its right-click holds `글 복사` and `인용해 답글`; on a file it adds `열기` (a picture large in the app, any other file in its default application on the machine Hide Bot keeps it on, dimmed with its reason elsewhere), the file manager's item and `경로 복사` (B12, drawing ⑥).
 `인용해 답글` sets the post over the thread's box, `<who> · <time> 글에 답글` with its first line and `✕` to take it out; the next reply sends it ahead of its words as a Markdown quote whose head links the post (`> [배포 점검 · 13:24](#item-42)`), and the sent reply draws it as a quote block whose press brings the post into view and lights it once, the first post too, while the post is among the conversation's read items (`web/src/deskQuote.ts`, D-29, B14).
 A session tab's right-click holds `세션으로 가기`, `이 자리에서 터미널로 ⌘J`, `대화창에 @로 넣기` and `세션 이름 복사`, an ended session's tab offering its name alone (B12, B13).
+The body of each new reply contains the turn's closing words.
+Words before a later tool call keep their place on the activity rail and stay out of the reply preview.
+Earlier replies retain the format they were saved with.
+The phone bot thread shows the reply body.
 The bot's message draws its steps on the conversation's activity rail ([Session Thread](session-thread.md)): a session it started is a node with that agent's logo, `<session> 새 세션`; a letter a session the thread started sent it is an envelope in the bot's message (its chip, its kind, when it came and its first line, opening to the whole letter), never the operator's message, and the reply that read it follows; what the thread's agent typed or chose in one of its sessions' prompts is one step, `<session> Hide Bot이 답함 · <what>` (PRD Hide Bot 2 B16, B17).
 That `<what>` is the text it typed, its marked sessions and projects as chips, else what its first answering key did, `선택함` for Enter and `거절함` for Esc or Ctrl-C, never a key's name and never which choice it picked, since nothing the core holds establishes the row its keys landed on (operator 2026-12-04).
 A send that answers nothing, such as one that only moves the highlight, leaves no step.
@@ -96,6 +100,13 @@ A reply sent while Hide Bot writes waits over the box as a dimmed `나` message 
 A thread whose agent is switched off, not installed or signed out is read only: its box says why in one line with a way to Settings › Agents.
 The replies tab seen while the window holds the keyboard reads the thread's replies in every window (`desk_thread_seen`).
 A thread the sweep or `스레드 지우기…` deleted closes at the right, and a chip that names it is dimmed and does not open, on an earlier page too, by that page's own read; a sweep keeps the earlier replies where the reader is and asks which threads their chips name are gone (`desk_thread_call` `gone`), each number once, a hundred a call, one call after another, which reaches replies on pages the core cut short and replies it no longer keeps alike; a newer read of the thread does not end that check, and a failed call, such as one a closing socket refused, leaves it pending until the connection comes back, the hook reads again or an earlier page is read in, one check at a time; an earlier read asked before a sweep is dropped when it answers after it, the next scroll up asking again (`useDeskThreadPage`, review rounds 2 and 3, C3).
+
+### Pi live notices
+
+On macOS, Windows and Linux, the pinned Pi adapter sends its live automatic retry and context compaction notices in the same text records as its replies, with no field identifying who wrote them.
+These can still appear in a live bot reply.
+The native session reader excludes notices identifiable in the session file.
+Live replies can do the same when the adapter sends structured notices or when the seat can reconcile its live output with the native record. [Development issue #3555](https://github.com/with-hide/hide/issues/3555).
 
 ## Threads in the box's `@` menu
 

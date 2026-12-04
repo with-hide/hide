@@ -31,7 +31,7 @@ import { PostTools, type PostAction } from "./post-menu";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
+import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
@@ -246,6 +246,11 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return <RailEnd end={row.end} link={link} name={writer?.sender.kind === "session" ? false : <SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={row.live} />;
+    case "progress": {
+      const text = unquotedMentions(row.line.text);
+      const mark = lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(text, found.term) : null;
+      return <RailProgress link={link} data-desk-thread-line="agent" data-desk-thread-message={row.line.id} data-desk-thread-lit={mark ? "true" : undefined}><LitWords words={text} mark={mark} pressOf={words.mention} /></RailProgress>;
+    }
     case "run":
       return <RailRun run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} link={link} />;
     case "work":
@@ -309,6 +314,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
       if (row.line.origin === "interrupted" || drawsNothing(row)) return null;
       return row.handed && bots.handed ? botWriter(bots.handed, row.line.atMs) : { key: "me", at: row.line.atMs, sender: ME };
     case "text":
+    case "progress":
       return { key: "agent", at: row.line.atMs, sender: AGENT };
     case "letter":
       return row.letter.direction === "received" ? letterWriter(row.letter, row.at, bots) : { key: "agent", at: null, sender: AGENT };

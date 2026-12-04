@@ -45,6 +45,7 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
         (Some("response_item"), Some("message")) => message(payload, thread),
         (Some("response_item"), Some("reasoning")) => reasoning(payload, thread),
         (Some("event_msg"), Some("item_completed")) => item(payload, paginated, cwd, thread),
+        (Some("event_msg"), Some("warning" | "error")) => thread.skip("program_notice"),
         (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
             if let Some(turn) = payload["turn_id"].as_str() {
                 thread.turn_ended(turn);
