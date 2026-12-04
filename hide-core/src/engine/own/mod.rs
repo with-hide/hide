@@ -2426,6 +2426,40 @@ impl<'g> Engine for OwnEngine<'g> {
         Ok(PaneText { text, truncated })
     }
 
+    fn read_pane_with_screen(
+        &self,
+        by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)> {
+        self.check()?;
+        let starting = self.topology().pane(pane)?.starting.clone();
+        if let Some(starting) = starting {
+            starting.wait_within(by.saturating_duration_since(Instant::now()))?;
+            self.known(pane)?;
+        }
+        let wait = by.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Err(refused(
+                "holder_read_timeout",
+                "the styled pane read reached its deadline".to_owned(),
+            ));
+        }
+        let lines = u16::try_from(lines.min(READ_LINES_CAP)).unwrap_or(u16::MAX);
+        let read = self
+            .shared
+            .holders
+            .read_with_screen(pane, lines, wait)
+            .map_err(holder_error)?;
+        Ok((
+            PaneText {
+                text: read.body.text,
+                truncated: read.body.truncated,
+            },
+            read.screen,
+        ))
+    }
+
     fn read_screen(&self, _wait: Wait, pane: &str) -> Answer<PaneText> {
         self.check()?;
         self.read_styled(pane, StyledRead::Screen)
@@ -3270,6 +3304,18 @@ mod tests {
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
             Ok(("rows".to_owned(), false))
+        }
+        fn read_with_screen(
+            &self,
+            pane: &str,
+            lines: u16,
+            _: std::time::Duration,
+        ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+            let (text, truncated) = self.read(pane, lines)?;
+            Ok(hide_node_link::holders::PaneRead {
+                body: hide_node_link::holders::PaneText { text, truncated },
+                screen: None,
+            })
         }
         fn read_styled(&self, _: &str, read: StyledRead) -> Result<(String, bool), HolderError> {
             Ok((format!("\u{1b}[1m{read:?}\u{1b}[0m"), false))

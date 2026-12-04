@@ -89,6 +89,21 @@ it("shows a session's card with its place, line, plan, pull request, outputs and
   expect(opened).toEqual(["thread", "agent-14586"]);
 });
 
+// Operator 2026-12-04: each part only when known, and no line when none is.
+it("says the agent, model and effort under the title in words, leaving out what is not known", async () => {
+  const line = async (job: DeskJob, run?: { model: string | null; effort: string | null }) => {
+    const host = await render(<SessionCard job={job} run={run} since={null} parent={null} />);
+    const drawn = host.querySelector("[data-desk-session-card-agent]");
+    expect(drawn?.querySelector("img, svg") ?? null).toBeNull();
+    return drawn?.textContent ?? null;
+  };
+  expect(await line(card, { model: "Sol", effort: "high" })).toBe("Codex · Sol · high");
+  expect(await line(card, { model: null, effort: "high" })).toBe("Codex · high");
+  expect(await line(card, { model: "Sol", effort: null })).toBe("Codex · Sol");
+  expect(await line(card)).toBe("Codex");
+  expect(await line({ ...card, agent_kind: "" })).toBeNull();
+});
+
 it("draws each mission the reply item carries in place of its token, a title with parentheses whole, and leaves the text of one it does not carry", async () => {
   const missions = [{ id: "mission-63", title: "결제 흐름 정리 (11-25)" }];
   const text = "@mission(mission-63 결제 흐름 정리 (11-25)) runs; @mission(mission-9 not read) waits.";

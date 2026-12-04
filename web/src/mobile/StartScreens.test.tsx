@@ -80,3 +80,21 @@ it("a refused code is one warning line above the button, which then reads 다시
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(host.querySelector("[data-phone-scan]")?.textContent).toBe("mobile.relay.scan");
 });
+
+it("a scanner that did not open names the paste row only on the page that has it", async () => {
+  // The first screen has no paste row: its line points at the phone's camera alone.
+  await act(async () => root.render(<FirstScreen t={t} error="scannerDownloading" onScan={() => {}} onDemo={() => {}} onSettings={() => {}} />));
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("mobile.relay.scannerDownloading");
+  expect(host.querySelector("[data-phone-scan]")?.textContent).toBe("mobile.relay.scan");
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  // The add page has it, so the line adds it.
+  vi.stubGlobal("location", { ...window.location, protocol: "https:", origin: "https://localhost" });
+  vi.stubGlobal("Capacitor", { getPlatform: () => "android", nativePromise: async () => { throw Object.assign(new Error("x"), { code: "play_services_missing" }); }, addListener: () => ({ remove: () => undefined }) });
+  try {
+    await act(async () => root.render(<AddScreen t={t} full={false} onBack={() => {}} onPair={() => {}} />));
+    await act(async () => host.querySelector<HTMLElement>("[data-phone-scan]")!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("mobile.relay.scannerNoPlayServices mobile.relay.scannerPaste");
+    expect(host.querySelector("[data-phone-paste-open]")).not.toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});

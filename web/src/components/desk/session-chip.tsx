@@ -1,6 +1,7 @@
 import { ChevronRightIcon, HouseIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { DeskJob, DeskSessionRef, SessionFacts } from "../../desk";
+import type { DeskJob, DeskSessionRef, SessionFacts, SessionRun } from "../../desk";
+import { agentProductName } from "../../agentAdapters";
 import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -134,7 +135,7 @@ function SessionHover({ facts, onOpen, onParent, children }: { facts: SessionFac
     <Tooltip open={open} onOpenChange={onOpenChange} disableHoverableContent={false}>
       <TooltipTrigger asChild {...triggerProps}>{children}</TooltipTrigger>
       <TooltipContent side="bottom" align="start" aria-label={t("desk.chip.card", { name: facts.card.title })} className="pointer-events-auto w-(--size-pr-popover) max-w-(--size-pr-popover) p-none text-left">
-        <SessionCard job={facts.card} since={facts.since} parent={facts.parent} onOpen={onOpen} onParent={onParent} />
+        <SessionCard job={facts.card} run={facts.run} since={facts.since} parent={facts.parent} onOpen={onOpen} onParent={onParent} />
       </TooltipContent>
     </Tooltip>
   );
@@ -142,17 +143,19 @@ function SessionHover({ facts, onOpen, onParent, children }: { facts: SessionFac
 
 /**
  * A session's card (D-86, mockup 5): its status, agent, name, state and
- * time; ⌂ its project and branch; what it does now; its plan, pull request
+ * time; its agent's product name, model and effort in words, each only when
+ * known (operator 2026-12-04; no logo, the title already carries it); ⌂ its project and branch; what it does now; its plan, pull request
  * and outputs; its parent; and `스레드 열기 ›`. Every fact is its sidebar
  * row's, through its card; a fact the session has none of is left out.
  */
-export function SessionCard({ job, since, parent, onOpen, onParent }: { job: DeskJob; since: number | null; parent: DeskSessionRef | null; onOpen?: () => void; onParent?: (session: DeskSessionRef) => void }) {
+export function SessionCard({ job, run, since, parent, onOpen, onParent }: { job: DeskJob; run?: SessionRun | null; since: number | null; parent: DeskSessionRef | null; onOpen?: () => void; onParent?: (session: DeskSessionRef) => void }) {
   const { t } = useInterfaceTranslation();
   const pr = job.pull_requests[0] ?? null;
   const outputs = job.outputs.filter((output) => output.kind !== "pr").length;
   const place = job.location.label && job.location.label !== job.project.label ? `${job.project.label} · ${job.location.label}` : job.project.label;
   const facts = job.plan || pr || outputs > 0;
   const words = jobStateWords(t, job);
+  const runs = [agentProductName(job.agent_kind), run?.model, run?.effort].filter(Boolean).join(" · ");
   return (
     <div className="flex min-w-0 flex-col gap-xs px-sm py-xs text-caption" data-desk-session-card={job.pane_id ?? job.id}>
       <div className="flex min-w-0 items-center gap-xxs">
@@ -163,6 +166,7 @@ export function SessionCard({ job, since, parent, onOpen, onParent }: { job: Des
           {since !== null ? <>{words ? <span aria-hidden="true">·</span> : null}<Elapsed since={since} /></> : null}
         </span>
       </div>
+      {runs ? <span className="min-w-0 truncate text-subtle-foreground" data-desk-session-card-agent="true">{runs}</span> : null}
       {place ? (
         <span className="flex min-w-0 items-center gap-xxs text-subtle-foreground" data-desk-session-card-place="true">
           <HouseIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />

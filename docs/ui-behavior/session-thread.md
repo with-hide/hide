@@ -52,6 +52,7 @@ An opened page's tile reads its target as `hide browser open` read it: a scheme 
 A session chip shows its agent mark and name in session blue (`--mention-session`), without a box or status ring.
 On the rail it takes the line's colour and weight, with a small agent mark only for a new session.
 Hover underlines a linked name and pausing shows its `SessionCard`, from Desk's cards or `session_cards` via `useSessionChipSource`.
+Under its title the card names in words, with no logo, the session's agent, model and effort (`Claude Code · Opus 5.5 · high`), each only when known: what Hide started or switched it with (`overview_graph.sessions`), so a session started by hand names its agent alone (operator 2026-12-04).
 Press the chip to open its session.
 A session Hide cannot place shows its name alone.
 A part Hide cannot draw, such as an unknown mission or a diff View, stays a command.
@@ -81,7 +82,9 @@ The operator's words, the agent's words and a letter's body draw the sessions an
 A received letter's sender and an ended session are named on their node by the same `SessionChip` that opens that session.
 A sent letter uses the addressee in its call's answer.
 When that answer is cut (`| head -c 20`) or has no addressee, a completed reply takes the name from the one matching letter it sent while the ledger keeps it (ADR 0026).
-The desktop and phone share this lookup, and a phone that already holds the call updates it when the result arrives.
+The desktop and phone share this lookup.
+A phone that already holds the call updates it when the result arrives.
+An older page joins replies with the results read on later pages.
 A letter to a Hide Bot thread shows its bot's name when known.
 An unnamed addressee reads `누군가`.
 A received letter read from the doorbell's line names its sender as the line showed it, a title cut to the line's length that no session answers to.
