@@ -1792,6 +1792,7 @@ impl Topology {
             Instant::now(),
         );
         applied.changed |= reported;
+        applied.session_named |= reported;
         // An agent the pane's foreground shows is the pane's agent now.
         if held.agent.is_some() {
             held.restored = None;
@@ -1804,7 +1805,9 @@ impl Topology {
             && let Some((kind, session)) = held.pending_session.take()
             && agent.kind == kind
         {
-            applied.changed |= agent.session.as_ref() != Some(&session);
+            let named = agent.session.as_ref() != Some(&session);
+            applied.changed |= named;
+            applied.session_named |= named;
             agent.session = Some(session);
         }
         self.agent_seq = seq;
@@ -2138,6 +2141,7 @@ impl Topology {
                 }
                 Ok(agents::Applied {
                     changed,
+                    session_named: changed,
                     ..agents::Applied::default()
                 })
             }
