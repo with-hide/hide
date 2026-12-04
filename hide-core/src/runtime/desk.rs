@@ -125,9 +125,10 @@ pub(super) struct Desk {
     /// Replies to ask Hide AI about, one per thread, handed to the label
     /// analyzer once the lock is let go (`take_desk_verdicts`).
     verdicts: Vec<VerdictAsk>,
-    /// Agents that refused Desk for their sign-in since their last session
-    /// opened: their word reads signed out whatever Hide AI's read of the
-    /// login says, since a login file can outlive its sign-in.
+    /// Agents that refused Desk for their sign-in since a message turn of
+    /// theirs was last answered or the operator restarted a thread of theirs
+    /// (`desk_signed_in`): their word reads signed out whatever Hide AI's read
+    /// of the login says, since a login file can outlive its sign-in.
     sign_in_refused: BTreeSet<AdapterId>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
