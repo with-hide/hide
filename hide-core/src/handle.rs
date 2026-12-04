@@ -165,6 +165,14 @@ impl Drop for Core {
                 );
             }
         }
+        // What each engine has not saved yet (a split, a name, a tab moved
+        // within its settle) is on disk before the process goes: an engine
+        // a worker still holds is not dropped here, so its saver would not
+        // write it. Each waits outside the lock, a few seconds at most.
+        let engines = { lock_recover(&self.runtime).every_engine() };
+        for engine in engines {
+            engine.save_now(std::time::Duration::from_secs(2));
+        }
         // A layout or View tab changed just before quitting is on disk before
         // the process goes (B19).
         let views_worker = { lock_recover(&self.runtime).take_workspace_views_save_worker() };

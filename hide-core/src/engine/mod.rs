@@ -499,6 +499,10 @@ pub(crate) trait Engine: Send + Sync {
     fn wait_restored(&self, _within: Duration) -> Answer<()> {
         Ok(())
     }
+    /// Writes what the engine has not saved yet and returns once it is on
+    /// disk, or `within` has passed: the core's stop, which the process may
+    /// not outlive. An engine that saves nothing answers at once.
+    fn save_now(&self, _within: Duration) {}
     /// The pane's shell and its foreground processes.
     fn pane_processes(&self, wait: Wait, pane: &str) -> Answer<PaneProcessGroup>;
     /// The session a foreground `agent` was explicitly resumed with, as its

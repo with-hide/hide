@@ -214,6 +214,18 @@ impl Restored {
     }
 }
 
+/// Tells the engine's watcher the session changed.
+fn wake_watcher(shared: &Shared) {
+    let wake = shared
+        .wake
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(wake) = wake {
+        wake();
+    }
+}
+
 /// The own engine, with every call first passing `gates`.
 pub(crate) struct OwnEngine<'g> {
     shared: Arc<Shared>,
@@ -320,14 +332,24 @@ impl OwnEngine<'static> {
         let saved = topology.panes().map(|(id, _)| id.to_owned()).collect();
         let mut engine = Self::with(topology, holders, Some(place), false)?;
         let session = Arc::clone(&engine.shared.topology);
-        let saver = store::Saver::start(path, move || {
-            Some(
-                session
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .to_saved(),
-            )
-        })?;
+        // The watcher hears of a session an agent named once it is saved.
+        let told = Arc::downgrade(&engine.shared);
+        let saver = store::Saver::start(
+            path,
+            move || {
+                Some(
+                    session
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .to_saved(),
+                )
+            },
+            move || {
+                if let Some(shared) = told.upgrade() {
+                    wake_watcher(&shared);
+                }
+            },
+        )?;
         let _ = engine.shared.saving.set(saver.signal());
         engine.saver = Some(saver);
         // A pane whose program exits on its own closes.
@@ -657,29 +679,29 @@ impl OwnEngine<'_> {
     }
 
     /// [`Self::changed`] for a change that names an agent's session: it is
-    /// saved before the watcher hears of it, so whatever the core knows of
-    /// an agent's session a next daemon restores, however this one ends.
+    /// written at once, and the save thread tells the watcher after the
+    /// write, so what the core learns of an agent's session a next daemon
+    /// restores, however this one ends. Nothing here waits for the disk.
     fn session_named(&self) {
         self.announce(true);
     }
 
     fn announce(&self, session_named: bool) {
         let early_named = self.settle_early();
-        if let Some(saving) = self.shared.saving.get() {
-            if session_named || early_named {
-                saving.changed_now();
-            } else {
-                saving.changed();
-            }
+        let Some(saving) = self.shared.saving.get() else {
+            // An engine that saves nothing tells at once.
+            wake_watcher(&self.shared);
+            return;
+        };
+        if session_named || early_named {
+            saving.changed_now();
+        } else {
+            saving.changed();
         }
-        let wake = self
-            .shared
-            .wake
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(wake) = wake {
-            wake();
+        // A change that named a session is told of after its write; facts
+        // laid with it are its own.
+        if !session_named {
+            wake_watcher(&self.shared);
         }
     }
 
@@ -2543,6 +2565,12 @@ impl<'g> Engine for OwnEngine<'g> {
         self.restored_within(within)
     }
 
+    fn save_now(&self, within: std::time::Duration) {
+        if let Some(saving) = self.shared.saving.get() {
+            saving.flush(within);
+        }
+    }
+
     fn pane_processes(&self, _wait: Wait, pane: &str) -> Answer<PaneProcessGroup> {
         self.check()?;
         self.processes(pane)
@@ -4179,11 +4207,12 @@ mod tests {
     /// 2026-12-04 (#3505): Windows' `hide stop` ends the daemon at once, and
     /// an agent whose session was reported within the saver's settle came
     /// back with none, so the next daemon refused every `hide` command from
-    /// it. A session the engine is told of, by the agent's hook or by the
-    /// core, is in the saved session once the telling returns, before any
-    /// end of the engine.
+    /// it. When the engine tells its watcher of an agent's session (named by
+    /// the agent's hook, by the core, or by a hook report that waited for
+    /// its program to show), that session is already in the saved file, the
+    /// file a daemon ended at that moment leaves for the next.
     #[test]
-    fn an_agent_session_is_saved_before_its_report_returns() {
+    fn an_agent_session_is_saved_before_the_engine_tells_of_it() {
         use hide_node_link::holders::ScreenState;
         let root = tempfile::tempdir().unwrap();
         let place = place(root.path());
@@ -4198,40 +4227,63 @@ mod tests {
         let (_, _, hooked) = engine
             .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
             .unwrap();
-        let reported = engine
-            .split_pane_at(
-                WAIT,
-                &hooked,
-                ClosedSplitDirection::Right,
-                &wire(&folder),
-                0.5,
-                Env::new(),
-            )
-            .unwrap();
+        let split = |at: &str| {
+            engine
+                .split_pane_at(
+                    WAIT,
+                    at,
+                    ClosedSplitDirection::Right,
+                    &wire(&folder),
+                    0.5,
+                    Env::new(),
+                )
+                .unwrap()
+        };
+        let reported = split(&hooked);
+        let waited = split(&reported);
         holders.say(&hooked, &running("2.1.318", ScreenState::Working));
-        // What the next daemon reads when this one ends now, without its
-        // engine ending: the file as it is.
-        let saved = || {
-            restore::read(
+        let (tell, told) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        engine.changes(Arc::new(move || {
+            let _ = tell.lock().unwrap().send(());
+        }));
+        let saved_on_telling = |pane: &str| {
+            told.recv_timeout(Duration::from_secs(10))
+                .expect("the engine tells of the session");
+            let saved = restore::read(
                 &hide_kit::layout::engine_session_in(&place.engine_dir),
                 &hide_kit::layout::engine_backups_in(&place.engine_dir),
             )
-            .to_saved()
-            .workspaces
-            .into_iter()
-            .flat_map(|workspace| workspace.tabs)
-            .flat_map(|tab| tab.panes)
-            .filter_map(|pane| Some((pane.id, pane.agent?.session?)))
-            .collect::<BTreeMap<String, String>>()
+            .to_saved();
+            let session = saved
+                .workspaces
+                .into_iter()
+                .flat_map(|workspace| workspace.tabs)
+                .flat_map(|tab| tab.panes)
+                .find(|saved| saved.id == pane)
+                .and_then(|saved| saved.agent?.session);
+            while told.try_recv().is_ok() {}
+            session
         };
+
         engine
             .hook_session(&hooked, "claude-code", "s-1", None)
             .unwrap();
-        assert_eq!(saved().get(&hooked).map(String::as_str), Some("s-1"));
+        assert_eq!(saved_on_telling(&hooked).as_deref(), Some("s-1"));
+
         engine
             .report_agent_session(WAIT, &reported, "claude", "s-2", 1)
             .unwrap();
-        assert_eq!(saved().get(&reported).map(String::as_str), Some("s-2"));
+        assert_eq!(saved_on_telling(&reported).as_deref(), Some("s-2"));
+
+        // The hook speaks while the shell still holds the terminal: its
+        // session is laid on when the agent's program shows.
+        engine
+            .hook_session(&waited, "claude-code", "s-3", None)
+            .unwrap();
+        while told.try_recv().is_ok() {}
+        holders.say(&waited, &running("2.1.318", ScreenState::Working));
+        assert_eq!(saved_on_telling(&waited).as_deref(), Some("s-3"));
     }
 
     fn restore_error(engine: &OwnEngine<'_>, pane: &str) -> Option<String> {

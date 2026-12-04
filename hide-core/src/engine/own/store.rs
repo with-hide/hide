@@ -12,12 +12,15 @@
 //! changed and wakes it, it waits [`SETTLE`] for the changes of the same
 //! operation to land, reads the session once under the topology lock and
 //! replaces the file whole, durably, outside it; so an operation writes it
-//! at most once, and the last change is written as the engine ends. A change
-//! that names an agent's session is written at once instead, and its caller
-//! goes on only once it is on disk ([`SaveSignal::changed_now`]): a daemon
-//! can end without ending its engine (Windows' `hide stop` ends it at once,
-//! as a crash does), and an agent whose session the next daemon does not
-//! find has every `hide` command refused until it is started again. A file
+//! at most once, and the last change is written as the engine ends or the
+//! core stops ([`SaveSignal::flush`]). A change that names an agent's session
+//! is written at once instead, and the thread tells the engine's watcher of
+//! it only after that write ([`SaveSignal::changed_now`]), no caller waiting
+//! for the disk: a daemon can end without stopping its core (Windows' `hide
+//! stop` ends it at once, as a crash does), and an agent whose session the
+//! next daemon does not find has every `hide` command refused until it is
+//! started again. A write that fails keeps the change and is tried again
+//! [`RETRY`] later, its first failure and its recovery logged. A file
 //! this build cannot read is never deleted or overwritten in place: it is
 //! moved to `hide_kit::layout::engine_backups`, the newest [`BACKUPS_KEPT`]
 //! kept, with the reason in the diagnostic log.
@@ -38,9 +41,8 @@ pub(super) const FORMAT: u32 = 1;
 /// writes them once.
 pub(super) const SETTLE: Duration = Duration::from_millis(200);
 
-/// The longest a change written at once holds its caller: a disk that takes
-/// longer lets the caller go on, the write landing when it does.
-pub(super) const NOW_WAIT: Duration = Duration::from_secs(2);
+/// How long the thread waits before it writes again after a failed write.
+pub(super) const RETRY: Duration = Duration::from_secs(2);
 
 /// How many unreadable saved sessions are kept.
 pub(super) const BACKUPS_KEPT: usize = 3;
@@ -299,8 +301,11 @@ pub(super) fn write(path: &Path, saved: &Saved) -> Result<(), String> {
 #[derive(Default)]
 struct Pending {
     changed: bool,
-    /// A change is waited on: written without the settle.
+    /// A change names an agent's session: written without the settle, and
+    /// told of after the write.
     now: bool,
+    /// The last write failed: the next waits [`RETRY`].
+    failing: bool,
     ending: bool,
     /// The saving thread has returned, and writes nothing more.
     ended: bool,
@@ -316,7 +321,7 @@ struct Saving {
     pending: Mutex<Pending>,
     /// Wakes the thread.
     wake: Condvar,
-    /// Wakes the callers waiting for a write ([`SaveSignal::changed_now`]).
+    /// Wakes a stop waiting for the last write ([`SaveSignal::flush`]).
     written: Condvar,
 }
 
@@ -336,16 +341,19 @@ pub(super) struct Saver {
 impl Saver {
     /// Starts the thread, which writes what `session` reads to `path`;
     /// `session` answers `None` once there is no session left to read.
+    /// `written_now` is called after each write a change naming an agent's
+    /// session asked for, failed or not, to tell the engine's watcher.
     pub(super) fn start(
         path: PathBuf,
         session: impl Fn() -> Option<Saved> + Send + 'static,
+        written_now: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let saving: Arc<Saving> = Arc::default();
         let thread_saving = Arc::clone(&saving);
         let thread = std::thread::Builder::new()
             .name("own-engine-save".to_owned())
             .spawn(move || {
-                save_loop(&path, &thread_saving, &session);
+                save_loop(&path, &thread_saving, &session, &written_now);
                 thread_saving.pending().ended = true;
                 thread_saving.written.notify_all();
             })
@@ -375,30 +383,44 @@ impl SaveSignal {
         self.0.wake.notify_one();
     }
 
-    /// Marks the session changed and returns once a write that read it after
-    /// this change has finished, at most [`NOW_WAIT`] later: for a change the
-    /// next daemon must find however this one ends. Never call it under the
-    /// topology lock, which the write reads the session under.
+    /// Marks the session changed by naming an agent's session: the thread
+    /// writes it without the settle and tells the watcher after the write.
+    /// Returns at once.
     pub(super) fn changed_now(&self) {
+        let mut held = self.0.pending();
+        held.changed = true;
+        held.now = true;
+        drop(held);
+        self.0.wake.notify_one();
+    }
+
+    /// Writes what is marked changed now and returns once that write, or one
+    /// already under way, has finished, at most `within` later: a stop's last
+    /// write, which the process may not outlive.
+    pub(super) fn flush(&self, within: Duration) {
         let mut held = self.0.pending();
         if held.ended {
             return;
         }
-        held.changed = true;
-        held.now = true;
-        let read = held.reads + 1;
+        let read = if held.changed {
+            held.failing = false;
+            held.now = true;
+            held.reads + 1
+        } else {
+            held.reads
+        };
         self.0.wake.notify_one();
         let (held, waited) = self
             .0
             .written
-            .wait_timeout_while(held, NOW_WAIT, |held| held.written < read && !held.ended)
+            .wait_timeout_while(held, within, |held| held.written < read && !held.ended)
             .unwrap_or_else(PoisonError::into_inner);
+        drop(held);
         if waited.timed_out() {
-            drop(held);
             crate::diagnostic!(serde_json::json!({
                 "component": "own_engine",
-                "kind": "engine.session_save_slow",
-                "waited_ms": NOW_WAIT.as_millis() as u64,
+                "kind": "engine.session_flush_unfinished",
+                "waited_ms": within.as_millis() as u64,
             }));
         }
     }
@@ -414,7 +436,12 @@ impl Drop for Saver {
     }
 }
 
-fn save_loop(path: &Path, saving: &Saving, session: &dyn Fn() -> Option<Saved>) {
+fn save_loop(
+    path: &Path,
+    saving: &Saving,
+    session: &dyn Fn() -> Option<Saved>,
+    written_now: &dyn Fn(),
+) {
     loop {
         let mut held = saving.pending();
         while !held.changed && !held.ending {
@@ -425,32 +452,51 @@ fn save_loop(path: &Path, saving: &Saving, session: &dyn Fn() -> Option<Saved>) 
         }
         if !held.ending && !held.now {
             // The operation's other changes land meanwhile; an ending, or a
-            // change waited on, writes at once.
+            // change naming a session, writes at once; a failed write waits
+            // longer before it is tried again.
+            let wait = if held.failing { RETRY } else { SETTLE };
             held = saving
                 .wake
-                .wait_timeout_while(held, SETTLE, |held| !held.ending && !held.now)
+                .wait_timeout_while(held, wait, |held| !held.ending && !held.now)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        let (changed, ending) = (held.changed, held.ending);
+        let (changed, now, ending, failing) = (held.changed, held.now, held.ending, held.failing);
         held.changed = false;
         held.now = false;
         held.reads += 1;
         let read = held.reads;
         drop(held);
-        if changed
-            && let Some(saved) = session()
-            && let Err(why) = write(path, &saved)
-        {
-            crate::diagnostic!(serde_json::json!({
+        let failed = match changed.then(session).flatten() {
+            Some(saved) => write(path, &saved).err(),
+            None => None,
+        };
+        match (&failed, failing) {
+            (Some(why), false) => crate::diagnostic!(serde_json::json!({
                 "component": "own_engine",
                 "kind": "engine.session_save_failed",
                 "path": path.display().to_string(),
                 "message": why,
-            }));
+            })),
+            (None, true) if changed => crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "engine.session_saved_again",
+                "path": path.display().to_string(),
+            })),
+            _ => {}
         }
-        saving.pending().written = read;
+        let mut held = saving.pending();
+        held.written = read;
+        if changed {
+            held.failing = failed.is_some();
+        }
+        // A failed write's change stays to be tried again.
+        held.changed |= failed.is_some() && !ending;
+        drop(held);
         saving.written.notify_all();
+        if now {
+            written_now();
+        }
         if ending {
             return;
         }
@@ -558,16 +604,72 @@ mod tests {
         assert!(parse(&value.to_string()).is_err());
     }
 
+    /// A saver of [`session`] to `path`, and each telling of a write a
+    /// change naming a session asked for.
+    fn telling_saver(path: &Path) -> (Saver, std::sync::mpsc::Receiver<()>) {
+        let (tell, told) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        let saver = Saver::start(
+            path.to_owned(),
+            || Some(session()),
+            move || {
+                let _ = tell.lock().unwrap().send(());
+            },
+        )
+        .unwrap();
+        (saver, told)
+    }
+
+    #[test]
+    fn a_stop_writes_the_pending_change_before_the_settle_and_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let (saver, told) = telling_saver(&path);
+        let signal = saver.signal();
+        signal.changed();
+        signal.flush(Duration::from_secs(10));
+        assert!(parse(&std::fs::read_to_string(&path).unwrap()).is_ok());
+        // A flush with nothing pending returns without writing.
+        std::fs::remove_file(&path).unwrap();
+        signal.flush(Duration::from_secs(10));
+        assert!(!path.exists());
+        drop(saver);
+        assert_eq!(told.try_iter().count(), 1, "the stop's write is told once");
+    }
+
+    #[test]
+    fn a_failed_write_is_tried_again_without_another_change() {
+        let dir = tempfile::tempdir().unwrap();
+        // The session's folder is a file at first, so the write fails.
+        let blocked = dir.path().join("engine");
+        std::fs::write(&blocked, "").unwrap();
+        let path = blocked.join("session.json");
+        let (saver, told) = telling_saver(&path);
+        saver.signal().changed_now();
+        told.recv_timeout(Duration::from_secs(10))
+            .expect("a failed write is told of too");
+        assert!(!path.exists());
+        std::fs::remove_file(&blocked).unwrap();
+        // No change is marked again: the failed one is retried.
+        saver.signal().flush(RETRY * 5);
+        assert!(parse(&std::fs::read_to_string(&path).unwrap()).is_ok());
+        drop(saver);
+    }
+
     #[test]
     fn a_burst_of_changes_is_written_once_and_at_once_when_the_engine_ends() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.json");
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = Arc::clone(&reads);
-        let saver = Saver::start(path.clone(), move || {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Some(session())
-        })
+        let saver = Saver::start(
+            path.clone(),
+            move || {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Some(session())
+            },
+            || {},
+        )
         .unwrap();
         let signal = saver.signal();
         for _ in 0..20 {

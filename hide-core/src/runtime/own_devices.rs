@@ -286,6 +286,15 @@ impl Runtime {
         ) | import_changed
     }
 
+    /// This machine's engine and every device's on the core's own engine.
+    pub(crate) fn every_engine(&self) -> Vec<crate::engine::SharedEngine> {
+        self.live
+            .iter()
+            .map(|live| Arc::clone(&live.engine))
+            .chain(self.own_device_engines())
+            .collect()
+    }
+
     /// The engines of the devices on the core's own engine, whose
     /// definitions follow the core's reads as this machine's do.
     pub(crate) fn own_device_engines(&self) -> Vec<crate::engine::SharedEngine> {
