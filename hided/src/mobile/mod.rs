@@ -263,6 +263,9 @@ struct Judged {
     rings: Vec<PhoneRing>,
     /// The notices that close, by key.
     seen: BTreeSet<AgentKey>,
+    /// How many lines 내 차례 has as this pass read it, which each notice
+    /// carries for the phone's app icon number (`push::with_lines`).
+    lines: usize,
 }
 
 /// One ring for the phones.
@@ -2817,7 +2820,7 @@ impl Mobile {
             tokio::task::spawn_blocking(move || save.run());
         }
         if let Some(judged) = judged {
-            self.deliver(judged.rings, judged.seen, current);
+            self.deliver(judged, current);
         }
     }
 
@@ -2827,13 +2830,10 @@ impl Mobile {
     /// opens no line an agent row does not carry is sent none of those
     /// (`store::Opens`). `seen` are the notices that close: they ride as
     /// tags to close on each phone's next push, and none of them is sent or
-    /// held from now on (`LiveNotices`).
-    fn deliver(
-        self: &Arc<Self>,
-        rings: Vec<PhoneRing>,
-        seen: BTreeSet<AgentKey>,
-        projection: &Projection,
-    ) {
+    /// held from now on (`LiveNotices`). Each notice carries how many lines
+    /// 내 차례 has (`lines`).
+    fn deliver(self: &Arc<Self>, judged: Judged, projection: &Projection) {
+        let Judged { rings, seen, lines } = judged;
         let (targets, subject) = {
             let mut inner = self.lock();
             let ids: Vec<String> = inner
@@ -2896,6 +2896,7 @@ impl Mobile {
                         if let Some(agent) = projection.find(&notice.key) {
                             push::with_ask(&mut payload, agent);
                         }
+                        push::with_lines(&mut payload, lines);
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
                             route: route.clone(),
@@ -3030,7 +3031,10 @@ fn notice_pass(
 ) -> Option<Judged> {
     use crate::desktop_notices::Placed;
     use crate::notifier::record_withdrawn;
-    let mut judged = Judged::default();
+    let mut judged = Judged {
+        lines: list.len(),
+        ..Judged::default()
+    };
     // The list as it is now comes first: what left it is withdrawn wherever
     // it went, a notice handed to another computer included, before anything
     // that computer did not take is placed again, so a line answered in the
@@ -3060,7 +3064,7 @@ fn notice_pass(
     // every ring already has it.
     for (ring, placed) in desktop.expire(at, |key| notifier.stands(key)) {
         let phone = phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
-        deliver(notifier, &mut judged, ring, &placed, phone, true);
+        record_ring(notifier, &mut judged, ring, &placed, phone, true);
     }
     let Some(pass) = pass else {
         return (!judged.rings.is_empty()).then_some(judged);
@@ -3068,7 +3072,7 @@ fn notice_pass(
     for ring in pass.rings {
         let placed = desktop.ring(&ring, at);
         let phone = phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
-        deliver(notifier, &mut judged, ring, &placed, phone, placed == Placed::Fell);
+        record_ring(notifier, &mut judged, ring, &placed, phone, placed == Placed::Fell);
     }
     (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
 }
@@ -3076,7 +3080,7 @@ fn notice_pass(
 /// Records where one ring went, each place on its own record (rule 5), and
 /// hands the phones theirs; `placed` on a phone ring sends it though the
 /// phones rest.
-fn deliver(
+fn record_ring(
     notifier: &mut crate::notifier::Notifier,
     judged: &mut Judged,
     ring: crate::notifier::Ring,
