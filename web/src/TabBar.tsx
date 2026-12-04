@@ -1,6 +1,7 @@
 import { usePaneMove } from "./PaneMoveControls";
 import { botStarter } from "./bots";
-import { BotFace } from "./components/bot-mark";
+import { BotFace, HideBotFace } from "./components/bot-mark";
+import { threadTabName, useThreadTab } from "./threadTabs";
 import { movingTab } from "./paneMove";
 import { PanelsTopLeftIcon, XIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -54,6 +55,15 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
   // Native subagents live inside that pane and are not additional panes.
   const agentPaneCount = tab?.panes.reduce((count, pane) => count + Number(pane.identity_label !== null), 0) ?? 0;
   const identity = `${agent ? t("panes.agent.tabIdentityAgent", { kind: agentWithProfile(t, { ...agent, tool: focusedAgent?.tool }), label: entry.label }) : t("panes.agent.tabIdentityTerminal", { label: entry.label })}${agent ? ` · ${markWords(t, agent)}` : ""}${agentPaneCount > 0 ? ` · ${t("panes.agent.tabPaneCount", { count: agentPaneCount })}` : ""}`;
+  // A thread tab is named after its thread and wears its bot's face, as the sidebar's thread line (operator 2026-12-04).
+  const thread = useThreadTab(checkout, entry.source_id);
+  if (thread) {
+    const name = threadTabName(thread.tab.thread, thread.row);
+    const said = [thread.bot ? `${thread.bot.name} ${name}` : name, agentPaneCount > 0 ? t("panes.agent.tabPaneCount", { count: agentPaneCount }) : null].filter(Boolean).join(" · ");
+    return <TabButton entry={entry} editor={null} identity={said} agentPaneCount={agentPaneCount} mark={thread.bot ? <BotFace bot={thread.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
+      title={<span className="flex min-w-0 flex-1 items-center gap-xs" data-tab-thread={thread.tab.thread}><span className="shrink-0 text-muted-foreground tabular-nums">#{thread.tab.thread}</span><span className="min-w-0 truncate">{thread.row?.title ?? ""}</span><StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} /></span>}
+      active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: name })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
+  }
   return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark agent={agent} bot={botStarter(focusedAgent)} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
 }
 
@@ -136,6 +146,7 @@ const TabButton = memo(function TabButton({
   agentPaneCount,
   editor,
   mark,
+  title,
   active,
   closing,
   closeLabel,
@@ -154,6 +165,8 @@ const TabButton = memo(function TabButton({
   agentPaneCount: number;
   editor: React.ReactNode;
   mark: React.ReactNode;
+  /** What the tab says in place of its label: a thread tab's number and title. */
+  title?: React.ReactNode;
   active: boolean;
   closing: boolean;
   closeLabel: string;
@@ -194,7 +207,7 @@ const TabButton = memo(function TabButton({
     >
       {mark}
       {editor ?? <span className={`@container/tab-title flex h-full min-w-0 flex-1 items-center gap-xs ${fit.title}`}>
-        {recordAgent ? <AgentRecordTitle agent={recordAgent} /> : <span className="min-w-0 flex-1 truncate">{entry.label}</span>}
+        {title ?? (recordAgent ? <AgentRecordTitle agent={recordAgent} /> : <span className="min-w-0 flex-1 truncate">{entry.label}</span>)}
         {closing ? <span className="text-muted-foreground"> {t("panes.transport.closing")}</span> : null}
         {/* Keep title room and the close slot even at the title minimum.
             CSS follows the available title slot without another resize observer. */}

@@ -26,6 +26,7 @@ import { numberOf, numberedTabs } from "./numbering";
 import { useUiStore } from "./ui";
 import { useInterfaceTranslation } from "./i18n/client";
 import { groupSymbol } from "./components/group-mark";
+import { threadTabOf } from "./threadTabs";
 
 const SharedAgentTree = createAreaTree<AgentItem>("agent");
 /** `remoteBody` draws a device tab's panes: the tab an area shows, or `null` for the one its engine has in front. */
@@ -91,7 +92,9 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     empty: (area) => layout.groups ? startForm(null, area.id) : <AreaEmpty state="no-agent-tab" text={t("panes.agent.noTab")}><Button variant="secondary" onClick={() => actions.createTab(area.id)} data-empty-new-tab="true">{t("panes.area.newTab")}</Button></AreaEmpty>,
     floating: (item) => <span className="truncate">{label(item.id)}</span>,
     menu: (id, geometry, sizes) => {
-      const items: MenuEntry[] = agentMenu({ workspace, remote: single, layout, geometry, sizes }, id).filter((item) => !isDraft(id) || (item.id !== "rename_tab" && item.id !== "copy_name"));
+      // A thread tab is named after its thread, so it has no name of its own to give.
+      const thread = threadTabOf(checkout, id) !== null;
+      const items: MenuEntry[] = agentMenu({ workspace, remote: single, layout, geometry, sizes }, id).filter((item) => (!isDraft(id) || (item.id !== "rename_tab" && item.id !== "copy_name")) && !(thread && item.id === "rename_tab"));
       if (layout.groups) {
         items.splice(1, 0, { id: "group:new", label: t("groups.newWithTab"), unavailable: null }, { id: "group:move", label: t("groups.move"), unavailable: null, choices: layout.groups.map((group) => ({ id: `group:to:${group.id ?? ""}`, label: group.name ?? t("groups.ungrouped"), icon: groupSymbol(group), checked: group.id === (layout.group_id ?? null) })) });
         if (layout.group_id) items.splice(3, 0, { id: "group:remove", label: t("groups.remove"), unavailable: null });

@@ -1,6 +1,6 @@
 # Sidebar: rows, hierarchy, pinning and ordering
 
-- Code: `web/src/sidebar.tsx`, `web/src/sidebarTree.ts`, `web/src/sidebarFocus.ts`, `hide-core/src/sidebar.rs`, `hide-core/src/project_context.rs`, `web/src/components/pr-mark.tsx`
+- Code: `web/src/sidebar.tsx`, `web/src/threadTabs.ts`, `web/src/sidebarTree.ts`, `web/src/sidebarFocus.ts`, `hide-core/src/sidebar.rs`, `hide-core/src/project_context.rs`, `web/src/components/pr-mark.tsx`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Projects and checkout context
@@ -95,7 +95,9 @@ Their required secondary lines and metadata remain visible.
 An opened checkout keeps its rows on the sidebar background, without an enclosing card, border or group fill.
 Checkouts start open, and `session_collapsed_checkout_ids` keeps only the checkouts the operator explicitly closes across launches.
 An open checkout or plain folder lists its ungrouped collection and named groups in creation order, with tabs inside each group and the real agents beneath their tab.
-The ungrouped collection wears a header only while the checkout holds a named group: a checkout with none draws its rows alone under the checkout, with no header, on the columns a checkout's own tabs have always stood on.
+The ungrouped collection wears a header only while the checkout holds a named group of the operator's own: a checkout with none draws its rows alone under the checkout, with no header, on the columns a checkout's own tabs have always stood on, and a bot's group does not count (operator decision 2026-12-04).
+A bot's group (one per Hide Bot bot, [ADR 0066](../adr/0066-hide-bot-threads.md#a-threads-tab)) follows the operator's rows under a header of its own: the bot's face and name (`GroupMark`), and at the right the turn mark while one of its threads stands in 내 차례 with its ask not read (`botGroupTurn` in `web/src/threadTabs.ts`), which a folded group still shows; a bot group none of whose tabs holds a session stands folded until the operator opens it, that fold kept apart from the one of the same group at work, and a bot group with no tab draws nothing.
+Each of its thread tabs draws its own line whatever it holds, since its sessions do not say which thread they work for: the thread's number muted, its first line, and at the right the thread's mark as Hide Bot draws it (`desk_threads.rows[].mark`), with the selected fill while the row in front is one of its sessions; its sessions stand under it as any tab's agents do (`ThreadTabLine` in `web/src/sidebar.tsx`).
 An empty ungrouped collection that is not the selected group draws nothing at all.
 A group header stands one step in from the checkout's own row, its disclosure chevron on the checkout's kind-glyph column and its briefcase and name past it, so a collection never reads deeper than the rows beneath it, and the tab guide hangs under that briefcase.
 The list uses the core's membership for every group, including groups whose canvases are hidden, rather than inferring membership from the front tab bar.

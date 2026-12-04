@@ -13,6 +13,7 @@ import { groupNameProblem, useGroupName, useGroupFeedback } from "./groupTabs";
 import { useInterfaceTranslation } from "./i18n/client";
 import { catalogWorkspaces } from "./snapshot";
 import { useShellStore } from "./store";
+import { isBotGroup } from "./threadTabs";
 import type { ViewWorkspace } from "./viewLayout";
 import { composingKey } from "./keys";
 
@@ -26,7 +27,10 @@ export function AgentGroupSelector({ layout, workspace, actions }: { layout: Age
   const name = groups.find((group) => group.id === selected)?.name ?? t("groups.ungrouped");
   const items: MenuEntry[] = groups.map((group) => ({ id: `select:${group.id ?? ""}`, label: group.name ?? t("groups.ungrouped"), icon: groupSymbol(group), unavailable: null }));
   items.push({ id: "create", label: t("groups.create"), icon: "add", separated: true, unavailable: groups.filter((group) => group.id !== null).length >= 32 ? t("groups.limit") : null });
-  if (selected !== null) items.push({ id: "rename", label: t("groups.rename"), icon: "rename", unavailable: null }, { id: "dissolve", label: t("groups.dissolve"), unavailable: null });
+  // A bot's group is named after its bot and follows the bot's name, so it has no rename of its own (`agent_group.bot_named`).
+  const botGroup = groups.some((group) => group.id === selected && isBotGroup(group));
+  if (selected !== null && !botGroup) items.push({ id: "rename", label: t("groups.rename"), icon: "rename", unavailable: null });
+  if (selected !== null) items.push({ id: "dissolve", label: t("groups.dissolve"), unavailable: null });
   if (layout.can_undo_group) items.push({ id: "undo", label: t("groups.undo"), unavailable: null, separated: true });
   return <><EntryDropdown label={t("groups.select")} title={name} hint={name} items={items} onSelect={(id) => {
     if (id.startsWith("select:")) actions.agentGroup(workspace, id.slice(7) || null, { action: "select" });
