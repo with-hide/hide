@@ -3,7 +3,9 @@ package me.grab.hide.android;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.StringJoiner;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -36,8 +38,36 @@ public final class Notice {
     public final int count;
     /** How many lines 내 차례 has on this computer as the notice left it; null from a computer that does not say. */
     public final Integer needsYouLines;
+    /**
+     * The tags of this computer's notices that still stand as this one left it, and whether the set is whole
+     * ({@code notice_state}); null from a computer that does not say, whose notice closes by {@link #clear}.
+     */
+    public final State standing;
 
-    private Notice(String title, String state, String statusCode, String detail, String place, String tag, String deviceId, String paneId, String room, List<String> clear, int count, Integer needsYouLines) {
+    /** What a computer says stands of its notices: the tags that should still show, and whether that is all of them. */
+    public static final class State {
+        public final Set<String> tags;
+        public final boolean complete;
+
+        State(Set<String> tags, boolean complete) {
+            this.tags = tags;
+            this.complete = complete;
+        }
+
+        /** The set in {@code value}, or null when it is not one of the shape hided sends: then the notice closes as an older computer's. */
+        static State of(Object value) {
+            if (!(value instanceof JSONObject)) return null;
+            JSONObject object = (JSONObject) value;
+            Object complete = object.opt("complete");
+            JSONArray tags = object.optJSONArray("tags");
+            if (!(complete instanceof Boolean) || tags == null) return null;
+            List<String> read = Notice.tags(tags);
+            if (read.size() != tags.length()) return null;
+            return new State(Collections.unmodifiableSet(new HashSet<>(read)), (Boolean) complete);
+        }
+    }
+
+    private Notice(String title, String state, String statusCode, String detail, String place, String tag, String deviceId, String paneId, String room, List<String> clear, int count, Integer needsYouLines, State standing) {
         this.title = title;
         this.state = state;
         this.statusCode = statusCode;
@@ -50,6 +80,7 @@ public final class Notice {
         this.clear = clear;
         this.count = count;
         this.needsYouLines = needsYouLines;
+        this.standing = standing;
     }
 
     /**
@@ -57,7 +88,7 @@ public final class Notice {
      * and the body come from the same code ({@link #body}) as a real notification's.
      */
     public static Notice sample(String title, String statusCode, String state, String detail, String place) {
-        return new Notice(title, state, statusCode, detail, place, "demo", "demo", "demo", "", List.of(), 1, null);
+        return new Notice(title, state, statusCode, detail, place, "demo", "demo", "demo", "", List.of(), 1, null, null);
     }
 
     /** The notice in {@code json}, or null when it is not one of the shape hided sends. */
@@ -80,7 +111,7 @@ public final class Notice {
         String place = text(object, "place", 0, 512);
         int count = "list".equals(object.opt("kind")) ? Math.max(1, whole(object, "count", 1)) : 1;
         int lines = whole(object, "needs_you_lines", -1);
-        return new Notice(title, state, text(object, "status_code", 0, 64), text(object, "detail", 1, 1024), place == null ? "" : place, tag, deviceId, paneId, room, tags(object.optJSONArray("clear")), count, lines >= 0 ? lines : null);
+        return new Notice(title, state, text(object, "status_code", 0, 64), text(object, "detail", 1, 1024), place == null ? "" : place, tag, deviceId, paneId, room, tags(object.optJSONArray("clear")), count, lines >= 0 ? lines : null, State.of(object.opt("notice_state")));
     }
 
     /** The title: the line's, or for several lines at once {@code 내 차례 N건}, as the web app's worker and the desktop word it. */

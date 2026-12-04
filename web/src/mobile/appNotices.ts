@@ -11,23 +11,30 @@ import { nativeCode, push } from "./appBridge";
 import { appPushAvailable } from "./appHost";
 import type { PairedHost } from "./hosts";
 import { watchHost, type Presence } from "./presence";
-import { keyTag, LEGACY_OWN_GROUPS, listedAgents, needsYouTotal, OWN_LINE_KINDS, ownListedOf, staleTags, type AgentGroup, type OwnGroups, type OwnKnown, type OwnListed } from "./protocol";
+import { keyTag, LEGACY_OWN_GROUPS, listedAgents, needsYouTotal, OWN_LINE_KINDS, ownListedOf, standingStale, staleTags, type AgentGroup, type NoticeStanding, type OwnGroups, type OwnKnown, type OwnListed } from "./protocol";
 
 /**
  * One computer's 내 차례 as the phone has it: its groups and whether they carried every agent (`agentsWhole`), the ids each own
- * kind lists whole (null while it does not), and 내 차례's whole count (null while it cannot be counted, which sets no number).
+ * kind lists whole (null while it does not), 내 차례's whole count (null while it cannot be counted, which sets no number), and
+ * what the computer says stands of its notices (`standing`, null from a computer that says none), which decides what closes
+ * in place of the lists when it is there.
  */
-export type ComputerTurn = { groups: readonly AgentGroup[]; agentsWhole: boolean; own: OwnListed; count: number | null };
+export type ComputerTurn = { groups: readonly AgentGroup[]; agentsWhole: boolean; own: OwnListed; count: number | null; standing: NoticeStanding | null };
 
-/** A computer's turn from its frames: the list and how many agents it left out, and what its own frames told. */
-export function computerTurn(groups: readonly AgentGroup[], omitted: number, known: OwnKnown, ownGroups: OwnGroups): ComputerTurn {
-  return { groups, agentsWhole: omitted === 0, own: ownListedOf(known), count: needsYouTotal(groups, known, ownGroups) };
+/** A computer's turn from its frames: the list and how many agents it left out, what its own frames told, and its set of what stands. */
+export function computerTurn(groups: readonly AgentGroup[], omitted: number, known: OwnKnown, ownGroups: OwnGroups, standing: NoticeStanding | null = null): ComputerTurn {
+  return { groups, agentsWhole: omitted === 0, own: ownListedOf(known), count: needsYouTotal(groups, known, ownGroups), standing };
+}
+
+/** Of `tags`, the computer's notices its turn closes: by its set of what stands where it says one, else by its lists. */
+function closing(tags: readonly string[], turn: ComputerTurn): string[] {
+  return turn.standing ? standingStale(tags, turn.standing) : staleTags(tags, turn.groups, turn.own, turn.agentsWhole);
 }
 
 /** Another computer's turn from what its watcher heard, or null before its list came. */
 export function presenceTurn(presence: Presence): ComputerTurn | null {
   if (!presence.gathered) return null;
-  return computerTurn(presence.gathered, presence.omitted ?? 0, presence.ownKnown ?? {}, presence.ownGroups ?? LEGACY_OWN_GROUPS);
+  return computerTurn(presence.gathered, presence.omitted ?? 0, presence.ownKnown ?? {}, presence.ownGroups ?? LEGACY_OWN_GROUPS, presence.noticeStanding ?? null);
 }
 
 /** Whether every own frame came: until then a computer's turn may still grow, and the sweep keeps listening. */
@@ -39,7 +46,7 @@ function everyFrameCame(presence: Presence): boolean {
 /** What a settle decides by: a turn that says the same settles nothing new, so a busy computer's frames do not repeat it. */
 function signature(turn: ComputerTurn): string {
   const live = listedAgents(turn.groups).filter((agent) => agent.holds_notification).map((agent) => keyTag({ device_id: agent.device_id, pane_id: agent.root_pane_id }));
-  return JSON.stringify([turn.count, turn.agentsWhole, live.sort(), turn.own]);
+  return JSON.stringify([turn.count, turn.agentsWhole, live.sort(), turn.own, turn.standing]);
 }
 
 /**
@@ -80,7 +87,7 @@ async function drain(room: string, one: Settling): Promise<void> {
       // A computer this phone takes no notices from has none here and adds nothing to the number.
       if (shown.rooms.includes(room)) {
         const tags = shown.delivered.filter((notice) => notice.room === room).map((notice) => notice.tag);
-        await push.settle(room, staleTags(tags, job.turn.groups, job.turn.own, job.turn.agentsWhole), job.turn.count);
+        await push.settle(room, closing(tags, job.turn), job.turn.count);
       }
       if (job.era === era) one.said = said;
     } catch (error) {

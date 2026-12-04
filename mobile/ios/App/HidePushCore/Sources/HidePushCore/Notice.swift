@@ -1,8 +1,9 @@
 import Foundation
 
 /// What hided sends the phone about one line of 내 차례, as `push::payload` builds it (`hided/src/mobile/push.rs`), read for
-/// the parts a notification uses: what it shows, what a tap opens, the tags of the notices it closes (`clear`) and how
-/// many lines 내 차례 has (`needs_you_lines`, for the icon number). The rest of the JSON (the subject) is not kept. A notice
+/// the parts a notification uses: what it shows, what a tap opens, which of its computer's notices still stand
+/// (`notice_state`) or, from a computer that does not say, the tags of the notices it closes (`clear`), and how many lines
+/// 내 차례 has (`needs_you_lines`, for the icon number). The rest of the JSON (the subject) is not kept. A notice
 /// about the computer itself, such as a new phone paired with it, names no agent: its device and pane are both empty,
 /// never one. Several lines that came at once are one notice (`kind` `list`, `count` lines), which opens 내 차례.
 public struct Notice: Equatable {
@@ -21,6 +22,9 @@ public struct Notice: Equatable {
     public let count: Int
     /// How many lines 내 차례 has on this computer as the notice left it; nil from a computer that does not say.
     public let needsYouLines: Int?
+    /// The tags of this computer's notices that still stand as this one left it, and whether the set is whole; nil from a
+    /// computer that does not say, whose notice closes by `clear`.
+    public let standing: NoticeState?
     /// The largest notice the app reads: hided's own plaintext bound is 2,897 bytes (`push::MAX_APP_PLAINTEXT`).
     static let maxBytes = 4096
 
@@ -39,6 +43,7 @@ public struct Notice: Equatable {
         self.clear = []
         self.count = 1
         self.needsYouLines = nil
+        self.standing = nil
     }
 
     public init?(json: Data) {
@@ -63,6 +68,29 @@ public struct Notice: Equatable {
         let count = (object["kind"] as? String) == "list" ? object["count"] as? Int : nil
         self.count = count.map { max(1, $0) } ?? 1
         self.needsYouLines = (object["needs_you_lines"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+        self.standing = NoticeState(object["notice_state"])
+    }
+}
+
+/// What a computer says stands of its notices (`notice_state`): the tags that should still show, and whether that is all
+/// of them (`complete`); a set it could not send whole closes nothing.
+public struct NoticeState: Equatable {
+    public let tags: Set<String>
+    public let complete: Bool
+
+    public init(tags: Set<String>, complete: Bool) {
+        self.tags = tags
+        self.complete = complete
+    }
+
+    /// The set in `value`, or nil when it is not one of the shape hided sends: a set the app cannot read closes as an
+    /// older computer's notice does.
+    init?(_ value: Any?) {
+        guard let object = value as? [String: Any], let complete = object["complete"] as? Bool,
+              let tags = object["tags"] as? [Any] else { return nil }
+        let read = tags.compactMap { $0 as? String }.filter { !$0.isEmpty && $0.count <= 768 }
+        guard read.count == tags.count else { return nil }
+        self.init(tags: Set(read), complete: complete)
     }
 }
 

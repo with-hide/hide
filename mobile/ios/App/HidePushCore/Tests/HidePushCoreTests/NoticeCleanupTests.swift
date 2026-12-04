@@ -29,6 +29,31 @@ final class NoticeCleanupTests: XCTestCase {
         XCTAssertEqual(NoticeCleanup.identifiers(of: delivered, room: room, closing: []), [])
     }
 
+    /// A computer that says what still stands closes the rest of its own notices of lines: with the whole set, whatever
+    /// its `clear` says; with a set it could not send whole, nothing; never a new phone's notice, the arriving line's own,
+    /// or another computer's (mission-126).
+    func testAComputersWholeSetOfWhatStandsClosesTheRestOfItsLines() throws {
+        let delivered = [
+            DeliveredNotice(identifier: "stands", room: room, tag: "mini|w1:p1"),
+            DeliveredNotice(identifier: "left", room: room, tag: "hide:mission|mission-3"),
+            DeliveredNotice(identifier: "batch", room: room, tag: "hide:list|x"),
+            DeliveredNotice(identifier: "phone", room: room, tag: "|"),
+            DeliveredNotice(identifier: "older", room: room, tag: "mini|w2:p1"),
+            DeliveredNotice(identifier: "theirs", room: other, tag: "hide:mission|mission-3"),
+            DeliveredNotice(identifier: "fixed", room: nil, tag: ""),
+        ]
+        let whole = try notice(["notice_state": ["tags": ["mini|w1:p1"], "complete": true], "clear": ["mini|w1:p1"]])
+        XCTAssertEqual(whole.standing, NoticeState(tags: ["mini|w1:p1"], complete: true))
+        XCTAssertEqual(NoticeCleanup.identifiers(of: delivered, arriving: whole), ["left", "batch"])
+        let part = try notice(["notice_state": ["tags": [], "complete": false], "clear": ["hide:list|x"]])
+        XCTAssertEqual(NoticeCleanup.identifiers(of: delivered, arriving: part), [], "a part of the set closes nothing")
+        let older = try notice(["clear": ["hide:mission|mission-3"]])
+        XCTAssertNil(older.standing)
+        XCTAssertEqual(NoticeCleanup.identifiers(of: delivered, arriving: older), ["left"], "an older computer closes by its clear")
+        XCTAssertNil(try notice(["notice_state": ["tags": ["a|b", 3], "complete": true]]).standing, "a set the app cannot read is none")
+        XCTAssertNil(try notice(["notice_state": ["tags": ["a|b"]]]).standing)
+    }
+
     func testTheCountOfNeedsYouIsReadAndAnOlderComputersNoticeHasNone() throws {
         XCTAssertEqual(try notice(["needs_you_lines": 3]).needsYouLines, 3)
         XCTAssertNil(try notice([:]).needsYouLines, "an older computer says nothing, and the number stays")

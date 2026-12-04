@@ -5,7 +5,9 @@ import HidePushCore
 /// sent it. It has no network and no web view: it reads the Keychain items of the shared group, decrypts and sets the
 /// title, the body, the category and what a tap needs. In every other case, and when the time it was given ends, the
 /// fixed text stays as Apple delivered it and the notification opens nothing.
-/// An opened notice also closes that computer's delivered notices whose lines left its 내 차례 (`clear`), and keeps the
+/// An opened notice also closes that computer's delivered notices whose lines left its 내 차례 (those outside the whole set
+/// of what stands it carries, `notice_state`, none for a set it could not send whole, or from a computer that sends no set
+/// the tags its `clear` names), and keeps the
 /// computer's 내 차례 count for the icon number, which it sets to every computer's count added (mission-126): Hide's relay
 /// sends alert pushes only, so this is the first moment the phone hears of a line that left.
 final class NotificationService: UNNotificationServiceExtension {
@@ -45,11 +47,11 @@ final class NotificationService: UNNotificationServiceExtension {
         return NoticeCounts.total(all, rooms: rooms)
     }
 
-    /// Removes the delivered notices `notice` closes, then calls `done`; with nothing to close, at once.
+    /// Removes the delivered notices `notice` closes, then calls `done`; with nothing it could close, at once.
     static func close(_ notice: Notice, center: UNUserNotificationCenter, done: @escaping () -> Void) {
-        guard !notice.clear.isEmpty else { done(); return }
+        guard notice.standing.map(\.complete) ?? !notice.clear.isEmpty else { done(); return }
         center.getDeliveredNotifications { shown in
-            let ids = NoticeCleanup.identifiers(of: shown.map(DeliveredNotice.init), room: notice.room, closing: notice.clear)
+            let ids = NoticeCleanup.identifiers(of: shown.map(DeliveredNotice.init), arriving: notice)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
             done()
         }

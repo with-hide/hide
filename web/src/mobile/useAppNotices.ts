@@ -19,8 +19,9 @@ export function useAppNotices(on: boolean): void {
   const omitted = usePhone((s) => s.agentsOmitted);
   const known = usePhone((s) => s.ownKnown);
   const ownGroups = usePhone((s) => s.ownLineGroups);
+  const standing = usePhone((s) => s.noticeStanding);
   const fronts = useAppNoticeSweep(on ? hosts : null, room);
   useEffect(() => {
-    if (on && groups && connected && room) void settleComputer(room, computerTurn(groups, omitted, known, ownGroups));
-  }, [on, groups, connected, room, omitted, known, ownGroups, fronts]);
+    if (on && groups && connected && room) void settleComputer(room, computerTurn(groups, omitted, known, ownGroups, standing));
+  }, [on, groups, connected, room, omitted, known, ownGroups, standing, fronts]);
 }

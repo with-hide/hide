@@ -17,8 +17,8 @@ import java.util.List;
 /**
  * The app's notifications on the phone: a decrypted notice, the fixed text of one the phone could not open, and the demo's
  * sample. One notification per line of 내 차례: a newer notice replaces the one with the same tag, and the tags a notice
- * names to close ({@code clear}) are closed when it arrives, as the web app's service worker does, but only that computer's
- * ({@link NoticeCleanup}). Two computers can send the same tag (each has a mission {@code m1}, and every batch is
+ * names to close ({@code clear}), or with the whole set of what stands ({@code notice_state}) every other notification of
+ * a line, are closed when it arrives, but only that computer's ({@link NoticeCleanup}). Two computers can send the same tag (each has a mission {@code m1}, and every batch is
  * {@code hide:list|...}), so the system knows a notification by its computer and its tag together ({@link #systemTag}),
  * and keeps both in its extras ({@link #ROOM}, {@link #TAG}). A tap goes to
  * {@link NoticeOpenActivity} with the line the notice named, or with none. Android has no number of its own for the app's
@@ -54,7 +54,7 @@ final class Notices {
 
     static void show(Context context, Notice notice) {
         NotificationManager manager = manager(context);
-        close(manager, notice.room, notice.clear);
+        close(manager, NoticeCleanup.tags(shown(manager), notice));
         Intent open = new Intent(context, NoticeOpenActivity.class)
             // One pending intent per line of each computer: extras alone do not tell two pending intents apart.
             .setData(Uri.fromParts("hide-notice", systemTag(notice.room, notice.tag), null))
@@ -98,9 +98,12 @@ final class Notices {
 
     private static int close(NotificationManager manager, String room, List<String> tags) {
         if (tags.isEmpty()) return 0;
-        List<String> closing = NoticeCleanup.tags(shown(manager), room, tags);
-        for (String systemTag : closing) manager.cancel(systemTag, ID);
-        return closing.size();
+        return close(manager, NoticeCleanup.tags(shown(manager), room, tags));
+    }
+
+    private static int close(NotificationManager manager, List<String> systemTags) {
+        for (String systemTag : systemTags) manager.cancel(systemTag, ID);
+        return systemTags.size();
     }
 
     static void showFixed(Context context) {

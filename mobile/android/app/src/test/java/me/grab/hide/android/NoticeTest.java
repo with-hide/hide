@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -158,6 +159,35 @@ public class NoticeTest {
         assertEquals(List.of(OTHER + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, OTHER, closing));
         assertEquals(List.of(), NoticeCleanup.tags(shown, ROOM, List.of()));
         assertEquals(List.of(), NoticeCleanup.tags(shown, null, closing));
+    }
+
+    /**
+     * A computer that says what still stands closes the rest of its own notifications of lines: with the whole set,
+     * whatever its clear says; with a set it could not send whole, nothing; never a new phone's
+     * notification, the arriving line's own, or another computer's (mission-126).
+     */
+    @Test
+    public void aComputersWholeSetOfWhatStandsClosesTheRestOfItsLines() throws Exception {
+        List<NoticeCleanup.Shown> shown = List.of(
+            shown("mini|w1:p1", ROOM),
+            shown("hide:mission|mission-3", ROOM),
+            shown("hide:list|x", ROOM),
+            shown("|", ROOM),
+            shown("dev|w1:p2", ROOM),
+            shown("hide:mission|mission-3", OTHER),
+            new NoticeCleanup.Shown(Notices.FIXED_TAG, null, Notices.FIXED_TAG));
+        JSONObject whole = new JSONObject().put("tags", new JSONArray().put("mini|w1:p1")).put("complete", true);
+        Notice arriving = read(NoticeSealer.notice(ROOM).put("notice_state", whole).put("clear", new JSONArray().put("mini|w1:p1")));
+        assertEquals(Set.of("mini|w1:p1"), arriving.standing.tags);
+        assertEquals(List.of(ROOM + "/hide:mission|mission-3", ROOM + "/hide:list|x"), NoticeCleanup.tags(shown, arriving));
+        JSONObject part = new JSONObject().put("tags", new JSONArray()).put("complete", false);
+        assertEquals("a part of the set closes nothing", List.of(),
+            NoticeCleanup.tags(shown, read(NoticeSealer.notice(ROOM).put("notice_state", part).put("clear", new JSONArray().put("hide:list|x")))));
+        Notice older = read(NoticeSealer.notice(ROOM).put("clear", new JSONArray().put("hide:mission|mission-3")));
+        assertNull(older.standing);
+        assertEquals("an older computer closes by its clear", List.of(ROOM + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, older));
+        JSONObject unreadable = new JSONObject().put("tags", new JSONArray().put("a|b").put(3)).put("complete", true);
+        assertNull("a set the app cannot read is none", read(NoticeSealer.notice(ROOM).put("notice_state", unreadable)).standing);
     }
 
     private static NoticeCleanup.Shown shown(String tag, String room) {

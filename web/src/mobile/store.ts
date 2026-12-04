@@ -8,7 +8,7 @@ import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
-import type { OwnGroups, OwnKnown, OwnLines } from "./protocol";
+import type { NoticeStanding, OwnGroups, OwnKnown, OwnLines } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
@@ -295,6 +295,8 @@ type PhoneState = {
   ownLineGroups: OwnGroups;
   /** Each own kind's lines as its frames told them, whole or not, for what closes a notice and what the icon counts (mission-126). */
   ownKnown: OwnKnown;
+  /** This computer's notices to this app that still stand, as its last `notice_state` frame said; null from a computer that says none. */
+  noticeStanding: NoticeStanding | null;
   /** The computer could not read its automation list and set it aside: one line above the list. */
   automationsUnreadable: boolean;
   /** The automation whose page is open on the automations tab. */
@@ -407,6 +409,7 @@ const initial: PhoneState = {
   missionAsks: [],
   ownLineGroups: LEGACY_OWN_GROUPS,
   ownKnown: {},
+  noticeStanding: null,
   automationsUnreadable: false,
   automationOpen: null,
   bots: null,
@@ -499,6 +502,9 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     case "meta":
       patch({ otherPhones: frame.other_phones, otherMachines: frame.machines ?? [] });
+      return;
+    case "notice_state":
+      patch({ noticeStanding: { tags: frame.tags, complete: frame.complete } });
       return;
     case "agents":
       patch({

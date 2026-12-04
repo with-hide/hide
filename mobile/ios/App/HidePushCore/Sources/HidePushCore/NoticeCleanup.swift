@@ -22,6 +22,24 @@ public enum NoticeCleanup {
         let closing = Set(tags)
         return delivered.filter { $0.room == room && closing.contains($0.tag) }.map(\.identifier)
     }
+
+    /// What closes as `notice` arrives. With its computer's whole set of what stands (`notice_state` complete), every
+    /// notice of that computer that is a line's and not in the set; with a set it could not send whole, nothing; from a
+    /// computer that sends no set, the tags its `clear` names. A notice that is no line's (a new phone's) never closes here.
+    public static func identifiers(of delivered: [DeliveredNotice], arriving notice: Notice) -> [String] {
+        guard let standing = notice.standing else {
+            return identifiers(of: delivered, room: notice.room, closing: notice.clear)
+        }
+        guard standing.complete else { return [] }
+        return delivered.filter { $0.room == notice.room && isLine($0.tag) && $0.tag != notice.tag && !standing.tags.contains($0.tag) }
+            .map(\.identifier)
+    }
+
+    /// Whether `tag` is a line of 내 차례's, `device|pane` with both parts, as the page reads it (`openKey`).
+    public static func isLine(_ tag: String) -> Bool {
+        guard let bar = tag.firstIndex(of: "|") else { return false }
+        return bar != tag.startIndex && tag.index(after: bar) != tag.endIndex
+    }
 }
 
 #if canImport(UserNotifications)

@@ -115,7 +115,7 @@ it("turns the Android app's notifications on by giving the computer Google's tok
   expect(row().getAttribute("data-phone-notifications")).toBe("off");
   await turnOn();
   await vi.waitFor(() => expect(registrations()).toHaveLength(1));
-  expect(registrations()[0]).toEqual({ type: "fcm_registration", token: FCM.token, key: { p256dh: FCM.p256dh, auth: FCM.auth }, opens: ["own", "list"] });
+  expect(registrations()[0]).toEqual({ type: "fcm_registration", token: FCM.token, key: { p256dh: FCM.p256dh, auth: FCM.auth }, opens: ["own", "list", "notice_state"] });
   await act(async () => socket.receive({ type: "push_state", notifications: "on" }));
   expect(row().getAttribute("data-phone-notifications")).toBe("on");
   expect(row().textContent).not.toContain("Update Hide on the computer");

@@ -128,6 +128,18 @@ describe("settling one computer's notifications", () => {
     expect(settles).toHaveLength(1);
   });
 
+  it("closes by the computer's whole set of what stands, nothing by a part of it, and never a new phone's notice or the app's own", async () => {
+    delivered = [
+      { room: MAC, tag: "mac|w1:p1" }, { room: MAC, tag: "hide:mission|m9" }, { room: MAC, tag: "hide:list|x" },
+      { room: MAC, tag: "|" }, { room: MAC, tag: "hide.demo" }, { room: MINI, tag: "hide:mission|m9" },
+    ];
+    // The lists would keep m9 (still asked); the computer's set, which counts what the lists cannot, decides instead.
+    await settleComputer(MAC, computerTurn(groups([]), 0, known({ missions: ["m9"] }), OWN, { tags: ["mac|w1:p1"], complete: true }));
+    expect(settles).toEqual([{ room: MAC, close: ["hide:mission|m9", "hide:list|x"], count: 1 }]);
+    await settleComputer(MAC, computerTurn(groups([]), 0, known({ missions: ["m9"] }), OWN, { tags: [], complete: false }));
+    expect(settles.at(-1), "a part of the set").toEqual({ room: MAC, close: [], count: 1 });
+  });
+
   it("does nothing in a browser, which has no app notifications", async () => {
     vi.stubGlobal("location", { ...window.location, protocol: "https:" });
     await settleComputer(MAC, computerTurn([], 0, known(), OWN));
@@ -143,6 +155,8 @@ describe("another computer's list as its watcher heard it", () => {
     expect(turn.own).toEqual({ bot: [], mission: ["m1"], automation: ["nightly"] });
     expect(presenceTurn({ online: true, lastSeen: 1 }), "before its list came").toBeNull();
     expect(presenceTurn({ online: true, lastSeen: 1, gathered: groups([]), ownGroups: LEGACY_OWN_GROUPS })!.count, "before its own frames").toBeNull();
+    expect(presenceTurn({ ...presence, noticeStanding: { tags: ["mac|w1:p1"], complete: true } })!.standing).toEqual({ tags: ["mac|w1:p1"], complete: true });
+    expect(turn.standing, "a computer that says none").toBeNull();
   });
 });
 

@@ -470,6 +470,8 @@ export type ServerFrame =
    * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
    */
   | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }
+  /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
+  | { type: "notice_state"; tags: string[]; complete: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
   | { type: "bot_thread_result"; request_id: string; ok: boolean; value?: unknown; code?: string }
   /** hided's answer to an `automation` press: whether it sent the core's event; what the core did comes back on the automation. */
@@ -602,13 +604,33 @@ export type AgentKey = { device_id: string; pane_id: string };
  * no agent's (`own`), and several lines at once (`list`), which opens 내 차례. A computer sends a phone that does not say
  * `list` a batch's first line in its place.
  */
-export type NoticeOpens = ("own" | "list")[];
+export type NoticeOpens = ("own" | "list" | "notice_state")[];
 
 /**
  * What this page's worker (`public/m/sw.js`) and the apps' own notification code (`mobile/`) word and open; an app before
  * mission-126 said `own` alone, so its computer sends it each batch's first line.
  */
 export const NOTICE_OPENS: NoticeOpens = ["own", "list"];
+
+/**
+ * What the apps read beyond the worker: the set of their computer's notices that still stand (`notice_state`), which every
+ * push and the app's connection carry and by which the apps close the rest; the worker reads none, so its computer keeps
+ * naming what closes (`clear`).
+ */
+export const APP_NOTICE_OPENS: NoticeOpens = [...NOTICE_OPENS, "notice_state"];
+
+/**
+ * What one computer says stands of its notices to this phone (`notice_state`): the tags that should still show, and whether
+ * that is all of them; a set it could not send whole closes nothing.
+ */
+export type NoticeStanding = { tags: readonly string[]; complete: boolean };
+
+/** Of `tags`, this computer's notices to close by its set of what stands: lines' notices not in a whole set; none from a part. */
+export function standingStale(tags: readonly string[], standing: NoticeStanding): string[] {
+  if (!standing.complete) return [];
+  const stands = new Set(standing.tags);
+  return tags.filter((tag) => openKey(tag) !== null && !stands.has(tag));
+}
 
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
