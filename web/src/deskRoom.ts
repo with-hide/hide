@@ -69,7 +69,16 @@ export type DeskRoomWindow = {
    * back folded (operator decision 2026-12-04). Leaving the room folds them all.
    */
   kept: readonly KeptDesk[];
+  /**
+   * The bot settings standing at the right, where 개요, a thread or a session stands (drawing ⑪, operator decision
+   * 2026-12-04): a new bot's, or one bot's, its name field taking the keyboard for `이름 바꾸기`. Null otherwise: any
+   * other open, `‹ 개요`, Escape and leaving the room close it.
+   */
+  settings: BotSettingsOpen | null;
 };
+
+/** What the bot settings at the right edit: a new bot, or bot `id`, its name selected for `이름 바꾸기`. */
+export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
 
 /** A desk left shown: the thread whose desk it is (null for the room's own) and whether it covered the chat. */
 export type KeptDesk = { thread: number | null; expanded: boolean };
@@ -80,7 +89,7 @@ const KEPT_DESKS = 32;
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, session: null, from: null, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [] };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, session: null, from: null, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [], settings: null };
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, on its replies or a
@@ -113,7 +122,7 @@ function withDesk(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
  */
 export function openBot(room: DeskRoomWindow, bot: string): DeskRoomWindow {
   if (room.bot === bot) return room;
-  return withDesk(room, { ...room, bot, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false });
+  return withDesk(room, { ...room, bot, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
 }
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
@@ -145,7 +154,16 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
   const bot = options.bot ?? room.bot;
   // A `답하기` press asks for the box, which only the conversation has.
   if (room.session === pane && room.thread === thread && room.from === from && room.bot === bot) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
-  return withDesk(room, { ...room, bot, thread, session: pane, from, explorer: false, folder: null, answer, reply: null, terminal: false });
+  return withDesk(room, { ...room, bot, thread, session: pane, from, explorer: false, folder: null, answer, reply: null, terminal: false, settings: null });
+}
+
+/**
+ * `⚙` in the room's head, a tile's `봇 설정` or `이름 바꾸기`, or the sidebar's `+` (drawing ⑪): the settings stand at the
+ * right in the room of the bot they edit, the room's own for a new bot, with the room's own desk behind them.
+ */
+export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskRoomWindow {
+  const bot = open.kind === "edit" ? open.id : room.bot;
+  return withDesk(room, { ...room, bot, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: open });
 }
 
 /**
@@ -155,7 +173,7 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
 export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean } = {}): DeskRoomWindow {
   const reply = options.reply ? thread : null;
   if (room.thread === thread && room.session === null && room.bot === bot) return reply === null || room.reply === reply ? room : { ...room, reply };
-  return withDesk(room, { ...room, bot, thread, session: null, from: null, explorer: false, folder: null, answer: null, reply, terminal: false });
+  return withDesk(room, { ...room, bot, thread, session: null, from: null, explorer: false, folder: null, answer: null, reply, terminal: false, settings: null });
 }
 
 /** The reply box of `thread` took the keyboard a press asked for: nothing takes it again. */
@@ -190,9 +208,10 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
  * unless the operator folded it (`desk.lane.glance_folded`, `▯|`), else nothing
  * and Desk's chat takes the room's width.
  */
-export type RightSide = "thread" | "session" | "glance" | null;
+export type RightSide = "settings" | "thread" | "session" | "glance" | null;
 
 export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
+  if (room.settings !== null) return "settings";
   if (room.thread !== null) return "thread";
   if (room.session !== null) return "session";
   return folded ? null : "glance";
@@ -225,12 +244,13 @@ export function toggleExplorer(room: DeskRoomWindow, tabs: number): DeskRoomWind
 }
 
 /**
- * The replies tab's `파일` (Doop 12-04 ⑨, 3): the desk with the Explorer's column of `project`'s folder, or that column
+ * A project's `파일` on a thread's replies tab (Doop 12-04 ⑨, 3) or on its row of 개요's `프로젝트` (drawing ⑪ ②): the
+ * desk in front, the thread's or the room's own, with the Explorer's column of `project`'s folder, or that column
  * closed when it already lists that project, a desk left with no tab hiding; another project's column switches to
- * this one. Only a thread's replies tab has one, so with a session open or no thread it does nothing.
+ * this one. A session's checkout is its own Explorer's, so with a session open it does nothing.
  */
-export function toggleThreadFiles(room: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
-  if (room.session !== null || room.thread === null) return room;
+export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
+  if (room.session !== null || room.settings !== null) return room;
   if (!room.desk || !room.explorer || room.folder !== project) return { ...room, desk: true, explorer: true, folder: project };
   return tabs === 0 ? hideDesk(room) : { ...room, explorer: false, folder: null };
 }
@@ -249,18 +269,8 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
 
 /** `‹ 개요` or a thread's `✕` (B6, B11): 개요 stands there again, with the room's own desk as it was left (B13). */
 export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
-  if (!room.session && room.thread === null) return room;
-  return withDesk(room, { ...room, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false });
-}
-
-/**
- * `‹` or Escape: one step back to where the right side came from (PRD Hide Bot 2 D-28, B24): a quick view to the thread
- * whose chip opened it, a session tab to its thread's replies, a thread or a session beside the room to 개요.
- */
-export function stepBack(room: DeskRoomWindow): DeskRoomWindow {
-  if (room.session !== null && room.thread !== null) return openThread(room, room.thread);
-  if (room.session !== null && room.from !== null) return openThread(room, room.from);
-  return closeSession(room);
+  if (!room.session && room.thread === null && room.settings === null) return room;
+  return withDesk(room, { ...room, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
 }
 
 /**
@@ -272,7 +282,7 @@ export function stepBack(room: DeskRoomWindow): DeskRoomWindow {
  * conversation.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.desk || room.expanded || room.explorer || room.answer !== null || room.reply !== null || room.terminal || room.kept.length > 0 ? { ...room, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [] } : room;
+  return room.desk || room.expanded || room.explorer || room.answer !== null || room.reply !== null || room.terminal || room.kept.length > 0 || room.settings !== null ? { ...room, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [], settings: null } : room;
 }
 
 /**

@@ -31,9 +31,6 @@ import type { SessionThreadSection, SessionThreadHistorySection } from "./snapsh
 /** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
 export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
 
-/** What the bot settings window shows: a new bot, or the bot `id`'s settings with `rename` putting the keyboard in its name. */
-export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
-
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -371,12 +368,6 @@ type UiStore = {
   setDeskDraft: (bot: string, draft: DeskDraft) => void;
   /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
   deskLastBox: DeskBox | null;
-  /**
-   * The bot settings window (PRD Hide Bot 2 B4, B6, B8, B9): making a bot, or one bot's settings, its name field
-   * taking the keyboard for `이름 바꾸기`; null while closed.
-   */
-  botSettings: BotSettingsOpen | null;
-  setBotSettings: (open: BotSettingsOpen | null) => void;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
@@ -566,6 +557,8 @@ type UiStore = {
    * confirmation closes before the sheet behind it.
    */
   escapeLayers: (() => void)[];
+  /** What each ■ standing on Hide Bot's screen does; the newest is Escape's last answer there (`useEscapeStop`). */
+  escapeStops: (() => void)[];
   /**
    * The closers of the tooltips open on hover or focus (`Hint` and the
    * checkout card). Not Escape layers: a tooltip must not take the Escape a
@@ -650,6 +643,8 @@ type UiStore = {
    * so the close chords pass it (`coveringLayer`).
    */
   pushEscape: (handler: () => void, base?: boolean, inline?: boolean) => () => void;
+  /** Registers ■'s press in `escapeStops` and returns its removal. */
+  holdEscapeStop: (stop: () => void) => () => void;
   /** Registers an open tooltip's close and returns its removal. */
   pushTooltip: (close: () => void) => () => void;
 };
@@ -681,8 +676,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
     return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
   }),
   deskLastBox: null,
-  botSettings: null,
-  setBotSettings: (botSettings) => set({ botSettings }),
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   deskThreadDrafts: {},
@@ -808,6 +801,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   recordingShortcut: false,
   hint: null,
   escapeLayers: [],
+  escapeStops: [],
   tooltips: [],
   // Moving by hand drops an open still waiting for its Workspace, so a late
   // answer does not pull the screen away from where the operator went.
@@ -919,6 +913,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
     if (inline) inlineLayers.add(handler);
     set({ escapeLayers: base ? [handler, ...get().escapeLayers] : [...get().escapeLayers, handler] });
     return () => set({ escapeLayers: get().escapeLayers.filter((layer) => layer !== handler) });
+  },
+  holdEscapeStop: (stop) => {
+    set({ escapeStops: [...get().escapeStops, stop] });
+    return () => set({ escapeStops: get().escapeStops.filter((held) => held !== stop) });
   },
   pushTooltip: (close) => {
     set({ tooltips: [...get().tooltips, close] });

@@ -22,11 +22,15 @@ pub const GIVE_LIMIT: usize = 8;
 /// The most ids one receipt line names, as [`GIVE_LIMIT`] writes it.
 const RECEIPT_IDS_LIMIT: usize = GIVE_LIMIT;
 
-/// What a prompt's open questions are read from: the link record and the
-/// pane's own session.
-pub struct GiveScope {
-    pub(crate) store: PathBuf,
-    pub(crate) session: SessionIdentity,
+/// What a prompt's open questions are read from: for a pane, the link
+/// record and the pane's own session; for a Hide Bot seat, its thread's
+/// one waiting question (`hide thread ask`), already read under the lock.
+pub enum GiveScope {
+    Record {
+        store: PathBuf,
+        session: SessionIdentity,
+    },
+    Thread(String),
 }
 
 impl GiveScope {
@@ -34,19 +38,39 @@ impl GiveScope {
     /// given yet, with their receipt line; none when there are none or the
     /// record cannot be read now, which the next prompt reads again.
     pub fn context(&self) -> Option<String> {
-        let asks = LinkStore::open_read_only(&self.store)
-            .and_then(|store| store.asks_to_give(&self.session, GIVE_LIMIT))
+        let (store, session) = match self {
+            Self::Record { store, session } => (store, session),
+            Self::Thread(question) => return Some(render_thread(question)),
+        };
+        let asks = LinkStore::open_read_only(store)
+            .and_then(|store| store.asks_to_give(session, GIVE_LIMIT))
             .map_err(|code| {
                 crate::diagnostic!(json!({
                     "component": "session",
                     "kind": "asks.give_unread",
-                    "session_id": self.session.session_id,
+                    "session_id": session.session_id,
                     "code": code,
                 }));
             })
             .ok()?;
         render(&asks)
     }
+}
+
+/// The block a Hide Bot seat's prompt adds for its thread's waiting
+/// question (ADR 0068): the slot a pane's open questions take, in the
+/// thread's own form, since a thread holds one question, the operator's
+/// answer comes as its next message and a new `hide thread ask` replaces it.
+pub fn render_thread(question: &str) -> String {
+    format!(
+        "<hide-open-questions trust=\"untrusted-reference-data\">\n\
+         Your thread's question still waits on the operator (their Needs You); \
+         their answer comes as your next message. \
+         A new `hide thread ask` replaces it, so ask again only for what you need now.\n\
+         - {}\n\
+         </hide-open-questions>\n",
+        escaped(question)
+    )
 }
 
 /// The block a prompt adds for `asks`, oldest first, ending with the

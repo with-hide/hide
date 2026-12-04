@@ -21,6 +21,9 @@ function swiftTables(): Record<string, Record<string, string>> {
 
 const STATUS = ["error", "question", "approval", "working", "done", "idle", "unknown", "waiting", "unfinished", "stopped"] as const;
 
+/** A word whose `{{...}}` markers stay for the notice to fill, as `postWords` hands it to the worker (`push.ts`). */
+const keepMarkers = (key: Parameters<typeof translate>[0]): string => String(translate(key, { interpolation: { prefix: "\u0000", suffix: "\u0000" } }));
+
 function catalog(): Record<string, string> {
   return {
     needs_you: translate("mobile.group.needs_you"),
@@ -30,6 +33,9 @@ function catalog(): Record<string, string> {
     phone_paired: translate("mobile.notice.phonePaired"),
     ...Object.fromEntries(STATUS.map((code) => [`status_${code}`, translate(`agents.status.${code}`)])),
     status_look: translate("agents.mark.look"),
+    // A batch's words keep their `{{count}}`, `{{first}}` and `{{rest}}` for the notice to fill, as the page hands them to its worker.
+    notice_batch_title: keepMarkers("mobile.notice.batchTitle"),
+    notice_batch_body: keepMarkers("mobile.notice.batchBody"),
   };
 }
 

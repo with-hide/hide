@@ -27,15 +27,14 @@
 // muted line saying why.
 
 import type { SyntaxNode } from "@lezer/common";
-import { GFM, parser } from "@lezer/markdown";
 import { Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
 import { bareAddress, enclosingLink, fenceLanguage, linkAddress } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { LinkOpenContext } from "../linkOpen";
 import { drawMermaid, isMermaidInfo, showMermaidSvg, watchPalette, type MermaidDrawing } from "../markdownMermaid";
+import { markdownSyntax } from "../markdownSyntax";
 import { appHost } from "./appHost";
-const markdown = parser.configure(GFM);
 
 /** The syntax the drawing stands in for: `**`, `#`, `-`, `>`, backticks, brackets, pipes, a fence's language. */
 const MARKS = new Set(["EmphasisMark", "CodeMark", "HeaderMark", "ListMark", "QuoteMark", "LinkMark", "StrikethroughMark", "TableDelimiter", "CodeInfo"]);
@@ -64,7 +63,7 @@ type Source = { text: string; html: boolean; link: LinkRule; parts: readonly Inl
  * own rule, which keeps a relative file for its modifier-click to open.
  */
 export function renderMarkdown(text: string, options: { html?: boolean; link?: LinkRule; parts?: readonly InlinePart[] } = {}): ReactNode {
-  return blocks(markdown.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
+  return blocks(markdownSyntax.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
 }
 
 /** A run of plain words, each part's token in it drawn as the part; `at` is where the run starts in the text, which keys each part. */

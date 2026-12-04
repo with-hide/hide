@@ -316,7 +316,7 @@ describe("recent entries (PRD cmdk-recent)", () => {
   const ids = (entries: SearchEntry[]) => entries.map((entry) => entry.checkoutId);
 
   it("lists the record's checkouts newest first, as the checkout rows, under Recent (B1, B2)", () => {
-    const entries = recentEntries(withRecent([record("mini", "remote:mini:checkout:web"), record("local", "c1")]), new Set());
+    const entries = recentEntries(withRecent([record("mini", "remote:mini:checkout:web"), record("local", "c1")]));
     expect(ids(entries)).toEqual(["remote:mini:checkout:web", "c1"]);
     expect(entries.every((entry) => entry.group.id === "recent" && entry.kind === "checkout")).toBe(true);
     // Branch over project, the device's chip only off the device in front.
@@ -325,23 +325,12 @@ describe("recent entries (PRD cmdk-recent)", () => {
     expect(entries.some((entry) => entry.dimmed)).toBe(false);
   });
 
-  it("leaves out the checkouts already shown and fills the five from the rest of the record (B4)", () => {
-    const many = Array.from({ length: 8 }, (_, index) => record("local", `gone-${index}`));
-    // Records the catalog does not list are not drawn; only the live ones count toward the five.
-    expect(recentEntries(withRecent([record("local", "c1"), ...many]), new Set()).map((entry) => entry.checkoutId)).toEqual(["c1"]);
-    expect(recentEntries(withRecent([record("local", "c1"), record("mini", "remote:mini:checkout:web")]), new Set(["c1"])).map((entry) => entry.checkoutId)).toEqual(["remote:mini:checkout:web"]);
-  });
-
-  it("shows at most five", () => {
-    const base = structuredClone(TWO_DEVICES) as unknown as { navigator: { workspaces: { checkouts: { id: string }[] }[] } };
-    const template = base.navigator.workspaces[0]!.checkouts[0]!;
-    base.navigator.workspaces[0]!.checkouts = Array.from({ length: 8 }, (_, index) => ({ ...template, id: `c${index}` }));
-    const rest = withRecent(Array.from({ length: 8 }, (_, index) => record("local", `c${index}`)), base as unknown as SnapshotRest);
-    expect(ids(recentEntries(rest, new Set(["c0"])))).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+  it("omits a saved checkout absent from the connected catalog", () => {
+    expect(ids(recentEntries(withRecent([record("local", "c1"), record("local", "gone")])))).toEqual(["c1"]);
   });
 
   it("draws a checkout of a device that is not connected dimmed, from the names the record kept and the device's own row (B9)", () => {
-    const entries = recentEntries(withRecent([record("build-box", "remote:build-box:checkout:api", "api", "release")]), new Set());
+    const entries = recentEntries(withRecent([record("build-box", "remote:build-box:checkout:api", "api", "release")]));
     expect(entries).toEqual([expect.objectContaining({ title: "release", subtitle: "api", dimmed: true, deviceId: "build-box", chip: { label: "build-box", local: false } })]);
     expect(entries[0]?.workspaceId).toBeUndefined();
   });
@@ -351,15 +340,15 @@ describe("recent entries (PRD cmdk-recent)", () => {
       ...TWO_DEVICES,
       status: { remote: [{ target_id: "build-box", state: "connected", session: { agents: [], workspaces: [{ agent_scope: emptyScope(), id: "remote:build-box:workspace:api", label: "api", path: "/srv/api", device_id: "build-box", inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [{ agent_scope: emptyScope(), id: "remote:build-box:checkout:api", workspace_id: "remote:build-box:workspace:api", label: "main", branch: "main", path: "/srv/api", tabs: [] }] }] } }] },
     } as unknown as SnapshotRest);
-    const live = recentEntries(connected, new Set());
+    const live = recentEntries(connected);
     expect(live).toEqual([expect.objectContaining({ title: "main", subtitle: "api", workspaceId: "remote:build-box:workspace:api" })]);
     expect(live[0]?.dimmed).toBeUndefined();
-    expect(recentEntries(withRecent([record("local", "deleted")]), new Set())).toEqual([]);
+    expect(recentEntries(withRecent([record("local", "deleted")]))).toEqual([]);
   });
 
   it("has no rows without a record, or for a device that was removed", () => {
-    expect(recentEntries(REST, new Set())).toEqual([]);
-    expect(recentEntries(withRecent([record("removed-device", "x")]), new Set())).toEqual([]);
+    expect(recentEntries(REST)).toEqual([]);
+    expect(recentEntries(withRecent([record("removed-device", "x")]))).toEqual([]);
   });
 });
 

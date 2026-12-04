@@ -169,7 +169,7 @@
     "web/e2e/view-feedback.spec.ts": 2,
     "web/e2e/view-wrap.spec.ts": 1,
     "web/e2e/weekly-usage.spec.ts": 3,
-    "web/e2e/windows-sockets.unit.ts": 2,
+    "web/e2e/windows-sockets.unit.ts": 1,
     "web/e2e/wire.ts": 7,
     "web/e2e/work-prs.spec.ts": 25,
     "web/e2e/workspace-cli.spec.ts": 3,

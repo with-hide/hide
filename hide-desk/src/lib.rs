@@ -24,6 +24,23 @@ pub use answer::Answer;
 /// D-92).
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
+/// What names the [`INSTRUCTIONS`] a session was told: a thread keeps it
+/// with its session, and a session loaded again under another one is told
+/// the current instructions once ([`Guide::replacing`]). FNV-1a over the
+/// text, so any change of the words is a new name.
+pub fn instructions_digest() -> String {
+    let hash = INSTRUCTIONS
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
+/// What heads the instructions a session loaded again is told when it was
+/// told older ones.
+pub const INSTRUCTIONS_REPLACED: &str = "Hide Bot's instructions changed since this conversation began. These replace every instruction of Hide Bot's you were given before:";
+
 /// Where the operator's Settings › Labs › Desk put each task's work (PRD Desk
 /// B19).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,7 +77,10 @@ impl Placement {
 /// setting since the session was told. A message that runs one of the
 /// agent's commands ([`commands::Kind::Command`]) goes as written, with
 /// nothing before it, so the agent reads it as its command: what it would
-/// have carried goes with the next ordinary message.
+/// have carried goes with the next ordinary message. What a message
+/// carries counts as told only once its turn ends done ([`Guide::told`]):
+/// a turn that failed, was refused or was stopped leaves it owed, and the
+/// next ordinary message on the same session carries it again.
 #[derive(Debug, Default)]
 pub struct Guide {
     /// The guide is still to be told, with the conversation carried, the
@@ -68,6 +88,20 @@ pub struct Guide {
     pending: Option<(Option<String>, Recent, BotBrief)>,
     /// The setting the session was last told.
     placement: Option<Placement>,
+    /// The guide still to be told replaces older instructions the session
+    /// was told ([`Guide::replacing`]).
+    replaces: bool,
+    /// What the ordinary message whose turn is under way carries, told once
+    /// that turn ends done.
+    offered: Option<Offer>,
+}
+
+/// What one ordinary message carried: the setting it was written for, and
+/// whether the guide went with it.
+#[derive(Clone, Copy, Debug)]
+struct Offer {
+    placement: Placement,
+    guide: bool,
 }
 
 impl Guide {
@@ -77,6 +111,8 @@ impl Guide {
         Self {
             pending: Some((carried, recent, BotBrief::default())),
             placement: None,
+            replaces: false,
+            offered: None,
         }
     }
 
@@ -94,20 +130,56 @@ impl Guide {
         Self::default()
     }
 
-    /// The text the session gets for the operator's `message`.
+    /// A session loaded again that was told older instructions: its next
+    /// ordinary message carries the current ones, headed
+    /// [`INSTRUCTIONS_REPLACED`], with the threads it is told of, and no
+    /// conversation, which the session has.
+    pub fn replacing(recent: Recent) -> Self {
+        Self {
+            pending: Some((None, recent, BotBrief::default())),
+            placement: None,
+            replaces: true,
+            offered: None,
+        }
+    }
+
+    /// The text the session gets for the operator's `message`; what it
+    /// carries stays owed until [`Guide::told`].
     pub fn message(&mut self, placement: Placement, kind: commands::Kind, message: &str) -> String {
         if kind == commands::Kind::Command {
+            self.offered = None;
             return message.to_owned();
         }
-        let told = self.placement.replace(placement);
-        match self.pending.take() {
+        self.offered = Some(Offer {
+            placement,
+            guide: self.pending.is_some(),
+        });
+        match &self.pending {
             Some((carried, recent, brief)) => {
-                first_message(placement, carried.as_deref(), &recent, &brief, message)
+                let text = first_message(placement, carried.as_deref(), recent, brief, message);
+                if self.replaces {
+                    format!("{INSTRUCTIONS_REPLACED}\n\n{text}")
+                } else {
+                    text
+                }
             }
-            None if told != Some(placement) => {
+            None if self.placement != Some(placement) => {
                 format!("{}\n\nThe operator's message:\n{message}", placement.line())
             }
             None => message.to_owned(),
+        }
+    }
+
+    /// The turn of the last message ended done: what an ordinary message
+    /// carried is told, and goes no more.
+    pub fn told(&mut self) {
+        let Some(offer) = self.offered.take() else {
+            return;
+        };
+        self.placement = Some(offer.placement);
+        if offer.guide {
+            self.pending = None;
+            self.replaces = false;
         }
     }
 }
@@ -147,7 +219,7 @@ fn bot_block(brief: &BotBrief) -> Option<String> {
     }
     if let Some(project) = &brief.project {
         block.push_str(&format!(
-            "\nThis bot's default project: {} at `{}`. A `hide agent spawn` without `--repo` starts in the project the operator's message names with @, else here; give `--branch <name>` when the project is a Git repository.\n",
+            "\nThis bot's default project: {} at `{}`. Work there, yourself or through a session, unless the operator names another project; a `hide agent spawn` without `--repo` starts in the project the operator's message names with @, else here; give `--branch <name>` when the project is a Git repository.\n",
             recent_line(&project.name),
             recent_line(&project.path)
         ));
@@ -337,6 +409,7 @@ mod tests {
         assert!(next.contains(Placement::Worktree.line()));
         assert!(next.contains("<conversation>\noperator: hi\n</conversation>"));
         assert!(next.ends_with("The operator's message:\nfix the login"));
+        guide.told();
         // Told once: the guide goes no more.
         assert_eq!(
             guide.message(Placement::Worktree, Kind::Message, "and the docs"),
@@ -351,6 +424,7 @@ mod tests {
         assert!(first.starts_with(INSTRUCTIONS));
         assert!(!first.contains("<conversation>"));
         assert!(!first.contains("<threads>"));
+        guide.told();
         assert_eq!(
             guide.message(Placement::PerTask, Kind::Message, "again"),
             "again"
@@ -415,6 +489,7 @@ mod tests {
             assert!(first.contains(told), "{told} in {first}");
         }
         assert!(first.ends_with("The operator's message:\nreview it"));
+        guide.told();
         // Told once, with the session's first message.
         assert_eq!(
             guide.message(Placement::PerTask, Kind::Message, "next"),
@@ -433,6 +508,35 @@ mod tests {
         assert!(!plain.contains("<bot-words>"));
     }
 
+    /// A session loaded again that was told older instructions gets the
+    /// current ones once, headed as replacing them, with its bot's block and
+    /// no conversation, and then the operator's words alone.
+    #[test]
+    fn a_resumed_session_told_older_instructions_is_told_the_current_ones_once() {
+        let brief = BotBrief {
+            name: Some("Ops".into()),
+            ..BotBrief::default()
+        };
+        let mut guide = Guide::replacing(Recent::default()).with_bot(brief.clone());
+        let first = guide.message(Placement::PerTask, Kind::Message, "go");
+        assert!(
+            first.starts_with(&format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}")),
+            "{first}"
+        );
+        assert!(first.contains("Ops"), "{first}");
+        assert!(!first.contains("<conversation>"), "{first}");
+        assert!(first.ends_with("The operator's message:\ngo"), "{first}");
+        guide.told();
+        assert_eq!(guide.message(Placement::PerTask, Kind::Message, "on"), "on");
+        // A new session is told the instructions without the heading.
+        let mut new = Guide::new_session(None, Recent::default());
+        let told = new.message(Placement::PerTask, Kind::Message, "go");
+        assert!(told.starts_with(INSTRUCTIONS), "{told}");
+        // The digest names the text: the same text, the same name.
+        assert_eq!(instructions_digest(), instructions_digest());
+        assert_eq!(instructions_digest().len(), 16);
+    }
+
     #[test]
     fn a_changed_setting_s_line_waits_past_a_command_for_the_next_message() {
         let mut guide = Guide::resumed();
@@ -445,6 +549,7 @@ mod tests {
                 Placement::Checkout.line()
             )
         );
+        guide.told();
         assert_eq!(
             guide.message(Placement::Checkout, Kind::Message, "on"),
             "on"
@@ -459,6 +564,51 @@ mod tests {
                 "{}\n\nThe operator's message:\nnext",
                 Placement::Worktree.line()
             )
+        );
+    }
+
+    /// Review F4-R2: what a message carries is told only once its turn ends
+    /// done, so a turn that failed leaves it owed for the next ordinary
+    /// message, a command between tells nothing, and the setting's line
+    /// waits the same way.
+    #[test]
+    fn what_a_message_carried_is_told_only_once_its_turn_ends_done() {
+        let mut guide = Guide::replacing(Recent::default());
+        let heading = format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}");
+        // The first message's turn failed.
+        let first = guide.message(Placement::Checkout, Kind::Message, "go");
+        assert!(first.starts_with(&heading), "{first}");
+        // A command's turn ended done: it carried nothing.
+        assert_eq!(
+            guide.message(Placement::Checkout, Kind::Command, "/compact"),
+            "/compact"
+        );
+        guide.told();
+        let again = guide.message(Placement::Checkout, Kind::Message, "go again");
+        assert!(again.starts_with(&heading), "{again}");
+        guide.told();
+        assert_eq!(
+            guide.message(Placement::Checkout, Kind::Message, "on"),
+            "on"
+        );
+        guide.told();
+
+        let line = format!(
+            "{}\n\nThe operator's message:\nnext",
+            Placement::Worktree.line()
+        );
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "next"),
+            line
+        );
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "next"),
+            line
+        );
+        guide.told();
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "last"),
+            "last"
         );
     }
 }

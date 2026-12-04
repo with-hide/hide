@@ -3994,8 +3994,10 @@ export type DeskThreadRow = {
   /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
   summary: string | null;
   replies: number;
-  /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
+  /** The projects the thread worked in, the core's record (operator 2026-12-04): its bot's start folder at the start, where its sessions started, where its bot opened files and pages; each once, in the order recorded, at most 64. */
   projects?: { id: string; label: string }[];
+  /** `projects` lost one at the core's cap (64 a thread), so it is not every project the thread worked in; no screen shows it (design 13). Absent while whole. */
+  projects_cut?: boolean;
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;
@@ -4240,13 +4242,13 @@ export type ThreadPart =
   | { kind: "plan" }
   | { kind: "spawn"; name: string | null; intent: string | null; agent_id: string | null }
   /** `letter_kind` is `--kind` as typed and `reply_to` the letter it answers; absent from an older reader. */
-  /** `to` is null for a reply (`hide letter reply <id>`) until the answer the call printed names its addressee, and stays null for a refused one. */
+  /** `to` is null for a reply (`hide letter reply <id>`) until the answer the call printed names its addressee, or, for an answer the shell cut, until the core reads it from the letter the call sent (`address_replies`); it stays null for a refused one and one the core cannot tell. */
   | { kind: "letter"; to: string | null; body: string | null; letter_kind?: string | null; reply_to?: string | null }
   /** `view_id`: the View the call's answer named, by which the session's View is found; null when it printed none (a refused open, an older reader). */
   | { kind: "view"; view: "browser" | "file" | "diff"; target: string; view_id?: string | null }
   | { kind: "mission"; mission: string | null };
 /** Where a session a thread names runs: its pane as the agent rows key it, on its machine. */
-export type ThreadSession = { pane_id: string; machine: string };
+export type ThreadSession = { pane_id: string; machine: string; name?: string };
 /**
  * One page: its updates in record order, the parts of its tool calls by tool
  * call id, and where each session a letter, a spawn or a letter's sender

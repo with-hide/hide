@@ -131,6 +131,8 @@ pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// built to fit (its parts below add up under it), a thought is cut shorter,
 /// and a line read from a saved record past it is dropped and counted.
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+/// Progress text leaves room in the line for its ACP fields and truncation mark.
+const MAX_PROGRESS_TEXT_BYTES: usize = MAX_LINE_BYTES - 256;
 /// A call's title, its inputs together and its place; longer ones are cut
 /// with `…`.
 const MAX_CALL_TEXT_BYTES: usize = 2 * 1024;
@@ -309,9 +311,7 @@ pub(crate) fn kept_mark(update: &serde_json::Value) -> Option<serde_json::Value>
     if hide.get("compaction") == Some(&json!(true)) {
         kept_hide.insert("compaction".into(), json!(true));
     } else {
-        let (mark, facts) = ["background_end", "background_start"]
-            .into_iter()
-            .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+        let (mark, facts) = background_facts(hide)?;
         let mut kept_facts = Map::new();
         for (key, value) in facts {
             let value = match key.as_str() {
@@ -363,6 +363,14 @@ pub(crate) fn kept_mark(update: &serde_json::Value) -> Option<serde_json::Value>
     Some(Value::Object(kept))
 }
 
+fn background_facts(
+    hide: &serde_json::Value,
+) -> Option<(&'static str, &serde_json::Map<String, serde_json::Value>)> {
+    ["background_end", "background_start"]
+        .into_iter()
+        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))
+}
+
 /// When a kept call or mark was seen (`_meta.hide.at_ms`).
 fn seen_at(call: &serde_json::Value) -> Option<u64> {
     call.pointer("/_meta/hide/at_ms")
@@ -377,6 +385,119 @@ fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
     }
 }
 
+/// A span of progress words between actual activities. The offsets inside it
+/// locate a background mark that lands after settlement. They never make
+/// separate Markdown blocks on their own.
+fn progress_line(
+    text: &str,
+    mut at_ms: Option<u64>,
+    starts: impl IntoIterator<Item = (u64, usize)>,
+) -> Option<DeskTurnLine> {
+    let content = text.trim_start_matches(['\r', '\n']);
+    let start = text.len() - content.len();
+    let content = content.trim_end_matches(['\r', '\n']);
+    if content.trim().is_empty() {
+        return None;
+    }
+    let mut starts: Vec<_> = starts
+        .into_iter()
+        .filter_map(|(when, offset)| {
+            if offset <= start {
+                at_ms = Some(when);
+                return None;
+            }
+            let offset = offset - start;
+            (offset < content.len()).then_some((when, offset))
+        })
+        .take(MAX_WORD_STARTS)
+        .collect();
+    // Each entry holds two numbers under desk_value_bytes. The line's
+    // keys, timestamp and ellipsis fit in the existing fixed allowance.
+    let max_text = MAX_PROGRESS_TEXT_BYTES - starts.len() * 16;
+    let text = cut_text(content, max_text);
+    let kept_len = if content.len() > max_text {
+        text.len() - '…'.len_utf8()
+    } else {
+        text.len()
+    };
+    starts.retain(|(_, offset)| *offset < kept_len);
+    Some(DeskTurnLine::Tool {
+        at: 0,
+        call: serde_json::json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": text},
+            "_meta": {"hide": {"at_ms": at_ms, "word_starts": starts}},
+        }),
+    })
+}
+
+/// A background mark can split between Markdown blocks. If its time falls
+/// inside one, it goes after the whole block. Both screens parse each line
+/// on its own, so an incomplete fence, quote or list changes what they draw.
+fn after_markdown_block(text: &str, offset: usize) -> usize {
+    use pulldown_cmark::{Event, Options, Parser};
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut depth = 0;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    if range.start >= offset {
+                        break;
+                    }
+                    if range.end > offset {
+                        return range.end;
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    offset
+}
+
+/// Where a stored progress span straddles a background mark's time. The
+/// original line stays whole unless a mark can sit between two of its blocks.
+fn split_progress(line: &DeskTurnLine, when: u64) -> Option<[Option<DeskTurnLine>; 2]> {
+    let DeskTurnLine::Tool { call, .. } = line else {
+        return None;
+    };
+    let starts = call.pointer("/_meta/hide/word_starts")?.as_array()?;
+    let text = call.pointer("/content/text")?.as_str()?;
+    let starts = || {
+        starts.iter().filter_map(|entry| {
+            let when = entry.get(0)?.as_u64()?;
+            let offset = usize::try_from(entry.get(1)?.as_u64()?).ok()?;
+            (offset < text.len() && text.is_char_boundary(offset)).then_some((when, offset))
+        })
+    };
+    let (right_at, offset) = starts().find(|(began, _)| *began > when)?;
+    let offset = after_markdown_block(text, offset);
+    if offset == text.len() {
+        return None;
+    }
+    let right_at = starts()
+        .take_while(|&(_, at)| at <= offset)
+        .last()
+        .map_or(right_at, |(began, _)| began);
+    let before = progress_line(
+        &text[..offset],
+        seen_at(call),
+        starts().take_while(|&(_, at)| at < offset),
+    );
+    let after = progress_line(
+        &text[offset..],
+        Some(right_at),
+        starts()
+            .filter(|&(_, at)| at > offset)
+            .map(|(when, at)| (when, at - offset)),
+    );
+    Some([before, after])
+}
+
 /// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
 /// [`MAX_TURN_LINE_BYTES`]: past either the oldest goes first and is
 /// counted in `cut`.
@@ -389,6 +510,9 @@ pub(crate) struct TurnLines {
     /// [`MAX_TURN_COMPACTIONS`], one past it dropped from the front.
     pub compactions: Vec<DeskCompaction>,
     bytes: usize,
+    /// Newest tool identities, even if their lines have been dropped.
+    calls: std::collections::VecDeque<String>,
+    closing_start: usize,
     /// When each piece of the words began, with where in them: kept only
     /// while the turn runs (and for the read that lands as it ends), so a
     /// mark the agent's record dates is placed where the words stood then;
@@ -427,6 +551,7 @@ impl TurnLines {
             compactions,
             bytes,
             words,
+            ..Self::default()
         }
     }
 
@@ -463,10 +588,12 @@ impl TurnLines {
     /// `at` in its words: a new one joins the end, one it holds is replaced
     /// where it stands. Answers whether anything changed.
     pub(crate) fn call(&mut self, at: usize, call: serde_json::Value) -> bool {
-        let id = call.get("toolCallId").cloned();
+        let Some(id) = call.get("toolCallId").and_then(serde_json::Value::as_str) else {
+            return false;
+        };
         let lines = std::sync::Arc::make_mut(&mut self.lines);
         if let Some(held) = lines.iter_mut().find(|line| {
-            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId") == id.as_ref())
+            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id))
         }) {
             let DeskTurnLine::Tool { call: held, .. } = held else {
                 unreachable!("found as a tool line");
@@ -482,10 +609,97 @@ impl TurnLines {
             self.bytes = self.bytes - crate::model::desk_value_bytes(held) + crate::model::desk_value_bytes(&call);
             *held = call;
         } else {
+            if self.calls.iter().any(|held| held == id) {
+                return false;
+            }
+            if self.calls.len() == hide_desk::session::MAX_TURN_CALLS {
+                self.calls.pop_front();
+            }
+            self.calls.push_back(id.to_owned());
+            self.closing_start = at;
             self.push(DeskTurnLine::Tool { at, call });
         }
         self.trim();
         true
+    }
+
+    /// Moves the words up to the last new call to their own activity lines and
+    /// returns the remaining text, with every stored position now relative to it.
+    pub(crate) fn finish<'a>(&mut self, text: &'a str) -> &'a str {
+        let boundary = self.closing_start;
+        if boundary == 0 {
+            return text;
+        }
+        let closing = text[boundary..].trim_start_matches(['\r', '\n']);
+        let start = text.len() - closing.len();
+        let mut cursor = 0;
+        let mut words = self.words.iter().copied().peekable();
+        let mut lines = Vec::new();
+        let mut marks = Vec::new();
+        let mut at_ms = None;
+        let mut progress = |until: usize, lines: &mut Vec<DeskTurnLine>| {
+            let until = until.min(boundary);
+            if cursor >= until {
+                return;
+            }
+            let mut starts = Vec::new();
+            while let Some((when, offset)) = words.next_if(|(_, offset)| *offset < until) {
+                starts.push((when, offset - cursor));
+            }
+            lines.extend(progress_line(
+                &text[cursor..until],
+                at_ms,
+                starts.iter().copied(),
+            ));
+            at_ms = starts.last().map(|&(when, _)| when).or(at_ms);
+            cursor = until;
+        };
+        let mut compactions = self.compactions.iter_mut().peekable();
+        let turn_lines = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.lines));
+        for (index, line) in turn_lines.into_iter().map(Some).chain([None]).enumerate() {
+            // Compactions refer to the live lines. Re-anchor them after any
+            // progress text moved from the reply and before the next line.
+            while let Some(mark) = compactions.next_if(|mark| mark.before <= index) {
+                progress(mark.at, &mut lines);
+                mark.at = mark.at.saturating_sub(start);
+                mark.before = lines.len();
+            }
+            let Some(line) = line else { break };
+            match line {
+                DeskTurnLine::Tool { at, call }
+                    if at <= boundary
+                        && seen_at(&call).is_some()
+                        && call
+                            .pointer("/_meta/hide")
+                            .and_then(background_facts)
+                            .is_some() =>
+                {
+                    marks.push(call);
+                }
+                mut line => {
+                    progress(line.at(), &mut lines);
+                    line.rebase(start);
+                    lines.push(line);
+                }
+            }
+        }
+        progress(boundary, &mut lines);
+        self.bytes = lines.iter().map(DeskTurnLine::bytes).sum();
+        self.lines = std::sync::Arc::new(lines);
+        // Progress lines now carry these starts. Only the closing text
+        // still needs word offsets when a background mark arrives late.
+        self.words.retain(|(_, offset)| *offset >= boundary);
+        for (_, at) in &mut self.words {
+            *at = at.saturating_sub(start);
+        }
+        // The same placement rule serves marks that reach an active turn
+        // and marks that reach the stored reply. Settle the original
+        // Markdown first, then place the marks between intact blocks.
+        for mark in marks {
+            self.background(mark, closing.len());
+        }
+        self.trim();
+        closing
     }
 
     /// Where background work started or ended, `line` (already
@@ -513,19 +727,44 @@ impl TurnLines {
         }
         let when = seen_at(&line);
         let (at, index) = self.place(when, written);
+        let split = when.and_then(|when| {
+            self.lines[..index]
+                .iter()
+                .enumerate()
+                .find_map(|(i, held)| {
+                    if held.at() == at {
+                        return split_progress(held, when).map(|parts| (i, parts));
+                    }
+                    None
+                })
+        });
+        let (index, split) = split.map_or((index, None), |(i, parts)| (i, Some(parts)));
+        let added = split
+            .as_ref()
+            .map_or(1, |parts| parts.iter().flatten().count());
         // A compaction standing where the mark goes keeps the one of the two
-        // the record wrote first before the other.
+        // the record wrote first before the other. A split preserves which
+        // side of the original progress span the compaction was on.
         for mark in &mut self.compactions {
             let first = at < mark.at
                 || (at == mark.at
                     && matches!((when, mark.at_ms), (Some(when), Some(then)) if when < then));
-            if mark.before > index || (mark.before == index && first) {
-                mark.before += 1;
+            if mark.before > index || (split.is_none() && mark.before == index && first) {
+                mark.before += added;
             }
         }
         let line = DeskTurnLine::Tool { at, call: line };
         self.bytes += line.bytes();
-        std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
+        let lines = std::sync::Arc::make_mut(&mut self.lines);
+        if let Some([before, after]) = split {
+            self.bytes -= lines[index].bytes();
+            for part in before.iter().chain(&after) {
+                self.bytes += part.bytes();
+            }
+            lines.splice(index..=index, before.into_iter().chain([line]).chain(after));
+        } else {
+            lines.insert(index, line);
+        }
         self.trim();
         true
     }
@@ -2409,6 +2648,180 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_streamed_markdown_block_keeps_its_fence_and_indentation_in_one_progress_line() {
+        use serde_json::json;
+
+        let mut turn = TurnLines::default();
+        let mut text = String::new();
+        for (when, chunk) in [(100, "```sh"), (110, "\n  printf ok"), (120, "\n```")] {
+            turn.words(when, text.len(), chunk.starts_with('\n'));
+            text.push_str(chunk);
+        }
+        turn.call(text.len(), kept_call(&json!({"toolCallId": "call:1"}), 200));
+        text.push_str("\n\nThe command ran.");
+        assert_eq!(turn.finish(&text), "The command ran.");
+
+        let [
+            DeskTurnLine::Tool { call: progress, .. },
+            DeskTurnLine::Tool { call, .. },
+        ] = turn.lines.as_slice()
+        else {
+            panic!("one complete progress line and its call: {:?}", turn.lines);
+        };
+        assert_eq!(seen_at(progress), Some(100));
+        assert_eq!(progress["content"]["text"], "```sh\n  printf ok\n```");
+        assert_eq!(call["toolCallId"], "call:1");
+    }
+
+    #[test]
+    fn background_ends_go_after_an_intact_markdown_block_at_either_read_time() {
+        use serde_json::json;
+
+        let ends = [("bg:2", 115), ("bg:1", 105)].map(|(id, at_ms)| {
+            kept_mark(&json!({"sessionUpdate": "tool_call", "toolCallId": id,
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        });
+        for (block, chunks) in [
+            (
+                "```sh\n  printf ok\n```",
+                ["```sh", "\n  printf ok", "\n```"],
+            ),
+            (
+                "> Résumé\n> a second line\n> a third line",
+                ["> Résumé", "\n> a second line", "\n> a third line"],
+            ),
+        ] {
+            for early in [true, false] {
+                let mut turn = TurnLines::default();
+                let mut text = String::new();
+                for (when, chunk) in [100, 110, 120].into_iter().zip(chunks) {
+                    turn.words(when, text.len(), chunk.starts_with('\n'));
+                    text.push_str(chunk);
+                }
+                turn.words(130, text.len(), true);
+                text.push_str("\n\nMore progress.");
+                turn.call(text.len(), kept_call(&json!({"toolCallId": "call:1"}), 140));
+                turn.words(150, text.len(), true);
+                text.push_str("\n\nWhich option?");
+                if early {
+                    for end in &ends {
+                        assert!(turn.background(end.clone(), text.len()));
+                    }
+                }
+                let closing = turn.finish(&text);
+                assert_eq!(closing, "Which option?");
+                let words = turn.word_starts();
+                let mut saved = reply(7, std::sync::Arc::unwrap_or_clone(turn.lines));
+                let DeskItem::Reply { text, .. } = &mut saved else {
+                    unreachable!()
+                };
+                *text = closing.to_owned();
+                let mut conversation = Conversation::default();
+                conversation.push(saved);
+                if !early {
+                    for end in &ends {
+                        assert!(conversation.background(7, words.clone(), end.clone()));
+                    }
+                }
+                let DeskItem::Reply { lines, .. } = conversation.items.last().unwrap() else {
+                    unreachable!()
+                };
+                let shown: Vec<_> = lines
+                    .iter()
+                    .map(|line| {
+                        let DeskTurnLine::Tool { call, .. } = line else {
+                            unreachable!()
+                        };
+                        let label = call
+                            .pointer("/content/text")
+                            .or_else(|| call.get("toolCallId"))
+                            .unwrap();
+                        (seen_at(call).unwrap(), label.as_str().unwrap())
+                    })
+                    .collect();
+                assert_eq!(
+                    shown,
+                    [
+                        (100, block),
+                        (105, "bg:1"),
+                        (115, "bg:2"),
+                        (130, "More progress."),
+                        (140, "call:1")
+                    ],
+                    "early={early}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_background_end_splits_the_same_progress_blocks_before_and_after_settlement() {
+        use serde_json::json;
+
+        let text = "첫 작업을 확인했어요.\n\n두 번째 작업을 확인할게요.\n\n세 번째 작업을 시작해요.\n\n어느 쪽으로 할까요?";
+        let offsets: Vec<_> = text.match_indices("\n\n").map(|(at, _)| at).collect();
+        let ends = [("bg:2", 250), ("bg:1", 150)].map(|(id, at_ms)| {
+            kept_mark(&json!({"sessionUpdate": "tool_call", "toolCallId": id,
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        });
+        let ordered = |read_before_settlement: bool| {
+            let mut turn = TurnLines::default();
+            turn.words(100, 0, false);
+            turn.words(200, offsets[0], true);
+            turn.words(300, offsets[1], true);
+            turn.call(offsets[2], kept_call(&json!({"toolCallId": "call:1"}), 400));
+            turn.words(500, offsets[2], true);
+            if read_before_settlement {
+                for end in &ends {
+                    assert!(turn.background(end.clone(), text.len()));
+                }
+            }
+            let closing = turn.finish(text);
+            assert_eq!(closing, "어느 쪽으로 할까요?");
+            let words = turn.word_starts();
+            let mut saved = reply(7, std::sync::Arc::unwrap_or_clone(turn.lines));
+            if let DeskItem::Reply { text, .. } = &mut saved {
+                *text = closing.to_owned();
+            }
+            let mut conversation = Conversation::default();
+            conversation.push(saved);
+            if !read_before_settlement {
+                for end in &ends {
+                    assert!(conversation.background(7, words.clone(), end.clone()));
+                }
+            }
+            let DeskItem::Reply { lines, .. } = conversation.items.pop().unwrap() else {
+                unreachable!();
+            };
+            lines
+                .into_iter()
+                .map(|line| {
+                    let DeskTurnLine::Tool { call, .. } = line else {
+                        unreachable!()
+                    };
+                    let stamp = seen_at(&call).unwrap();
+                    let words = call
+                        .pointer("/content/text")
+                        .or_else(|| call.get("toolCallId"));
+                    (stamp, words.unwrap().as_str().unwrap().to_owned())
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            (100, "첫 작업을 확인했어요.".to_owned()),
+            (150, "bg:1".to_owned()),
+            (200, "두 번째 작업을 확인할게요.".to_owned()),
+            (250, "bg:2".to_owned()),
+            (300, "세 번째 작업을 시작해요.".to_owned()),
+            (400, "call:1".to_owned()),
+        ];
+        assert_eq!(ordered(true), expected);
+        assert_eq!(ordered(false), expected);
+    }
+
     fn compaction_mark(at_ms: Option<u64>) -> serde_json::Value {
         let mut hide = serde_json::json!({"compaction": true});
         if let Some(at_ms) = at_ms {
@@ -2471,6 +2884,60 @@ mod tests {
         // The same mark read again changes nothing.
         assert!(!turn.background(compaction_mark(Some(250)), 20));
         assert_eq!(turn.compactions.len(), 1);
+    }
+
+    #[test]
+    fn a_compaction_keeps_its_place_when_progress_moves_out_of_the_reply() {
+        let text = "First.\n\nSecond.\n\nThird.\n\nWhich option?";
+        let offsets: Vec<_> = text.match_indices("\n\n").map(|(at, _)| at).collect();
+        for early in [true, false] {
+            let mut turn = TurnLines::default();
+            turn.words(100, 0, false);
+            turn.words(200, offsets[0], true);
+            turn.words(300, offsets[1], true);
+            turn.call(offsets[2], seen_call("call:1", 400));
+            turn.words(500, offsets[2], true);
+            assert!(turn.background(compaction_mark(Some(250)), text.len()));
+            let end = kept_mark(
+                &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:1",
+                "_meta": {"hide": {"at_ms": 150, "background_end": {"result": "ended"}}}}),
+            )
+            .unwrap();
+            if early {
+                assert!(turn.background(end.clone(), text.len()));
+            }
+            let closing = turn.finish(text);
+            assert_eq!(closing, "Which option?");
+            if !early {
+                assert!(turn.background(end, closing.len()));
+            }
+            let [one, end, two, three, call] = turn.lines.as_slice() else {
+                panic!(
+                    "three progress lines, the background end and the call: {:?}",
+                    turn.lines
+                );
+            };
+            for (line, pointer, expected) in [
+                (one, "/content/text", "First."),
+                (end, "/toolCallId", "bg:1"),
+                (two, "/content/text", "Second."),
+                (three, "/content/text", "Third."),
+                (call, "/toolCallId", "call:1"),
+            ] {
+                let DeskTurnLine::Tool { call, .. } = line else {
+                    unreachable!()
+                };
+                assert_eq!(call.pointer(pointer).unwrap(), expected);
+            }
+            assert_eq!(
+                turn.compactions,
+                [DeskCompaction {
+                    at: 0,
+                    before: 3,
+                    at_ms: Some(250)
+                }]
+            );
+        }
     }
 
     /// Past [`MAX_TURN_COMPACTIONS`] the one standing first goes without
@@ -2649,6 +3116,13 @@ mod tests {
         assert!(
             matches!(&turn.lines[45], DeskTurnLine::Tool { at: 50, call } if call["status"] == "failed")
         );
+        // A late update of a dropped call must not move the start of the reply.
+        let mut dropped = call(0);
+        dropped["status"] = "completed".into();
+        let progress = "x".repeat(MAX_TURN_LINES + 4);
+        let full = format!("{progress}\n\nDone.");
+        assert!(!turn.call(full.len(), dropped));
+        assert_eq!(turn.finish(&full), "Done.");
 
         // Bytes cap too: a few large calls push the oldest out.
         let mut heavy = TurnLines::default();

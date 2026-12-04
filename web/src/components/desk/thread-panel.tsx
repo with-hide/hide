@@ -185,7 +185,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   // Asleep: the conversation stays to read, dimmed, and the card in its middle wakes it; nothing is typed into it.
   const sleep = paneId ? conversationSleep(paneId, { row: row ?? null, job, session: asleep }, actions, onSessionWake) : null;
   // What the agent does is its sidebar row's, beside Desk and over its pane alike, whatever its card says of its place
-  // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Esc follow the agent's turn, the
+  // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Escape follow the agent's turn, the
   // one the core stops it by (`turn.phase`): a turn that rests waiting on a background task, its children or a reply is
   // not at work. A core that predates the turn sends none, and its row's own working value stands.
   const asking = row?.state.asking === true;

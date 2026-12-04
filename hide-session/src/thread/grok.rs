@@ -25,14 +25,23 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, thread: &mut Thread) {
+    let update = &record["params"]["update"];
     if record["method"] == "_x.ai/session/update" {
-        background(&record["params"]["update"], thread);
+        if update["sessionUpdate"] == "retry_state" {
+            thread.skip("program_notice");
+        } else {
+            background(update, thread);
+        }
         return;
     }
     if record["method"] != "session/update" {
         return;
     }
-    let update = match serde_json::from_value::<SessionUpdate>(record["params"]["update"].clone()) {
+    if update["sessionUpdate"] == "notice" {
+        thread.skip("program_notice");
+        return;
+    }
+    let update = match serde_json::from_value::<SessionUpdate>(update.clone()) {
         Ok(update) => update,
         Err(_) => {
             thread.unreadable("grok_update_shape");

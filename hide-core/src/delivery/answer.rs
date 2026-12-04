@@ -468,6 +468,7 @@ const OMITTED: &[&str] = &[
     "last_write_mark",
     "names",
     "resting_since_unix_ms",
+    "sent_to",
 ];
 
 /// Marks every property of every object schema in `schema` required, but
@@ -523,8 +524,18 @@ mod tests {
         let inbox = schemas["inbox"]["required"].as_array().unwrap();
         assert!(inbox.contains(&json!("folded")));
         assert!(!inbox.contains(&json!("ack_command")));
-        let letter = &schemas["inbox"]["definitions"]["Letter"]["required"];
-        assert!(letter.as_array().unwrap().contains(&json!("reply_to")));
+        for letter in [
+            &schemas["letter"],
+            &schemas["inbox"]["definitions"]["Letter"],
+        ] {
+            let required = letter["required"].as_array().unwrap();
+            assert!(required.contains(&json!("reply_to")));
+            assert!(!required.contains(&json!("sent_to")));
+            assert_eq!(
+                letter["properties"]["sent_to"]["type"],
+                json!(["string", "null"])
+            );
+        }
         assert_eq!(
             schemas["agent"]["definitions"]["Runtime"]["enum"],
             json!(["running", "asleep", "closed", "ended"])

@@ -213,10 +213,14 @@ function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, termina
  * `파일` as an icon, drawn pressed while its Explorer column shows on Desk's desk: a session's, and a Hide Bot thread's
  * replies tab's (Doop 12-04 ⑨, 3), one part so the two read alike. A menu's trigger passes its own props through.
  */
-export function FilesButton({ open, menu = false, className, ...props }: ComponentProps<typeof Button> & { open: boolean; menu?: boolean }) {
+export function FilesButton({ open, menu = false, labelled = false, className, ...props }: ComponentProps<typeof Button> & { open: boolean; menu?: boolean; /** `📁 파일` in words, where a row of 개요 offers it beside other words (operator 2026-12-04). */ labelled?: boolean }) {
   const { t } = useInterfaceTranslation();
   // A menu's trigger says it is open by `aria-expanded`, which the menu sets; `aria-pressed` is a toggle's.
-  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={menu ? undefined : open} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
+  const pressed = menu ? undefined : open;
+  if (labelled) {
+    return <Button variant="outline" size="sm" aria-pressed={pressed} className={cn("h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon />{t("desk.room.files")}</Button>;
+  }
+  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={pressed} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
 }
 
 /**

@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 
 use super::store::ServeRecord;
 use super::tailscale::{self, CommandFailure, Ownership};
-use super::{Mobile, Road, now_ms, relay};
+use super::{Mobile, Road, now_ms, relay, store};
 
 /// The HTTPS port of this machine's tailnet name that the direct door
 /// answers on. It is the phone build's too (`DIRECT_PORT` in
@@ -378,11 +378,11 @@ impl Mobile {
                         }
                     }
                     None => {
-                        // Nothing can remove it now; a Tailscale that comes
-                        // back with the entry finds it unrecorded, and judges
-                        // it by what it points at (`open_door`).
+                        // Nothing can ask whether it is still there, so the
+                        // record stays, and with it the clock that asks
+                        // again until a Tailscale that comes back removes it.
                         self.say(unavailable("cli_missing_with_entry"));
-                        self.set_record(None);
+                        return Outcome::Failed;
                     }
                 }
                 None
@@ -454,14 +454,25 @@ impl Mobile {
         inner.direct = name;
     }
 
-    pub(super) fn set_record(&self, record: Option<ServeRecord>) {
+    /// Saves which entry hide owns, and holds it in memory only once it is on
+    /// disk, so the two never differ: an entry is added only after its record
+    /// is saved, and a record is let go only once its entry is confirmed
+    /// removed or absent. A save that fails changes nothing and is logged
+    /// (`store.write_failed`).
+    pub(super) fn set_record(&self, record: Option<ServeRecord>) -> Result<(), ()> {
         let mut inner = self.lock();
-        inner.settings.serve = record;
-        self.save_settings(&inner);
+        let mut settings = inner.settings.clone();
+        settings.serve = record;
+        if !store::write_logged(&store::settings_path(&self.config.state_dir), &settings) {
+            return Err(());
+        }
+        inner.settings = settings;
+        Ok(())
     }
 
     /// Removes hide's recorded entry when `ownership` still says it is
     /// hide's; one that is gone or someone else's now only loses its record.
+    /// A `serve status` that could not be read keeps the record.
     pub(super) async fn remove_recorded(
         &self,
         program: &std::path::Path,
@@ -479,13 +490,9 @@ impl Mobile {
                     "component": "mobile_transport", "kind": "serve.removed",
                     "https_port": record.https_port, "port": record.port,
                 }));
-                self.set_record(None);
-                Ok(())
+                self.set_record(None)
             }
-            Ok(_) => {
-                self.set_record(None);
-                Ok(())
-            }
+            Ok(_) => self.set_record(None),
             Err(message) => {
                 self.say(json!({
                     "component": "mobile_transport", "kind": "serve.unreadable", "message": message,
@@ -523,7 +530,7 @@ impl Mobile {
                     https_port: DIRECT_PORT,
                     port,
                     added_at: now_ms() / 1000,
-                }));
+                }))?;
                 hide_core::diagnostic!(json!({
                     "component": "mobile_transport", "kind": "serve.adopted", "port": port,
                 }));
@@ -551,7 +558,9 @@ impl Mobile {
             Ownership::Foreign { target, ours_too } => {
                 if ours_too {
                     match tailscale::serve_remove(program, DIRECT_PORT).await {
-                        Ok(()) => self.set_record(None),
+                        Ok(()) => {
+                            let _ = self.set_record(None);
+                        }
                         Err(failure) => self.say(transport_failure(&failure, "remove")),
                     }
                 }
@@ -564,7 +573,7 @@ impl Mobile {
                 tailscale::serve_remove(program, DIRECT_PORT)
                     .await
                     .map_err(|failure| self.say(transport_failure(&failure, "remove")))?;
-                self.set_record(None);
+                self.set_record(None)?;
             }
             Ownership::Free => {}
         }
@@ -574,23 +583,32 @@ impl Mobile {
             port,
             added_at: now_ms() / 1000,
         };
-        // Recorded before the command runs: a `serve --bg` that applies the
+        // Saved before the command runs: a `serve --bg` that applies the
         // entry and then times out or fails must still leave hide owning it,
-        // or the next pass would read hide's own entry as someone else's.
-        self.set_record(Some(record.clone()));
+        // or the next pass would read hide's own entry as someone else's;
+        // and a record that could not be saved adds nothing, since an entry
+        // no record names is one a later start may never remove.
+        if self.set_record(Some(record.clone())).is_err() {
+            self.say(unavailable("record_unsaved"));
+            return Err(());
+        }
         self.lock().door_checked = None;
         if let Err(failure) = tailscale::serve_add(program, DIRECT_PORT, port).await {
             self.say(transport_failure(&failure, "add"));
-            // Cleared only when a fresh read shows the entry absent; a record
-            // with no entry behind it reads as Free on the next pass.
+            // Let go only when a fresh read shows no entry of hide's there; a
+            // record with no entry behind it reads as Free on the next pass.
             let absent = tailscale::serve_status(program).await.is_ok_and(|serve| {
-                !matches!(
+                matches!(
                     tailscale::ownership(&serve, name, DIRECT_PORT, Some(&record)),
-                    Ok(Ownership::Ours { port: current }) if current == port
+                    Ok(Ownership::Free | Ownership::Unclaimed { .. })
+                        | Ok(Ownership::Foreign {
+                            ours_too: false,
+                            ..
+                        })
                 )
             });
             if absent {
-                self.set_record(None);
+                let _ = self.set_record(None);
             }
             return Err(());
         }

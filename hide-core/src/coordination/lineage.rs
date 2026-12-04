@@ -829,6 +829,7 @@ mod tests {
             cwd: None,
             agent: Some("codex".into()),
             agent_status: "idle".into(),
+            inferred_blocker: false,
             agent_session: None,
             spawned_from_pane_id: None,
             spawned_from_machine_id: None,
