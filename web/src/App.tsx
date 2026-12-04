@@ -76,7 +76,7 @@ export function App() {
   const socketOpenRef = useRef<() => boolean>(() => false);
   const actions: Actions = useMemo(() => createActions((event) => dispatchRef.current(event)), []);
   // Every link a text draws opens through the one link rule (`linkWhere`).
-  const openLink = useCallback((url: string, external: boolean) => actions.openLink(url, external), [actions]);
+  const openLink = useCallback((url: string, modifier: boolean) => actions.openClickedLink(url, modifier), [actions]);
   useUsageWindowHint(actions);
   useAgentNotifications(actions);
   useGithubLook(actions);

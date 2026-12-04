@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import type { LinkOpen } from "./generated/hided-ws";
-import { linkWhere, type LinkPlace, type LinkPressed } from "./linkOpen";
+import { clickAsksSystem, linkWhere, type LinkPlace, type LinkPressed } from "./linkOpen";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore, type Screen } from "./ui";
@@ -16,7 +16,7 @@ import type { DispatchFn } from "./ws";
 const front = { device_id: "core", path: "/repo" };
 const desk = { device_id: "core", path: "hide:desk" };
 const pressed: LinkPressed[] = ["page", "file", "folder", "outside"];
-const at = (screen: Screen, linkOpen: LinkOpen = "hide", seen: { front?: typeof front | null; desk?: typeof desk | null } = {}): LinkPlace => ({ screen, front: seen.front === undefined ? front : seen.front, desk: seen.desk === undefined ? desk : seen.desk, linkOpen });
+const at = (screen: Screen, seen: { front?: typeof front | null; desk?: typeof desk | null } = {}): LinkPlace => ({ screen, front: seen.front === undefined ? front : seen.front, desk: seen.desk === undefined ? desk : seen.desk });
 
 describe("where a pressed link opens", () => {
   it("hands every link to the system on the modifier, whatever the screen", () => {
@@ -40,19 +40,22 @@ describe("where a pressed link opens", () => {
     for (const screen of [{ kind: "main" }, { kind: "missions" }, { kind: "automations" }, { kind: "guest", paneId: "p" }] as Screen[]) {
       expect(linkWhere("page", false, at(screen))).toEqual({ to: "none" });
     }
-    expect(linkWhere("page", false, at({ kind: "desk" }, "hide", { desk: null }))).toEqual({ to: "none" });
-    expect(linkWhere("page", false, at({ kind: "workspace" }, "hide", { front: null }))).toEqual({ to: "none" });
+    expect(linkWhere("page", false, at({ kind: "desk" }, { desk: null }))).toEqual({ to: "none" });
+    expect(linkWhere("page", false, at({ kind: "workspace" }, { front: null }))).toEqual({ to: "none" });
   });
 
-  it("with the default browser chosen, sends a web address to the system on a plain click and opens it in Hide on the modifier, and leaves files as they are", () => {
-    expect(linkWhere("page", false, at({ kind: "workspace" }, "browser"))).toEqual({ to: "system" });
-    expect(linkWhere("page", true, at({ kind: "workspace" }, "browser"))).toEqual({ to: "workspace", workspace: front });
-    expect(linkWhere("page", true, at({ kind: "desk" }, "browser"))).toEqual({ to: "desk", workspace: desk });
-    expect(linkWhere("page", true, at({ kind: "main" }, "browser"))).toEqual({ to: "none" });
-    for (const what of ["file", "folder", "outside"] as const) {
-      expect(linkWhere(what, false, at({ kind: "workspace" }, "browser"))).toEqual({ to: "workspace", workspace: front });
-      expect(linkWhere(what, true, at({ kind: "workspace" }, "browser"))).toEqual({ to: "system" });
-    }
+  it("reads a click's modifier as the system, swapped for a web address alone when the default browser is chosen", () => {
+    const table = (["hide", "browser"] as LinkOpen[]).flatMap((choice) => pressed.flatMap((what) => [false, true].map((modifier) => [choice, what, modifier, clickAsksSystem(what, modifier, choice)])));
+    expect(table).toEqual([
+      ["hide", "page", false, false], ["hide", "page", true, true],
+      ["hide", "file", false, false], ["hide", "file", true, true],
+      ["hide", "folder", false, false], ["hide", "folder", true, true],
+      ["hide", "outside", false, false], ["hide", "outside", true, true],
+      ["browser", "page", false, true], ["browser", "page", true, false],
+      ["browser", "file", false, false], ["browser", "file", true, true],
+      ["browser", "folder", false, false], ["browser", "folder", true, true],
+      ["browser", "outside", false, false], ["browser", "outside", true, true],
+    ]);
   });
 });
 
@@ -101,15 +104,20 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
     expect(sent).toHaveLength(2);
   });
 
-  it("follows the operator's choice of the default browser for a web address everywhere, the modifier opening it in Hide", () => {
+  it("follows the operator's choice of the default browser for a clicked web address, the modifier opening it in Hide, and leaves a named choice as named", () => {
     const browser = vi.spyOn(window, "open").mockReturnValue(null);
     useShellStore.setState({ rest: { ...rest, ui_state: { link_open: "browser" } } as unknown as SnapshotRest });
     useUiStore.setState({ screen: { kind: "workspace" } });
-    actions.openLink("https://example.com/a", false, "w1:p1");
+    actions.openClickedLink("https://example.com/a", false, "w1:p1");
     expect(browser).toHaveBeenCalledWith("https://example.com/a", "_blank", "noopener,noreferrer");
     expect(sent).toEqual([]);
-    actions.openLink("https://example.com/b", true, "w1:p1");
+    actions.openClickedLink("https://example.com/b", true, "w1:p1");
     expect(sent.map((event) => [event.kind, (event.payload as { url: string }).url])).toEqual([["browser_open", "https://example.com/b"]]);
+    // A menu's Open in default browser and a help link name the browser; Open in Hide names Hide.
+    actions.openLink("https://example.com/c", true);
+    actions.openLink("https://example.com/d", false, "w1:p1");
+    expect(browser).toHaveBeenLastCalledWith("https://example.com/c", "_blank", "noopener,noreferrer");
+    expect(sent.map((event) => (event.payload as { url: string }).url)).toEqual(["https://example.com/b", "https://example.com/d"]);
   });
 
   it("opens a checkout's file chip on Hide Bot's desk in a bot's room, and in its default application on the modifier", () => {

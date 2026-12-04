@@ -28,7 +28,7 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   // A name in the conversation shows the same card on a rest as in Desk's, Desk on or off.
   const chips = useSessionChipSource(onSession);
   // A link in the conversation is this pane's, as one its terminal prints.
-  const openLink = useCallback((url: string, external: boolean) => actions.openLink(url, external, paneId), [actions, paneId]);
+  const openLink = useCallback((url: string, modifier: boolean) => actions.openClickedLink(url, modifier, paneId), [actions, paneId]);
   return <LinkOpenContext.Provider value={openLink}><SessionChipProvider source={chips}><ThreadPanel
     job={job} paneId={paneId} actions={actions} paneConversation focused answer={answer} onAnswered={() => setAnswer(false)}
     asks={row?.open_asks?.items}

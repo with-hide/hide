@@ -156,8 +156,9 @@ export function CodeMirrorEditor({
   const pathRef = useRef(document.path);
   pathRef.current = document.path;
   // A web address goes to the app's one link opener (docs/ui-behavior/terminal.md, Terminal links).
-  const openLinkRef = useRef(useContext(LinkOpenContext));
-  openLinkRef.current = useContext(LinkOpenContext);
+  const openLink = useContext(LinkOpenContext);
+  const openLinkRef = useRef(openLink);
+  openLinkRef.current = openLink;
   const onOpenPathRef = useRef(onOpenPath);
   onOpenPathRef.current = onOpenPath;
   // Where this document's relative images and links start: its folder, the

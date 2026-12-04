@@ -27,37 +27,43 @@ export type LinkWhere =
  */
 export type LinkPressed = "page" | "file" | "folder" | "outside";
 
-/**
- * Where the press happened: the screen, the Workspace whose Views are in
- * front, Hide Bot's desk (null while Hide Bot is off), and the operator's
- * choice of where a plain click on a web address opens (Settings > General >
- * Opening, `ui_state.link_open`).
- */
-export type LinkPlace = { screen: Screen | null | undefined; front: ViewWorkspace | null; desk: ViewWorkspace | null; linkOpen: LinkOpen };
+/** Where the press happened: the screen, the Workspace whose Views are in front, and Hide Bot's desk (null while Hide Bot is off). */
+export type LinkPlace = { screen: Screen | null | undefined; front: ViewWorkspace | null; desk: ViewWorkspace | null };
 
 /**
- * `external` is the modifier (⌘ on macOS, Ctrl elsewhere: `holdsCommandKey`).
- * The setting flips a web address alone: with `browser` a plain click goes
- * to the system and the modifier opens it in Hide; a file or a folder always
- * opens in Hide on a plain click. A press in a bot's room never leaves the
- * room: what Hide Bot's desk cannot hold (a folder, a file outside every
- * checkout) goes to the system as the modifier sends it, where the desktop
- * host reveals a folder or a program rather than running it.
+ * Whether a click on a link asks for the operating system: the modifier (⌘
+ * on macOS, Ctrl elsewhere: `holdsCommandKey`), which the operator's choice
+ * of the default browser (Settings > General > Opening, `ui_state.link_open`)
+ * swaps for a web address alone, so a plain click goes to the system and the
+ * modifier opens it in Hide. A file or a folder keeps the modifier's meaning.
+ * Only a click asks this: a menu's Open in Hide or Open in default browser,
+ * and a button that names the default browser, say where they open.
  */
-export function linkWhere(pressed: LinkPressed, external: boolean, { screen, front, desk, linkOpen }: LinkPlace): LinkWhere {
-  const outward = pressed === "page" && linkOpen === "browser" ? !external : external;
-  if (outward) return { to: "system" };
+export function clickAsksSystem(pressed: LinkPressed, modifier: boolean, linkOpen: LinkOpen): boolean {
+  return pressed === "page" && linkOpen === "browser" ? !modifier : modifier;
+}
+
+/**
+ * `external` says the operator asked for the operating system: a modifier
+ * click as `clickAsksSystem` reads it, or a choice that names it. A press in
+ * a bot's room never leaves the room: what Hide Bot's desk cannot hold (a
+ * folder, a file outside every checkout) goes to the system as the modifier
+ * sends it, where the desktop host reveals a folder or a program rather than
+ * running it.
+ */
+export function linkWhere(pressed: LinkPressed, external: boolean, { screen, front, desk }: LinkPlace): LinkWhere {
+  if (external) return { to: "system" };
   if (screen?.kind === "workspace" && front) return { to: "workspace", workspace: front };
   if (screen?.kind === "desk" && desk) return pressed === "folder" || pressed === "outside" ? { to: "system" } : { to: "desk", workspace: desk };
   return { to: "none" };
 }
 
-/** Opens a web address a text links to; `external` is the modifier. */
-export type OpenLink = (url: string, external: boolean) => void;
+/** Opens a web address a text links to, clicked with or without the modifier (`actions.openClickedLink`). */
+export type OpenLink = (url: string, modifier: boolean) => void;
 
 /**
  * The opener a read-only text's links reach (`MarkdownText`): the app's
- * `actions.openLink`, and inside a pane's conversation the same with that
+ * `actions.openClickedLink`, and inside a pane's conversation the same with that
  * pane named, so its device's address goes through it and its agent opens the
  * View. Null outside the app (a gallery scene).
  */

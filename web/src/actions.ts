@@ -94,7 +94,7 @@ import { isHtmlFile } from "./address";
 import { fileUrl, focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
-import { linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
+import { clickAsksSystem, linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
 import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
 import type { AiItemRef } from "./hideAi";
 import { automationOpening, homeOpening } from "./hideAiOrigin";
@@ -1049,11 +1049,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     return view ? { device_id: view.device_id, path: view.path } : null;
   };
 
-  /** Where a link is pressed now: the screen, its Views and the operator's choice for a web address (`ui_state.link_open`). */
+  /** Where a link is pressed now: the screen and its Views. */
   const linkPlace = (): LinkPlace => {
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
-    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest()), linkOpen: rest()?.ui_state?.link_open ?? "hide" };
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest()) };
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
@@ -4735,8 +4735,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // machine's browser or loopback.
       const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
       if ((isRemoteView() || onDevice) && localNetworkLink(url)) {
-        // This computer's browser cannot reach that machine's network, so the choice of browser does not apply.
-        const there = linkWhere("page", false, { ...linkPlace(), linkOpen: "hide" });
+        const there = linkHere("page", false);
         if (there.to !== "workspace") return diagnostic("open link: another machine's local address with no Workspace in front");
         this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
         return;
@@ -4745,6 +4744,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (where.to === "workspace") return this.openBrowser(url, where.workspace, undefined, undefined, openerPane);
       if (where.to === "desk") return this.openBrowser(url, where.workspace);
       window.open(url, "_blank", "noopener,noreferrer");
+    },
+
+    /**
+     * A web address clicked in a terminal or a text, with or without the
+     * modifier: it opens as `openLink` opens it, the operator's choice of
+     * the default browser swapping the two (`clickAsksSystem`).
+     */
+    openClickedLink(url: string, modifier: boolean, openerPane?: string) {
+      this.openLink(url, clickAsksSystem("page", modifier, rest()?.ui_state?.link_open ?? "hide"), openerPane);
     },
 
     /** A checkout's pull request (PRD checkout-pr-glyph-card D-02, D-11): a link, and the default browser's for an SSH device's checkout. */
