@@ -2206,7 +2206,11 @@ it.each(["desk", "workspace"] as const)("stops the turn with Escape as ■ does 
   await act(async () => useUiStore.setState({ screen: { kind: screen }, escapeLayers: [], escapeStop: null }));
   const { actions, box } = await mount();
   const remove = installKeyboard(createActions(() => true));
-  const esc = async (from: HTMLElement) => act(async () => { from.focus(); from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  // The box's focus is drawn before the press, as a person's is.
+  const esc = async (from: HTMLElement) => {
+    await act(async () => from.focus());
+    await act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  };
   try {
     await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
     await esc(box());
