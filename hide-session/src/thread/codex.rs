@@ -29,6 +29,11 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, header: &Value, thread: &mut Thread) {
+    // Where Codex compacted; the history it kept is not drawn again.
+    if crate::codex_compacted(record) {
+        thread.compacted();
+        return;
+    }
     if matches!(
         record["method"].as_str(),
         Some("configWarning" | "deprecationNotice")
@@ -240,8 +245,9 @@ fn item(payload: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
             thread.result(id, Outcome::default());
         }
         // The operator's and the agent's messages and the reasoning are
-        // read from their `response_item` records; the rest (compaction,
-        // sleep, subagent activity) is not conversation.
+        // read from their `response_item` records, and a compaction from its
+        // `compacted` record; the rest (sleep, subagent activity) is not
+        // conversation.
         Some(
             "UserMessage" | "AgentMessage" | "Reasoning" | "ContextCompaction" | "Extension"
             | "SubAgentActivity" | "FunctionCallOutput",

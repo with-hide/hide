@@ -920,7 +920,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   // A card past what the page and the snapshot carry is not drawn; its line goes with it.
   const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
-  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, mentions: live.mentions, missions: live.missions } : null), [live]);
+  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions } : null), [live]);
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback 1 c3).
   const turnLine = useMemo(() => (asks ? null : live ? { phase: deskPhase(live.step, live.text || null), since: live.started_at_ms } : row.state === "thinking" ? { phase: deskPhase(null, null), since: null } : null), [asks, live, row.state]);
   const agent = desk?.agents.find((one) => one.id === (page?.agent ?? row.agent)) ?? null;

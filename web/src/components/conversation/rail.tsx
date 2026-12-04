@@ -46,7 +46,8 @@ export function railLinks(units: readonly { rail: boolean; joins: boolean }[]): 
 
 /**
  * Whether a conversation row stands on the rail: a run's line and an opened run's calls, a new session or a mission, a
- * letter, a session's end, the agent's progress and where background work ended. Replies and questions stand off it.
+ * letter, a session's end, progress, and where background work ended. The operator's words, the agent's reply, a question, a
+ * plan, the outputs and Views it opened, where the agent compacted and the foot stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
@@ -64,6 +65,7 @@ export function onRail(row: ConversationRow): boolean {
     case "text":
     case "views":
     case "question":
+    case "compaction":
     case "foot":
       return false;
   }
