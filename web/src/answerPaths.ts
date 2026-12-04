@@ -30,7 +30,7 @@ import { projectPlace } from "./projects";
 import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
-import { absolutePathRoot, longestRoot, normalize, parseToken, underFolder } from "./terminalLinks";
+import { absolutePathRoot, longestRoot, normalize, parseToken, pathBelow, underFolder } from "./terminalLinks";
 
 /** Paths one answer looks up; the rest stay words. */
 export const MAX_PATHS = 32;
@@ -161,11 +161,15 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
     const owner = listedRoot ? null : lexicalOwner(rest, device, path);
     const place = listedRoot ?? (owner ? checkoutAtRoot(rest, device, owner) : null);
     if (!place) continue;
+    const top = place.checkout.path.replace(/\/+$/u, "");
+    // The folders between the file and its root, by the rule that found the root (`pathBelow`), so a Windows path
+    // written in another case than its checkout still gives them; each is spelled from the root as registered.
+    const below = pathBelow(path, top);
+    if (below === null) continue;
     const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
     if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });
-    const top = place.checkout.path.replace(/\/+$/u, "");
-    const between: string[] = [];
-    for (let folder = path.slice(0, path.lastIndexOf("/")); folder.length > top.length && folder.startsWith(`${top}/`); folder = folder.slice(0, folder.lastIndexOf("/"))) between.push(folder);
+    const steps = below.split("/").slice(0, -1);
+    const between = steps.map((_, at) => `${top}/${steps.slice(0, steps.length - at).join("/")}`);
     chains.push({ device, between, root: top });
   }
   const homes = projects.flatMap((project) => {
