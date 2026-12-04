@@ -100,7 +100,7 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   // without the session it reported, and so outside its thread.
   const sessions = started.map(({ pane }) => fs.readFileSync(reportedMarker(engine.root, pane), "utf8"));
   const saved = path.join(first.stateDir, "engine", "session.json");
-  await expect.poll(() => fs.existsSync(saved) && sessions.every((session) => fs.readFileSync(saved, "utf8").includes(session)), { message: "the engine saved every session", timeout: 20_000 }).toBe(true);
+  await expect.poll(() => fs.existsSync(saved) && sessions.every((session) => fs.readFileSync(saved, "utf8").includes(session)), { message: "the engine saved every session", timeout: 20_000 }).toBe(true); // wait-ok: the engine's saved session names every reported session
   const daemon = await first.restart((stateDir) => {
     fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
