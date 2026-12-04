@@ -8,6 +8,7 @@ import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
 import type { DeskAttachment, RowMark } from "../snapshot";
+import { MarkCircle } from "./mark-shapes";
 import { markLook } from "./status-mark";
 
 /**
@@ -148,7 +149,7 @@ export function BotDot({ dot, mark, read = false, className, ...data }: ({ dot: 
       className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "bg-background", read && "opacity-(--opacity-read-turn)", className)}>
       {look ? (
         <svg viewBox="0 0 12 12" className="block size-full">
-          <circle cx="6" cy="6" r="6" className={cn("status-mark-circle", look.working && "motion-safe:animate-working-pulse", look.className)} />
+          <MarkCircle filled={look.filled} working={look.working} fullSize className={look.className} />
         </svg>
       ) : null}
     </span>

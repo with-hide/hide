@@ -59,7 +59,14 @@ it("draws a tile per bot, Hide first, with its name and its dot alone, and opens
   expect(tile("b3").getAttribute("aria-label")).toBe("고객 문의 정리 · working");
   const working = tile("b3").querySelectorAll("[data-bot-dot]");
   expect([...working].map((dot) => dot.getAttribute("data-mark"))).toEqual(["going"]);
-  expect(working[0]!.querySelector("circle")!.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
+  const circle = working[0]!.querySelector("circle")!;
+  expect(circle.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
+  // The working dot fills the same slot as the other dots, with its stroke wholly inside the viewBox.
+  const radius = Number(circle.getAttribute("r"));
+  const stroke = Number(circle.getAttribute("stroke-width") ?? 1);
+  const [, , width, height] = circle.ownerSVGElement!.getAttribute("viewBox")!.split(" ").map(Number);
+  expect(2 * radius + stroke).toBeCloseTo(width!);
+  expect(2 * radius + stroke).toBeCloseTo(height!);
   expect(tile("b4").querySelector("[data-bot-dot]")).toBeNull();
   expect(tile("hide").dataset.sidebarBotDot).toBeUndefined();
   expect(tile("b2").getAttribute("aria-current")).toBe("page");

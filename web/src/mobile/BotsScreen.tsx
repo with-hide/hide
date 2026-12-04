@@ -177,19 +177,17 @@ function countsText(row: Pick<PhoneThreadRow, "replies" | "sessions">, t: Return
 /**
  * One thread (Doop P2), as the desktop's center list draws it: who wrote it and when, its first post (bold while a reply is
  * unread), the core's mark for its state, the agent and the last reply's line, or the state's word while none came; then
- * `답글 n · 세션 n`. A green dot at its left edge while a reply is unread, a question's too, as the desktop's row; the
- * question's turn is the status mark on its line alone.
+ * `답글 n · 세션 n`. The left dot stays green while a reply is unread. An open question keeps its own status mark.
  */
 function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const counts = countsText(row, t);
-  const asking = row.unread && row.state === "asking";
   const stopped = row.state === "stopped";
   const line = row.line
     ? row.line.kind === "text" ? row.line.text : t("desk.list.handed", { name: row.line.name, line: row.line.line })
     : row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t);
   return (
-    <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
+    <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
       {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0" /> : null}
       <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />

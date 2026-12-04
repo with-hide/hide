@@ -155,18 +155,22 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
   }
 });
 
-// Review of 2026-12-04: the left dot says unread alone, as the desktop's; a question's turn is the line's mark.
-it("marks an unread row green at its left edge, a question's too, whose turn stays on its line", async () => {
+it("shows a green unread dot alongside an open question and keeps the question's mark after reading", async () => {
   const { q, serve, click, unmount } = await connect();
   try {
-    await serve({ ...BOTS, rows: [row(12, { unread: true }), row(13)] } as ServerFrame);
+    await serve({ ...BOTS, rows: [row(12, { unread: true })] });
     await click('[data-phone-tab="bots"]');
     await click('[data-phone-bot="deploy"] button');
-    const left = (number: number) => q(`[data-phone-thread-row="${number}"]`)!.querySelector("[data-bot-dot]");
-    expect(left(12)?.getAttribute("data-bot-dot")).toBe("unread");
-    expect(left(12)?.className).toContain("bg-success");
-    expect(left(13)).toBeNull();
-    for (const number of [12, 13]) expect(q(`[data-phone-thread-row="${number}"] [data-phone-thread-state]`)!.getAttribute("data-mark")).toBe("turn");
+    const thread = () => q('[data-phone-thread-row="12"]')!;
+    const left = () => thread().querySelector("[data-bot-dot]");
+    const status = () => thread().querySelector("[data-phone-thread-state]")?.getAttribute("data-mark");
+    expect(left()?.getAttribute("data-bot-dot")).toBe("unread");
+    expect(left()?.className).toContain("bg-success");
+    expect(status()).toBe("turn");
+
+    await serve(BOTS);
+    expect(left()).toBeNull();
+    expect(status()).toBe("turn");
   } finally {
     await unmount();
   }
