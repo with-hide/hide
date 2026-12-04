@@ -419,6 +419,9 @@ it("names an automation's post by the automation in the room and the thread, and
     await click('[data-phone-tab="bots"]');
     await click("[data-phone-bot=deploy] button");
     expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triage"]);
+    // A reply's line reads an automation it names by its name.
+    await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done", line: { kind: "text", text: "Made @automation(a1 Morning triage)" } })], asks: [] });
+    expect(q('[data-phone-thread-row="13"] [data-phone-thread-line]')!.textContent).toContain("Made Morning triage");
     await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Made @automation(a1 Morning triage) for you.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [], automations: [{ id: "a1", name: "Morning triage" }] };
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });

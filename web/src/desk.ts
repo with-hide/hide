@@ -781,8 +781,11 @@ export const markedMention = (mention: DeskMention) => `@${mention.kind}(${menti
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
 
-/** Every mention token a Desk message's text holds (`markedMention`): its kind and what is between its brackets. */
-const MARKED = /@(session|project|thread)\(([^)]*)\)/g;
+/**
+ * Every mention token a Desk message's text holds (`markedMention`), and a reply's mission and automation tokens
+ * (`@mission(<id> <title>)`, `@automation(<id> <name>)`, PRD bot-automation B7): its kind and what is between its brackets.
+ */
+const MARKED = /@(session|project|thread|mission|automation)\(([^)]*)\)/g;
 
 /**
  * The name a marked mention's chip shows, read from the token alone (`<id> <name>`), for words read without their

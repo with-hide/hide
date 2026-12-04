@@ -6,6 +6,7 @@
 // core's (`bots` frame); the words are the desktop's.
 
 import { RepeatIcon } from "lucide-react";
+import { mentionWords } from "../desk";
 import { Fragment, useEffect } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -185,7 +186,7 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
   const asking = row.unread && row.state === "asking";
   const stopped = row.state === "stopped";
   const line = row.line
-    ? row.line.kind === "text" ? row.line.text : t("desk.list.handed", { name: row.line.name, line: row.line.line })
+    ? row.line.kind === "text" ? mentionWords(row.line.text) : t("desk.list.handed", { name: row.line.name, line: row.line.line })
     : row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t);
   return (
     <div className="relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
