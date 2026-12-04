@@ -675,13 +675,16 @@ def item_end(tokens, opener, scan):
 
 class Change:
     """A pull request's change read from git: each Rust file's text on both
-    sides and the line ranges its hunks replace."""
+    sides and the line ranges its hunks replace. The prefixes are named, so a
+    clone's `diff.noprefix` or `diff.mnemonicPrefix` cannot move the names
+    the headers are read by."""
 
     def __init__(self, base, head, root=ROOT):
         self.base, self.head, self.root = base, head, root
         self.hunks, self.texts, self.modules = {}, {}, {}
         raw = subprocess.check_output(
-            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base, head, "--", "*.rs"],
+            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+             base, head, "--", "*.rs"],
             cwd=root, stderr=subprocess.PIPE,
         ).decode("utf-8", errors="replace")
         name = None

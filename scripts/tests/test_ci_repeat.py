@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).parents[2]
 SCRIPT = ROOT / "scripts/ci-repeat.py"
@@ -916,9 +917,19 @@ class KnownFlakyWeb(unittest.TestCase):
             spec.write_text("".join(rows), encoding="utf-8")
             git("commit", "-qam", "change")
             hunks = repeat.changed_hunks(base, [ROOMS, "web/e2e/s3.spec.ts"], root=Path(folder))
+            # A clone whose git drops or renames the `a/` `b/` prefixes reads the same names.
+            git("config", "diff.noprefix", "true")
+            git("config", "diff.mnemonicPrefix", "true")
+            self.assertEqual(repeat.changed_hunks(base, [ROOMS, "web/e2e/s3.spec.ts"], root=Path(folder)), hunks)
         # Line 5 changed, lines 10 and 11 removed after new line 9, and one
         # line added as new line 16; the unchanged spec has no hunk.
         self.assertEqual(hunks, {ROOMS: [(5, 1), (9, 0), (16, 1)], "web/e2e/s3.spec.ts": []})
+        # A header naming a file it was not asked for fails, rather than leave
+        # the asked spec with no hunk and its known flaky tests out.
+        misread = subprocess.CompletedProcess([], 0, b"diff --git a/x b/x\n--- x/web/e2e/s3.spec.ts\n+++ re/e2e/s3.spec.ts\n@@ -1 +1 @@\n-a\n+b\n", b"")
+        with unittest.mock.patch.object(repeat.subprocess, "run", return_value=misread), \
+                self.assertRaisesRegex(ValueError, "which is none of"):
+            repeat.changed_hunks("base", ["web/e2e/s3.spec.ts"])
 
     def test_the_web_leg_is_handed_the_tests_left_out_and_inverts_them_out(self):
         import yaml

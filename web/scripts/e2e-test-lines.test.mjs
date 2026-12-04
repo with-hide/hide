@@ -1,10 +1,13 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { testLines } from "./e2e-test-lines.mjs";
+import { testCalls, testLines } from "./e2e-test-lines.mjs";
+
+const ts = createRequire(import.meta.url)("typescript");
 
 // A spec's shape as the e2e suite writes them: tests at the top, in a describe, in a loop,
 // with options and a modifier, beside the calls that declare no test.
@@ -40,6 +43,16 @@ const SPEC = [
 describe("the lines each test of a spec spans", () => {
   it("names each test call from the line Playwright lists it on to its closing line", () => {
     expect(testLines(SPEC)).toEqual([[7, 12], [15, 17], [19, 21], [25, 25]]);
+  });
+
+  it("hands the size lint each declaring call with its modifier, the one walk both read", () => {
+    const source = ts.createSourceFile("a.spec.ts", SPEC, ts.ScriptTarget.Latest, true);
+    const calls = testCalls(ts, source);
+    expect(calls.map(({ modifier, start, end }) => [modifier, start, end])).toEqual([
+      [null, 7, 12], [null, 15, 17], [null, 19, 21], ["fixme", 25, 25],
+    ]);
+    // The call itself, whose title and expects the size lint reads.
+    expect(calls[1].call.arguments[0].text).toBe("a test with options");
   });
 
   it("prints every named spec's tests as JSON when run as the repeat lane runs it", () => {

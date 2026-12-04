@@ -1021,11 +1021,15 @@ def changed_hunks(base, paths, root=ROOT):
 
     `git diff -U0` names a file in its header and each hunk by its new lines;
     a header is read only before a file's first hunk, since an added line that
-    begins `++ ` shows as `+++ ` among the hunk's lines. A path with no hunk
-    has an empty list. A diff git cannot make fails: the count job checks the
-    merge commit out with its base (`fetch-depth: 2`).
+    begins `++ ` shows as `+++ ` among the hunk's lines. The prefixes are
+    named, so a clone's `diff.noprefix` or `diff.mnemonicPrefix` cannot move
+    the name, and a name this was not asked for fails rather than leave a spec
+    with no hunk, which would leave its known flaky tests out. A path with no
+    hunk has an empty list. A diff git cannot make fails: the count job checks
+    the merge commit out with its base (`fetch-depth: 2`).
     """
-    raw = subprocess.run(["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base, "HEAD", "--", *paths],
+    raw = subprocess.run(["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+                          "--dst-prefix=b/", base, "HEAD", "--", *paths],
                          cwd=root, capture_output=True, check=True).stdout.decode("utf-8", "replace")
     hunks = {path: [] for path in paths}
     name, header = None, False
@@ -1039,7 +1043,9 @@ def changed_hunks(base, paths, root=ROOT):
             found = DIFF_HUNK.match(row)
             if name is None or found is None:
                 raise ValueError(f"an unreadable hunk in the diff of {paths}: {row!r}")
-            hunks.setdefault(name, []).append((int(found[1]), int(found[2]) if found[2] is not None else 1))
+            if name not in hunks:
+                raise ValueError(f"the diff names {name!r}, which is none of {paths}")
+            hunks[name].append((int(found[1]), int(found[2]) if found[2] is not None else 1))
     return hunks
 
 
