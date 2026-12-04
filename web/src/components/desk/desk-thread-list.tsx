@@ -125,10 +125,12 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
 /**
  * A post's reply bar (Doop ReplyBar): the bot's face with the core's status
  * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; working grey and breathing, the
- * operator's turn orange, a seat's wait still and faint, none at rest; operator 2026-12-04), `답글 n` in bold, a seat's
- * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time and agent logo, Hide AI's
- * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press opens
- * the thread; hovered it lights with a thin edge and `›`.
+ * operator's turn orange, a seat's wait still and faint, none at rest; operator 2026-12-04) but the size of a status
+ * mark with a thin ring of the bar's ground, since the face is small, `답글 n` in bold, a seat's wait in its words
+ * `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time and agent logo, Hide AI's line about it
+ * right after the logo with no `·`, `취소` on a post still waiting for a seat, and where its sessions went at the right
+ * end. Every part stands on the bar's one line in the bar's caption type (operator 2026-12-04, `reply-bar-face/align`).
+ * A press opens the thread; hovered it lights with a thin edge and `›`.
  */
 function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -152,7 +154,7 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <span className="relative flex shrink-0">
           <BotFace bot={bot} size="bar" />
-          <BotDot mark={row.mark} read={row.mark_read} className={cn("absolute -top-xxs -right-xxs ring-(length:--size-reply-bar-dot-ring)", selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent")} data-desk-thread-state={row.state} />
+          <BotDot mark={row.mark} read={row.mark_read} className={cn("absolute -top-(--size-reply-bar-dot-ring) -right-(--size-reply-bar-dot-ring) size-(--size-status-mark) ring-(length:--size-reply-bar-dot-ring)", selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent")} data-desk-thread-state={row.state} />
         </span>
         {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
@@ -160,11 +162,11 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
         {showReplyTime ? (
           <>
             <span aria-hidden="true">·</span>
-            <span className="flex shrink-0 items-center gap-xxs">
-              <ThreadClock at={row.last_at_unix_ms} />
+            <span className="flex shrink-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-desk-thread-reply-at={row.number}>
+              <ThreadClock at={row.last_at_unix_ms} inline />
               {row.agent ? <><AgentLogo kind={row.agent} className="size-(--size-icon-sm)!" /><span className="sr-only">{agentProductName(row.agent)}</span></> : null}
             </span>
-            {preview ? <span aria-hidden="true">·</span> : null}
+            {preview && !row.agent ? <span aria-hidden="true">·</span> : null}
           </>
         ) : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
