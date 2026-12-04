@@ -141,7 +141,7 @@ The tooltip and the accessibility label read `name · Preview` while the tab is 
 
 ## An HTML file's one tab
 
-A checkout's HTML file opens as its page wherever it is opened: a terminal's link, the Explorer, a path chip in a conversation, a View in a session's list, Desk, and an agent's `hide file open`, decided in one place in the core (`page_of_file` in `hide-core/src/view_layout.rs`, operator decision 2026-12-04).
+A checkout's HTML file opens as its page wherever it is opened: a terminal's link, the Explorer, a path chip in a conversation, a View in a session's list, Desk, and an agent's `hide file open`, decided in one place in the core (`page_of_file` in `hide-core/src/view_layout.rs`, operator decision 2026-12-04); which file is HTML is one list, `HTML_EXTENSIONS` in `hide-platform/src/path.rs` (`.html`, `.htm`, `.xhtml`, in any case), which the agent hooks' opener guard reads too, and whose one twin in the window and the desktop host is `HTML_EXTENSIONS` in `web/src/address.ts`.
 An open that asks for its source shows its text instead: the Explorer's Open source, a terminal's Open source at the link's line, ⌘P, Open to the side, a draft brought back, a file the Explorer just made, and `hide file open --source`.
 The file has one tab, its page or its source, never both: the View's 서식 | 원문 switch, the one part a Markdown document uses (`DocumentFormSwitch`), turns that tab between the two in place, where it stands, focused, with the agent that opened it (`view_show_as`), and an open of either form turns the tab the file already has.
 A source with unsaved work does not turn into its page, which would show the saved file, and the switch says to save first.
