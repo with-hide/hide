@@ -192,8 +192,9 @@ impl Runtime {
     /// were started in (`hide agent spawn --repo`): its pull requests are
     /// read from that project, found from the checkout of each worker
     /// whose node holds a pull request. Workers in more than one such
-    /// project, or in none GitHub answered for, leave the mission's own
-    /// folder, whose read holds nothing.
+    /// project, or in none, leave the mission's own folder, whose read
+    /// holds nothing. It is decided before a new GitHub read is kept, so the
+    /// read that arrives is the one asked of it (`note_mission_pulls`).
     pub(super) fn mission_pull_root<'a>(&'a self, mission: &'a Mission) -> &'a str {
         if !mission.plain_folder {
             return &mission.project;
@@ -212,10 +213,11 @@ impl Runtime {
             else {
                 continue;
             };
+            // The catalog holds Git projects only, so a worker in the plain
+            // folder itself names none.
             let Some(root) = self
                 .catalog_project_of(&mission.device_id, &path)
                 .map(|project| project.root_path.as_str())
-                .filter(|root| self.github_project_on(&mission.device_id, root).is_some())
             else {
                 continue;
             };

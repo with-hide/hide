@@ -3411,8 +3411,9 @@ fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
     let mut other = github(Vec::new(), false);
     other.projects[0].root_path = OTHER.into();
     read.projects.extend(other.projects);
-    runtime.github = read.clone();
+    // The read is noted before the runtime keeps it, as a GitHub answer is.
     runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    runtime.github = read.clone();
 
     let deploy = |runtime: &Runtime| {
         let view = runtime.mission_view_of("mission-1").unwrap();
