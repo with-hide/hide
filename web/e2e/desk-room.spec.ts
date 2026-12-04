@@ -100,7 +100,7 @@ async function openDeskFile(page: Page, desk: Desk, name: string) {
   return page.locator("[data-desk-tab-panel] [data-editor-body] .cm-content");
 }
 
-test("a session opened beside Hide Bot is marked on its sidebar row, Escape closes it, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22) @platform", async ({ page }) => {
+test("a session opened beside Hide Bot is marked on its sidebar row, Escape leaves it open, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-beside");
   try {
@@ -114,8 +114,8 @@ test("a session opened beside Hide Bot is marked on its sidebar row, Escape clos
 
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
     await page.keyboard.press("Escape");
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    await expect(row(page, desk.pane)).not.toHaveAttribute("data-desk-beside", "true");
+    await expect(room(page)).toHaveAttribute("data-desk-room", "session");
+    await expect(row(page, desk.pane)).toHaveAttribute("data-desk-beside", "true");
 
     await row(page, desk.pane).click();
     await expect(page.locator("[data-desk-screen]")).toHaveCount(0);
