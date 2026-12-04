@@ -134,14 +134,18 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
  * the original words on every code block, its file paths as chips once the turn has said them. `lit` is the sentence
  * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가).
  */
-function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean }) {
+function AgentWords({ line, words, lit, live, rail }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean; rail?: RailLink }) {
   // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]), and the sessions and
   // projects it names in Desk's spelling their own chips (operator 2026-12-04).
   const files = useFilePathChips(line.text, words.place, live, words.file);
   const named = useMentionChips(line.text, NO_MENTIONS, words.mention);
   const chips = useMemo(() => (named.chips.length === 0 ? files : [...named.chips, ...files]), [named.chips, files]);
+  const markers = { "data-desk-thread-line": "agent", "data-desk-thread-message": line.id, "data-desk-thread-lit": lit ? "true" : undefined };
+  if (rail) {
+    return <RailProgress link={rail} {...markers}><MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></RailProgress>;
+  }
   return (
-    <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-thread-line="agent" data-desk-thread-message={line.id} data-desk-thread-lit={lit ? "true" : undefined}>
+    <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" {...markers}>
       <div className="-mx-xs min-w-0 rounded-md px-xs">
         <MarkdownText text={named.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
       </div>
@@ -246,11 +250,8 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return <RailEnd end={row.end} link={link} name={writer?.sender.kind === "session" ? false : <SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={row.live} />;
-    case "progress": {
-      const text = unquotedMentions(row.line.text);
-      const mark = lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(text, found.term) : null;
-      return <RailProgress link={link} data-desk-thread-line="agent" data-desk-thread-message={row.line.id} data-desk-thread-lit={mark ? "true" : undefined}><LitWords words={text} mark={mark} pressOf={words.mention} /></RailProgress>;
-    }
+    case "progress":
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={false} rail={link} />;
     case "run":
       return <RailRun run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} link={link} />;
     case "work":

@@ -126,8 +126,9 @@ function userMessage(line: UserLine, at: number): ConversationMessage {
 }
 
 /** The agent's words, led by ●, in the phone's Markdown at its reading size; the time closes a turn's last words. */
-const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string; at: number | null }) {
+const PhoneAgentText = memo(function PhoneAgentText({ text, at, progress = false }: { text: string; at: number | null; progress?: boolean }) {
   const body = useMemo(() => renderMarkdown(text), [text]);
+  if (progress) return <RailProgress link={RAIL_ALONE}><div className="space-y-sm">{body}</div></RailProgress>;
   return (
     <div data-phone-message="agent">
       <AgentText className="text-body leading-normal">
@@ -174,7 +175,7 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       case "text":
         return <PhoneAgentText text={row.line.text} at={timed ? row.line.atMs : null} />;
       case "progress":
-        return <RailProgress link={RAIL_ALONE}>{row.line.text}</RailProgress>;
+        return <PhoneAgentText text={row.line.text} at={null} progress />;
       case "run":
         return <ToolRunLine run={row.run} open={false} />;
       case "question":

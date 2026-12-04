@@ -8,12 +8,13 @@ import { DeskChat } from "./desk-chat";
 
 it("draws the bot's interim words on the rail and only the closing text in the reply body", async () => {
   const interim = "The session id was `agent-56611`; send to it by name.";
+  const mission = { id: "mission-63", title: "결제 흐름 정리" };
   const answer = "편지를 보냈어요.";
   const reply: DeskItem = {
-    kind: "reply", id: 14, agent: "claude", text: answer, at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [],
+    kind: "reply", id: 14, agent: "claude", text: answer, at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [mission],
     lines: [
       { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "first", title: "List", status: "completed" } },
-      { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: interim } } },
+      { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${interim} @mission(${mission.id} ${mission.title})` } } },
       { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "second", title: "Send", status: "completed" } },
     ],
   };
@@ -35,6 +36,7 @@ it("draws the bot's interim words on the rail and only the closing text in the r
 
   expect(Array.from(container.querySelectorAll("[data-conversation-text]"), (row) => row.textContent)).toEqual([answer]);
   const progress = container.querySelector("[data-rail-progress]");
-  expect(progress?.textContent).toBe(interim);
+  expect(progress?.textContent).toContain("send to it by name.");
+  expect(progress?.querySelector("[data-desk-mission-mention]")?.textContent).toBe(mission.title);
   expect(progress?.getAttribute("data-rail-link")).toBe("up down");
 });
