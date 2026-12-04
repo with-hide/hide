@@ -220,8 +220,8 @@ struct Turn {
     /// The thread it answers in.
     thread: u64,
     agent: AdapterId,
-    /// The operator's message the turn answers; none for a turn Desk
-    /// started itself to tell the agent of a plain refusal.
+    /// The operator's message the turn answers, absent when Desk started it
+    /// on a session notice or to tell the agent of a plain refusal.
     message: Option<u64>,
     /// What reached the agent in place of that message's words, an answer
     /// to its question, which goes again with it if the agent never took
@@ -2299,9 +2299,13 @@ impl Runtime {
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
-        // A turn that only ran calls keeps them too, so a failed one shows what it did;
-        // one that only came with items leaves them where they stand.
-        if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
+        // A successful wake with no closing words can leave its own items
+        // in the conversation without making a reply out of its activity.
+        let keep_activity = turn.message.is_some() || state != DeskReplyState::Done || turn.cut;
+        if finished_command
+            || !closing.trim().is_empty()
+            || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
+        {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
@@ -3733,6 +3737,62 @@ mod tests {
             list_for_bot_parent(runtime, child)
                 .unwrap()
                 .contains("is blocked at a prompt: read it with `hide pane read w1:p2`")
+        );
+    }
+
+    #[test]
+    fn a_session_wake_with_no_closing_words_leaves_the_notice_without_a_reply() {
+        use crate::desk::thread_store::ChildEnd;
+        use std::collections::BTreeMap;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = parent::tests::Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let wake = |runtime: &mut Runtime, turn| {
+            runtime.desk_note_session_ends(BTreeMap::from([(
+                1,
+                vec![ChildEnd {
+                    agent_id: "child".into(),
+                    pane_id: "w1:p2".into(),
+                    name: "child".into(),
+                    end: crate::model::SessionEnd::Done,
+                    turn,
+                    at_ms: turn,
+                    to_draw: false,
+                }],
+            )]));
+            let tag = runtime.desk.test_seat().turn.as_ref().unwrap().tag;
+            let call = crate::desk::kept_call(
+                &json!({"toolCallId": "read", "title": "Read", "status": "completed",
+                    "rawInput": {"command": "hide pane read w1:p2"}}),
+                turn,
+            );
+            assert!(runtime.test_seat_report(SeatReport::Call { tag, call }));
+            tag
+        };
+        let finish = |runtime: &mut Runtime, tag| {
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Done,
+            });
+        };
+
+        let first = wake(runtime, 20);
+        assert_eq!(live(runtime).unwrap().lines.len(), 1);
+        finish(runtime, first);
+        assert!(matches!(
+            items(runtime).last(),
+            Some(DeskItem::SessionEnd { turn: 20, .. })
+        ));
+        assert!(runtime.desk.threads.line(1).unwrap().ends.unread.is_empty());
+        assert!(live(runtime).is_none());
+
+        let second = wake(runtime, 30);
+        said(runtime, second, "The child finished the lookup.");
+        finish(runtime, second);
+        assert!(
+            matches!(items(runtime).last(), Some(DeskItem::Reply { text, .. })
+            if text == "The child finished the lookup.")
         );
     }
 
