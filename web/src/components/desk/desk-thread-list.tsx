@@ -18,8 +18,6 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { mentionWords } from "../../desk";
 import { THREAD_STATE, groupsWith, sameDay, threadStateWord, writerOf } from "../../deskThreads";
-import { AgentLogo } from "../../AgentLogo";
-import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
