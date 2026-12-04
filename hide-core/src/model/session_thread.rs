@@ -114,10 +114,15 @@ pub struct ThreadPageSnapshot {
 
 /// Where a session a thread names runs: its pane as the agent rows key it,
 /// on its machine.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ThreadSession {
     pub pane_id: String,
     pub machine: String,
+    /// A display name when available without a sidebar row, including a bot's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip)]
+    pub bot_thread: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

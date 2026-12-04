@@ -1697,6 +1697,16 @@ impl Core {
             .is_ok()
     }
 
+    /// The checkout the hooks of the Hide Bot seat holding `grant` are
+    /// answered for (ADR 0068), none when its bot has no default project
+    /// on this machine or no seat holds the grant.
+    pub fn desk_seat_context(&self, grant: u64) -> Option<crate::workspace_control::Context> {
+        if !check_owner_thread(self, "desk_seat_context") {
+            return None;
+        }
+        lock_recover(&self.runtime).desk_seat_context(grant)
+    }
+
     /// The paths of the files Desk's waiting messages and its turn under way
     /// still name, which Desk's folder keeps whatever its cap says.
     pub fn desk_files_in_use(&self) -> Vec<String> {
@@ -2147,30 +2157,37 @@ impl Core {
         lock_recover(&self.runtime).phone_looks(pane_id)
     }
 
-    /// The account the agent in this machine's pane `pane_id` reads its
-    /// sessions in, by the rule every reader of a pane's account follows
-    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
-    /// alone. `None` while no agent row shows there. One short read under
-    /// the lock.
     /// Where each session a page of a thread names runs now, as the
     /// desktop's thread page places them (`ThreadPage::sessions`): a
     /// letter's addressee, a spawn's new agent and a letter's sender, for
-    /// the phone's conversation. Only the ledger's handle is taken under the
-    /// lock; the names are found in it after the lock is let go.
+    /// the phone's conversation; first each reply whose answer the record
+    /// does not hold is addressed by the letter it sent from `session`, the
+    /// conversation's native session, the same lookup the desktop's page
+    /// reader makes (`address_replies`). The ledger is read outside the lock;
+    /// local bot names use Desk's indexes under a separate short lock.
     pub fn thread_sessions(
         &self,
+        session: &str,
         updates: &[serde_json::Value],
-        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        parts: &mut std::collections::BTreeMap<String, hide_session::thread::HideCall>,
     ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
         if !check_owner_thread(self, "thread_sessions") {
             return std::collections::BTreeMap::new();
         }
         let (ledger, node) = lock_recover(&self.runtime).thread_places();
         ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
-            crate::runtime::page_sessions(updates, parts, &ledger, &node)
+            crate::runtime::address_replies(updates, parts, &ledger, (&node, session));
+            let mut sessions = crate::runtime::page_sessions(updates, parts, &ledger, &node);
+            lock_recover(&self.runtime).name_thread_bots(&mut sessions);
+            sessions
         })
     }
 
+    /// The account the agent in this machine's pane `pane_id` reads its
+    /// sessions in, by the rule every reader of a pane's account follows
+    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
+    /// alone. `None` while no agent row shows there. One short read under
+    /// the lock.
     pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
         if !check_owner_thread(self, "pane_account") {
             return None;

@@ -1,0 +1,55 @@
+# 0068. A Hide Bot seat gets Hide's hooks
+
+- Status: Accepted
+- Date: 2026-12-04
+- Code: `hide-agent-hooks/src/pane.rs`, `hide-agent-hooks/src/delivery.rs`, `hided/src/pane_auth.rs`, `hided/src/hook_request.rs`, `hide-desk/src/instructions.md`
+
+## Context
+
+[ADR 0032](0032-desk.md) started Hide Bot's agent with no `HIDE_*` variable but its capability, in a folder no checkout holds, so a Hide hook did nothing in a thread.
+A thread's agent therefore ran without what an agent in a pane gets from the same hooks: the operator's global instruction, the guide table, Project Memory, the project's open sessions and the opener guard.
+Desk's instructions repeated a part of that by hand and told the bot not to do the work itself and to spawn a Conductor rather than ask, so a bot and a pane given the same request answered differently.
+The operator decided on 2026-12-04 that a bot is an agent like a pane's: it gets the same hooks with the same content, and only the thread's own facts stay in its instructions.
+
+## Decision
+
+### A seat is a hook caller
+
+The helper reads a process with no pane variable (`HIDE_PANE_ID`) but a capability (`HIDE_CAP_REF`, which Desk sets and nothing else in its environment does) as a Hide Bot seat (`hide_agent_hooks::pane::in_seat`); Pi's and omp's extension reads the same rule.
+hided proves it from the capability the core already handed the seat: a hook request with no pane whose token names a live Desk capability, bound to a process the caller descends from, is that seat's (`Registry::seat_caller`), and is answered with the seat's own token, so a seat has no second credential and no new grant.
+The same token from a process outside the seat's tree is no seat and falls to the checkout proof every hook has.
+The seat's identity acts from the moment its process is bound, not from the moment its session opens: an agent runs its session start's hooks while it opens the session, so the worker tells the core the grant at the bind (`SeatReport::Bound`), and a process that never opened its session takes the grant with it.
+The core answers the seat for its thread's bot's default project, when that project is registered on this machine (`desk_seat_context`): the global instruction, the guide table, the Memory index and cards, and the project's open sessions, as a pane of that project gets them.
+A bot with no default project gets the global instruction and the guide table, and no project's Memory.
+The index the seat is given points at the cards, so the seat reads them the same way: its `hide memory show` and `hide memory search` are answered from that same project (`hide_core::access::Need::Project`, resolved by `desk_seat_context`), while a change to a card stays an agent's in the project, and a seat whose bot has no default project, or whose process no longer holds its grant, is refused.
+A seat gets no Workspace note, since its capability binds no checkout, and its start text is a pane's less what only a pane has, its own checkout (`hide checkout show`), a pane beside it (`hide agent spawn --beside`) and a diff shown beside it (`hide diff open`): both are made from one list of lines, with the caller's kind choosing (`hide_agent_hooks::runtime::start_context`), so the two never drift apart.
+The opener guard holds in a seat as in a pane, in every agent's hook, plugin and extension.
+
+### One path for letters and questions
+
+A thread's letters keep the one path they had: the core hands them with the thread's next turn ([ADR 0066](0066-hide-bot-threads.md)).
+So no hook, plugin or extension of a seat asks for a letter (`delivery::pull_answer`), and hided refuses a letter pull or confirm from a Desk capability (`letters_with_thread_turn`), so none reaches the bot twice.
+A seat's open question is its thread's waiting `hide thread ask`, given at each prompt while it waits in the open-questions slot a pane's session gets (`GiveScope::Thread`).
+A seat reports no turn, subagent count or session to a pane row: its thread's state is the core's own.
+
+### The folder a seat works in
+
+A bot's default project is where it starts work, not a boundary: the bot works across the operator's projects as an agent in a pane can, and hands work to a session or asks about a mission by the pane's rule, a bot with no default project too (operator decision, 2026-12-04).
+Its seat's agent still runs in the bot's own folder, Desk's working folder for the default bot, as before.
+Every reader of an agent's sessions finds them by the folder the agent kept them under, on this machine and on a device (Sessions, Memory, labels), so a seat started in a project's folder would be read as that project's session, learned into that project's Memory and not into the bot's.
+In its own folder a seat's conversations are learned into the bot's own Memory wherever it works, and every thread loads its session where it was made.
+The hooks answer the seat for its bot's default project, as a pane of that project (the project's Memory cards and sessions), and the bot's own Memory comes in its brief at a session start ([ADR 0066](0066-hide-bot-threads.md)).
+The default project's own agent files (its `CLAUDE.md` or `AGENTS.md`, its agent settings and project hooks) do not load for a bot, as for any agent working outside its own folder; big work in a project goes to a session there by the pane rule, which loads them, and Hide's project guardrails still hold, since they judge a call by its path.
+
+### Every agent
+
+Each agent's ACP mode runs the operator's own hooks, measured on 2026-12-04: Claude's adapter loads the user, project and local settings; Codex's adapter runs `codex app-server`, which runs `hooks.json`; agy's `acp` and Grok's `agent stdio` run their hook files; Pi and omp load their extension folder in RPC mode.
+Pi's and omp's extension served only the host's TUI, so it now counts a seat's RPC session as its own (`root`), which no other RPC session is.
+Grok's session start adds no context in a pane either ([INSTALL.md](../INSTALL.md#what-each-system-supports)), so a Grok seat gets the opener guard and nothing at its start, as a Grok pane does.
+
+## Consequences
+
+A bot follows the operator's global instruction and Project Memory, and asks about a mission for complex work, as an agent in a pane does.
+A bot edits a project's files with the approval mode its agent runs with in a terminal, beside the operator and the project's panes; Desk's instructions send work that changes code another session is changing, or that ends in a pull request, to a session on its own branch.
+Desk's instructions keep only what differs in a thread: no pane, the thread commands, the work across projects, the parent role and the chip formats.
+A seat keeps what its session start owed in a record of its own, named from its capability reference, so a start whose answer missed its deadline is given with the next prompt as in a pane, and a record goes once its seat's reference is gone ([hook-records.md](../agent-hooks/hook-records.md)).

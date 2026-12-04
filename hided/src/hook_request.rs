@@ -92,7 +92,8 @@ pub(crate) fn answer(
     lineage: Option<Vec<ExecProcess>>,
     screens: &crate::server::Screens,
 ) -> Value {
-    let result = match &request.command {
+    // Only what its caller may ask runs; the dispatch reads nothing else.
+    let result = admitted(cap, &request.command).and_then(|command| match command {
         HookCommand::WorkspaceInfo {} => workspace_info(core, cap, screens),
         // The caller's proof admitted it to a registered checkout.
         HookCommand::Registration {} => Ok(json!({})),
@@ -147,7 +148,7 @@ pub(crate) fn answer(
                 "Check hide command arguments and retry",
             )),
         },
-    };
+    });
     let answer = match result {
         Ok(result) => {
             json!({"type":"workspace_result","request_id":request.request_id,"ok":true,"result":result})
@@ -161,6 +162,25 @@ pub(crate) fn answer(
     } else {
         answer
     }
+}
+
+/// `command`, when its caller may ask it, else the refusal it gets before
+/// anything is read: a Hide Bot seat's letters come with its thread's next
+/// turn, which the core hands it (`runtime::desk::parent`), so its hook
+/// takes none and no letter reaches the bot twice (ADR 0068).
+fn admitted<'a>(cap: &Capability, command: &'a HookCommand) -> Result<&'a HookCommand, Failure> {
+    let seat_letters = cap.is_desk()
+        && matches!(
+            command,
+            HookCommand::LetterPull { .. } | HookCommand::LetterConfirm { .. }
+        );
+    if seat_letters {
+        return Err((
+            "letters_with_thread_turn".to_owned(),
+            "Continue: the thread's letters come with its next turn",
+        ));
+    }
+    Ok(command)
 }
 
 /// A report names a known agent and, when it names one, a session id the
@@ -467,6 +487,95 @@ mod tests {
         ] {
             assert!(!valid(&request(refused.clone())), "{refused:?}");
         }
+    }
+
+    /// ADR 0068: a seat's hook takes no letter, since its thread's turn
+    /// brings them; its Memory and every pane's letters are asked as before.
+    #[test]
+    fn a_seat_s_hook_takes_no_letter_and_a_pane_s_does() {
+        let state = tempfile::tempdir().unwrap();
+        let registry = Registry::new(state.path(), Default::default()).unwrap();
+        let own = std::process::id() as i32;
+        let start = hide_node::pane_proof::process_start(own).unwrap();
+        let desk = registry
+            .issue_desk(
+                5,
+                "0123456789abcdef0123456789abcdef",
+                1,
+                hide_core::desk::desk_context("local"),
+            )
+            .unwrap();
+        registry.bind_desk(&desk, own, start).unwrap();
+        let token = |path: &std::path::Path| -> String {
+            serde_json::from_slice::<hide_agent_hooks::hook_request::Reference>(
+                &std::fs::read(path).unwrap(),
+            )
+            .unwrap()
+            .token
+        };
+        let seat = registry.get(&token(&desk)).unwrap();
+        let pane = registry
+            .issue(
+                &crate::pane_auth::Attestation::pane(
+                    "w1:p1",
+                    hide_core::desk::desk_context("local"),
+                    own,
+                ),
+                "fedcba9876543210fedcba9876543210",
+                1,
+                None,
+            )
+            .unwrap()
+            .0;
+        let pane = registry.get(&token(&pane)).unwrap();
+        let pull = HookCommand::LetterPull {
+            prompt_digest: None,
+            session: None,
+            point: hide_node_link::panes::PullPoint::Prompt,
+            bundle: false,
+        };
+        let confirm = HookCommand::LetterConfirm {
+            ids: vec!["letter-1".into()],
+        };
+        // Through the dispatch a hook request takes, so the refusal is the
+        // daemon's own, whatever the helper sends.
+        let core = crate::core::CoreHandle::bare(state.path());
+        let peers = tempfile::tempdir().unwrap();
+        let screens = crate::server::Screens {
+            renderers: Default::default(),
+            desktop_renderers: Default::default(),
+            page_renderers: Default::default(),
+            peers: crate::peer_host::PeerHost::new(
+                crate::peer_host::Settings {
+                    state_dir: peers.path().to_path_buf(),
+                    build: "1.3.0-test".to_owned(),
+                    device: "local".to_owned(),
+                    release: false,
+                    name: None,
+                    direct: None,
+                    relay: None,
+                    relay_only: false,
+                    wsl: None,
+                    ssh: None,
+                },
+                crate::ending::Ending::new(),
+            ),
+        };
+        let refused = |cap: &Capability, command: &HookCommand| {
+            let request = HookRequest {
+                request_id: "r-1".into(),
+                command: command.clone(),
+                token: None,
+            };
+            let answer = answer(&core, cap, &request, None, None, &screens);
+            answer["reason"].as_str().map(str::to_owned)
+        };
+        let thread_turn = Some("letters_with_thread_turn".to_owned());
+        assert_eq!(refused(&seat, &pull), thread_turn);
+        assert_eq!(refused(&seat, &confirm), thread_turn);
+        assert_eq!(refused(&seat, &HookCommand::Registration {}), None);
+        assert_ne!(refused(&pane, &pull), thread_turn);
+        assert_ne!(refused(&pane, &confirm), thread_turn);
     }
 
     /// B1, D-31: a session start with no Memory still gets the global

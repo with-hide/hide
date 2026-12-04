@@ -17,7 +17,7 @@ It runs, on this machine:
    The build trusts the pin and nothing the server says about itself: each pinned file is read from `https://app.withhide.dev` and must match its pinned size and SHA-256, so a file that differs, a pinned file or protocol the site no longer serves, a protocol the site serves that the pin lacks, or a page whose content policy is not the phone site's stops the build with the file named; the app never ships fewer bundles than the pin lists without someone changing the pin.
    The protocol this source speaks is never pinned: it comes from step 1;
 4. `cap sync ios`, which copies that folder into the Xcode project;
-5. an `rsync` of `mobile/ios/` to `~/hide-ios-build/<branch>/ios/` on the machine named by `HIDE_IOS_BUILD_HOST` (default `mini`), where `mobile/scripts/mini-ios.sh` is piped over `ssh` to run `xcodebuild` for the simulator with derived data and the Swift packages inside that folder, then two test runs on an iOS Simulator: the `HideShell` package's tests, and the `AppTests` target hosted in the app, whose test drives the app's own `ShellViewController` and proves a call from a sandboxed or same-origin frame never reaches a plugin while the main frame's does (delete the line that installs `BridgeGate` and it fails).
+5. an `rsync` of `mobile/ios/` to `~/hide-ios-build/<branch>/ios/` on the machine named by `HIDE_IOS_BUILD_HOST` (default `mini`), where `mobile/scripts/mini-ios.sh` is piped over `ssh` to run `xcodebuild` for the simulator with derived data and the Swift packages inside that folder, then three test runs on an iOS Simulator: the `HideShell` package's tests, the `HidePushCore` package's (what the app and its notification extension share: the keys, the decryption, the words, which notifications close and the icon number), and the `AppTests` target hosted in the app, whose test drives the app's own `ShellViewController` and proves a call from a sandboxed or same-origin frame never reaches a plugin while the main frame's does (delete the line that installs `BridgeGate` and it fails).
    A failing test fails the command.
 
 `bash mobile/scripts/build-ios.sh run` installs the built app in a simulator of its own on the mini (`hide-ios-<branch>`, created if missing), launches it, waits `HIDE_IOS_SETTLE` seconds (default 15) and captures the screen.
@@ -167,7 +167,7 @@ The app icon is the placeholder the project carries until the native node's icon
 
 #### Swift tests are not in CI
 
-The Swift tests (`HideShell` and the app's own controller) run on the mini in `build` and again at the start of `release`, and nowhere else.
+The Swift tests (`HideShell`, `HidePushCore` and the app's own controller and notification extension) run on the mini in `build` and again at the start of `release`, and nowhere else.
 What closes this is a macOS lane for the paths under `mobile/ios/`: a `MACOS_PATHS` entry and its job in `scripts/ci-plan.py`, a lane in `pr.yml` and a runner for it, with the mini's `hide-ci` runner ([The Mac mini CI runner](ci-caches.md#the-mac-mini-ci-runner)) the candidate because a hosted macOS runner queues for 53 minutes at the 90th percentile ([TESTING.md](../TESTING.md#where-the-macos-runners-went)).
 It also needs the operator's decision to share the mini's disk and one job at a time with a simulator build, and a change to a workflow plans every lane, so it is a separate change and not part of making the upload.
 The release gate's own tests (the check script, the manifest, the secrets) are node tests and run in the `checks` lane with the rest of `mobile/`.

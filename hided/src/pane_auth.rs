@@ -538,6 +538,20 @@ impl Registry {
         Ok(())
     }
 
+    /// The token and reference of the Hide Bot seat a hook in `peer` runs
+    /// under: `named`, the reference its seat's process was handed
+    /// (`HIDE_CAP_REF`), names a live seat capability, and the kernel says
+    /// `peer` is that process or descends from it, as a pane's caller
+    /// descends from the pane's shell ([`caller_in_pane`]). None for any
+    /// other caller, which then proves itself as before.
+    pub(crate) fn seat_caller(&self, named: &str, peer: i32) -> Option<(String, PathBuf)> {
+        let cap = self.get(named)?;
+        let Binding::Desk { pid, .. } = cap.binding else {
+            return None;
+        };
+        (pid != 0 && descends_from(peer, pid)).then(|| (named.to_owned(), cap.path))
+    }
+
     /// Ends the Desk capability at `path`.
     pub fn revoke_desk(&self, path: &Path) {
         if let Ok(mut entries) = self.entries.lock() {
@@ -1593,22 +1607,38 @@ fn answer_bootstrap(
             if request.one_shot != hook.command.one_shot() || !crate::hook_request::valid(hook) {
                 return Err("invalid_request");
             }
-            let (attestation, _) = attest_bootstrap(
-                peer,
-                request,
-                engine,
-                core,
-                registry.install.answering_as(request.install.as_deref()),
-                &guests_pane,
-            )
-            .map_err(|refused| refused.reason())?;
-            let holder = if request.one_shot {
-                Some((peer, process_start(peer).ok_or("caller_unavailable")?))
-            } else {
-                None
+            // A hook in a Hide Bot seat names no pane and runs under the
+            // seat's process, whose reference it carries: it is that seat,
+            // answered as a pane's hook is (ADR 0068). Any other caller
+            // proves its pane, else its checkout.
+            let seat = request
+                .pane_id
+                .is_empty()
+                .then_some(hook.token.as_deref())
+                .flatten()
+                .and_then(|named| registry.seat_caller(named, peer));
+            let (path, issued_new, token) = match seat {
+                // The reference is this daemon's own, already claimed and
+                // the seat's for as long as its process runs.
+                Some((token, path)) => (path, false, token),
+                None => {
+                    let (attestation, _) = attest_bootstrap(
+                        peer,
+                        request,
+                        engine,
+                        core,
+                        registry.install.answering_as(request.install.as_deref()),
+                        &guests_pane,
+                    )
+                    .map_err(|refused| refused.reason())?;
+                    let holder = if request.one_shot {
+                        Some((peer, process_start(peer).ok_or("caller_unavailable")?))
+                    } else {
+                        None
+                    };
+                    registry.issue_with_token(&attestation, &request.nonce, port, holder)?
+                }
             };
-            let (path, issued_new, token) =
-                registry.issue_with_token(&attestation, &request.nonce, port, holder)?;
             let token = crate::hook_request::Token(registry, token, issued_new);
             let cap = registry.validate(&token.1, engine, core, None)?;
             if let Some(named) = hook.token.as_deref()
@@ -2290,6 +2320,52 @@ mod tests {
         assert_eq!(next, bootstrap_socket_path(&state_dir).unwrap());
         drop(listener);
         assert!(!next.parent().unwrap().exists());
+    }
+
+    /// ADR 0068: a hook is a seat's only when it runs under the seat's
+    /// process, as a pane's caller runs under the pane's shell; holding the
+    /// seat's reference from anywhere else proves nothing, and neither does
+    /// a reference that is not a seat's.
+    #[test]
+    fn a_hook_is_a_seat_only_under_the_seat_s_process() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
+        let context = hide_core::desk::desk_context("local");
+        let path = registry
+            .issue_desk(4, "0123456789abcdef0123456789abcdef", 12345, context)
+            .unwrap();
+        let reference: Reference = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let token = reference.token;
+        // Issued but not bound to a process yet: no caller is the seat.
+        let own = std::process::id() as i32;
+        assert_eq!(registry.seat_caller(&token, own), None);
+        registry
+            .bind_desk(&path, own, process_start(own).unwrap())
+            .unwrap();
+        // This process stands for the seat's: it, and what it runs, are the
+        // seat; the process above it is not.
+        assert_eq!(
+            registry.seat_caller(&token, own),
+            Some((token.clone(), path.clone()))
+        );
+        let parent = hide_platform::process::parent_of(own as u32).unwrap() as i32;
+        assert_eq!(registry.seat_caller(&token, parent), None);
+        // A token no capability holds, or one of a pane, is no seat's.
+        assert_eq!(registry.seat_caller("unknown", own), None);
+        let pane = registry
+            .issue(
+                &Attestation::pane("w1:p1", hide_core::desk::desk_context("local"), own),
+                "fedcba9876543210fedcba9876543210",
+                12345,
+                None,
+            )
+            .unwrap()
+            .0;
+        let pane: Reference = serde_json::from_slice(&fs::read(&pane).unwrap()).unwrap();
+        assert_eq!(registry.seat_caller(&pane.token, own), None);
+        // Its end ends the seat.
+        registry.revoke_desk(&path);
+        assert_eq!(registry.seat_caller(&token, own), None);
     }
 
     #[test]
