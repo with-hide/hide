@@ -2123,9 +2123,8 @@ impl ScopedRequest {
             | Self::AgentProfile(..)
             | Self::Automation(..)
             | Self::ProjectOpen(..) => Need::All,
-            Self::Plan(..) | Self::FoldAsk { .. } | Self::Memory(..) | Self::MemoryHook(..) => {
-                Need::Agent
-            }
+            Self::Memory(command) => access::memory_need(command),
+            Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
     }
 }
@@ -6729,11 +6728,17 @@ mod tests {
             admit_command(&desk, &adds).unwrap_err().0,
             "access_operator_only"
         );
-        let memory = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Search {
+        // A seat reads its bot's default project's Memory, which the core
+        // resolves (ADR 0068), and changes no card.
+        let search = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Search {
             words: "x".into(),
         });
+        assert_eq!(admit_command(&desk, &search), Ok(()));
+        let learn = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Add {
+            text: "x".into(),
+        });
         assert_eq!(
-            admit_command(&desk, &memory).unwrap_err().0,
+            admit_command(&desk, &learn).unwrap_err().0,
             "access_needs_agent"
         );
         let under = ScopedRequest::Delivery(
