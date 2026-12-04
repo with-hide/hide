@@ -3134,7 +3134,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom(closeDeskSession);
     },
 
-    /** `‹` above a quick view, or Escape with no layer open: one step back (PRD Hide Bot 2 B24, `stepBack`). */
+    /** `‹` above a quick view: one step back (PRD Hide Bot 2 B24, `stepBack`). */
     deskStepBack() {
       ui().setDeskRoom(stepDeskBack);
     },
@@ -4386,7 +4386,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * ⌘E in Desk's room (operator decision 2026-11-27, replacing 2026-11-25's close and reopen of the session): Desk's
      * desk shows, with the keyboard in its area in front, as a work tab's ⌘E opens its right lane, and pressed again
      * folds it, its tabs kept, the keyboard going back to where it was. The session beside Desk stays as it is; `‹ 한눈에`
-     * and Escape close it. A desk with no tab has nothing to show, which only the log says.
+     * closes it. A desk with no tab has nothing to show, which only the log says.
      */
     deskToggleDesk() {
       const view = deskViewOf(rest());

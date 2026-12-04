@@ -14,6 +14,7 @@ import { clientI18n } from "./i18n/translator";
 import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { installKeyboard } from "./keyboard";
 import { DESK_ROOM_CLOSED, openBot, openSession, openThread } from "./deskRoom";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { keepSent, letGoTrays } from "./deskComposer";
@@ -1690,6 +1691,35 @@ describe("Hide Bot's room", () => {
     await render(desk(), undefined, thread([{ kind: "user", id: 1, text: "@project(/work/repo-home repo) fix the build", at_ms: 0, mentions: [repo] }]));
     await press("[data-mention-chip='project']");
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
+  });
+
+  // Operator decision 2026-12-04: in a bot thread Escape is ■'s press while the bot works and nothing otherwise; it never
+  // closes the thread, and an open menu takes it first.
+  it("stops the thread's reply with Escape while it is written, does nothing at rest or while it asks, and never closes", async () => {
+    await act(async () => useUiStore.setState({ screen: { kind: "desk" } }));
+    await render(desk(), undefined, thread());
+    const remove = installKeyboard(createActions(() => true));
+    const esc = (from: HTMLElement = document.body) => act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    try {
+      await esc();
+      await esc(replyBox());
+      expect([useUiStore.getState().deskRoom.thread, sent("desk_stop")]).toEqual([1, []]);
+      await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "답을 쓰는 중" }) }));
+      const closeMenu = vi.fn();
+      const pop = useUiStore.getState().pushEscape(closeMenu);
+      await esc();
+      expect([closeMenu.mock.calls.length, sent("desk_stop")]).toEqual([1, []]);
+      await act(async () => pop());
+      await esc(replyBox());
+      await esc();
+      expect(sent("desk_stop")).toEqual([{ thread: 1 }, { thread: 1 }]);
+      const waits: DeskItem = { kind: "approval", id: 7, card: "command", command: "npm run build", folder: "~/repo/web", reason: null, state: "waiting", options: [{ id: "allow-once", kind: "allow_once", name: "Yes" }], chosen: null, refusal: null };
+      await show(desk(), thread([waits]));
+      await esc();
+      expect([useUiStore.getState().deskRoom.thread, sent("desk_stop").length]).toEqual([1, 2]);
+    } finally {
+      remove();
+    }
   });
 
   describe("a message sent while a reply is being written", () => {

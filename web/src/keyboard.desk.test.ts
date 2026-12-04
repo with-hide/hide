@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.stubGlobal("HTMLTextAreaElement", class {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
   useShellStore.setState({ rest: null, desk: { settings: { enabled: true } } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
-  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
+  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStop: null, workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
   remove = installKeyboard(actions);
 });
 
@@ -70,60 +70,56 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// PRD desk-2-ui B6, review S3: the session open beside Desk covers nothing,
-// so it is no Escape layer: Escape closes it only once no layer, close
-// confirmation or overlay is open, while ⌥'s keycaps, the Overview and ⌘W act
-// as they do with nothing beside Desk.
+// Operator decision 2026-12-04: in Hide Bot, Escape never closes or steps back. It is ■'s press while the shown
+// thread's bot or session works (`escapeStop`), and nothing at rest; closing is `‹` and `✕`. The session beside the
+// room covers nothing, so ⌥'s keycaps, the Overview and ⌘W act as they do with nothing beside it.
 describe("Desk with a session open beside it", () => {
-  it("closes an open layer first and the session on the next Escape", () => {
-    const closed: string[] = [];
+  const room = () => useUiStore.getState().deskRoom;
+  const field = (inside: string | null) => Object.assign(new HTMLTextAreaElement(), { value: "words", closest: (selector: string) => (selector === inside ? {} : null) });
+
+  it.each([
+    ["a session beside the room", { session: "w1:p2" }],
+    ["a thread's replies", { thread: 4 }],
+    ["a thread's session tab", { thread: 4, session: "w1:p2" }],
+    ["a quick view", { session: "w1:p2", from: 4 }],
+  ])("closes and steps back from nothing on Escape: %s", (_, open) => {
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, ...open }, escapeStop: null });
+    const before = room();
+    emit("keydown", "Escape");
+    emit("keydown", "Escape", {}, field("[data-desk-composer]"));
+    expect(room()).toBe(before);
+  });
+
+  it("presses ■ while it stands, from anywhere and from a composer box holding words, after an open layer", () => {
+    const answered: string[] = [];
+    useUiStore.getState().holdEscapeStop(() => answered.push("stop"));
     const pop = useUiStore.getState().pushEscape(() => {
-      closed.push("panel");
+      answered.push("layer");
       pop();
     });
     emit("keydown", "Escape");
-    expect(closed).toEqual(["panel"]);
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
+    expect(answered).toEqual(["layer"]);
     emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
+    emit("keydown", "Escape", {}, field("[data-desk-composer]"));
+    expect(answered).toEqual(["layer", "stop", "stop"]);
+    expect(room().session).toBe("w1:p2");
   });
 
-  // PRD hide-bot-threads B11, review round 1: in a thread, Escape steps back once: from a session tab to the thread's
-  // replies, and from the replies to 한눈에.
-  it("goes from a thread's session tab to its replies, and from its replies to 한눈에", () => {
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 4, session: "w1:p2" } });
-    emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 4, session: null });
-    emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
+  it("leaves Escape to a terminal and to another text field", () => {
+    const stop = vi.fn();
+    useUiStore.getState().holdEscapeStop(stop);
+    emit("keydown", "Escape", {}, field(".xterm"));
+    emit("keydown", "Escape", {}, field(null));
+    expect(stop).not.toHaveBeenCalled();
   });
 
-  // PRD Hide Bot 2 B23, B24: a quick view, a session chip of another session pressed in thread 4's replies, steps back to
-  // that thread, whose name its head shows, and the thread to 개요.
-  it("goes from a quick view back to the thread whose chip opened it, then to 개요", () => {
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2", from: 4 } });
-    emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 4, session: null, from: null });
-    emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, session: null });
-  });
-
-  // Operator decision 2026-12-01: the session's terminal shown in place of its conversation (`터미널 ⌘J`) keeps
-  // Escape, which is the agent's there (Claude's stop); `‹ 한눈에` closes the panel.
-  it("leaves Escape to the session's terminal shown in the panel", () => {
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2", terminal: true } });
-    const terminal = Object.assign(new HTMLTextAreaElement(), { value: "", closest: (selector: string) => (selector === ".xterm" ? {} : null) });
-    emit("keydown", "Escape", {}, terminal);
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
-    emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
-  });
-
-  it("answers a close confirmation before it closes the session", () => {
+  it("answers a close confirmation before ■", () => {
+    const stop = vi.fn();
+    useUiStore.getState().holdEscapeStop(stop);
     useUiStore.setState({ pendingClose: { kind: "pane" } as never });
     emit("keydown", "Escape");
     expect(useUiStore.getState().pendingClose).toBeNull();
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
+    expect(stop).not.toHaveBeenCalled();
   });
 
   it("reveals ⌥'s keycaps, opens the Overview and leaves ⌘W to the pane while it is open", () => {
@@ -140,7 +136,7 @@ describe("Desk with a session open beside it", () => {
 
 // Operator decision 2026-11-27 (mission-109, replacing 2026-11-25's close and reopen of the session): ⌘E in Desk's room
 // opens and folds Desk's desk, as it opens and folds a work tab's right lane; the session beside Desk stays, and
-// Escape and `‹ 한눈에` close it.
+// `‹ 한눈에` closes it.
 describe("⌘E in Desk's room", () => {
   const room = () => useUiStore.getState().deskRoom;
   const layout = { root: { area: { id: "a2", active: "d1", displays: [{ id: "d1" }] } }, active_area: "a2", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };

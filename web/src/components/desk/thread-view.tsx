@@ -1004,7 +1004,6 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                 answering={composer.onStop !== undefined}
                 stopHint={t("desk.queue.stopHint")}
                 onStop={composer.onStop}
-                escapeStops
               >
                 {composer.bar}
               </DeskComposer>

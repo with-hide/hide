@@ -627,15 +627,12 @@ export function installKeyboard(actions: Actions): () => void {
         actions.closeOverview();
         consume();
       }
-      // The session or thread beside Hide Bot covers nothing, so it is no layer: with none open, Escape steps back once
-      // (PRD desk-2-ui B6, hide-bot-threads B11, Hide Bot 2 B24, `stepBack`): a quick view goes to the thread whose chip
-      // opened it, a thread's session tab to its replies, the replies or a plain session to 개요. A terminal shown in
-      // place of the conversation keeps the press: Escape is the agent's there (Claude's stop), and `‹` closes the
-      // panel (operator decision 2026-12-01).
-      const inTerminal = field?.closest(".xterm") != null;
-      const room = ui().deskRoom;
-      if (ui().screen?.kind === "desk" && (room.session !== null || room.thread !== null) && !field?.value && !inTerminal) {
-        actions.deskStepBack();
+      // On Hide Bot's screen Escape never closes or steps back (operator decision 2026-12-04): with no layer open it is
+      // ■'s press while the shown thread's bot or session works (`useEscapeStop`), and nothing at rest. A terminal keeps
+      // its Escape, as does a field other than a composer box, which answers its own.
+      const stop = ui().escapeStop;
+      if (stop && (!field || field.closest("[data-desk-composer]"))) {
+        stop();
         consume();
       }
       return;

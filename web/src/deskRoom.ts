@@ -224,7 +224,7 @@ export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
 }
 
 /**
- * `‹` or Escape: one step back to where the right side came from (PRD Hide Bot 2 D-28, B24): a quick view to the thread
+ * `‹`: one step back to where the right side came from (PRD Hide Bot 2 D-28, B24): a quick view to the thread
  * whose chip opened it, a session tab to its thread's replies, a thread or a session beside the room to 개요.
  */
 export function stepBack(room: DeskRoomWindow): DeskRoomWindow {
