@@ -853,13 +853,12 @@ fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
     );
 }
 
-/// Thread 13's rule for a pane parent (`Runtime::child_turn_reached_parent`,
-/// operator report 2026-12-04): a prompt the child shows at rest after a
-/// turn that already reached its parent by its report is that turn, so it
-/// gives the parent no cell; one after a turn that did not reach it still
-/// tells it at once.
+/// Thread 13's rule for a pane parent (`Runtime::child_told_with_turn`,
+/// operator report 2026-12-04): a prompt the child shows at rest after its
+/// turn reached the parent, as Codex's usage-limit menu does, is new, so the
+/// parent gets its cell whether the turn reached it by a report or not.
 #[test]
-fn a_prompt_at_rest_after_a_turn_that_reached_the_parent_wakes_it_no_more() {
+fn a_prompt_shown_after_a_childs_turn_reached_its_parent_still_tells_it() {
     let subject = crate::runtime::status_cells::child_subject(CHILD);
     for reported in [false, true] {
         let mut family = Family::new();
@@ -892,6 +891,6 @@ fn a_prompt_at_rest_after_a_turn_that_reached_the_parent_wakes_it_no_more() {
             .status_cells(ledger.as_deref())
             .iter()
             .any(|addressed| addressed.cell.subject == subject);
-        assert_eq!(told, !reported, "reported: {reported}");
+        assert!(told, "reported: {reported}");
     }
 }

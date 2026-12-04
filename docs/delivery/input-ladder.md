@@ -213,7 +213,7 @@ The prompt is whatever made its row `blocked`: its hook's wait for a permission 
    A parent Hide cannot address is logged (`child_blocked.note_unaddressed`) and not tried again: the grace runs, and the operator gets the child when it ends.
    The cell raises nothing, since only a child's own letters do.
    A child that declared a person's turn gets no note: it skips its parent and rises at once ([A person's turn](identities-and-views.md#a-persons-turn)).
-   A prompt the child shows at rest in a turn that already reached the parent, by its letter or its end, gets no note either (`Runtime::child_turn_reached_parent`, [A child that ends without a word](notices-persistence-watch.md#a-child-that-ends-without-a-word)); the grace still raises the root.
+   A block the parent was told with the child's turn, one on the screen by the moment that turn reached it by its letter or its end, gets no second note (`Runtime::child_told_with_turn`, [A child that ends without a word](notices-persistence-watch.md#a-child-that-ends-without-a-word)); one shown after it is new and gets its note.
 2. The root is raised after the grace.
    The child's lineage root enters Needs You with the child's ask (`child_blocked`) once the same block has lasted `CHILD_BLOCKED_GRACE_MS`, 60 seconds from its start (`agent_state/escalation.rs`); the session projection's one deadline, checked on the existing coordinator tick, wakes at that moment, and the ask's time is the block's start.
    A minute leaves the parent time to act and the operator time to answer before a runtime that times its prompt out at two minutes does; a two-minute grace would lose that prompt.

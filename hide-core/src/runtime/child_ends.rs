@@ -412,48 +412,68 @@ impl Runtime {
         out
     }
 
-    /// Whether the turn the delegated session in `row` rests on has reached
-    /// its parent: by its own ringing letter in it
-    /// (`coordination::turn_end::spoke`), or by its end, which the core judged
+    /// Whether what the delegated session in `row` asks now was told its
+    /// parent with the turn it rests on, so it wakes the parent no more: that
+    /// turn reached the parent, by its own ringing letter in it
+    /// (`coordination::turn_end::spoke`) or by its end, which the core judged
     /// (`AgentRecord::end`, or one the store has still to record) and the
-    /// parent is told unless the turn spoke ([`Runtime::child_ends`]). The
-    /// one fact every notice that could wake a parent about that turn reads,
-    /// a Hide Bot thread's session asks (`desk/parent.rs`) and a pane
-    /// parent's blocked-child cell (`blocked_children.rs`), so a turn wakes
-    /// its parent once, whatever Hide reads in its words after it ended
-    /// (thread 13, operator report 2026-12-04). A turn still going on, a
-    /// prompt of its own among it (`TurnPhase::Asking`), has not.
-    pub(in crate::runtime) fn child_turn_reached_parent(&self, row: &SidebarAgentSnapshot) -> bool {
+    /// parent is told unless the turn spoke ([`Runtime::child_ends`]); and the
+    /// ask is that turn's. `shown_since` is when a prompt the agent shows
+    /// first stood on its screen, which is that turn's only if it was there
+    /// by the moment the turn reached the parent; a prompt that came after,
+    /// such as a menu the agent opens at rest, is new and is told. `None` is
+    /// a question Hide read from the turn's words (Hide AI's end, the
+    /// session's record), which the turn told. The one fact every notice that
+    /// could wake a parent about its child reads, a Hide Bot thread's session
+    /// asks (`desk/parent.rs`) and a pane parent's blocked-child cell
+    /// (`blocked_children.rs`), so a parent hears each thing once (thread 13,
+    /// operator report 2026-12-04). A turn still going on
+    /// (`TurnPhase::Asking`) has reached no parent.
+    pub(in crate::runtime) fn child_told_with_turn(
+        &self,
+        row: &SidebarAgentSnapshot,
+        shown_since: Option<u64>,
+    ) -> bool {
+        self.child_turn_reached_at(row)
+            .is_some_and(|reached| shown_since.is_none_or(|since| since <= reached))
+    }
+
+    /// When the turn the delegated session in `row` rests on reached its
+    /// parent ([`Runtime::child_told_with_turn`]): its letter's moment, else
+    /// its end's.
+    fn child_turn_reached_at(&self, row: &SidebarAgentSnapshot) -> Option<u64> {
         if row.turn.phase != crate::model::TurnPhase::Resting || row.turn.number == 0 {
-            return false;
+            return None;
         }
-        let Ok(ledger) = self.delivery_ledger.as_ref() else {
-            return false;
-        };
+        let ledger = self.delivery_ledger.as_ref().ok()?;
         let node = self.node.as_str();
-        let Some(record) = ledger.agents.iter().find(|record| {
+        let record = ledger.agents.iter().find(|record| {
             !record.ended
                 && record.parent.is_some()
                 && record.pane_on(node) == row.pane_id
                 && record.actor.session == row.lineage_session
-        }) else {
-            return false;
-        };
+        })?;
         let turn = row.turn.number;
-        if record.end.is_some_and(|end| end.turn == turn)
-            || self
-                .child_ends
+        let judged = record.end.filter(|end| end.turn == turn).or_else(|| {
+            self.child_ends
                 .seen
-                .contains_key(&(record.id.clone(), turn))
-        {
-            return true;
+                .get(&(record.id.clone(), turn))
+                .copied()
+        });
+        match judged {
+            Some(end) if end.spoke => Some(record.said_at.unwrap_or(end.at)),
+            Some(end) => Some(end.at),
+            None => {
+                let began_at = self
+                    .turns
+                    .checkpoint(row)
+                    .and_then(|turn| turn.started_at)
+                    .or(row.turn.rested_start_unix_ms);
+                turn_end::spoke(record, began_at)
+                    .then_some(record.said_at)
+                    .flatten()
+            }
         }
-        let began_at = self
-            .turns
-            .checkpoint(row)
-            .and_then(|turn| turn.started_at)
-            .or(row.turn.rested_start_unix_ms);
-        turn_end::spoke(record, began_at)
     }
 
     /// The store is to record `end` on registration `id`.

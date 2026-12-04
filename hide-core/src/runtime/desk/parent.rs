@@ -599,9 +599,17 @@ impl Runtime {
     fn desk_session_asks(&self, row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
         let mut asks = Vec::new();
         let human = row.human_turn.as_ref().filter(|turn| turn.own);
-        // A prompt of its own in a turn that already reached the thread is that
-        // turn, which the thread heard (`Runtime::child_turn_reached_parent`).
-        if human.is_some() || own_prompt(row) && !self.child_turn_reached_parent(row) {
+        // What the thread was told with the session's turn wakes it no more
+        // (`Runtime::child_told_with_turn`): a prompt on the screen dates
+        // from when the row turned to it, and one with no date is new; a
+        // question Hide read from the turn's words is the turn's.
+        let told = if row.blocked {
+            row.changed_at_unix_ms
+                .is_some_and(|since| self.child_told_with_turn(row, Some(since)))
+        } else {
+            self.child_told_with_turn(row, None)
+        };
+        if human.is_some() || own_prompt(row) && !told {
             let since_ms = human
                 .and_then(|turn| turn.since_unix_ms)
                 .or(row.changed_at_unix_ms)
@@ -3612,6 +3620,31 @@ pub(super) mod tests {
                 );
             }
         }
+    }
+
+    /// What a session shows after its turn reached the thread is new: a menu
+    /// it opens at rest after it reported, as Codex does near its usage
+    /// limit, wakes the thread as a prompt (`Runtime::child_told_with_turn`).
+    #[test]
+    fn a_prompt_a_session_shows_after_its_reported_turn_still_wakes_its_thread() {
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.letter("report", "조사 끝");
+        let sends = bot.sends();
+        ended(&mut bot.runtime, 0, sends[0].0);
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+        assert!(bot.sends().is_empty());
+
+        let row = &mut bot.runtime.snapshot.navigator.agents[0];
+        row.blocked = true;
+        row.changed_at_unix_ms = Some(50);
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(sends[0].1.contains("blocked at a prompt"), "{}", sends[0].1);
     }
 
     /// A silent turn reaches the thread once too: by Hide's end line when
