@@ -9,6 +9,7 @@ Before changing browser displays, read the table in `docs/BROWSER_DISPLAYS.md`, 
 Before calling a change verified, read the table in `docs/VERIFICATION.md`, then the pieces under `docs/verifying/` whose Code paths cover what you verify, for which check proves the claim, the traps that made a check prove nothing, and the native QA tools that can address a candidate app without reaching the operator's.
 Before reviewing a change, yours before you open its pull request or anyone else's, read `docs/CODE_REVIEW.md` for the perspectives every review covers (correctness, fragmentation, simplicity, module boundaries, ownership and limits, tests, every agent, system and host, the command line), how a finding is graded, and which grades block a merge.
 Before adding or changing a `hide` command or option, read `hided/AGENTS.md` for the one name each thing has, the verb registry, and how a rename keeps its old spelling and its contract entry.
+Before changing code under `hide-core/`, `web/` or `desktop/`, read that folder's `AGENTS.md` for its working conventions.
 Before writing or changing a test, read the table in `docs/TESTING.md`, then the pieces under `docs/testing/` whose Code paths cover the test you write, for which layer to test at, how to build its fixture, the writing rules that keep it deterministic, the flaky policy, and, for the kind of test you write, its [Playwright e2e](docs/TESTING.md#writing-a-playwright-e2e-test) or [Rust](docs/TESTING.md#writing-a-rust-test) section.
 Before changing any surface a user looks at, read the table in [docs/UI_BEHAVIOR.md](docs/UI_BEHAVIOR.md), then the pieces under `docs/ui-behavior/` whose Code paths cover what you change; together they own what the UI does.
 Read [docs/DESIGN_GUIDE.md](docs/DESIGN_GUIDE.md) before changing a screen or a token, for which part to build from and the rules that keep screens alike; a `PreToolUse` hook (`scripts/hooks/design-guide-first.sh`, registered for Claude Code in `.claude/settings.json` and for Codex in `~/.codex/hooks.json`) refuses the first such edit of a session until it has been read.
@@ -76,6 +77,7 @@ A pull request whose diff touches a screen (`web/src`, `site/`, `design/`) shows
 
 Before changing anything under `hide-core/`, `hided/` or `desktop/`, read the table in `docs/ARCHITECTURE.md` and then the records under `docs/adr/` whose Code paths cover the files you change (in a split record, its table and then the pieces whose Code paths cover them); together they own the reasons behind these boundaries, and `docs/adr/0001-record-architecture-decisions.md` says how a record is written and replaced.
 A change to behavior a record covers edits that record in place in the same pull request; a change that reverses its decision adds a new record and marks the old one `Superseded by NNNN`, as 0001 says.
+`scripts/check-shell-structure.py` fails when this section or the Performance Guide below stops saying the phrases it holds.
 
 - The core owns all state behind one `Mutex<Runtime>`; the shell dispatches typed events in and pulls one snapshot out when the notifier announces, and holds no authority of its own.
 - The engine (the core's own, `hide-core/src/engine/own/`, over each pane's holder) owns pane existence, split geometry, zoom, cwd, agent lifecycle and the PTY; the core owns each checkout's visible tab, the keyboard focus pane, panel visibility and text scale, and changes those on the event that asked for it, telling the engine afterwards.
@@ -101,7 +103,9 @@ Together they own the reproduction procedure, the isolation checklist, the measu
 - No subprocesses, blocking I/O, or large serialization under `Mutex<Runtime>`: `snapshot_delta_payload` takes owned data under the lock and `serialize_snapshot_delta` serializes outside it, and `ChangeNotifier` announces once per burst.
   No per-tick or per-tab git forks: the catalog reads repository facts from what the core's own node answers about its paths (`Call::PathFacts`, read from the repository's own files there, never from a `git` process), asked off the lock.
 - Report idle and driven measurements separately, with the load and workload recorded for each.
-- Native verification targets one precisely identified candidate PID/window and an isolated state folder (`HIDE_STATE_DIR`); the operator app may remain running. Never quit, restart, focus, or manipulate the operator's app, panes, or server for QA without explicit coordination. Prefer background exact-window capture; see `docs/performance/procedure.md` for isolation and foreground-interaction boundaries.
+- Native verification targets one precisely identified candidate PID/window and an isolated state folder (`HIDE_STATE_DIR`); the operator app may remain running.
+  Never quit, restart, focus, or manipulate the operator's app, panes, or server for QA without explicit coordination.
+  Prefer background exact-window capture; see `docs/performance/procedure.md` for isolation and foreground-interaction boundaries.
 
 <!-- harness:agents-namespace:start -->
 ## Harness Namespace (`agents/`)
@@ -130,6 +134,6 @@ Never force-add evidence to make a local path linkable; see `Evidence Belongs Ou
 Conventions:
 
 - AGENTS.md is the main agent context file; CLAUDE.md is always a symlink to it.
-- Before planning work that touches files matched by a rule trigger, consult `node ~/projects/sasu/cli/dist/cli.js rules relevant --paths <files>` or read `agents/rules/INDEX.md`.
+- Before planning work that touches files matched by a rule trigger, consult the harness CLI's `rules relevant --paths <files>` or read `agents/rules/INDEX.md`.
 - Rules are added through `rules add` (never hand-edit the ledger); every rule cites evidence from a real run or incident.
 <!-- harness:agents-namespace:end -->

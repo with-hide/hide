@@ -30,6 +30,11 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         async_results(record, thread);
         return;
     }
+    // Where Pi or omp compacted; its summary stays out.
+    if crate::native_file::pi_compaction(record) {
+        thread.compacted();
+        return;
+    }
     // A change of the model or the thinking level is written when it is
     // made, before any reply runs with it.
     match record["type"].as_str() {
@@ -82,7 +87,8 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         (Some("toolResult"), Value::Array(blocks)) => result(message, blocks, session, thread),
         (Some("user" | "assistant" | "toolResult"), _) => thread.unreadable("pi_message_shape"),
         // Pi's own records (bash runs the operator typed, custom messages,
-        // compaction summaries) are not the conversation drawn here.
+        // the summary a compaction or a branch hands the model) are not the
+        // conversation drawn here.
         _ => {}
     }
 }
