@@ -11,7 +11,7 @@
 This document owns the shape of the runtime: what the Rust core holds, what the shell may do, what the engine keeps for itself, and the decisions that were made when those boundaries were crossed the wrong way.
 "The shell" means the web shell (`web/`) drawn by hided's snapshot, whether that page is open in a browser or inside the Electron desktop host (`desktop/`).
 Read it in full before changing anything under `hide-core/`, `hided/`, `web/` or `desktop/`.
-[AGENTS.md](../../AGENTS.md) keeps the short form of the ownership split; this is the long form with the reasons.
+[hide-core/AGENTS.md](../../hide-core/AGENTS.md), Runtime Architecture, keeps the short form of the ownership split; this is the long form with the reasons.
 The code is the executable authority: `hide-core/src/` for the core, `hided/src/` for the daemon that hosts it, `web/src/` for the shell, `desktop/src/main/` for the desktop host, and the tests beside each.
 
 #### The core, the shell and Herdr
