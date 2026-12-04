@@ -2913,7 +2913,8 @@ impl Mobile {
                         inner.notices.delivered(
                             &ring.notice.key,
                             to,
-                            (!opens.notice_state).then(|| notice.key.tag()),
+                            notice.key.tag(),
+                            opens.notice_state,
                         );
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
@@ -3171,11 +3172,16 @@ fn record_ring(
             record_sent("desktop", &ring);
             true
         }
-        Placed::Computer { key, legacy_tag } => {
+        Placed::Computer {
+            key,
+            tag,
+            reads_state,
+        } => {
             notifier.delivered(
                 &ring.notice.key,
                 Recipient::Peer(key.clone()),
-                legacy_tag.clone(),
+                tag.clone(),
+                *reads_state,
             );
             record_sent("computer", &ring);
             true

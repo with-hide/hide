@@ -801,11 +801,11 @@ impl PeerCore {
                     Err(error) => break Some(error.to_string()),
                 },
                 Some(mut message) = outbound.recv() => {
-                    if let CoreMessage::Notice { notice, notice_state, .. } = &mut message
+                    if let CoreMessage::Notice { id, notice, notice_state } = &mut message
                         && notice_states.is_some()
                     {
                         let tags = self.notice_tags(&hex);
-                        if !tags.contains(&notice.tag()) {
+                        if !self.desktop.awaits_notice(&hex, *id) || !tags.contains(&notice.tag()) {
                             continue;
                         }
                         let state = bounded_notice_state(tags);
@@ -2022,7 +2022,8 @@ mod tests {
                 .ring(&crate::notifier::ringing(&notice, &notice), at),
             crate::desktop_notices::Placed::Computer {
                 key: pair.mac_key.clone(),
-                legacy_tag: None,
+                tag: notice.key.tag(),
+                reads_state: true,
             },
         );
         let frame = within("the notice on the Mac", async {
@@ -2435,7 +2436,8 @@ mod tests {
         assert_eq!(pair.pc_desktop.phone_paired("Pixel"), 1);
         let frame = within("the new phone on the Mac", async {
             loop {
-                let frame: Value = serde_json::from_str(&mac_windows.recv().await.unwrap()).unwrap();
+                let frame: Value =
+                    serde_json::from_str(&mac_windows.recv().await.unwrap()).unwrap();
                 if frame["payload"]["phones"].is_array() {
                     break frame;
                 }

@@ -120,9 +120,8 @@ async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool 
     }
 }
 
-/// What a notice registration says the phone's app opens beyond an agent's
-/// line (`opens: ["own", "list"]`): a line no agent row carries, and a batch
-/// that opens 내 차례; an older app's says nothing.
+/// What a phone registration reads: lines beyond an agent row (`own`),
+/// batches (`list`), and the standing tags (`notice_state`).
 fn opens(message: &Value) -> super::store::Opens {
     let says = |word: &str| {
         message
@@ -130,12 +129,10 @@ fn opens(message: &Value) -> super::store::Opens {
             .and_then(Value::as_array)
             .is_some_and(|opens| opens.iter().any(|one| one == word))
     };
-    let own = says("own");
-    let list = says("list");
     super::store::Opens {
-        own,
-        list,
-        notice_state: own && list && says("notice_state"),
+        own: says("own"),
+        list: says("list"),
+        notice_state: says("notice_state"),
     }
 }
 

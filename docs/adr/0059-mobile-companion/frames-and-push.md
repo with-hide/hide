@@ -55,7 +55,7 @@ A line no agent row carries goes only to a phone whose last registration (`push_
 A stopped turn with agent summaries on keeps its row following the activity and demand facts while its final analysis is owed; a Question judgment that lands then enters 내 차례 and rings, and a turn judged finished is never a notice.
 A relay push also carries `room`, the same derived base64url device room as the QR, so the phone's per-room worker opens the correct Hide; each Hide retains its own VAPID key.
 A push payload carries the line's title as `title`, `state` (`needs_you`), its published `status_code` and exact chosen second-line `detail`, the project as `place`, the line's `kind` and how many lines it stands for (`count`), the `tag`, `device_id` and `pane_id`.
-A registration whose `opens` contains `own`, `list` and `notice_state` receives its standing turn tags as `notice_state: {tags, complete}` on every push.
+A registration whose `opens` contains `notice_state` receives its standing turn tags as `notice_state: {tags, complete}` on every push.
 It also gets a `notice_state` frame on authenticated connection and when its set changes.
 Only a complete set authorizes closing absent turn tags for this computer, and an oversized set carries `complete: false` and an empty list.
 An older receiver may get best-effort `clear` tags piggybacked on a push from the same notifier pass, with no replay.

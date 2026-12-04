@@ -212,7 +212,8 @@ pub enum Placed {
     /// yet whether it showed it.
     Computer {
         key: String,
-        legacy_tag: Option<String>,
+        tag: String,
+        reads_state: bool,
     },
     /// No computer takes it: it is the phones'.
     Phone,
@@ -554,11 +555,11 @@ impl DesktopNotices {
             }
             let id = handed.next;
             handed.next += 1;
-            let legacy_tag = (!self
+            let reads_state = self
                 .computers
                 .get()
-                .is_some_and(|computers| computers.reads_state(&key)))
-            .then(|| message.tag());
+                .is_some_and(|computers| computers.reads_state(&key));
+            let tag = message.tag();
             if self.tell(
                 &key,
                 CoreMessage::Notice {
@@ -581,7 +582,11 @@ impl DesktopNotices {
                         due: at + TAKEN_WITHIN,
                     },
                 );
-                return Placed::Computer { key, legacy_tag };
+                return Placed::Computer {
+                    key,
+                    tag,
+                    reads_state,
+                };
             }
             use_state.unseat(&key);
         }
@@ -619,6 +624,13 @@ impl DesktopNotices {
             .values()
             .map(|waiting| waiting.due)
             .min()
+    }
+
+    pub fn awaits_notice(&self, key: &str, id: u64) -> bool {
+        self.handed()
+            .waiting
+            .get(&id)
+            .is_some_and(|waiting| waiting.key == key)
     }
 
     /// The handed notices whose computer did not say by `at` that it showed
@@ -1266,7 +1278,8 @@ mod tests {
             notices.ring(&ringing(&agent(), &agent()), at),
             Placed::Computer {
                 key: "macbook".into(),
-                legacy_tag: Some(key().tag())
+                tag: key().tag(),
+                reads_state: false,
             }
         );
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 0)]);
@@ -1354,7 +1367,8 @@ mod tests {
             notices.ring(&ringing(&batch(&agent(), 2), &agent()), at),
             Placed::Computer {
                 key: "macbook".into(),
-                legacy_tag: Some(key().tag())
+                tag: key().tag(),
+                reads_state: false,
             }
         );
         let told = std::mem::take(&mut *others.told.lock().unwrap());

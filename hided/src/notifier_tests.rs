@@ -1078,6 +1078,7 @@ fn notice_state_keeps_the_successor_batch_on_each_recipient_across_a_restart() {
     let peer = Recipient::Peer("macbook".into());
     let phone = Recipient::Phone("phone".into());
     let other_phone = Recipient::Phone("other".into());
+    let first_line_phone = Recipient::Phone("first-line".into());
     let mut notifier = Notifier::new(Rung::load(state_dir));
     notifier.observe(&no_asks, at, MS);
     notifier.observe(&ab, at, MS);
@@ -1091,16 +1092,37 @@ fn notice_state_keeps_the_successor_batch_on_each_recipient_across_a_restart() {
     assert_eq!(first.rows[1].pane_id, "w1:p2");
     assert_eq!(second.rows[1].pane_id, "w1:p3");
     for recipient in [&peer, &phone] {
-        notifier.delivered(&first.notice.key, recipient.clone(), None);
-        notifier.delivered(&second.notice.key, recipient.clone(), None);
+        for ring in [&first, &second] {
+            notifier.delivered(
+                &ring.notice.key,
+                recipient.clone(),
+                ring.notice.key.tag(),
+                true,
+            );
+        }
         let tags = notifier.tags_for(recipient);
         assert_eq!(tags.len(), 2);
         assert!(tags.contains(&first.notice.key.tag()));
         assert!(tags.contains(&second.notice.key.tag()));
     }
     // This phone has only ever seen the newer batch.
-    notifier.delivered(&second.notice.key, other_phone.clone(), None);
+    notifier.delivered(
+        &second.notice.key,
+        other_phone.clone(),
+        second.notice.key.tag(),
+        true,
+    );
     assert_eq!(notifier.tags_for(&other_phone), [second.notice.key.tag()]);
+    let lead = first.lead.key.tag();
+    for ring in [&first, &second] {
+        notifier.delivered(
+            &ring.notice.key,
+            first_line_phone.clone(),
+            lead.clone(),
+            true,
+        );
+    }
+    assert_eq!(notifier.tags_for(&first_line_phone), [lead.as_str()]);
     notifier.save().unwrap().run();
 
     // Older ledger fields, if present, are ignored on read and absent when rewritten.
@@ -1122,6 +1144,7 @@ fn notice_state_keeps_the_successor_batch_on_each_recipient_across_a_restart() {
     for recipient in [&peer, &phone, &other_phone] {
         assert_eq!(notifier.tags_for(recipient), [second.notice.key.tag()]);
     }
+    assert_eq!(notifier.tags_for(&first_line_phone), [lead]);
     notifier.save().unwrap().run();
     let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(saved.get("owed").is_none());

@@ -135,8 +135,8 @@ struct Out {
     kind: LineKind,
     rows: BTreeSet<AgentKey>,
     went: Went,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    recipients: BTreeSet<Recipient>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recipients: Vec<(Recipient, String)>,
     #[serde(skip)]
     legacy: BTreeMap<Recipient, String>,
 }
@@ -233,15 +233,16 @@ impl Notifier {
     /// reused at capacity and a live route is never dropped to make room.
     pub fn can_deliver(&self, key: &AgentKey, to: &Recipient, cap: usize) -> bool {
         self.out.get(key).is_some_and(|out| {
-            out.recipients.contains(to)
+            out.recipients.iter().any(|(recipient, _)| recipient == to)
                 || out.legacy.contains_key(to)
                 || out
                     .recipients
                     .iter()
+                    .map(|(recipient, _)| recipient)
                     .chain(
                         out.legacy
                             .keys()
-                            .filter(|peer| !out.recipients.contains(*peer)),
+                            .filter(|peer| !out.recipients.iter().any(|(to, _)| to == *peer)),
                     )
                     .filter(|other| to.same_kind(other))
                     .take(cap)
@@ -250,31 +251,49 @@ impl Notifier {
         })
     }
 
-    pub fn delivered(&mut self, key: &AgentKey, to: Recipient, legacy_tag: Option<String>) {
-        if let Some(out) = self.out.get_mut(key) {
-            if let Some(tag) = legacy_tag {
-                out.legacy.insert(to, tag);
-            } else if out.recipients.insert(to) {
-                self.rung.touch();
-            }
+    pub fn delivered(&mut self, key: &AgentKey, to: Recipient, tag: String, reads_state: bool) {
+        let Some(out) = self.out.get_mut(key) else {
+            return;
+        };
+        if !reads_state {
+            out.legacy.insert(to, tag);
+            return;
         }
+        if let Some((_, current)) = out
+            .recipients
+            .iter_mut()
+            .find(|(recipient, _)| *recipient == to)
+        {
+            if *current == tag {
+                return;
+            }
+            *current = tag;
+        } else {
+            out.recipients.push((to, tag));
+        }
+        self.rung.touch();
     }
 
     pub fn standing_tags(&self) -> BTreeMap<Recipient, Vec<String>> {
-        let mut sets = BTreeMap::<_, Vec<_>>::new();
-        for (key, out) in &self.out {
-            for to in &out.recipients {
-                sets.entry(to.clone()).or_default().push(key.tag());
+        let mut sets = BTreeMap::<_, BTreeSet<_>>::new();
+        for out in self.out.values() {
+            for (to, tag) in &out.recipients {
+                sets.entry(to.clone()).or_default().insert(tag.clone());
             }
         }
-        sets
+        sets.into_iter()
+            .map(|(to, tags)| (to, tags.into_iter().collect()))
+            .collect()
     }
 
     pub fn tags_for(&self, to: &Recipient) -> Vec<String> {
         self.out
-            .iter()
-            .filter(|(_, out)| out.recipients.contains(to))
-            .map(|(key, _)| key.tag())
+            .values()
+            .flat_map(|out| &out.recipients)
+            .filter(|(recipient, _)| recipient == to)
+            .map(|(_, tag)| tag.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
 
@@ -293,7 +312,9 @@ impl Notifier {
     pub fn forget_recipient(&mut self, to: &Recipient) {
         let mut changed = false;
         for out in self.out.values_mut() {
-            changed |= out.recipients.remove(to);
+            let before = out.recipients.len();
+            out.recipients.retain(|(recipient, _)| recipient != to);
+            changed |= out.recipients.len() != before;
             out.legacy.remove(to);
         }
         if changed {
@@ -486,7 +507,7 @@ impl Notifier {
                         computer: true,
                         phone: true,
                     },
-                    recipients: BTreeSet::new(),
+                    recipients: Vec::new(),
                     legacy: BTreeMap::new(),
                 },
             );
@@ -566,7 +587,7 @@ impl Notifier {
             kind: notice.kind,
             rows: BTreeSet::new(),
             went: Went::default(),
-            recipients: BTreeSet::new(),
+            recipients: Vec::new(),
             legacy: BTreeMap::new(),
         });
         out.rows = joined;
