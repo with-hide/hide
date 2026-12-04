@@ -339,8 +339,8 @@ impl Runtime {
         if row.human_turn.as_ref().is_some_and(|turn| turn.own) {
             return Err(crate::access::DESK_OPERATOR_STEP);
         }
-        // A question Hide read from a reported turn wakes the thread no
-        // more, and the thread still answers it when it chooses to.
+        // A question Hide read from a turn that reached the thread wakes it
+        // no more, and the thread still answers it when it chooses to.
         if !own_prompt(row, false) {
             return Err(crate::access::DESK_NO_PROMPT);
         }
@@ -575,9 +575,20 @@ impl Runtime {
             let Some(thread) = row.bot_thread.filter(|_| row.lineage_depth == 0) else {
                 continue;
             };
-            let reported = crate::agent_state::turn::asked_in_words(row)
-                && ledger.is_some_and(|ledger| self.child_spoke_this_turn(ledger, row));
-            let found = session_asks(row, reported);
+            // A question Hide read from a turn that already reached the
+            // thread, by the session's letter or by Hide's end line.
+            let reached = crate::agent_state::turn::asked_in_words(row)
+                && ledger
+                    .and_then(|ledger| self.child_turn_spoke(ledger, row))
+                    .is_some_and(|(id, spoke)| {
+                        spoke
+                            || self
+                                .desk
+                                .threads
+                                .line(thread)
+                                .is_some_and(|line| line.ends.holds(id, row.turn.number))
+                    });
+            let found = session_asks(row, reached);
             if !found.is_empty() {
                 asks.entry(thread).or_default().extend(found);
             }
@@ -1254,15 +1265,16 @@ fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
 
 /// Whether the row's own agent shows a prompt that waits for an answer:
 /// a question, an approval or a block of its own, not one raised to it.
-/// `reported` is a question Hide read from the words of a turn in which the
-/// session already wrote the thread (`turn::asked_in_words`,
-/// `Runtime::child_spoke_this_turn`): the thread heard that turn by its
-/// letter, as a pane parent does, so it is no prompt (thread 13, operator
-/// report 2026-12-04).
-fn own_prompt(row: &SidebarAgentSnapshot, reported: bool) -> bool {
+/// `reached` is a question Hide read from the words of a turn that already
+/// reached the thread (`turn::asked_in_words`), by the session's letter in
+/// it (`Runtime::child_turn_spoke`) or by Hide's end line: the thread heard
+/// that turn, as a pane parent does, so it is no prompt (thread 13, operator
+/// report 2026-12-04). One read before the turn reached the thread stays its
+/// to take up.
+fn own_prompt(row: &SidebarAgentSnapshot, reached: bool) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
-        || !reported
+        || !reached
             && matches!(
                 demand,
                 crate::agent_state::AgentDemand::Question
@@ -1287,10 +1299,10 @@ fn moved_threads<T: PartialEq>(
 /// person's step, question, approval or block, and each ask raised to it
 /// from a session it delegated, named by that session's pane and title
 /// (where the prompt stands), a person's step there the operator's.
-fn session_asks(row: &SidebarAgentSnapshot, reported: bool) -> Vec<SessionAsk> {
+fn session_asks(row: &SidebarAgentSnapshot, reached: bool) -> Vec<SessionAsk> {
     let mut asks = Vec::new();
     let human = row.human_turn.as_ref().filter(|turn| turn.own);
-    if human.is_some() || own_prompt(row, reported) {
+    if human.is_some() || own_prompt(row, reached) {
         let since_ms = human
             .and_then(|turn| turn.since_unix_ms)
             .or(row.changed_at_unix_ms)
@@ -3624,17 +3636,34 @@ pub(super) mod tests {
         }
     }
 
-    /// A session that ended its turn without writing the thread keeps the
-    /// question Hide read from its words for the thread to take up: only a
-    /// turn that spoke is heard by its letter alone.
+    /// A silent turn reaches the thread once too: by Hide's end line when
+    /// the core judged its end first, after which a question Hide reads from
+    /// its words wakes the thread no more; by that question when Hide read it
+    /// first, which holds the end and stays the thread's to take up.
     #[test]
-    fn a_question_read_from_a_silent_turn_still_asks_the_thread() {
+    fn a_silent_turn_reaches_its_thread_once_by_its_end_line_or_its_question() {
         use crate::model::TurnEnd;
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         let child = bot.child.clone();
         bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the end line wakes the thread: {sends:?}");
+        ended(&mut bot.runtime, 0, sends[0].0);
         judged_question(&mut bot);
-        assert_eq!(bot.runtime.desk.parent.asks.get(&1).map(Vec::len), Some(1));
+        assert!(bot.sends().is_empty(), "end first: no second wake");
+        assert!(bot.runtime.desk.parent.asks.is_empty(), "end first");
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        judged_question(&mut bot);
+        assert_eq!(
+            bot.runtime.desk.parent.asks.get(&1).map(Vec::len),
+            Some(1),
+            "question first: the thread's to take up"
+        );
+        assert!(bot.end_lines().is_empty(), "question first: no end line");
     }
 }

@@ -412,41 +412,41 @@ impl Runtime {
         out
     }
 
-    /// Whether the delegated session in `row` told its parent something
-    /// that rings in the turn it rests on: the end the core judged for that
-    /// turn, recorded or still to be, else its registration's last ringing
-    /// letter to its parent at or after the turn's start
-    /// (`coordination::turn_end::spoke`). A question Hide reads from the
-    /// words of a turn that spoke wakes no parent again (`desk/parent.rs`).
-    pub(in crate::runtime) fn child_spoke_this_turn(
+    /// The registration of the delegated session in `row`, and whether it
+    /// told its parent something that rings in the turn it rests on: the end
+    /// the core judged for that turn, recorded or still to be, else its last
+    /// ringing letter to its parent at or after the turn's start
+    /// (`coordination::turn_end::spoke`). A turn that reached its parent, by
+    /// that letter or by its end, wakes it no more for a question Hide reads
+    /// from its words (`desk/parent.rs`).
+    pub(in crate::runtime) fn child_turn_spoke<'a>(
         &self,
-        ledger: &Ledger,
+        ledger: &'a Ledger,
         row: &SidebarAgentSnapshot,
-    ) -> bool {
+    ) -> Option<(&'a str, bool)> {
         let node = self.node.as_str();
-        let Some(record) = ledger.agents.iter().find(|record| {
+        let record = ledger.agents.iter().find(|record| {
             !record.ended
                 && record.parent.is_some()
                 && record.pane_on(node) == row.pane_id
                 && record.actor.session == row.lineage_session
-        }) else {
-            return false;
-        };
+        })?;
         let turn = row.turn.number;
-        if let Some(end) = record.end.filter(|end| end.turn == turn).or_else(|| {
+        let judged = record.end.filter(|end| end.turn == turn).or_else(|| {
             self.child_ends
                 .seen
                 .get(&(record.id.clone(), turn))
                 .copied()
-        }) {
-            return end.spoke;
-        }
-        let began_at = self
-            .turns
-            .checkpoint(row)
-            .and_then(|turn| turn.started_at)
-            .or(row.turn.rested_start_unix_ms);
-        turn_end::spoke(record, began_at)
+        });
+        let spoke = judged.map(|end| end.spoke).unwrap_or_else(|| {
+            let began_at = self
+                .turns
+                .checkpoint(row)
+                .and_then(|turn| turn.started_at)
+                .or(row.turn.rested_start_unix_ms);
+            turn_end::spoke(record, began_at)
+        });
+        Some((record.id.as_str(), spoke))
     }
 
     /// The store is to record `end` on registration `id`.
