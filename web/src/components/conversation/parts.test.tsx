@@ -6,6 +6,7 @@ import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { LetterBand } from "./letter-band";
 import { QuestionLineView } from "./question-line";
 import { SessionEndLine } from "./session-end-line";
+import { CompactionLine } from "./compaction-line";
 import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
@@ -163,4 +164,12 @@ it("draws a session's end as its mark, the session, how it ended and when", asyn
   expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
   expect(lines[1]?.textContent).toBe("■deployStopped · error");
   expect(lines[2]?.textContent).toBe("■fix-loginExited");
+});
+
+// Where the agent compacted: the words alone between two rules, no count, no summary and nothing to press.
+it("draws where the agent compacted as one divider that says so and nothing more", async () => {
+  const host = await render(<CompactionLine />);
+  const line = host.querySelector<HTMLElement>("[data-conversation-compaction]")!;
+  expect(line.textContent).toBe("Conversation summarized");
+  expect(line.querySelector("button")).toBeNull();
 });

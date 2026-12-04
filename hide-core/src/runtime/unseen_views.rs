@@ -148,8 +148,9 @@ impl Runtime {
             .look
             .keyboard_draws(FocusScreen::Desk)
             .then(|| {
+                // The desk in front is the one every screen draws.
                 let id = self.desk_views()?.active_area().active.clone()?;
-                Some((self.desk_key(), id))
+                Some((self.front_desk_key(), id))
             })
             .flatten();
         workspace.into_iter().chain(desk).collect()

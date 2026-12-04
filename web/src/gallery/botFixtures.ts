@@ -20,4 +20,4 @@ export const SCENE_BOTS: DeskBot[] = [
   bot("b6", "PR 정리", { look: { animal: "fox", color: "charcoal" }, look_picked: true }),
 ];
 
-export const SCENE_TILES: BotTile[] = SCENE_BOTS.map((one) => ({ bot: one, unread: one.id === "b1", turn: one.id === "b2" }));
+export const SCENE_TILES: BotTile[] = SCENE_BOTS.map((one) => ({ bot: one, unread: one.id === "b1", turn: one.id === "b2", working: ["b1", "b2", "b3"].includes(one.id) }));

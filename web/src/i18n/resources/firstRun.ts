@@ -71,7 +71,8 @@ export const firstRunEnglish = {
   "firstRun.start.project": "Add a project",
   "firstRun.start.projectNote": "Start right in your own repository",
   "firstRun.notice.needsYou": "Needs You",
-  "firstRun.notice.done": "Unread",
+  "firstRun.notice.batchTitle": "Needs You: {{count}}",
+  "firstRun.notice.batchBody": "{{first}} and {{rest}} more",
   "firstRun.notice.body": "{{state}} · {{project}}",
   "firstRun.home.noProject": "Add a project to start an agent.",
   "firstRun.home.noProjectTitle": "Add a project to work in",
@@ -79,12 +80,11 @@ export const firstRunEnglish = {
   "firstRun.home.addProject": "Add project",
   "firstRun.home.practice": "Try it on a practice screen first",
   "firstRun.settings.switch": "Notify me when an agent needs me",
-  "firstRun.settings.doneSwitch": "Notify me when an agent finishes",
   "firstRun.settings.permission": "macOS permission",
   "firstRun.settings.allowed": "Allowed",
   "firstRun.settings.blocked": "Blocked by macOS",
   "firstRun.settings.testRow": "Test notification",
-  "firstRun.settings.sentWhen": "Sent only while no Hide window is in front. While you are notified when an agent needs you, the app icon shows how many items need you.",
+  "firstRun.settings.sentWhen": "Sent only for what is in Needs You, once each; several that come together arrive as one. Nothing is sent while a Hide window is in front. While it is on, the app icon shows how many items need you.",
 } as const;
 
 const ko = {
@@ -156,7 +156,8 @@ const ko = {
   "firstRun.start.project": "프로젝트 추가하기",
   "firstRun.start.projectNote": "내 저장소에서 바로 시작해요",
   "firstRun.notice.needsYou": "내 차례",
-  "firstRun.notice.done": "읽을 것",
+  "firstRun.notice.batchTitle": "내 차례 {{count}}건",
+  "firstRun.notice.batchBody": "{{first}} 외 {{rest}}건",
   "firstRun.notice.body": "{{state}} · {{project}}",
   "firstRun.home.noProject": "프로젝트를 추가하면 에이전트를 시작할 수 있어요.",
   "firstRun.home.noProjectTitle": "일할 프로젝트를 추가하세요",
@@ -164,12 +165,11 @@ const ko = {
   "firstRun.home.addProject": "프로젝트 추가",
   "firstRun.home.practice": "연습 화면에서 먼저 해 보기",
   "firstRun.settings.switch": "내 차례가 되면 알림 받기",
-  "firstRun.settings.doneSwitch": "에이전트가 일을 끝내면 알림 받기",
   "firstRun.settings.permission": "macOS 권한",
   "firstRun.settings.allowed": "허용됨",
   "firstRun.settings.blocked": "macOS에서 차단됨",
   "firstRun.settings.testRow": "테스트 알림",
-  "firstRun.settings.sentWhen": "Hide 창이 맨 앞에 있지 않을 때만 알림을 보내요. 내 차례 알림을 켜 두면 앱 아이콘 배지에 내 차례 수를 보여 줘요.",
+  "firstRun.settings.sentWhen": "내 차례에 생긴 일만 한 번씩 알려요. 한꺼번에 생기면 알림 하나로 묶어요. Hide 창이 맨 앞에 있을 때는 보내지 않아요. 켜 두면 앱 아이콘 배지에 내 차례 수를 보여 줘요.",
 } satisfies Catalog<typeof firstRunEnglish>;
 
 const zhCN = {
@@ -241,7 +241,8 @@ const zhCN = {
   "firstRun.start.project": "添加项目",
   "firstRun.start.projectNote": "直接在你自己的仓库里开始",
   "firstRun.notice.needsYou": "轮到你",
-  "firstRun.notice.done": "待读",
+  "firstRun.notice.batchTitle": "轮到你 {{count}} 项",
+  "firstRun.notice.batchBody": "{{first}} 等 {{rest}} 项",
   "firstRun.notice.body": "{{state}} · {{project}}",
   "firstRun.home.noProject": "添加项目后即可启动智能体。",
   "firstRun.home.noProjectTitle": "添加一个要工作的项目",
@@ -249,12 +250,11 @@ const zhCN = {
   "firstRun.home.addProject": "添加项目",
   "firstRun.home.practice": "先在练习界面上试试",
   "firstRun.settings.switch": "轮到我时通知我",
-  "firstRun.settings.doneSwitch": "智能体完成工作时通知我",
   "firstRun.settings.permission": "macOS 权限",
   "firstRun.settings.allowed": "已允许",
   "firstRun.settings.blocked": "被 macOS 阻止",
   "firstRun.settings.testRow": "测试通知",
-  "firstRun.settings.sentWhen": "仅在没有 Hide 窗口位于前台时发送。开启轮到我的通知后，应用图标会显示轮到我的项数。",
+  "firstRun.settings.sentWhen": "只为“轮到你”中的事项各通知一次；同时出现的多项合并为一条。Hide 窗口位于前台时不发送。开启后，应用图标会显示轮到你的项数。",
 } satisfies Catalog<typeof firstRunEnglish>;
 
 const ja = {
@@ -326,7 +326,8 @@ const ja = {
   "firstRun.start.project": "プロジェクトを追加",
   "firstRun.start.projectNote": "自分のリポジトリですぐ始めます",
   "firstRun.notice.needsYou": "自分の番",
-  "firstRun.notice.done": "未読",
+  "firstRun.notice.batchTitle": "自分の番 {{count}}件",
+  "firstRun.notice.batchBody": "{{first}} ほか{{rest}}件",
   "firstRun.notice.body": "{{state}} · {{project}}",
   "firstRun.home.noProject": "プロジェクトを追加するとエージェントを開始できます。",
   "firstRun.home.noProjectTitle": "作業するプロジェクトを追加しましょう",
@@ -334,12 +335,11 @@ const ja = {
   "firstRun.home.addProject": "プロジェクトを追加",
   "firstRun.home.practice": "まず練習画面で試す",
   "firstRun.settings.switch": "自分の番になったら通知する",
-  "firstRun.settings.doneSwitch": "エージェントが作業を終えたら通知する",
   "firstRun.settings.permission": "macOSの許可",
   "firstRun.settings.allowed": "許可済み",
   "firstRun.settings.blocked": "macOSがブロック中",
   "firstRun.settings.testRow": "テスト通知",
-  "firstRun.settings.sentWhen": "Hideのウィンドウが前面にないときだけ送ります。自分の番の通知をオンにすると、アプリのアイコンに自分の番の件数を表示します。",
+  "firstRun.settings.sentWhen": "自分の番に入ったものだけを一度ずつ通知します。同時に入ったものは一つにまとめます。Hideのウィンドウが前面にあるときは送りません。オンの間、アプリのアイコンに自分の番の件数を表示します。",
 } satisfies Catalog<typeof firstRunEnglish>;
 
 export const firstRunCatalogs = { en: firstRunEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof firstRunEnglish>;

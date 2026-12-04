@@ -109,7 +109,10 @@ pub(super) fn open(runtime: &mut Runtime, caller: &str, path: &str) -> String {
             })
             .unwrap(),
     };
-    let action = Action::OpenFile { path: path.into() };
+    let action = Action::OpenFile {
+        path: path.into(),
+        source: false,
+    };
     runtime.stamp_control_opener(&key, caller, &action, &view);
     runtime.sync_workspace_view();
     view
@@ -517,7 +520,7 @@ fn a_view_to_look_at_rings_no_needs_you_notice_and_a_block_keeps_its_own() {
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
     let rows = |runtime: &Runtime| json!({"navigator": {"agents": serde_json::to_value(&runtime.snapshot.navigator.agents).unwrap()}});
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     let mut judge = |runtime: &Runtime| {
         transitions.observe(&crate::agent_state::phone::project(
             &rows(runtime),
@@ -1052,6 +1055,7 @@ fn a_row_for_a_file_in_two_tabs_names_the_tab_still_to_look_at() {
         .unwrap();
     let action = Action::OpenFile {
         path: "src/a.ts".into(),
+        source: false,
     };
     guard.stamp_control_opener(&key(), "recipient", &action, &again);
     guard.sync_workspace_view();
@@ -1672,6 +1676,7 @@ fn a_row_carries_the_stamp_its_place_in_the_list_comes_from() {
         .unwrap();
     let action = Action::OpenFile {
         path: "src/a.ts".into(),
+        source: false,
     };
     guard.stamp_control_opener(&key(), "recipient", &action, &again);
     guard

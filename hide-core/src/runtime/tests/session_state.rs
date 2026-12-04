@@ -200,7 +200,6 @@ fn pane_bands_prioritize_connection_then_own_demand_then_raised_descendants() {
             unreceived_by: None,
             path: vec!["Root".into(), format!("Task {id}")],
             checkout: None,
-            human_notice: false,
         })
         .into();
     let raised = header::of(&pane, Some(&agent), None, None);

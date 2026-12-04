@@ -1,6 +1,6 @@
 # Explorer, editor preview and file documents
 
-- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `web/src/Editor.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
+- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Explorer file management
@@ -18,7 +18,7 @@ Under the light theme a mark the theme draws differently on a light background t
 The same marks stand beside a file in ⌘P, on a View tab and on a History row.
 A changed file's name takes its status mark's color; a folder's name stays plain and its dot carries the state.
 
-Clicking, double-clicking or pressing Enter on an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) opens it directly in a Browser View through the same device-scoped file boundary as Open in Browser.
+Clicking, double-clicking or pressing Enter on an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) opens it directly in a Browser View through the same device-scoped file boundary as Open in Browser, as every open of it does (An HTML file's one tab, below).
 Other file kinds keep their editor preview and pin behavior.
 The tree's context menu on a file row is Open to the side (and Open in Browser, then Open source for an HTML file), a separator, the reveal, a separator, Cut, Copy, Paste (only while the clipboard holds an item) and Duplicate, a separator, Copy Path and Copy Relative Path, a separator, Rename, a separator, Move to Trash.
 Open source opens HTML as an ordinary editor tab, and Open to the side keeps its editor behavior.
@@ -139,6 +139,14 @@ A replaced preview tab is not a close: its document, mode, and wrap state are dr
 Editor tabs stay ephemeral, so the preview flag is never persisted.
 The tooltip and the accessibility label read `name · Preview` while the tab is one and drop the suffix on promotion; the tab's colors, close button, and its Recent Panels row are the ordinary tab's.
 
+## An HTML file's one tab
+
+A checkout's HTML file opens as its page wherever it is opened: a terminal's link, the Explorer, a path chip in a conversation, a View in a session's list, Desk, and an agent's `hide file open`, decided in one place in the core (`page_of_file` in `hide-core/src/view_layout.rs`, operator decision 2026-12-04); which file is HTML is one list, `HTML_EXTENSIONS` in `hide-platform/src/path.rs` (`.html`, `.htm`, `.xhtml`, in any case), which the agent hooks' opener guard reads too, and whose one twin in the window and the desktop host is `HTML_EXTENSIONS` in `web/src/address.ts`.
+An open that asks for its source shows its text instead: the Explorer's Open source, a terminal's Open source at the link's line, ⌘P, Open to the side, a draft brought back, a file the Explorer just made, and `hide file open --source`.
+The file has one tab, its page or its source, never both: the View's 서식 | 원문 switch, the one part a Markdown document uses (`DocumentFormSwitch`), turns that tab between the two in place, where it stands, focused, with the agent that opened it (`view_show_as`), and an open of either form turns the tab the file already has, an agent's included: its `hide file open` and `--source` turn the View the file has rather than placing a second one (`agent_turn_to_page` and `agent_page_to_turn` in `hide-core/src/runtime/html_views.rs`).
+A source with unsaved work does not turn into its page, which would show the saved file: the switch says to save first, and an agent's open of the page is refused `source_unsaved` before anything moves.
+⌘-click (Ctrl off macOS) still hands the file to the system's default application ([terminal.md](terminal.md), Terminal links).
+
 ## File document toolbar and Markdown
 
 Web owner: `web/src/Editor.tsx`, `web/src/viewers/FileViewer.tsx`.
@@ -163,7 +171,7 @@ A PDF page is drawn again at the scale it is shown at and the screen's pixel den
 Only the pages in view and one view either side are drawn, ten at most, and a page that leaves gives its drawing back.
 The zoom belongs to the display showing the file: nothing on screen reports it, another display of the same file keeps its own, and opening a file, or a preview moving to another file, starts at the fit.
 
-Markdown files alone show the centered Live/Source choice, and Live is the default.
+Markdown files show the centered Live/Source choice, and Live is the default; an HTML file's View shows the same switch, the one part both use (`DocumentFormSwitch`), as below.
 Both are editors over the same draft: Live draws the formatting in place and hides the markup on every line the caret is not on (the way Obsidian's Live Preview does); Source is the monospaced editor with its line-number ruler and Wrap toggle.
 Live reads as a page: the interface's sans-serif font with a loose line, one column about 680 px wide centred in the display, no line numbers and no current-line band; headings take the text colour and differ by size and weight, a second-level heading with a hairline under it.
 A leading YAML frontmatter block shows in its own pane above the body, up to eight lines tall before it scrolls inside itself, as a list of properties lined up with the body's text: the `---` lines, the colon after each key and the quotes around a value are hidden, keys sit in a muted column, a one-word value (`draft`, `high-risk`) is a chip and a path is monospaced.
@@ -190,8 +198,8 @@ A fenced block at the top level of the document whose language is `mermaid` is d
 Mermaid loads the first time a document has a diagram to draw, the diagram takes no room until it is drawn, and one Mermaid cannot read (or longer than 50,000 characters) shows its source as a code block under one muted caption line, `그림으로 그리지 못함: <Mermaid's first line of explanation>`, and a diagnostic-log line.
 Mermaid runs at its strict security level and its picture is cleaned by DOMPurify again before it is drawn, so a label cannot run a script or load anything; a fence inside a quote or a list item, or with nothing between its fences, stays code.
 An empty Markdown file is an empty Live editor with the caret in it.
-In the editor links open on modifier-click only, a Markdown `[text](url)` link, a reference link at its definition's address, an `<address>`, a bare address (a `www.` one over https and an e-mail address as `mailto:`), a link in a table cell and a link in drawn HTML alike, an address inside a link's words opening that link: HTTP(S) and `mailto:` in the external browser, a relative file inside the current checkout as a tab, and anything else (a path outside the checkout) as a diagnostic-log line; a plain click places the caret, and a drawn link never navigates the page.
-A read-only text drawn by the same view (`reveal: false`: a session's conversation, beside Desk or in a pane, Desk's own conversation, an issue's body, a mission's report) draws an `<address>` without its `<` and `>`, as the phone does, draws a link it has nothing to open for (a file path in a text with no checkout, an undefined reference) as its words, and opens every one of those links on a plain click too, with a hand pointer over its words and nothing else on hover; the click opens only on the words drawn as a link and only when the press stayed put, so a drag, wherever it begins, the second click of a double-click, a shift-click and a click beside the words open nothing (`clickOpens` in `web/src/editor/markdownLivePlugin.ts`, the link rule `enclosingLink` in `web/src/editor/markdownLive.ts`, which the phone shares).
+In the editor links open on modifier-click only (⌘ on macOS, Ctrl elsewhere, so Ctrl-click on macOS and the Windows key elsewhere open nothing), a Markdown `[text](url)` link, a reference link at its definition's address, an `<address>`, a bare address (a `www.` one over https and an e-mail address as `mailto:`), a link in a table cell and a link in drawn HTML alike, an address inside a link's words opening that link: HTTP(S) and `mailto:` handed to the operating system as a ⌘-click on any link is ([terminal.md](terminal.md), Terminal links), a relative file inside the current checkout as a tab, and anything else (a path outside the checkout) as a diagnostic-log line; a plain click places the caret, and a drawn link never navigates the page.
+A read-only text drawn by the same view (`reveal: false`: a session's conversation, beside Desk or in a pane, Desk's own conversation, an issue's body, a mission's report) draws an `<address>` without its `<` and `>`, as the phone does, draws a link it has nothing to open for (a file path in a text with no checkout, an undefined reference) as its words, and opens every one of those links by the terminal's link rule ([terminal.md](terminal.md), Terminal links): a plain click inside Hide, as a browser display of the Workspace in front or, in a bot's room, of the desk of the thread it shows, or the room's own outside a thread (the default browser where no Views are in front), and ⌘-click (Ctrl off macOS) in the default browser; a link is drawn blue and underlined with a hand pointer over its words, and the plain click opens only on the words drawn as a link and only when the press stayed put, so a drag, wherever it begins, the second click of a double-click, a shift-click and a click beside the words open nothing (`clickOpens` in `web/src/editor/markdownLivePlugin.ts`, the link rule `enclosingLink` in `web/src/editor/markdownLive.ts`, which the phone shares).
 Drawn HTML is cleaned by DOMPurify on an allowlist (paragraph, heading, list, table, `<a>`, `<img>`, `<details>` and the like; `align`, `width`, `height`, `alt`, `title`, `colspan`, `rowspan`): no `script`, `style`, `iframe`, `object`, `form`, event handler, inline style or script URL survives, and a link keeps only an http(s), `mailto:`, `#fragment` or relative address.
 A link in drawn HTML opens as above (a relative file inside the checkout opens as a tab) and never navigates the page itself.
 Images load from three places only.

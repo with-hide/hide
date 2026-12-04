@@ -4,7 +4,7 @@ import { useRef, type ComponentProps } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { useLayerOpen, useReturnFocus } from "./layer";
-import { ModalSurface } from "./floating-surface";
+import { modalCardClass, ModalSurface } from "./floating-surface";
 
 /** Radix's dialog root, with its open state joined to the shell's Escape layers. */
 function Dialog({ open, defaultOpen, onOpenChange, baseEscape = false, ...props }: ComponentProps<typeof DialogPrimitive.Root> & { baseEscape?: boolean }) {
@@ -26,7 +26,7 @@ function DialogOverlay({ className, ...props }: ComponentProps<typeof DialogPrim
 
 /** A modal's box: a card in the middle of the window, or a picture's viewer that fills it with no box at all. */
 const CONTENT = {
-  dialog: "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%-var(--spacing-xxl))] w-(--size-worktree-dialog) max-w-[calc(100%-var(--spacing-xxl))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-dialog text-body text-popover-foreground shadow-modal outline-none",
+  dialog: `fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%-var(--spacing-xxl))] w-(--size-worktree-dialog) max-w-[calc(100%-var(--spacing-xxl))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden border text-body text-popover-foreground outline-none ${modalCardClass}`,
   viewer: "fixed inset-0 z-50 flex flex-col text-body text-foreground outline-none",
 } as const;
 
