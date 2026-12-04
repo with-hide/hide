@@ -15,8 +15,15 @@ export const NOTIFY_LIMITS = { id: 200, title: 120, body: 400 } as const;
 /** Notifications kept for their click; an older one still shows but its click is lost. */
 export const NOTIFY_KEPT = 16;
 
-/** Ids one withdrawal may name; an agent judgment clears far fewer. */
+/** Ids one withdrawal request may name: a longer one is refused whole, so the preload splits what the shell asks into requests of this size. */
 export const WITHDRAW_LIMIT = 64;
+
+/** The withdrawal requests `ids` is sent as, each within {@link WITHDRAW_LIMIT}, none left out. */
+export function withdrawBatches(ids: readonly string[]): string[][] {
+  const batches: string[][] = [];
+  for (let at = 0; at < ids.length; at += WITHDRAW_LIMIT) batches.push(ids.slice(at, at + WITHDRAW_LIMIT));
+  return batches;
+}
 
 /**
  * `unlessFocused`: an agent's notification (PRD first-run-onboarding D-10)

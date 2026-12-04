@@ -110,7 +110,7 @@ import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type Overvi
 import { visitSessionTerminal } from "./sessionDrafts";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
-import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
+import { isRemoteView, remoteBridge, remoteClipboard, type OwnLine, type RemoteWork, type ShownGuestPane } from "./remoteView";
 import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
@@ -2144,6 +2144,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openComputerAgent(deviceId: string, pane: string) {
       if (this.openComputerWork(deviceId, { op: "show", pane }) !== "handed") this.focusDevice(deviceId);
+    },
+
+    /** A line of a paired computer's 내 차례 no agent row carries, opened on that computer's screen as its notice opens there; its tile where none can be drawn. */
+    openComputerLine(deviceId: string, line: OwnLine) {
+      if (this.openComputerWork(deviceId, { op: "open", line }) !== "handed") this.focusDevice(deviceId);
     },
 
     focusTool(connection: string) {

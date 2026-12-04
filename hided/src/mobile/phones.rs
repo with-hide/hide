@@ -231,6 +231,14 @@ impl Phones {
         Some(removed)
     }
 
+    /// Revokes every phone and saves the list once: the phones it ended,
+    /// gone from memory either way, and whether the list without them is on
+    /// disk (a failed write is logged as `store.write_failed`).
+    pub fn revoke_all(&mut self) -> (Vec<PhoneRecord>, bool) {
+        let ended = std::mem::take(&mut self.file.phones);
+        (ended, self.save())
+    }
+
     /// Gives a phone the name this computer's operator chose, or with `None`
     /// takes it back to the name it was paired under. The name is on disk
     /// before it is held here, so a list never shows one a restart would

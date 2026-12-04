@@ -1921,7 +1921,8 @@ mod tests {
         };
         let notice = hide_core::agent_state::push::agent_notice(&key, agent);
         assert_eq!(
-            pair.pc_desktop.ring(&notice, &notice, at),
+            pair.pc_desktop
+                .ring(&crate::notifier::ringing(&notice, &notice), at),
             crate::desktop_notices::Placed::Computer(pair.mac_key.clone()),
             "the Mac is the place, not the phones"
         );

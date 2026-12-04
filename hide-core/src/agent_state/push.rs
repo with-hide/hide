@@ -44,7 +44,7 @@ pub fn is_own(key: &AgentKey) -> bool {
 }
 
 /// What a line of 내 차례 is, which a receiver opens it by.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineKind {
     Agent,

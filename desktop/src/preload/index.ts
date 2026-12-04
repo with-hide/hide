@@ -15,6 +15,7 @@ import type { ExternalGrant, ExternalKind, ExternalRead, FirewallAnswer, Firewal
 import type { DisplayPreferences } from "../../../web/src/displayPreferences";
 import type { RemoteWork, RemoteWorkResult, ShownGuestPane } from "../../../web/src/remoteView";
 import type { RecordUpdate } from "../../../web/src/releases";
+import { withdrawBatches } from "../main/notify";
 import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, EDITOR_OPEN_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 
 contextBridge.exposeInMainWorld("hideHost", {
@@ -77,7 +78,8 @@ contextBridge.exposeInMainWorld("hideHost", {
     ipcRenderer.send(NOTIFY_CHANNEL, { id, title, body, unlessFocused: options?.unlessFocused ?? false });
   },
   withdrawNotifications(ids: string[]): void {
-    ipcRenderer.send(NOTIFY_WITHDRAW_CHANNEL, ids);
+    // The host refuses a request past its limit whole; however many notices leave at once, each request stays within it.
+    for (const batch of withdrawBatches(ids)) ipcRenderer.send(NOTIFY_WITHDRAW_CHANNEL, batch);
   },
   notificationPermission(): Promise<NotificationPermission> {
     return ipcRenderer.invoke(NOTIFY_PERMISSION_CHANNEL) as Promise<NotificationPermission>;

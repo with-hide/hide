@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BADGE_LIMIT, badgeRequest, ClickGate, KeptNotifications, launchedId, NOTIFY_KEPT, NOTIFY_LIMITS, notifyRequest, OVERLAY_SIZE, overlayDot, toastXml, WITHDRAW_LIMIT, withdrawRequest } from "./notify";
+import { BADGE_LIMIT, badgeRequest, ClickGate, KeptNotifications, launchedId, NOTIFY_KEPT, NOTIFY_LIMITS, notifyRequest, OVERLAY_SIZE, overlayDot, toastXml, WITHDRAW_LIMIT, withdrawBatches, withdrawRequest } from "./notify";
 
 describe("notifyRequest", () => {
   it("takes an id, a title and a body within their limits", () => {
@@ -22,6 +22,17 @@ describe("withdrawRequest", () => {
     expect(withdrawRequest("agent:node|w1:p1")).toEqual({ refused: "shape" });
     expect(withdrawRequest([""])).toEqual({ refused: "shape" });
     expect(withdrawRequest(Array.from({ length: WITHDRAW_LIMIT + 1 }, (_, n) => `id-${n}`))).toEqual({ refused: "length" });
+  });
+});
+
+describe("withdrawBatches", () => {
+  it("sends more notices than one request may name as requests the host takes, none left out", () => {
+    const ids = Array.from({ length: WITHDRAW_LIMIT * 2 + 1 }, (_, n) => `agent:hide:list|${n}`);
+    const batches = withdrawBatches(ids);
+    expect(batches.map((batch) => batch.length)).toEqual([WITHDRAW_LIMIT, WITHDRAW_LIMIT, 1]);
+    for (const batch of batches) expect(withdrawRequest(batch)).toEqual(batch);
+    expect(batches.flat()).toEqual(ids);
+    expect(withdrawBatches([])).toEqual([]);
   });
 });
 

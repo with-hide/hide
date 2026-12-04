@@ -263,6 +263,9 @@ struct Judged {
     rings: Vec<PhoneRing>,
     /// The notices that close, by key.
     seen: BTreeSet<AgentKey>,
+    /// How many lines 내 차례 has as this pass read it, which each notice
+    /// carries for the phone's app icon number (`push::with_lines`).
+    lines: usize,
 }
 
 /// One ring for the phones.
@@ -624,25 +627,28 @@ impl Mobile {
         let mut phones = Phones::load(store::phones_path(&config.state_dir));
         // The switch is gone (mission-127): phones an operator had switched
         // off would otherwise connect again with nothing asked. They end
-        // here, before anything can let them in, and the settings are written
-        // after them, so a crash in between ends them again on the next start.
-        // A failed write does the same, and to a phone paired before the next
-        // write of the settings too: it fails closed, and the log says why.
+        // here, before anything can let them in, and the old "off" is cleared
+        // only once the list without them is on disk. Until then every write
+        // of the settings keeps it (`MobileSettings::enabled`), so a list that
+        // could not be written ends them again on the next start. A phone
+        // paired before the off is cleared ends then too: it fails closed,
+        // and the log says why.
         if settings.enabled == Some(false) {
-            let ids: Vec<String> = phones.all().map(|phone| phone.id.clone()).collect();
-            for id in ids {
-                if let Some(phone) = phones.revoke(&id) {
-                    hide_core::diagnostic!(json!({
-                        "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
-                        "reason": "phones_were_off", "had_subscription": phone.reachable(),
-                    }));
-                }
+            let (ended, saved) = phones.revoke_all();
+            for phone in ended {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
+                    "reason": "phones_were_off", "had_subscription": phone.reachable(),
+                }));
             }
-            settings.enabled = None;
-            if !store::write_logged(&store::settings_path(&config.state_dir), &settings) {
+            if saved {
+                settings.enabled = None;
+            }
+            if !saved || !store::write_logged(&store::settings_path(&config.state_dir), &settings) {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_phone", "kind": "phones_off.kept",
-                    "message": "the old switch stays off on disk: phones paired before the settings are written end at the next start",
+                    "list_saved": saved,
+                    "message": "the old switch stays off on disk: the phones on file end again at the next start",
                 }));
             }
         }
@@ -2814,7 +2820,7 @@ impl Mobile {
             tokio::task::spawn_blocking(move || save.run());
         }
         if let Some(judged) = judged {
-            self.deliver(judged.rings, judged.seen, current);
+            self.deliver(judged, current);
         }
     }
 
@@ -2824,13 +2830,10 @@ impl Mobile {
     /// opens no line an agent row does not carry is sent none of those
     /// (`store::Opens`). `seen` are the notices that close: they ride as
     /// tags to close on each phone's next push, and none of them is sent or
-    /// held from now on (`LiveNotices`).
-    fn deliver(
-        self: &Arc<Self>,
-        rings: Vec<PhoneRing>,
-        seen: BTreeSet<AgentKey>,
-        projection: &Projection,
-    ) {
+    /// held from now on (`LiveNotices`). Each notice carries how many lines
+    /// 내 차례 has (`lines`).
+    fn deliver(self: &Arc<Self>, judged: Judged, projection: &Projection) {
+        let Judged { rings, seen, lines } = judged;
         let (targets, subject) = {
             let mut inner = self.lock();
             let ids: Vec<String> = inner
@@ -2893,6 +2896,7 @@ impl Mobile {
                         if let Some(agent) = projection.find(&notice.key) {
                             push::with_ask(&mut payload, agent);
                         }
+                        push::with_lines(&mut payload, lines);
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
                             route: route.clone(),
@@ -3026,8 +3030,11 @@ fn notice_pass(
     unix_ms: u64,
 ) -> Option<Judged> {
     use crate::desktop_notices::Placed;
-    use crate::notifier::{Ring, Went, record_sent, record_withdrawn};
-    let mut judged = Judged::default();
+    use crate::notifier::record_withdrawn;
+    let mut judged = Judged {
+        lines: list.len(),
+        ..Judged::default()
+    };
     // The list as it is now comes first: what left it is withdrawn wherever
     // it went, a notice handed to another computer included, before anything
     // that computer did not take is placed again, so a line answered in the
@@ -3035,10 +3042,14 @@ fn notice_pass(
     // 2026-12-04).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
     let mut computers = Vec::new();
+    let mut restored = Vec::new();
     for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
         record_withdrawn(withdrawn);
         if withdrawn.went.computer {
             computers.push(withdrawn.key.clone());
+            if withdrawn.restored {
+                restored.push((withdrawn.key.clone(), withdrawn.lead.clone()));
+            }
         }
         if withdrawn.went.phone {
             judged.seen.insert(withdrawn.key.clone());
@@ -3046,65 +3057,72 @@ fn notice_pass(
         }
     }
     desktop.withdraw_notices(&computers);
+    desktop.withdraw_restored(&restored);
+    let always = phone_mode == Some(PushMode::Always);
     // What another computer was handed and did not take by now goes to its
-    // next place (B71), if its line still stands.
-    for (notice, lead) in desktop.expire(at, |key| notifier.stands(key)) {
-        let ring = Ring {
-            rows: vec![notice.key.clone()],
-            notice,
-            lead,
-            age: None,
-        };
-        if phone_mode.is_some() {
-            record_sent("phone", &ring);
-            notifier.went(
-                &ring.notice.key,
-                Went {
-                    computer: false,
-                    phone: true,
-                },
-            );
-            judged.rings.push(PhoneRing {
-                notice: ring.notice,
-                lead: ring.lead,
-                placed: true,
-            });
-        }
+    // next place (B71), if its line still stands. A phone that is sent
+    // every ring already has it.
+    for (ring, placed) in desktop.expire(at, |key| notifier.stands(key)) {
+        let phone =
+            phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
+        record_ring(notifier, &mut judged, ring, &placed, phone, true);
     }
     let Some(pass) = pass else {
         return (!judged.rings.is_empty()).then_some(judged);
     };
-    let always = phone_mode == Some(PushMode::Always);
     for ring in pass.rings {
-        let placed = desktop.ring(&ring.notice, &ring.lead, at);
-        let computer = match &placed {
-            Placed::Here => {
-                record_sent("desktop", &ring);
-                true
-            }
-            Placed::Computer(_) => {
-                record_sent("computer", &ring);
-                true
-            }
-            Placed::Phone | Placed::Fell | Placed::Nowhere => false,
-        };
-        let fell = placed == Placed::Fell;
-        let phone = phone_mode.is_some() && (placed == Placed::Phone || fell || always);
-        if phone {
-            record_sent("phone", &ring);
-        } else if !computer {
-            record_sent("none", &ring);
-        }
-        notifier.went(&ring.notice.key, Went { computer, phone });
-        if phone {
-            judged.rings.push(PhoneRing {
-                notice: ring.notice,
-                lead: ring.lead,
-                placed: fell,
-            });
-        }
+        let placed = desktop.ring(&ring, at);
+        let phone =
+            phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
+        record_ring(
+            notifier,
+            &mut judged,
+            ring,
+            &placed,
+            phone,
+            placed == Placed::Fell,
+        );
     }
     (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
+}
+
+/// Records where one ring went, each place on its own record (rule 5), and
+/// hands the phones theirs; `placed` on a phone ring sends it though the
+/// phones rest.
+fn record_ring(
+    notifier: &mut crate::notifier::Notifier,
+    judged: &mut Judged,
+    ring: crate::notifier::Ring,
+    placed: &crate::desktop_notices::Placed,
+    phone: bool,
+    sent_anyway: bool,
+) {
+    use crate::desktop_notices::Placed;
+    use crate::notifier::{Went, record_sent};
+    let computer = match placed {
+        Placed::Here => {
+            record_sent("desktop", &ring);
+            true
+        }
+        Placed::Computer(_) => {
+            record_sent("computer", &ring);
+            true
+        }
+        Placed::Phone | Placed::Fell | Placed::Nowhere => false,
+    };
+    if phone {
+        record_sent("phone", &ring);
+    } else if !computer {
+        record_sent("none", &ring);
+    }
+    notifier.went(&ring.notice.key, Went { computer, phone });
+    if phone {
+        judged.rings.push(PhoneRing {
+            notice: ring.notice,
+            lead: ring.lead,
+            placed: sent_anyway,
+        });
+    }
 }
 
 /// A Mobile over a bare core in `directory`, for tests that drive it directly.
@@ -3179,6 +3197,7 @@ pub(super) fn test_mobile_from(
 mod tests {
     use super::*;
     use crate::desktop_notices::DesktopNotices;
+    use crate::notifier::ringing;
     use hide_core::agent_state::phone::project;
 
     /// The automations and missions the core counts as the operator's turn
@@ -3493,6 +3512,83 @@ mod tests {
         assert_eq!(desktop.next_due(), None, "and is no longer waited on");
     }
 
+    /// Rule 5 on every hand-over: a batch another computer did not take is
+    /// recorded at each place it goes next, the next computer, this machine
+    /// or the phones, with its true size and its age as of then.
+    #[test]
+    fn a_notice_not_taken_is_recorded_wherever_it_goes_next() {
+        use crate::notifier::SENT;
+        let sends = |run: &mut dyn FnMut()| {
+            SENT.with(|sent| sent.borrow_mut().clear());
+            run();
+            SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
+                .into_iter()
+                .map(|record| {
+                    (
+                        record["channel"].as_str().unwrap().to_owned(),
+                        record["batch"].as_u64().unwrap(),
+                        record["age_ms"].as_u64(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Next goes: another computer, this machine, the phones.
+        for next in ["computer", "desktop", "phone"] {
+            let mut notices = notifier();
+            let desktop = DesktopNotices::new();
+            desktop.set_computers(Arc::new(Taking));
+            desktop.peer_seat("macbook", in_use());
+            if next == "computer" {
+                desktop.peer_seat(
+                    "windows",
+                    hide_core::notice_place::Seat {
+                        input: Some(std::time::Duration::from_secs(30)),
+                        ..in_use()
+                    },
+                );
+            }
+            let at = std::time::Instant::now();
+            let unix_ms = now_ms();
+            let mut judge = |current: &Projection, at, unix_ms| {
+                notice_pass(
+                    &mut notices,
+                    Some(PushMode::AppClosed),
+                    &desktop,
+                    &turn_list(current),
+                    true,
+                    at,
+                    unix_ms,
+                )
+            };
+            judge(&roots(2, 0), at, unix_ms);
+            judge(&roots(2, 2), at, unix_ms);
+            let rang = at + crate::notifier::SETTLE;
+            let first = sends(&mut || {
+                judge(&roots(2, 2), rang, unix_ms + 3_000);
+            });
+            assert_eq!(first.len(), 1, "{next}: {first:?}");
+            assert_eq!((first[0].0.as_str(), first[0].1), ("computer", 2));
+            let age = first[0].2.expect("the lines' age");
+            if next == "desktop" {
+                desktop.set(7, true);
+                desktop.activity(7, true);
+            }
+            let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+            let retried = sends(&mut || {
+                judge(&roots(2, 2), late, unix_ms + 8_000);
+            });
+            assert_eq!(
+                retried,
+                [(
+                    next.to_owned(),
+                    2,
+                    Some(age + hide_core::notice_place::TAKEN_WITHIN.as_millis() as u64)
+                )],
+                "{next}"
+            );
+        }
+    }
+
     /// `count` root agents of one project, the first `asking` of them
     /// waiting on the operator.
     fn roots(count: usize, asking: usize) -> Projection {
@@ -3547,7 +3643,7 @@ mod tests {
             };
             let notice = hide_core::agent_state::push::agent_notice(&key, agent);
             assert!(matches!(
-                desktop.ring(&notice, &notice, at),
+                desktop.ring(&ringing(&notice, &notice), at),
                 crate::desktop_notices::Placed::Computer(_)
             ));
         }
@@ -3796,10 +3892,8 @@ mod tests {
     /// When the settings cannot be written after the switched-off phones end,
     /// the phones still end, and the switch stays off on disk, so the next
     /// start ends them again rather than letting one in.
-    #[cfg(unix)]
     #[tokio::test]
     async fn switched_off_phones_end_even_when_the_settings_cannot_be_written() {
-        use std::os::unix::fs::PermissionsExt;
         let credential = "a".repeat(64);
         let directory = tempfile::tempdir().unwrap();
         let state = directory.path().join("state");
@@ -3819,23 +3913,82 @@ mod tests {
             serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
         )
         .unwrap();
-        let writable =
-            |mode| std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
-        writable(0o500);
-        // An account that writes past permissions cannot fail the write.
-        if std::fs::write(state.join("probe"), b"").is_ok() {
-            writable(0o700);
-            return;
-        }
+        let _refused =
+            RefusedWrites::of(&[store::settings_path(&state), store::phones_path(&state)]);
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = test_mobile(directory.path(), &gate);
-        let refused = mobile.authenticate(&credential).is_err();
+        assert!(mobile.authenticate(&credential).is_err());
+        assert_eq!(mobile.lock().phones.all().count(), 0);
         let saved: Value =
             serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap()).unwrap();
-        writable(0o700);
-        assert!(refused);
-        assert_eq!(mobile.lock().phones.all().count(), 0);
         assert_eq!(saved["enabled"], false);
+    }
+
+    /// Makes store files unwritable on this test's thread until dropped.
+    struct RefusedWrites;
+
+    impl RefusedWrites {
+        fn of(paths: &[std::path::PathBuf]) -> Self {
+            store::REFUSED.with(|refused| refused.borrow_mut().extend_from_slice(paths));
+            Self
+        }
+    }
+
+    impl Drop for RefusedWrites {
+        fn drop(&mut self) {
+            store::REFUSED.with(|refused| refused.borrow_mut().clear());
+        }
+    }
+
+    /// When the list without the switched-off phones cannot be written but
+    /// the settings can, the old "off" stays on disk through every write of
+    /// the settings, so the phone is refused at this start and again at the
+    /// next one, which ends it on disk and only then lets the "off" go.
+    #[tokio::test]
+    async fn switched_off_phones_stay_refused_when_their_list_cannot_be_written() {
+        let credential = "a".repeat(64);
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let older = json!({ "enabled": false, "method": "relay", "push_mode": "always" });
+        std::fs::write(
+            store::settings_path(&state),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        let record = json!({
+            "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+        });
+        let list = json!({ "phones": [record] });
+        let phones_path = store::phones_path(&state);
+        std::fs::write(&phones_path, serde_json::to_vec(&list).unwrap()).unwrap();
+        let saved = |path: &std::path::Path| -> Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let refused = RefusedWrites::of(std::slice::from_ref(&phones_path));
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = test_mobile(directory.path(), &gate);
+        let was_refused = mobile.authenticate(&credential).is_err();
+        let ended_in_memory = mobile.lock().phones.all().count() == 0;
+        // A later write of the settings in the same run keeps the "off".
+        let keys_written = mobile.relay_keys().is_ok();
+        let after_start = saved(&store::settings_path(&state));
+        drop(mobile);
+        drop(refused);
+        assert!(was_refused);
+        assert!(ended_in_memory);
+        assert!(keys_written);
+        assert_eq!(after_start["enabled"], false);
+        assert!(after_start["vapid_pkcs8"].is_string());
+        assert!(after_start["relay_keys"].is_object());
+        assert_eq!(saved(&phones_path)["phones"].as_array().unwrap().len(), 1);
+
+        let again = test_mobile(directory.path(), &gate);
+        assert!(again.authenticate(&credential).is_err());
+        assert_eq!(again.lock().phones.all().count(), 0);
+        assert_eq!(saved(&phones_path)["phones"], json!([]));
+        assert_eq!(saved(&store::settings_path(&state)).get("enabled"), None);
     }
 
     /// A notice held for the relay link is neither kept nor sent once its

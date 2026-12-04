@@ -62,21 +62,32 @@ fn bots(asks: &[&str]) -> PhoneBots {
 /// A mission that asks the operator to decide, since `since`, as the core
 /// lists it.
 fn missions(since: Option<u64>) -> OwnAsks {
-    let mut mission = json!({
-        "id": "mission-1", "title": "Ship it", "device_id": "node", "status": "running",
-        "decision": "Merge now?",
-        "question": {"key": 4, "options": ["merge", "wait"], "recommend": 1, "asked_at_unix_ms": 1},
-        "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude", "present": true, "takes_answers": true},
-        "nodes": [], "created_at_unix_ms": 1,
-    });
-    if let Some(since) = since {
-        mission["asks"] = json!([{"kind": "decision", "since_unix_ms": since}]);
-    }
+    missions_of(1, since)
+}
+
+/// `count` running missions, the newest first as the phone's frame keeps
+/// them; the oldest, `mission-1`, asks the operator to decide since `since`.
+fn missions_of(count: u64, since: Option<u64>) -> OwnAsks {
+    let items: Vec<Value> = (1..=count)
+        .map(|index| {
+            let mut mission = json!({
+                "id": format!("mission-{index}"), "title": "Ship it", "device_id": "node",
+                "status": "running", "decision": "Merge now?",
+                "question": {"key": 4, "options": ["merge", "wait"], "recommend": 1, "asked_at_unix_ms": 1},
+                "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude", "present": true, "takes_answers": true},
+                "nodes": [], "created_at_unix_ms": index,
+            });
+            if let Some(since) = since.filter(|_| index == 1) {
+                mission["asks"] = json!([{"kind": "decision", "since_unix_ms": since}]);
+            }
+            mission
+        })
+        .collect();
     let rest = json!({
         "navigator": {"agents": [], "agent_scope": {
             "mission_asks": if since.is_some() { json!(["mission-1"]) } else { json!([]) },
         }},
-        "missions": {"items": [mission]},
+        "missions": {"items": items},
     });
     OwnAsks::read(&rest, None)
 }
@@ -270,6 +281,7 @@ fn every_kind_of_line_rings_once_and_is_withdrawn_when_it_leaves() {
                     phone: true,
                 },
                 lead: None,
+                restored: false,
             }],
             "{name}: withdrawn where it went"
         );
@@ -395,6 +407,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
                 phone: false,
             },
             lead: Some(lead),
+            restored: false,
         }]
     );
 
@@ -552,26 +565,37 @@ fn a_line_rung_before_a_restart_never_rings_again() {
     );
 }
 
-/// The ledger is capped: at the cap the ask rung first is dropped first, a
-/// save keeps exactly the newest, and a later write is never replaced by
-/// an earlier one that finished after it.
+/// The ledger is capped: past the cap the ask rung first that no line
+/// stands for is dropped first, a save keeps exactly the rest, and a later
+/// write is never replaced by an earlier one that finished after it.
 #[test]
-fn the_rung_ledger_keeps_the_newest_asks_at_its_cap() {
+fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path();
     let mut rung = Rung::load(state);
-    let asks: Vec<String> = (0..=RUNG_CAP).map(|index| format!("ask-{index}")).collect();
+    let asks: Vec<String> = (0..=RUNG_CAP + 1)
+        .map(|index| format!("ask-{index}"))
+        .collect();
     rung.extend(&asks);
+    rung.drop_finished(0, &HashSet::from(["ask-0"]));
     assert_eq!(rung.len(), RUNG_CAP);
-    assert!(!rung.contains("ask-0"), "the oldest is dropped");
-    assert!(rung.contains("ask-1") && rung.contains(&format!("ask-{RUNG_CAP}")));
-    let full = rung.save().unwrap();
+    assert!(rung.contains("ask-0"), "a standing ask is kept");
+    assert!(
+        !rung.contains("ask-1") && !rung.contains("ask-2"),
+        "the oldest finished go"
+    );
+    assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
+    let full = rung.save(Vec::new()).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save().unwrap();
+    let later = rung.save(Vec::new()).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);
-    assert_eq!(loaded.len(), RUNG_CAP);
+    assert_eq!(
+        loaded.len(),
+        RUNG_CAP,
+        "a file past the cap is read to its newest"
+    );
     assert!(loaded.contains("later"), "the later write stands");
     assert!(!loaded.contains("ask-1"));
 }
@@ -603,4 +627,261 @@ fn an_automation_past_the_phones_cap_that_stops_for_the_operator_rings() {
             .collect::<Vec<_>>(),
         [format!("hide:automation|auto-{last}")]
     );
+}
+
+/// The phone's frame keeps the newest `MAX_OPEN` running missions, but the
+/// oldest one past it that waits on the operator stands in 내 차례 on the
+/// desktop, so it rings too (structure review of 2026-12-04).
+#[test]
+fn a_mission_past_the_phones_cap_that_waits_on_the_operator_rings() {
+    use hide_core::agent_state::phone::MAX_OPEN;
+    let count = MAX_OPEN as u64 + 6;
+    let list = |since| {
+        TurnList::of(
+            &Projection::default(),
+            &PhoneBots::default(),
+            &missions_of(count, since),
+        )
+    };
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(None), at, MS);
+    notices.observe(&list(Some(5)), at, MS);
+    let pass = notices.observe(&list(Some(5)), at + SETTLE, MS);
+    assert_eq!(
+        pass.rings
+            .iter()
+            .map(|ring| ring.notice.key.tag())
+            .collect::<Vec<_>>(),
+        ["hide:mission|mission-1"]
+    );
+}
+
+/// Rule 4 at the ledger's cap: an ask a listed line still stands for is
+/// never dropped, however many others come after it, so the line never
+/// rings again, a restart included; while every ask kept stands, a line
+/// past the cap is refused and rings nothing; once lines finish, the
+/// oldest finished asks make room and new work rings.
+#[test]
+fn a_standing_ask_survives_the_ledgers_cap_and_never_rings_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let standing = agent("w1:p1", true, 5);
+    let others: Vec<Value> = (0..RUNG_CAP + 8)
+        .map(|index| agent(&format!("w2:p{index}"), true, 9))
+        .collect();
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, MS);
+    let alone = list(std::slice::from_ref(&standing));
+    notices.observe(&alone, at, MS);
+    assert_eq!(notices.observe(&alone, at + SETTLE, MS).rings.len(), 1);
+
+    // More lines than the ledger keeps come while the first still stands.
+    let crowded: Vec<Value> = std::iter::once(standing.clone()).chain(others).collect();
+    let crowded = list(&crowded);
+    notices.observe(&crowded, at + SETTLE, MS);
+    let pass = notices.observe(&crowded, at + SETTLE * 2, MS);
+    assert_eq!(pass.rings.len(), 1, "one batch of the others");
+    assert_eq!(
+        pass.rings[0].rows.len(),
+        RUNG_CAP - 1,
+        "as many as the ledger keeps beside the first; every ask stands, so the rest are refused"
+    );
+    assert_eq!(notices.rung.len(), RUNG_CAP);
+    assert!(
+        notices.rung.contains(
+            &list(std::slice::from_ref(&standing))
+                .rows()
+                .next()
+                .unwrap()
+                .asks[0]
+        )
+    );
+    // While every ask stands, the refused lines ring nothing, pass after pass.
+    notices.observe(&crowded, at + SETTLE * 3, MS);
+    assert!(
+        notices
+            .observe(&crowded, at + SETTLE * 4, MS)
+            .rings
+            .is_empty()
+    );
+    assert!(notices.out.len() <= 2);
+
+    // They leave; the first stands on, its ask kept, and rings nothing.
+    let pass = notices.observe(&alone, at + SETTLE * 5, MS);
+    assert!(pass.rings.is_empty());
+    assert_eq!(notices.rung.len(), RUNG_CAP);
+    assert_eq!(
+        notices.observe(&alone, at + SETTLE * 7, MS),
+        Pass::default(),
+        "the standing line never rings again"
+    );
+    notices.save().expect("a write owed").run();
+
+    let mut restarted = Notifier::new(Rung::load(state));
+    assert_eq!(restarted.observe(&alone, at, MS), Pass::default());
+    assert_eq!(restarted.observe(&alone, at + SETTLE, MS), Pass::default());
+    let fresh = list(&[standing, agent("w3:p1", true, 11)]);
+    restarted.observe(&fresh, at + SETTLE, MS);
+    let pass = restarted.observe(&fresh, at + SETTLE * 2, MS);
+    assert_eq!(
+        pass.rings
+            .iter()
+            .map(|ring| ring.notice.key.pane_id.clone())
+            .collect::<Vec<_>>(),
+        ["w3:p1"],
+        "new work still rings, and only it"
+    );
+}
+
+/// Rule 3 across a restart: a batch shown before the daemon stopped is
+/// withdrawn under its own tag once none of its lines stands, and a line's
+/// own notice under its own, whether the lines were listed when the next
+/// daemon first read the list or only came back after it; nothing rings
+/// again.
+#[test]
+fn a_notice_shown_before_a_restart_is_withdrawn_under_its_own_tag_after_it() {
+    let at = Instant::now();
+    let two = list(&[agent("w1:p1", true, 5), agent("w1:p2", true, 5)]);
+    let answered = list(&[agent("w1:p1", false, 6), agent("w1:p2", false, 6)]);
+    for restored_late in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let batch = {
+            let mut notices = Notifier::new(Rung::load(state));
+            notices.observe(&list(&[]), at, MS);
+            notices.observe(&two, at, MS);
+            let pass = notices.observe(&two, at + SETTLE, MS);
+            assert_eq!(pass.rings.len(), 1);
+            let batch = pass.rings[0].notice.key.clone();
+            assert_eq!(batch.device_id, OWN_LIST);
+            notices.went(
+                &batch,
+                Went {
+                    computer: true,
+                    phone: true,
+                },
+            );
+            notices.save().expect("a write owed").run();
+            batch
+        };
+
+        let mut restarted = Notifier::new(Rung::load(state));
+        if restored_late {
+            // The first read lists no pane yet: the panes come back after it.
+            assert_eq!(restarted.observe(&list(&[]), at, MS), Pass::default());
+            assert_eq!(restarted.next_due(), Some(at + VANISHED_TTL));
+            assert_eq!(restarted.observe(&two, at + SETTLE, MS), Pass::default());
+        } else {
+            assert_eq!(restarted.observe(&two, at, MS), Pass::default());
+        }
+        assert_eq!(
+            restarted.observe(&two, at + SETTLE * 2, MS),
+            Pass::default(),
+            "rung before the restart"
+        );
+        let pass = restarted.observe(&answered, at + SETTLE * 3, MS);
+        assert!(pass.rings.is_empty());
+        assert_eq!(
+            pass.withdrawn
+                .iter()
+                .map(|withdrawn| (withdrawn.key.clone(), withdrawn.went))
+                .collect::<Vec<_>>(),
+            [(
+                batch,
+                Went {
+                    computer: true,
+                    phone: true,
+                }
+            )],
+            "the batch's own tag, where it went (restored late: {restored_late})"
+        );
+        assert!(
+            pass.withdrawn[0].restored && pass.withdrawn[0].lead.is_some(),
+            "kept from before the restart, with the first line an older computer showed"
+        );
+    }
+
+    // A line's own notice, its pane brought back after the first read.
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let one = list(&[agent("w1:p1", true, 5)]);
+    {
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&list(&[]), at, MS);
+        notices.observe(&one, at, MS);
+        assert_eq!(notices.observe(&one, at + SETTLE, MS).rings.len(), 1);
+        notices.save().expect("a write owed").run();
+    }
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&list(&[]), at, MS);
+    assert_eq!(restarted.observe(&one, at + SETTLE, MS), Pass::default());
+    let pass = restarted.observe(&list(&[agent("w1:p1", false, 6)]), at + SETTLE * 2, MS);
+    assert_eq!(
+        pass.withdrawn
+            .iter()
+            .map(|withdrawn| withdrawn.key.pane_id.as_str())
+            .collect::<Vec<_>>(),
+        ["w1:p1"]
+    );
+}
+
+/// The vanished line's grace ends on the notifier's own deadline: the
+/// follower's timer is told it, and the pass it runs then, with nothing
+/// else changed, withdraws the notice.
+#[test]
+fn a_vanished_lines_grace_is_the_next_deadline_and_ends_in_its_withdrawal() {
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(&[]), at, MS);
+    let waiting = list(&[agent("w1:p1", true, 5)]);
+    notices.observe(&waiting, at, MS);
+    assert_eq!(notices.observe(&waiting, at + SETTLE, MS).rings.len(), 1);
+    assert_eq!(notices.next_due(), None, "nothing to wait for");
+    let gone_at = at + SETTLE * 2;
+    assert_eq!(notices.observe(&list(&[]), gone_at, MS), Pass::default());
+    let due = notices.next_due().expect("the grace's end");
+    assert_eq!(due, gone_at + VANISHED_TTL);
+    let pass = notices.observe(&list(&[]), due, MS);
+    assert_eq!(pass.withdrawn.len(), 1);
+    assert_eq!(notices.next_due(), None);
+}
+
+/// Each line belongs to the newest notice that rang for it: a standing
+/// line rung again with a new line beside it, window after window, leaves
+/// no older batch standing for it, so the notices that stand stay as few
+/// as the lines listed.
+#[test]
+fn notices_that_stand_stay_as_few_as_the_lines_listed() {
+    let mut notices = notifier();
+    let at = Instant::now();
+    notices.observe(&list(&[]), at, MS);
+    let mut now = at;
+    let mut withdrawn = 0;
+    for round in 0..20u64 {
+        let both = list(&[
+            agent("w1:p1", true, 100 + round),
+            agent("w2:p1", true, 100 + round),
+        ]);
+        notices.observe(&both, now, MS);
+        now += SETTLE;
+        let pass = notices.observe(&both, now, MS);
+        assert_eq!(pass.rings.len(), 1, "round {round}");
+        withdrawn += pass.withdrawn.len();
+        // The second line is answered; the first stands on.
+        let answered = list(&[
+            agent("w1:p1", true, 100 + round),
+            agent("w2:p1", false, 100 + round),
+        ]);
+        let pass = notices.observe(&answered, now, MS);
+        withdrawn += pass.withdrawn.len();
+        assert!(
+            notices.out.len() <= 2,
+            "round {round}: {} notices stand",
+            notices.out.len()
+        );
+    }
+    assert_eq!(withdrawn, 19, "each older batch was withdrawn");
+    assert_eq!(notices.out.len(), 1);
 }
