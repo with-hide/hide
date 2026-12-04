@@ -205,4 +205,11 @@ it("leads a thread tab back to its thread from its crumb and its menu, with no g
   expect(items).not.toContain("rename_tab");
   await act(async () => document.body.querySelector<HTMLElement>('[data-menu-item="thread:open"]')!.click());
   expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: 12 });
+
+  // Fifty newer threads push it out of the rows and nothing keeps it live: its tab keeps its name, which the core sends with it.
+  const titled = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [groups[0]!, { ...group, threads: [{ thread: 12, tab_id: "t1", title: "1.3.3 릴리스 점검" }] }] } };
+  await act(async () => useShellStore.setState({ deskThreads: { rows: [], live_rows: [] } as never }));
+  await act(async () => root.render(<TooltipProvider><AgentAreas checkout={titled} actions={createActions(() => true)} /></TooltipProvider>));
+  const kept = container.querySelector('[data-tab="t1"] [data-tab-title][data-tab-thread="12"]')!;
+  expect([...kept.children].map((part) => part.textContent).slice(0, 2)).toEqual(["#12", "1.3.3 릴리스 점검"]);
 });

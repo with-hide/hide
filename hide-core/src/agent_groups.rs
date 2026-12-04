@@ -33,8 +33,13 @@ pub struct Group {
 }
 
 impl Group {
-    /// The group as a window reads it, with the tabs `tabs` it lists.
-    pub fn snapshot(&self, tabs: Vec<String>) -> crate::model::AgentGroupSnapshot {
+    /// The group as a window reads it, with the tabs `tabs` it lists and each
+    /// thread tab named by `title`, a thread's title by number.
+    pub fn snapshot(
+        &self,
+        tabs: Vec<String>,
+        title: &impl Fn(u64) -> Option<String>,
+    ) -> crate::model::AgentGroupSnapshot {
         crate::model::AgentGroupSnapshot {
             id: Some(self.id.clone()),
             name: Some(self.name.clone()),
@@ -47,6 +52,7 @@ impl Group {
                 .map(|(thread, tab)| crate::model::AgentGroupThreadSnapshot {
                     thread: *thread,
                     tab_id: tab.clone(),
+                    title: title(*thread),
                 })
                 .collect(),
         }
@@ -128,7 +134,12 @@ impl From<LayoutError> for GroupError {
 }
 
 impl WorkspaceView {
-    pub fn agent_groups_snapshot(&self) -> crate::model::AgentGroupsSnapshot {
+    /// The groups as a window reads them, each thread tab named by `title`,
+    /// a thread's title by number.
+    pub fn agent_groups_snapshot(
+        &self,
+        title: &impl Fn(u64) -> Option<String>,
+    ) -> crate::model::AgentGroupsSnapshot {
         crate::model::AgentGroupsSnapshot {
             selected: self.agent_groups.selected.clone(),
             groups: std::iter::once(ungrouped_snapshot(
@@ -138,12 +149,12 @@ impl WorkspaceView {
                     .map(|t| t.id.clone())
                     .collect(),
             ))
-            .chain(
-                self.agent_groups
-                    .items
-                    .iter()
-                    .map(|g| g.snapshot(g.layout.tree.displays().map(|t| t.id.clone()).collect())),
-            )
+            .chain(self.agent_groups.items.iter().map(|g| {
+                g.snapshot(
+                    g.layout.tree.displays().map(|t| t.id.clone()).collect(),
+                    title,
+                )
+            }))
             .collect(),
             drafts: self.agent_groups.drafts.iter().cloned().collect(),
             start_receipts: crate::runtime::group_starts::receipts(self),

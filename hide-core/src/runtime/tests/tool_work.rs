@@ -426,18 +426,33 @@ fn a_bot_threads_session_reaches_none_of_the_operators_lists() {
     assert!(asking.unlisted, "the phone reads the core's one decision");
 }
 
-/// Operator 2026-12-04: a thread's session in its thread tab is drawn in its
-/// checkout's tree, under the tab, and still reaches none of the other lists
+/// Operator 2026-12-04: a thread's session in a tab of its bot's group, its
+/// thread's tab or one the operator moved it to there, is drawn in its
+/// checkout's tree under the tab, and still reaches none of the other lists
 /// B20 keeps it out of; the phone reads the same `unlisted` as before.
 #[test]
-fn a_bot_threads_session_in_its_thread_tab_is_drawn_in_the_tree_alone() {
-    for doing in [Doing::Working, Doing::Question, Doing::Done] {
+fn a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_in_the_tree_alone() {
+    for (doing, thread_tab) in [
+        (Doing::Working, true),
+        (Doing::Question, true),
+        (Doing::Done, true),
+        (Doing::Working, false),
+    ] {
         let mut runtime = settled(vec![row(Owner::Bot, doing)]);
         assert_eq!(
             reach_in(&runtime),
             pool_only(),
-            "{doing:?}: no thread tab yet"
+            "{doing:?}: in no bot group yet"
         );
+        let threads = if thread_tab {
+            vec![crate::model::AgentGroupThreadSnapshot {
+                thread: 7,
+                tab_id: "work:tab".into(),
+                title: None,
+            }]
+        } else {
+            Vec::new()
+        };
         runtime.snapshot.navigator.workspaces[0].checkouts[0].agent_groups =
             Some(crate::model::AgentGroupsSnapshot {
                 selected: None,
@@ -447,10 +462,7 @@ fn a_bot_threads_session_in_its_thread_tab_is_drawn_in_the_tree_alone() {
                     tabs: vec!["work:tab".into()],
                     role: Some(crate::agent_groups::GroupRole::Desk),
                     bot: Some("hide".into()),
-                    threads: vec![crate::model::AgentGroupThreadSnapshot {
-                        thread: 7,
-                        tab_id: "work:tab".into(),
-                    }],
+                    threads,
                 }],
                 drafts: Vec::new(),
                 start_receipts: Vec::new(),
@@ -462,7 +474,7 @@ fn a_bot_threads_session_in_its_thread_tab_is_drawn_in_the_tree_alone() {
                 tree: true,
                 ..pool_only()
             },
-            "{doing:?}"
+            "{doing:?}, in its thread's tab: {thread_tab}"
         );
     }
 }

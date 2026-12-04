@@ -10,7 +10,8 @@ export type AgentItem = { id: string };
  */
 export type AgentGroup = { id: string | null; name: string | null; tabs: string[]; role?: "desk" | null; bot?: string | null; threads?: AgentGroupThread[] };
 /** A thread's tab in its bot's group: every session the thread starts in the checkout is split into it. */
-export type AgentGroupThread = { thread: number; tab_id: string };
+/** A thread's tab in its bot's group; `title` is the thread's, which a core before it sent none of. */
+export type AgentGroupThread = { thread: number; tab_id: string; title?: string };
 export type AgentStartReceipt = { request_id: string; group_id: string | null; area_id: string; draft_tab_id: string | null; live_tab_id: string | null; pane_id: string | null; add_pane: boolean; state: "pending" | "failed" | "ready"; agent_kind: string | null; agent_phase: string | null };
 export type CheckoutAgentGroups = { selected: string | null; groups: AgentGroup[]; drafts: string[]; start_receipts?: AgentStartReceipt[] };
 export type AgentStartTarget = { group_id: string | null; area_id: string; tab_id: string | null; add_pane: boolean };

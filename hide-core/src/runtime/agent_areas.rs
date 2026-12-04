@@ -1250,6 +1250,7 @@ impl Runtime {
                             .map(|t| t.id.clone())
                             .filter(listed)
                             .collect(),
+                        &|thread| self.desk.thread_title(thread),
                     )
                 }))
                 .collect()

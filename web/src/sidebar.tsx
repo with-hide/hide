@@ -1763,14 +1763,14 @@ function CollectionRows({ checkout, deviceId, collection, inset, guideColumn, gu
  */
 function ThreadTabLine({ tabId, thread, front, inset, disabled, onOpen }: { tabId: string; thread: NonNullable<ReturnType<typeof useThreadTab>>; front: boolean; inset: string; disabled: boolean; onOpen: () => void }) {
   const number = thread.tab.thread;
-  const label = threadTabName(number, thread.row);
+  const label = threadTabName(number, thread.title);
   return <div data-sidebar-tab-line={tabId} data-sidebar-thread-tab={number} className={cn("group/row relative rounded-sm", front ? "bg-secondary" : "hover:bg-accent")} style={{ height: TAB_LINE }}>
     <Hint label={label} reveals>
       <RowOverlayButton hover={false} data-sidebar-tab={tabId} disabled={disabled} aria-label={label} aria-current={front ? "true" : undefined} className="rounded-sm" onClick={onOpen} />
     </Hint>
     <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs" style={{ left: inset }}>
       <span className="shrink-0 text-caption text-muted-foreground tabular-nums">#{number}</span>
-      <span data-sidebar-tab-name="true" className="min-w-0 flex-1 truncate text-body text-foreground">{thread.row?.title ?? ""}</span>
+      <span data-sidebar-tab-name="true" className="min-w-0 flex-1 truncate text-body text-foreground">{thread.title ?? ""}</span>
       <StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} data-sidebar-thread-mark={thread.row?.mark ?? undefined} />
     </span>
   </div>;
