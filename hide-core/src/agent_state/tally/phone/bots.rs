@@ -81,6 +81,8 @@ pub struct PhoneThreadRow {
     pub bot: String,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
     pub title: String,
     pub files: u32,
@@ -280,6 +282,7 @@ impl PhoneThreadRow {
             bot: row.bot.clone(),
             at_unix_ms: row.at_unix_ms,
             last_at_unix_ms: row.last_at_unix_ms,
+            last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
             files: row.files,
@@ -401,6 +404,7 @@ mod tests {
             opener: DeskThreadOpener::Operator,
             at_unix_ms: number,
             last_at_unix_ms: number,
+            last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
             text: "secret first post past its title".into(),
@@ -520,6 +524,8 @@ mod tests {
     fn a_row_s_line_is_the_summary_then_the_words_and_none_for_a_session() {
         let mut summed = row(1, "hide");
         summed.summary = Some("한 줄 요약".into());
+        summed.last_at_unix_ms = 100;
+        summed.last_reply_at_unix_ms = Some(50);
         let mut started = row(2, "hide");
         started.preview = Some(DeskThreadPreview::Job {
             job_id: "secret-job".into(),
@@ -536,6 +542,11 @@ mod tests {
             })
         );
         assert_eq!(bots.row(2).unwrap().line, None);
+        let with_time = serde_json::to_value(bots.row(1).unwrap()).unwrap();
+        assert_eq!(with_time["last_at_unix_ms"], 100);
+        assert_eq!(with_time["last_reply_at_unix_ms"], 50);
+        let without_time = serde_json::to_value(bots.row(2).unwrap()).unwrap();
+        assert!(without_time.get("last_reply_at_unix_ms").is_none());
     }
 
     /// Past the frame's budget the oldest rows go first and are counted,

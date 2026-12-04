@@ -35,6 +35,7 @@
   --text-subhead: calc(14px * var(--interface-scale, 1));
   --text-title: calc(15px * var(--interface-scale, 1));
   --text-headline: calc(18px * var(--interface-scale, 1));
+  --radius-reply-bar-agent: 3px;
 }
 
 @theme inline {
@@ -278,7 +279,7 @@
   --size-bot-face-large: 44px;
   --size-bot-face-badge-message: 10px;
   --size-selected-edge: 2px;
-  --size-reply-bar-dot-ring: 1.5px;
+  --size-reply-bar-badge-ring: 1.5px;
   --size-desk-composer-text-max: 160px;
   --size-tool-rail: 48px;
   --size-tool-rail-button: 40px;
