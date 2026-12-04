@@ -30,6 +30,7 @@ export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
   { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
   { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, its ✕ at the strip's end, a Conductor's tab wears the mission mark, and the replies tab gathers their 뷰, missions and PRs in one row (PRD Hide Bot 2 B39, B47, B48; Doop ⑦ 12-04)" },
+  { state: "workspace", label: "③ A thread whose sessions stand in its tab in the Workspace: 작업공간 ↗ led by one mark per session there, working, the operator's turn, at rest, while a session on a tab of its own adds none (Doop Bot group tab 12-04 ④)" },
   { state: "conductor", label: "③ A Conductor's tab: one row of the pane head's own parts, 뷰 · mission · PR, then its children and tools (Doop page 봇 스레드 위쪽 정리, frame ⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
@@ -113,6 +114,27 @@ function projectRow(project: (typeof PROJECTS)[number]) {
 
 const OPEN: Partial<Record<SceneState, number>> = { thread: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
 
+/** The thread the workspace scene opens: the one the tabs scenes open, its sessions now in a tab of its own. */
+const WORKSPACE_THREAD = 42;
+
+/** The thread tab the workspace scene's sessions stand in. */
+const THREAD_TAB = "tab-thread-42";
+
+/**
+ * The workspace scene's project: its checkout holds the thread's tab, in its bot's group as the core names it, with the
+ * panes of the sessions standing there.
+ */
+function threadTabProject(thread: number, panes: readonly string[]) {
+  const project = projectRow(PROJECTS[1]!);
+  const [checkout] = project.checkouts;
+  const tab = { id: THREAD_TAB, workspace_id: project.id, checkout_id: checkout!.id, label: null, empty: false, delegated: false, panes: panes.map((id) => ({ id })) };
+  const agent_groups = { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: [] }, { id: "g-bot", name: "Hide Bot", tabs: [THREAD_TAB], role: "desk", bot: null, threads: [{ thread, tab_id: THREAD_TAB }] }] };
+  return { ...project, checkouts: [{ ...checkout!, has_panes: true, tabs: [tab], agent_groups }] };
+}
+
+/** The marks the workspace scene's sessions wear: one works, one asks the operator, one rests; the drawing's `●●○`. */
+const WORKSPACE_MARKS: Readonly<Record<string, DeskJob["mark"]>> = { mention: "going", gallery: "turn", release: "quiet" };
+
 /** A thread's pull request, as a session's row lists it. */
 function pull(number: number, state: SessionPull["state"], title: string): SessionPull {
   return { url: `https://github.com/with-hide/hide/pull/${number}`, number, title, state, own: true, holders: [], stale: false, last_read_at_unix_ms: null };
@@ -161,10 +183,11 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   ], [now]);
 
   useLayoutEffect(() => {
-    const thread = OPEN[state] ?? null;
+    const thread = state === "workspace" ? WORKSPACE_THREAD : (OPEN[state] ?? null);
     const many = state === "tabs" || state === "conductor";
-    const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : [];
-    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
+    const tabbed = state === "workspace";
+    const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : tabbed ? ["gallery", "release"] : [];
+    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(tabbed && card.id in WORKSPACE_MARKS ? { mark: WORKSPACE_MARKS[card.id]! } : {}), ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
     const sessions = many ? sessionRows(now, cards) : null;
     const opened = list.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
@@ -179,7 +202,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } }, deskLive: null,
       agents: sessions?.agents ?? [],
-      rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
+      rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
     } as never);
     const room = thread === null ? DESK_ROOM_CLOSED : state === "conductor" ? openSession(DESK_ROOM_CLOSED, jobs.conductor!.pane_id!, { thread }) : openThread(DESK_ROOM_CLOSED, thread);

@@ -97,8 +97,12 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
     expect(line.textContent).toContain("#12");
     expect(line.textContent).toContain("1.3.3 릴리스 점검");
     expect(line.querySelector('[data-sidebar-thread-mark="turn"]')).not.toBeNull();
-    // An ordinary group of the operator's brings the ungrouped header back.
+    // Pushed out of the rows by fifty newer threads, its line keeps the title the core sends with the tab.
     const rest = useShellStore.getState().rest!;
+    const titled = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [checkout.agent_groups!.groups[0]!, { ...botGroup, threads: [{ thread: 12, tab_id: "thread-12", title: "1.3.3 릴리스 점검" }] }] } };
+    await act(async () => useShellStore.setState({ deskThreads: { rows: [], live_rows: [] } as unknown as DeskThreadsSection, rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...workspace, checkouts: [titled] }] } } }));
+    expect(container.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-tab-name]')?.textContent).toBe("1.3.3 릴리스 점검");
+    // An ordinary group of the operator's brings the ungrouped header back.
     const grouped = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [...checkout.agent_groups!.groups, { id: "work", name: "작업", tabs: [] }] } };
     await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...workspace, checkouts: [grouped] }] } } }));
     expect(container.querySelector('[data-sidebar-group-select="ungrouped"]')).not.toBeNull();

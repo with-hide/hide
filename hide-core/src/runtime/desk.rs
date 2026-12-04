@@ -3504,6 +3504,15 @@ impl Runtime {
     }
 }
 
+impl Desk {
+    /// Thread `number`'s title, as its rows show it, from the index, which
+    /// keeps every thread and not only the rows' newest; none for a thread
+    /// it no longer has, or before it is read.
+    pub(in crate::runtime) fn thread_title(&self, number: u64) -> Option<String> {
+        self.threads.line(number).map(threads::thread_title)
+    }
+}
+
 #[cfg(test)]
 impl Desk {
     /// Seat 0, the seat a test of one thread uses.

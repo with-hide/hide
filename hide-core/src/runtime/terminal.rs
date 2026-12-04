@@ -318,6 +318,7 @@ impl Runtime {
         self.reconcile_attachment_target();
         self.wheel_before_attach.retain(|pane_id, _| keep(pane_id));
         self.terminal_sizes.retain(|pane_id, _| keep(pane_id));
+        self.pane_tab_cells.retain(|pane_id, _| keep(pane_id));
         self.floor_reports.retain(&keep);
         let close_held_panes = self
             .close_operations
@@ -984,6 +985,7 @@ impl Runtime {
                     Ok(_) => {
                         // The stamp stays until the layout shows the move
                         // (`relocate_delegated_child_panes`).
+                        self.relocation_answered(&pane_id);
                         self.push_diagnostic(
                             "lineage.relocated",
                             format!(
@@ -991,7 +993,20 @@ impl Runtime {
                             ),
                         );
                     }
+                    // The move may have happened: what a fresh layout shows
+                    // decides, never a second move sent blind.
+                    Err(error) if error.is_ambiguous() => {
+                        self.relocation_answered(&pane_id);
+                        self.push_diagnostic(
+                            "lineage.relocate_unknown",
+                            format!(
+                                "The answer to moving pane {pane_id} was lost: {}",
+                                error.message()
+                            ),
+                        );
+                    }
                     Err(error) => {
+                        self.relocation_refused(&pane_id);
                         // The request's stamp stays, so the next attempt waits
                         // out RELOCATION_RETRY_INTERVAL_MS: dropping it here
                         // re-sent a refused move on every tick.

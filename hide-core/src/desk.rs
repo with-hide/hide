@@ -1360,6 +1360,13 @@ pub(crate) struct JobMark {
     /// group every bot shared); leaving it after that is the operator's
     /// move (B37).
     pub grouped: bool,
+    /// Hide placed its pane where its thread's sessions go, in its bot's own
+    /// group (ADR 0066, A thread's tab), recorded as it did so; anywhere else
+    /// after that is the operator's move, another bot's group too. False in
+    /// a mark an older Hide saved, whose `grouped` can be the group every
+    /// bot shared, which the update hands to each session's own bot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot_placed: bool,
     pub moved_out: bool,
     pub closed: bool,
     /// The operator typed into its terminal (B36).
@@ -1373,6 +1380,24 @@ pub(crate) struct JobMark {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub glanced: bool,
     pub changed_at_ms: u64,
+}
+
+impl JobMark {
+    /// Makes the mark about `pane`: a start retried in a new pane is placed
+    /// and listed again, so what it said of the pane before starts over; a
+    /// mark saved before it named its pane is about the pane there now.
+    pub(crate) fn follow_pane(&mut self, pane: &str) {
+        if self.pane.as_deref() == Some(pane) {
+            return;
+        }
+        if self.pane.is_some() {
+            self.grouped = false;
+            self.bot_placed = false;
+            self.moved_out = false;
+            self.glanced = false;
+        }
+        self.pane = Some(pane.to_owned());
+    }
 }
 
 const SCHEMA_VERSION: u32 = 1;

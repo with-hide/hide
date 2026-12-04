@@ -225,6 +225,22 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   );
 }
 
+/**
+ * The status marks before `작업공간 ↗`: one per session standing in the thread's tab, the mark its session tab wears,
+ * so how many run there and whose move is next read at a glance (Doop `Bot group tab 12-04` ④, the drawing's `●●○`).
+ * One name says them all, the count and how many work, since a row of dots has no words of its own.
+ */
+function WorkspaceMarks({ sessions }: { sessions: readonly ThreadSessionTab[] }) {
+  const { t } = useInterfaceTranslation();
+  if (sessions.length === 0) return null;
+  const working = sessions.filter((tab) => tab.card?.mark === "going").length;
+  return (
+    <span role="img" aria-label={t("desk.panel.workspaceSessions", { count: sessions.length, working })} className="inline-flex shrink-0 items-center pr-xxs" data-desk-thread-workspace-marks={sessions.length}>
+      {sessions.map((tab) => <StatusMark key={tab.job} mark={tab.card?.mark ?? null} read={tab.card?.mark_read ?? false} data-desk-thread-workspace-mark={tab.job} />)}
+    </span>
+  );
+}
+
 /** The session tabs' edges faded where a tab is hidden past them, as a code block's are. */
 const SLIDE_FADE: Record<string, string | undefined> = {
   "true-false": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl))]",
@@ -299,13 +315,14 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
 /**
  * The thread's top (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html; Doop page `봇 스레드 위쪽 정리 (12-04)`,
  * frame ⑦): one tab strip, `답글 n` at the left and a tab per session the thread started after it, then, while the
- * thread has a tab in the Workspace, `작업공간 ↗` (Doop `Bot group tab 12-04` ④), and the thread's `✕`, which goes
+ * thread has a tab in the Workspace, `작업공간 ↗` led by a status mark per session standing in that tab (Doop `Bot group
+ * tab 12-04` ④, `WorkspaceButton`), and the thread's `✕`, which goes
  * back to 개요, at its right end. No line above it names the bot, its agent or its model: the reply box's agent
  * bar and a session's own name them. Past the strip's width the session tabs slide under `답글 n`, by two fingers or
  * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
  * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
  */
-export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose, onWorkspace }: {
+export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose, workspace }: {
   /** The thread's number. */
   thread: number;
   replies: number;
@@ -313,8 +330,11 @@ export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSes
   active: string | null;
   onReplies: () => void;
   onSession: (tab: ThreadSessionTab) => void;
-  /** `작업공간 ↗` at the strip's right end, which opens the thread's tab (Doop `Bot group tab 12-04` ④); absent while the thread has none. */
-  onWorkspace?: () => void;
+  /**
+   * `작업공간 ↗` at the strip's right end, which opens the thread's tab (Doop `Bot group tab 12-04` ④), and the sessions
+   * standing in that tab, in the order the thread started them; absent while the thread has none.
+   */
+  workspace?: { sessions: readonly ThreadSessionTab[]; onOpen: () => void };
   /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
   onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
   onClose: () => void;
@@ -375,8 +395,9 @@ export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSes
           })}
         </div>
       </TabsList>
-      {onWorkspace ? (
-        <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={onWorkspace}>
+      {workspace ? (
+        <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={workspace.onOpen}>
+          <WorkspaceMarks sessions={workspace.sessions} />
           {t("desk.panel.workspace")}
           <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
         </Button>

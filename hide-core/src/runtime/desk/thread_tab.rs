@@ -24,7 +24,8 @@ pub(in crate::runtime) enum ThreadPlace {
     /// runs the placing step again, which places it then.
     Unread,
     /// Its tab could not join its bot's group (the checkout's groups are
-    /// full); asked again after the relocation interval.
+    /// full) or become its thread's tab; asked again after the relocation
+    /// interval.
     Retry,
 }
 
@@ -54,20 +55,26 @@ const UNMEASURED_TAB: (f64, f64) = (160.0, 44.0);
 
 impl Runtime {
     /// Where the session in `pane` of this machine, which thread `thread`
-    /// started, goes now; see the module. A session the operator closed, or
-    /// moved out of its bot's group once it was placed, stays where they
-    /// left it, and so does one an older Hide placed in the group every bot
-    /// shared: it moves to its own bot's group without an engine move.
-    pub(in crate::runtime) fn desk_thread_place(&mut self, pane: &str, thread: u64) -> ThreadPlace {
+    /// started by the spawn `intent`, goes now; see the module. Once Hide
+    /// placed it, it stays wherever the operator puts it, and so does a
+    /// session they closed or moved out of the group an older Hide kept for
+    /// every bot. One an older Hide placed in that group is handed to its own
+    /// bot's group by membership when it is its thread's first there, and
+    /// joins its thread's tab when the thread has one.
+    pub(in crate::runtime) fn desk_thread_place(
+        &mut self,
+        pane: &str,
+        thread: u64,
+        intent: &str,
+    ) -> ThreadPlace {
+        let mut mark = self.desk_mark(intent).cloned().unwrap_or_default();
+        mark.follow_pane(pane);
+        if mark.bot_placed || mark.closed || mark.moved_out || self.desk_pane_closed(pane) {
+            return ThreadPlace::Settled;
+        }
         let Some(bot) = self.desk_thread_bot(thread) else {
             return ThreadPlace::Settled;
         };
-        let Some(mark) = self.desk_job_mark_of_pane(pane) else {
-            return ThreadPlace::Settled;
-        };
-        if mark.closed || mark.moved_out || self.desk_pane_closed(pane) {
-            return ThreadPlace::Settled;
-        }
         let Some((path, tab, standing)) = self.desk_job_standing(pane, &bot) else {
             return ThreadPlace::Settled;
         };
@@ -78,36 +85,55 @@ impl Runtime {
             .and_then(|view| view.thread_tab(&bot, thread))
             .map(str::to_owned);
         match (standing, thread_tab) {
-            (Standing::Own, Some(_)) => ThreadPlace::Settled,
-            // In its bot's group, its thread's tab closed or never made.
-            (Standing::Own, None) => {
-                self.desk_adopt_thread_tab(&path, &tab, &bot, thread);
+            (Standing::Own, Some(thread_tab)) if thread_tab == tab => {
+                self.desk_placed(intent, pane);
                 ThreadPlace::Settled
             }
-            // Placed once and taken out since: the operator's move.
-            (Standing::Operator, _) if mark.grouped => ThreadPlace::Settled,
-            (Standing::Operator, Some(thread_tab)) => {
-                match self.desk_thread_halved(&thread_tab, thread) {
-                    Some((target, down)) => ThreadPlace::Join(ThreadJoin {
-                        tab: thread_tab,
-                        target,
-                        down,
-                    }),
-                    // Its layout is not read yet.
-                    None => ThreadPlace::Unread,
+            // In its bot's group, its thread's tab closed or never made.
+            (Standing::Own, None) => {
+                if !self.desk_adopt_thread_tab(&path, &tab, &bot, thread) {
+                    return ThreadPlace::Retry;
                 }
+                self.desk_placed(intent, pane);
+                ThreadPlace::Settled
             }
+            // An older Hide placed it and the operator took it out since.
+            (Standing::Operator, _) if mark.grouped => ThreadPlace::Settled,
+            // A later session of the thread, wherever it opened: in a tab of
+            // its own, or in one an older Hide gave it in a bot's group.
+            (_, Some(thread_tab)) => match self.desk_thread_halved(&thread_tab, thread) {
+                Some((target, down)) => ThreadPlace::Join(ThreadJoin {
+                    tab: thread_tab,
+                    target,
+                    down,
+                }),
+                // Its layout is not read yet.
+                None => ThreadPlace::Unread,
+            },
             // The thread's first session here, or the first after its tab
             // closed, makes its tab; an older Hide's tab of it moves to its
             // own bot's group as it is.
-            (_, _) => {
-                if self.desk_tab_to_thread(&path, &tab, &bot, thread) {
-                    ThreadPlace::Settled
-                } else {
-                    ThreadPlace::Retry
+            (_, None) => {
+                if !self.desk_tab_to_thread(&path, &tab, &bot, thread) {
+                    return ThreadPlace::Retry;
                 }
+                self.desk_placed(intent, pane);
+                ThreadPlace::Settled
             }
         }
+    }
+
+    /// Records that Hide placed the session in `pane`, which the spawn
+    /// `intent` started, as it places it: the operator can move it on before
+    /// the jobs' pass reads its group (`refresh_desk_jobs`), and that move is
+    /// theirs.
+    fn desk_placed(&mut self, intent: &str, pane: &str) {
+        let mark = self.desk_mark_mut(intent);
+        mark.follow_pane(pane);
+        mark.grouped = true;
+        mark.bot_placed = true;
+        mark.changed_at_ms = crate::links::now_ms();
+        self.save_desk();
     }
 
     /// Every bot group follows its bot (`WorkspaceView::follow_bots`): its
@@ -137,37 +163,6 @@ impl Runtime {
             self.prune_agent_group_canvases(key);
         }
         self.persist_workspace_views();
-    }
-
-    /// The mark of the job of Hide Bot's whose session is in `pane`, with
-    /// what it says of a pane before this one reset, as the jobs' pass
-    /// reads it (`refresh_desk_jobs`); none for a pane no spawn of Hide
-    /// Bot's opened.
-    fn desk_job_mark_of_pane(&self, pane: &str) -> Option<crate::desk::JobMark> {
-        let ledger = self.delivery_state().ok()?;
-        let owners: std::collections::HashSet<&str> = ledger
-            .agents
-            .iter()
-            .filter(|agent| agent.actor.desk_owned())
-            .map(|agent| agent.id.as_str())
-            .collect();
-        let spawn = ledger.spawns.iter().rev().find(|spawn| {
-            owners.contains(spawn.parent.as_str())
-                && spawn.machine.is_none()
-                && spawn
-                    .child
-                    .as_ref()
-                    .and_then(|child| ledger.agents.iter().find(|agent| &agent.id == child))
-                    .map(|agent| agent.actor.pane_id.as_str())
-                    .or(spawn.pane.as_deref())
-                    == Some(pane)
-        })?;
-        let mut mark = self.desk_mark(&spawn.intent).cloned().unwrap_or_default();
-        if mark.pane.as_deref().is_some_and(|before| before != pane) {
-            mark.grouped = false;
-            mark.moved_out = false;
-        }
-        Some(mark)
     }
 
     /// The checkout path and tab holding `pane` on this machine, and where
@@ -253,18 +248,50 @@ impl Runtime {
         moved
     }
 
-    /// `tab`, in bot `bot`'s group, becomes thread `thread`'s tab.
-    fn desk_adopt_thread_tab(&mut self, path: &str, tab: &str, bot: &str, thread: u64) {
+    /// `tab`, in bot `bot`'s group, becomes thread `thread`'s tab; false
+    /// when it could not.
+    fn desk_adopt_thread_tab(&mut self, path: &str, tab: &str, bot: &str, thread: u64) -> bool {
         let Some(view) = self
             .workspace_views
             .as_mut()
             .and_then(|store| store.views.get_mut(self.node.as_str(), path))
         else {
-            return;
+            return false;
         };
-        if view.set_thread_tab(bot, thread, tab).is_ok() {
+        let adopted = view.set_thread_tab(bot, thread, tab).is_ok();
+        if adopted {
             self.persist_workspace_views();
         }
+        adopted
+    }
+
+    /// A window measured `pane` at `rows` by `columns`: its tab's size, read
+    /// through the pane's share of the tab's layout as it stands now (the
+    /// whole tab while zoomed), is what a later join of that tab is cut by
+    /// ([`halved`]). Measured once per size the window reports, so a drag
+    /// adds one walk of the tab's layout per report.
+    pub(in crate::runtime) fn measure_pane_tab(&mut self, pane: &str, (rows, columns): (u16, u16)) {
+        let Some(layout) = self.layout_holding_pane(pane) else {
+            return;
+        };
+        let share = if layout.zoomed {
+            Some((1.0, 1.0))
+        } else {
+            let mut leaves = Vec::new();
+            shares(&layout.root, 1.0, 1.0, &mut leaves);
+            leaves
+                .into_iter()
+                .find(|(leaf, _, _)| *leaf == pane)
+                .map(|(_, width, height)| (width, height))
+        };
+        let Some((width, height)) = share.filter(|(width, height)| *width > 0.0 && *height > 0.0)
+        else {
+            return;
+        };
+        self.pane_tab_cells.insert(
+            pane.to_owned(),
+            (f64::from(columns) / width, f64::from(rows) / height),
+        );
     }
 
     /// The pane of thread `thread`'s tab `tab` its next session halves, and
@@ -304,7 +331,7 @@ impl Runtime {
         };
         halved(
             &layout.root,
-            |pane| self.terminal_sizes.get(pane).copied(),
+            |pane| self.pane_tab_cells.get(pane).copied(),
             age,
         )
     }
@@ -316,23 +343,21 @@ impl Runtime {
 /// it did not start is older than every one it did), cut across its long
 /// side, so downward when it is taller than wide. A terminal cell is about
 /// twice as tall as it is wide, so a pane is wider than tall when its
-/// columns are at least twice its rows. `cells` is a pane's (rows, columns)
-/// as its window measured it; a tab whose panes no window measured is taken
-/// at [`UNMEASURED_TAB`].
+/// columns are at least twice its rows. `tab` is the tab's (columns, rows)
+/// as a window measured one of its panes, read through that pane's share at
+/// that time (`Runtime::measure_pane_tab`); a tab whose panes no window
+/// measured is taken at [`UNMEASURED_TAB`].
 fn halved(
     root: &PaneLayoutNodeSnapshot,
-    cells: impl Fn(&str) -> Option<(u16, u16)>,
+    tab: impl Fn(&str) -> Option<(f64, f64)>,
     age: impl Fn(&str) -> Option<usize>,
 ) -> Option<(String, bool)> {
     let mut leaves = Vec::new();
     shares(root, 1.0, 1.0, &mut leaves);
-    // The tab's size in cells, from any pane a window measured.
+    // The tab's columns and rows, from any pane a window measured.
     let (columns, rows) = leaves
         .iter()
-        .find_map(|(pane, width, height)| {
-            let (rows, columns) = cells(pane)?;
-            Some((f64::from(columns) / width, f64::from(rows) / height))
-        })
+        .find_map(|(pane, _, _)| tab(pane))
         .unwrap_or(UNMEASURED_TAB);
     let (pane, width, height) = leaves.into_iter().max_by(|a, b| {
         let (left, right) = (a.1 * a.2, b.1 * b.2);
@@ -406,32 +431,20 @@ mod tests {
     fn a_new_session_halves_the_largest_pane_across_its_long_side_newest_first() {
         use PaneLayoutDirection::{Down, Right};
         let age = |pane: &str| pane.strip_prefix('s').and_then(|n| n.parse().ok());
-        // A window measured the panes as the drawing numbers them.
-        let measured = |rows, columns| move |_: &str| Some((rows, columns));
+        // A window measured the drawing's tab.
+        let measured = |_: &str| Some((160.0, 44.0));
         let one = pane("s1");
-        assert_eq!(
-            halved(&one, measured(44, 160), age),
-            Some(("s1".into(), false))
-        );
+        assert_eq!(halved(&one, measured, age), Some(("s1".into(), false)));
         let two = split(Right, pane("s1"), pane("s2"));
-        assert_eq!(
-            halved(&two, measured(44, 80), age),
-            Some(("s2".into(), true))
-        );
+        assert_eq!(halved(&two, measured, age), Some(("s2".into(), true)));
         let three = split(Right, pane("s1"), split(Down, pane("s2"), pane("s3")));
-        assert_eq!(
-            halved(&three, measured(44, 80), age),
-            Some(("s1".into(), true))
-        );
+        assert_eq!(halved(&three, measured, age), Some(("s1".into(), true)));
         let four = split(
             Right,
             split(Down, pane("s1"), pane("s4")),
             split(Down, pane("s2"), pane("s3")),
         );
-        assert_eq!(
-            halved(&four, measured(21, 80), age),
-            Some(("s4".into(), false))
-        );
+        assert_eq!(halved(&four, measured, age), Some(("s4".into(), false)));
         // A tab no window measured reads the same at a window's usual shape.
         let unmeasured = |_: &str| None;
         assert_eq!(halved(&two, unmeasured, age), Some(("s2".into(), true)));

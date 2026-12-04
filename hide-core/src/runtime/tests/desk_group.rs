@@ -31,10 +31,19 @@ fn setup_in(tabs: &[&str]) -> Runtime {
     runtime.sync_workspace_view();
     runtime.start_test_desk();
     let thread = runtime.test_new_thread();
+    started_in(&mut runtime, thread, &[], tabs);
+    runtime
+}
+
+/// Thread `thread`, which started its sessions in the panes of `before`,
+/// starts one more in the pane of each of `tabs`, in that order: the ledger
+/// as the core installs it then, and the sessions' rows.
+fn started_in(runtime: &mut Runtime, thread: u64, before: &[&str], tabs: &[&str]) {
     let mut ledger = Ledger::default();
     let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
     let origin = register(&mut ledger, &actor);
-    for (at, tab) in tabs.iter().enumerate() {
+    let all: Vec<&str> = before.iter().chain(tabs).copied().collect();
+    for (at, tab) in all.iter().enumerate() {
         let pane = format!("{tab}:p");
         let branch = format!("fix{at}");
         spawn(
@@ -51,11 +60,12 @@ fn setup_in(tabs: &[&str]) -> Runtime {
             },
         )
         .unwrap();
-        runtime.test_thread_started(thread, None, &format!("intent-{branch}"));
+        if at >= before.len() {
+            runtime.test_thread_started(thread, None, &format!("intent-{branch}"));
+        }
     }
-    install(&mut runtime, ledger);
-    thread_rows(&mut runtime, thread, tabs);
-    runtime
+    install(runtime, ledger);
+    thread_rows(runtime, thread, &all);
 }
 
 /// The ledger as the core installs it.
@@ -83,6 +93,112 @@ fn thread_rows(runtime: &mut Runtime, thread: u64, tabs: &[&str]) {
     for row in &mut runtime.snapshot.navigator.agents {
         row.bot_thread = Some(thread);
     }
+}
+
+/// The spawn that started the session in `pane`, as the threads' work
+/// names it.
+fn intent_of(runtime: &Runtime, pane: &str) -> String {
+    runtime
+        .hide_started
+        .bot_work
+        .iter()
+        .find(|work| work.pane(crate::node::TEST_NODE) == pane)
+        .and_then(|work| work.intent.clone())
+        .expect("a session the thread started")
+}
+
+/// The thread tab a join of the session in `pane` holds, while it does.
+fn joining(runtime: &Runtime, pane: &str) -> Option<String> {
+    runtime
+        .pane_relocations_in_flight
+        .get(pane)
+        .and_then(|asked| asked.join.as_ref())
+        .map(|join| join.into.clone())
+}
+
+/// The engine's answer to the join of `pane` into `tab`: done, refused
+/// (`Err(Some(_))`), or lost on its way (`Err(None)`).
+fn answer(runtime: &mut Runtime, pane: &str, tab: &str, outcome: Result<(), Option<&str>>) {
+    let action = PaneControlAction::MoveBeside {
+        pane_id: pane.to_owned(),
+        tab_id: tab.to_owned(),
+        target_pane_id: format!("{tab}:p"),
+        down: false,
+    };
+    let result = match outcome {
+        Ok(()) => Ok(crate::live::PaneControlOutcome::Acknowledged {
+            created_pane_id: None,
+        }),
+        Err(Some(refusal)) => Err(crate::live::ControlFailure::Definite(refusal.to_owned())),
+        Err(None) => Err(crate::live::ControlFailure::Ambiguous(
+            "the answer never came".to_owned(),
+        )),
+    };
+    runtime.ingest_pane_control_failure_with_generation(action, result, 3, None);
+}
+
+/// The engine's session with every tab as it was, read again (a layout read
+/// before a move's answer), and the placing pass that reads it with the rows
+/// of the sessions `rows`, each its thread's and the tab it started in.
+fn unmoved(runtime: &mut Runtime, rows: &[(u64, &str)]) {
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
+    runtime.sync_workspace_view();
+    started_rows(runtime, rows);
+    place(runtime);
+}
+
+/// The engine's session with `joined`'s session moved into `into`, and the
+/// placing pass that reads it with the rows `rows`.
+fn landed(runtime: &mut Runtime, into: &str, joined: &str, rows: &[(u64, &str)]) {
+    runtime.ingest_session(Ok(joined_payload(into, joined)));
+    runtime.sync_workspace_view();
+    started_rows(runtime, rows);
+    place(runtime);
+}
+
+/// What a restart reads back: the views file and Desk's marks as they were
+/// saved; no move in flight survives it.
+fn reopen(runtime: &mut Runtime) {
+    let path = runtime.workspace_views.as_ref().unwrap().path.clone();
+    let panel = (
+        runtime.snapshot.ui_state.right_panel_visible,
+        runtime.snapshot.ui_state.right_panel_section,
+    );
+    runtime.workspace_views =
+        Some(crate::runtime::workspace_view::WorkspaceViewStore::open(path, panel).0);
+    let marks = serde_json::to_value(&runtime.test_desk_stored().marks).unwrap();
+    runtime.test_desk_stored().marks = serde_json::from_value(marks).unwrap();
+    runtime.pane_relocations_in_flight.clear();
+    runtime.sync_workspace_view();
+}
+
+/// The operator's split of `tab`'s pane, the terminal in front, and how
+/// many of `tab`'s geometry operations wait their turn after it.
+fn split_queued(runtime: &mut Runtime, tab: &str) -> usize {
+    runtime.snapshot.terminal.pane_id = Some(format!("{tab}:p"));
+    runtime.dispatch_json(&explorer_event(
+        "create_pane",
+        json!({"tab_id": tab, "cwd": PATH, "command": null, "direction": "down"}),
+    ));
+    queued(runtime, tab)
+}
+
+fn queued(runtime: &Runtime, tab: &str) -> usize {
+    runtime
+        .pane_operations
+        .values()
+        .filter(|operation| operation.scope_id == tab && operation.phase == "queued")
+        .count()
+}
+
+/// The operator's close of the whole tab `tab`: whether it started.
+fn close_tab(runtime: &mut Runtime, tab: &str) -> bool {
+    let before = runtime.close_operations.len();
+    runtime.dispatch_json(&explorer_event(
+        "close_tab",
+        json!({"tab_id": tab, "confirmed": true}),
+    ));
+    runtime.close_operations.len() > before
 }
 
 /// Runs the step that places panes, as an engine update does.
@@ -187,7 +303,8 @@ fn a_thread_s_first_session_makes_its_tab_in_its_bot_s_group_and_the_screen_stay
         group.threads,
         [crate::model::AgentGroupThreadSnapshot {
             thread,
-            tab_id: TABS[1].into()
+            tab_id: TABS[1].into(),
+            title: Some("test".into()),
         }]
     );
     assert_eq!(job_state(&runtime), DeskJobState::Open);
@@ -256,9 +373,13 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
         runtime
             .pane_relocations_in_flight
             .get(pane)
-            .map(|asked| asked.into.clone())
+            .map(|asked| asked.join.as_ref().map(|join| join.into.clone()))
     };
-    let join = |runtime: &mut Runtime, pane: &str| match runtime.desk_thread_place(pane, thread) {
+    let join = |runtime: &mut Runtime, pane: &str| match runtime.desk_thread_place(
+        pane,
+        thread,
+        &intent_of(runtime, pane),
+    ) {
         crate::runtime::desk::thread_tab::ThreadPlace::Join(join) => {
             (join.tab, join.target, join.down)
         }
@@ -309,7 +430,7 @@ fn a_session_waiting_for_its_thread_tab_s_layout_joins_on_the_pass_that_reads_it
         runtime
             .pane_relocations_in_flight
             .get(pane)
-            .map(|asked| asked.into.clone())
+            .map(|asked| asked.join.as_ref().map(|join| join.into.clone()))
     };
     place(&mut runtime);
     assert_eq!(
@@ -352,7 +473,7 @@ fn sessions_found_together_make_the_thread_tab_where_the_first_started() {
         runtime
             .pane_relocations_in_flight
             .get("w-order:t3:p")
-            .map(|asked| asked.into.clone()),
+            .map(|asked| asked.join.as_ref().map(|join| join.into.clone())),
         Some(Some(TABS[1].to_owned())),
         "the second started joins first"
     );
@@ -362,9 +483,8 @@ fn sessions_found_together_make_the_thread_tab_where_the_first_started() {
 /// session, as its first was.
 #[test]
 fn a_closed_thread_tab_is_made_again_by_the_thread_s_next_session() {
-    let mut runtime = setup_in(&[TABS[1], TABS[2]]);
+    let mut runtime = setup_in(&[TABS[1]]);
     let thread = runtime.test_thread();
-    thread_rows(&mut runtime, thread, &[TABS[1]]);
     place(&mut runtime);
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 
@@ -374,7 +494,7 @@ fn a_closed_thread_tab_is_made_again_by_the_thread_s_next_session() {
     let group = bot_group(&runtime, "hide").unwrap();
     assert!(group.threads.is_empty(), "its tab closed with it");
 
-    thread_rows(&mut runtime, thread, &[TABS[2]]);
+    started_in(&mut runtime, thread, &[TABS[1]], &[TABS[2]]);
     place(&mut runtime);
     let group = bot_group(&runtime, "hide").unwrap();
     assert_eq!(group.tabs, [TABS[2]]);
@@ -382,37 +502,38 @@ fn a_closed_thread_tab_is_made_again_by_the_thread_s_next_session() {
     assert!(runtime.pane_relocations_in_flight.is_empty());
 }
 
-/// The one group an older Hide kept for every bot is the default bot's after
-/// an update, and each session in it that another bot's thread started moves
-/// to that bot's group as it is, making its thread's tab: no pane is moved.
-#[test]
-fn an_older_hide_s_shared_bot_group_hands_each_session_to_its_own_bot_s_group() {
+/// A runtime whose views an older Hide saved: each of `threads` (its bot,
+/// none for the default one, and its sessions' tabs in the order they
+/// started) has its sessions in the one group that Hide kept for every bot,
+/// placed there by its marks, and Hide Bot starts on them.
+fn older_hide(name: &str, threads: &[(Option<&str>, &[&str])]) -> (Runtime, String) {
     let (runtime, _) = tab_order_runtime(PATH);
-    let mut runtime = with_new_views(runtime, "desk-group-update");
+    let mut runtime = with_new_views(runtime, name);
     runtime.live = Some(FakeEngine::absent().live());
     runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
     runtime.sync_workspace_view();
     runtime.start_test_desk();
     runtime.test_make_bot("b1", "리뷰 봇");
     let mut ledger = Ledger::default();
-    let mut threads = Vec::new();
-    for (tab, bot) in [(TABS[1], None), (TABS[2], Some("b1"))] {
+    let mut started = Vec::new();
+    for (bot, tabs) in threads {
         let thread = runtime.test_new_thread();
         let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
         let origin = register(&mut ledger, &actor);
-        let pane = format!("{tab}:p");
-        let branch = format!("fix{thread}");
-        let at = Child {
-            machine: crate::node::TEST_NODE,
-            pane: &pane,
-            session: &branch,
-        };
-        spawn(&mut ledger, &actor, &origin, true, None, &branch, at).unwrap();
-        runtime.test_thread_started(thread, bot, &format!("intent-{branch}"));
-        threads.push((thread, tab));
+        for tab in *tabs {
+            let pane = format!("{tab}:p");
+            let branch = format!("fix{thread}-{}", started.len());
+            let at = Child {
+                machine: crate::node::TEST_NODE,
+                pane: &pane,
+                session: &branch,
+            };
+            spawn(&mut ledger, &actor, &origin, true, None, &branch, at).unwrap();
+            runtime.test_thread_started(thread, *bot, &format!("intent-{branch}"));
+            started.push((thread, *tab));
+        }
     }
     install(&mut runtime, ledger);
-    // The shared group as an older Hide saved it, both sessions in it.
     let view = runtime
         .workspace_views
         .as_mut()
@@ -420,8 +541,10 @@ fn an_older_hide_s_shared_bot_group_hands_each_session_to_its_own_bot_s_group() 
         .views
         .entry(crate::node::TEST_NODE, PATH);
     let shared = view.create_agent_group("Hide Bot").unwrap();
-    view.move_agent_to_group(TABS[1], Some(&shared), 1).unwrap();
-    view.move_agent_to_group(TABS[2], Some(&shared), 2).unwrap();
+    for (at, (_, tab)) in started.iter().enumerate() {
+        view.move_agent_to_group(tab, Some(&shared), at as u64 + 1)
+            .unwrap();
+    }
     view.select_agent_group(None).unwrap();
     let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
     saved["items"][0]["role"] = json!("desk");
@@ -434,12 +557,29 @@ fn an_older_hide_s_shared_bot_group_hands_each_session_to_its_own_bot_s_group() 
     for mark in &mut runtime.test_desk_stored().marks {
         mark.grouped = true;
     }
+    started_rows(&mut runtime, &started);
+    (runtime, shared)
+}
+
+/// The rows of the sessions `started`, each its thread's and its tab's.
+fn started_rows(runtime: &mut Runtime, started: &[(u64, &str)]) {
     let mut rows = Vec::new();
-    for (thread, tab) in &threads {
-        thread_rows(&mut runtime, *thread, &[tab]);
+    for (thread, tab) in started {
+        thread_rows(runtime, *thread, &[tab]);
         rows.append(&mut runtime.snapshot.navigator.agents);
     }
     runtime.snapshot.navigator.agents = rows;
+}
+
+/// The one group an older Hide kept for every bot is the default bot's after
+/// an update, and each session in it that another bot's thread started moves
+/// to that bot's group as it is, making its thread's tab: no pane is moved.
+#[test]
+fn an_older_hide_s_shared_bot_group_hands_each_session_to_its_own_bot_s_group() {
+    let (mut runtime, shared) = older_hide(
+        "desk-group-update",
+        &[(None, &[TABS[1]]), (Some("b1"), &[TABS[2]])],
+    );
 
     place(&mut runtime);
     runtime.refresh_desk_jobs();
@@ -469,6 +609,50 @@ fn an_older_hide_s_shared_bot_group_hands_each_session_to_its_own_bot_s_group() 
             .iter()
             .all(|job| job.state != DeskJobState::MovedOut)
     );
+}
+
+/// An older Hide gave each session of a thread a tab of its own in the group
+/// every bot shared. After the update the first started keeps its tab as the
+/// thread's and the second joins it with nothing else asked, for the default
+/// bot and for another, and a restart finds one tab.
+#[test]
+fn an_older_hide_s_two_sessions_of_one_thread_end_in_one_tab_of_its_bot_s_group() {
+    for bot in [None, Some("b1")] {
+        let (mut runtime, _) = older_hide("desk-group-two-sessions", &[(bot, &[TABS[1], TABS[2]])]);
+        let thread = runtime.test_thread();
+        let rows = [(thread, TABS[1]), (thread, TABS[2])];
+        let owner = bot.unwrap_or("hide");
+        let second = format!("{}:p", TABS[2]);
+        place(&mut runtime);
+        let group = bot_group(&runtime, owner).unwrap();
+        assert_eq!(
+            group.threads[0].tab_id, TABS[1],
+            "{owner}: the first keeps its tab"
+        );
+        assert_eq!(
+            joining(&runtime, &second),
+            Some(TABS[1].to_owned()),
+            "{owner}: the second joins it"
+        );
+
+        // The engine moves it, and the read after its answer shows it there.
+        answer(&mut runtime, &second, TABS[1], Ok(()));
+        runtime.release_join_barriers(None, std::time::Instant::now());
+        landed(&mut runtime, TABS[1], TABS[2], &rows);
+        assert_eq!(
+            bot_group(&runtime, owner).unwrap().tabs,
+            [TABS[1]],
+            "{owner}"
+        );
+        assert!(runtime.pane_relocations_in_flight.is_empty(), "{owner}");
+
+        reopen(&mut runtime);
+        landed(&mut runtime, TABS[1], TABS[2], &rows);
+        let group = bot_group(&runtime, owner).unwrap();
+        assert_eq!(group.tabs, [TABS[1]], "{owner}: one tab after a restart");
+        assert_eq!(group.threads[0].tab_id, TABS[1], "{owner}");
+        assert!(runtime.pane_relocations_in_flight.is_empty(), "{owner}");
+    }
 }
 
 #[test]
@@ -601,6 +785,19 @@ fn failed_start() -> Runtime {
         1,
     )
     .unwrap();
+    // Its run wrote the wait for its agent's session before the agent ran.
+    ledger
+        .identity_waits
+        .push(crate::coordination::identity_wait::IdentityWait {
+            id: "wait-fix".into(),
+            machine: crate::node::TEST_NODE.into(),
+            pane: pane.clone(),
+            name: "child-fix".into(),
+            kind: "claude".into(),
+            owed: crate::coordination::identity_wait::Owed::Spawn {
+                spawn: reserved["id"].as_str().unwrap().into(),
+            },
+        });
     runtime.test_thread_started(thread, None, "intent-fix");
     install(&mut runtime, ledger);
     runtime.fail_test_desk_start(command, "brief_not_submitted");
@@ -755,4 +952,279 @@ fn glance_sessions(runtime: &Runtime) -> Vec<String> {
         .glance
         .sessions
         .clone()
+}
+
+/// Moves the ask of `pane`'s join back past the retry interval.
+fn past_the_interval(runtime: &mut Runtime, pane: &str) -> u64 {
+    let asked = runtime.pane_relocations_in_flight.get_mut(pane).unwrap();
+    asked.asked_at = asked
+        .asked_at
+        .saturating_sub(crate::runtime::RELOCATION_RETRY_INTERVAL_MS + 1);
+    asked.asked_at
+}
+
+/// A join is one geometry operation of both tabs it touches, held from its
+/// ask until a layout read after its answer shows the pane: however long the
+/// engine takes, no split or close goes ahead of it in either tab and it is
+/// not asked twice; then what waited goes on (review of #3537, round 1).
+#[test]
+fn a_join_holds_both_tabs_until_a_layout_read_after_its_answer_shows_the_pane() {
+    let mut runtime = setup_in(&[TABS[1], TABS[2]]);
+    let thread = runtime.test_thread();
+    let rows = [(thread, TABS[1]), (thread, TABS[2])];
+    let second = format!("{}:p", TABS[2]);
+    place(&mut runtime);
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+    assert_eq!(
+        split_queued(&mut runtime, TABS[1]),
+        1,
+        "the thread's tab waits"
+    );
+    assert!(
+        !close_tab(&mut runtime, TABS[2]),
+        "the tab it leaves is not closed"
+    );
+    assert!(!close_tab(&mut runtime, TABS[1]), "nor the tab it enters");
+
+    // Past the retry interval it is still the one move.
+    let asked_at = past_the_interval(&mut runtime, &second);
+    place(&mut runtime);
+    assert_eq!(
+        runtime.pane_relocations_in_flight[&second].asked_at,
+        asked_at
+    );
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+
+    // Answered, and a layout read before the answer shows it where it was.
+    answer(&mut runtime, &second, TABS[1], Ok(()));
+    unmoved(&mut runtime, &rows);
+    assert_eq!(
+        runtime.pane_relocations_in_flight[&second].asked_at, asked_at,
+        "not asked again"
+    );
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+    assert_eq!(queued(&runtime, TABS[1]), 1);
+
+    // The read begun after the answer shows it in the thread's tab.
+    runtime.release_join_barriers(None, std::time::Instant::now());
+    landed(&mut runtime, TABS[1], TABS[2], &rows);
+    assert!(runtime.pane_relocations_in_flight.is_empty());
+    assert_eq!(queued(&runtime, TABS[1]), 0, "the split went");
+    assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
+}
+
+/// The engine refuses a join (a zoomed tab moves nothing): both tabs go on at
+/// once, the next session joins, and the refused one is asked again after
+/// its interval, so it joins once the tab is unzoomed.
+#[test]
+fn a_refused_join_lets_both_tabs_go_and_the_session_joins_after_its_interval() {
+    let mut runtime = setup_in(&[TABS[1], TABS[2], TABS[3]]);
+    let thread = runtime.test_thread();
+    let rows = [(thread, TABS[1]), (thread, TABS[2]), (thread, TABS[3])];
+    let (second, third) = (format!("{}:p", TABS[2]), format!("{}:p", TABS[3]));
+    place(&mut runtime);
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+    assert_eq!(joining(&runtime, &third), None, "one join at a time");
+    assert_eq!(split_queued(&mut runtime, TABS[2]), 1);
+
+    answer(
+        &mut runtime,
+        &second,
+        TABS[1],
+        Err(Some("the engine did not move the pane: ZoomedTab")),
+    );
+    assert_eq!(joining(&runtime, &second), None);
+    assert_eq!(queued(&runtime, TABS[2]), 0, "what waited went at once");
+    // That split changes nothing, and ends.
+    let split = runtime
+        .pane_operations
+        .values()
+        .find(|operation| operation.scope_id == TABS[2])
+        .map(|operation| operation.id.clone())
+        .expect("the split was sent");
+    runtime.ingest_pane_mutation_result(&split, Ok(crate::live::PaneControlOutcome::Unchanged), 0);
+    unmoved(&mut runtime, &rows);
+    assert_eq!(
+        joining(&runtime, &second),
+        None,
+        "it waits out its interval"
+    );
+    assert_eq!(
+        joining(&runtime, &third),
+        Some(TABS[1].to_owned()),
+        "the next one joins"
+    );
+
+    // The third lands; the refused one's interval is over.
+    answer(&mut runtime, &third, TABS[1], Ok(()));
+    runtime.release_join_barriers(None, std::time::Instant::now());
+    landed(&mut runtime, TABS[1], TABS[3], &rows);
+    past_the_interval(&mut runtime, &second);
+    landed(&mut runtime, TABS[1], TABS[3], &rows);
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+}
+
+/// A join whose answer was lost is judged by the first layout read after
+/// it: moved, it is placed and was never asked twice, and no close of either
+/// tab went in between without it; not moved, its tabs go and it is asked
+/// again after its interval (review of #3537, round 1).
+#[test]
+fn a_join_whose_answer_was_lost_waits_for_a_fresh_layout_and_is_never_sent_twice() {
+    for moved in [true, false] {
+        let mut runtime = setup_in(&[TABS[1], TABS[2]]);
+        let thread = runtime.test_thread();
+        let rows = [(thread, TABS[1]), (thread, TABS[2])];
+        let second = format!("{}:p", TABS[2]);
+        place(&mut runtime);
+        answer(&mut runtime, &second, TABS[1], Err(None));
+        let asked_at = past_the_interval(&mut runtime, &second);
+        unmoved(&mut runtime, &rows);
+        assert_eq!(
+            runtime.pane_relocations_in_flight[&second].asked_at, asked_at,
+            "{moved}"
+        );
+        assert_eq!(
+            joining(&runtime, &second),
+            Some(TABS[1].to_owned()),
+            "{moved}"
+        );
+        assert!(
+            !close_tab(&mut runtime, TABS[1]),
+            "{moved}: no close without it"
+        );
+
+        runtime.release_join_barriers(None, std::time::Instant::now());
+        if moved {
+            landed(&mut runtime, TABS[1], TABS[2], &rows);
+            assert!(runtime.pane_relocations_in_flight.is_empty());
+            assert!(close_tab(&mut runtime, TABS[1]), "the tab closes with it");
+        } else {
+            unmoved(&mut runtime, &rows);
+            assert_eq!(
+                joining(&runtime, &second),
+                Some(TABS[1].to_owned()),
+                "past its interval, asked again"
+            );
+            assert!(runtime.pane_relocations_in_flight[&second].asked_at > asked_at);
+        }
+    }
+}
+
+/// A close of the thread's tab on its way takes the panes it captured: a
+/// session arriving would be closed outside them, so it waits, and once the
+/// tab is gone the session makes the thread's tab again.
+#[test]
+fn a_session_does_not_join_a_thread_tab_whose_close_is_on_its_way() {
+    let mut runtime = setup_in(&[TABS[1]]);
+    let thread = runtime.test_thread();
+    place(&mut runtime);
+    assert!(close_tab(&mut runtime, TABS[1]));
+    started_in(&mut runtime, thread, &[TABS[1]], &[TABS[2]]);
+    place(&mut runtime);
+    assert!(
+        runtime.pane_relocations_in_flight.is_empty(),
+        "no join asked"
+    );
+
+    let left = [TABS[0], TABS[2], TABS[3]];
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &left, &left, TABS[0])));
+    runtime.sync_workspace_view();
+    place(&mut runtime);
+    let group = bot_group(&runtime, "hide").unwrap();
+    assert_eq!(group.tabs, [TABS[2]]);
+    assert_eq!(group.threads[0].tab_id, TABS[2]);
+}
+
+/// Hide placed the session; the operator moves its tab into another bot's
+/// group before the jobs' pass reads it: the move is theirs, kept on the next
+/// pass and after a restart (review of #3537, round 1).
+#[test]
+fn a_placed_session_the_operator_moves_to_another_bot_s_group_stays_there() {
+    let mut runtime = setup();
+    runtime.test_make_bot("b1", "리뷰 봇");
+    let other = runtime
+        .workspace_views
+        .as_mut()
+        .unwrap()
+        .views
+        .entry(crate::node::TEST_NODE, PATH)
+        .ensure_bot_group("b1", "리뷰 봇")
+        .unwrap();
+    runtime.sync_workspace_view();
+    place(&mut runtime);
+    assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
+
+    move_tab(&mut runtime, Some(&other));
+    place(&mut runtime);
+    assert_eq!(bot_group(&runtime, "b1").unwrap().tabs, [TABS[1]]);
+    assert!(bot_group(&runtime, "hide").is_none_or(|group| group.tabs.is_empty()));
+
+    reopen(&mut runtime);
+    place(&mut runtime);
+    runtime.refresh_desk_jobs();
+    assert_eq!(bot_group(&runtime, "b1").unwrap().tabs, [TABS[1]]);
+    assert_eq!(job_state(&runtime), DeskJobState::MovedOut);
+}
+
+/// A session a thread started on a connected device stays in the tab it
+/// opened in there: the placing step moves only this machine's panes
+/// (`docs/INSTALL.md`, What each system supports).
+#[test]
+fn a_device_s_session_stays_in_its_own_tab() {
+    let (runtime, _) = tab_order_runtime(PATH);
+    let mut runtime = with_new_views(runtime, "desk-group-device");
+    runtime.live = Some(FakeEngine::absent().live());
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
+    runtime.sync_workspace_view();
+    runtime.start_test_desk();
+    let thread = runtime.test_new_thread();
+    let mut ledger = Ledger::default();
+    let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
+    let origin = register(&mut ledger, &actor);
+    let pane = format!("{}:p", TABS[1]);
+    let at = Child {
+        machine: "studio",
+        pane: &pane,
+        session: "fix0",
+    };
+    spawn(&mut ledger, &actor, &origin, true, None, "fix0", at).unwrap();
+    runtime.test_thread_started(thread, None, "intent-fix0");
+    install(&mut runtime, ledger);
+    assert_eq!(
+        runtime.hide_started.bot_work.len(),
+        1,
+        "the thread's session"
+    );
+    place(&mut runtime);
+    assert!(bot_group(&runtime, "hide").is_none(), "no group was made");
+    assert!(runtime.pane_relocations_in_flight.is_empty());
+}
+
+/// A window measured the thread's tab while its first session filled it, and
+/// the tab left the screen before the second split it: the third reads the
+/// tab at the size the window measured, so it goes below the second, as the
+/// drawing (3-b) has it, rather than to its right (verify of #3537, round 1).
+#[test]
+fn a_tab_measured_before_a_split_off_screen_is_cut_at_its_measured_size() {
+    let mut runtime = setup_in(&[TABS[1], TABS[2], TABS[3]]);
+    let thread = runtime.test_thread();
+    let rows = [(thread, TABS[1]), (thread, TABS[2]), (thread, TABS[3])];
+    runtime.ui_attached = true;
+    runtime.dispatch_json(&explorer_event(
+        "terminal_resize",
+        json!({"pane_id": format!("{}:p", TABS[1]), "rows": 40, "cols": 129, "floor": null}),
+    ));
+    place(&mut runtime);
+    answer(&mut runtime, &format!("{}:p", TABS[2]), TABS[1], Ok(()));
+    runtime.release_join_barriers(None, std::time::Instant::now());
+    landed(&mut runtime, TABS[1], TABS[2], &rows);
+    let third = format!("{}:p", TABS[3]);
+    let intent = intent_of(&runtime, &third);
+    match runtime.desk_thread_place(&third, thread, &intent) {
+        crate::runtime::desk::thread_tab::ThreadPlace::Join(join) => assert_eq!(
+            (join.tab, join.target, join.down),
+            (TABS[1].to_owned(), format!("{}:p", TABS[2]), true)
+        ),
+        _ => panic!("the third session joins the thread's tab"),
+    }
 }

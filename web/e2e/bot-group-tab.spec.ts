@@ -167,8 +167,10 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   await page.getByRole("menuitem", { name: "스레드 열기", exact: true }).click();
   await expect(opened).toBeVisible();
 
-  // And into the tab again (Doop ④): 작업공간 ↗ on the thread's strip brings its tab to the front, and the chip of a
-  // session the thread started opens on that session's own pane there, with no tab of its own.
+  // And into the tab again (Doop ④): 작업공간 ↗ on the thread's strip, led by a mark per session standing in the tab,
+  // brings its tab to the front, and the chip of a session the thread started opens on that session's own pane there,
+  // with no tab of its own.
+  await expect(page.locator("[data-desk-thread-workspace] [data-desk-thread-workspace-mark]")).toHaveCount(started.length);
   await page.locator("[data-desk-thread-workspace]").click();
   await expect(crumb).toBeVisible();
   await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);

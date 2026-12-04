@@ -550,6 +550,10 @@ pub struct AgentGroupSnapshot {
 pub struct AgentGroupThreadSnapshot {
     pub thread: u64,
     pub tab_id: String,
+    /// The thread's title, which names the tab wherever it is drawn; none
+    /// while Hide Bot's threads are unread, or for a thread it no longer has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

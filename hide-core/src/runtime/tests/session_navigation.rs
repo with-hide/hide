@@ -145,7 +145,7 @@ fn a_refused_relocation_keeps_its_stamp() {
         "w1:p2".to_owned(),
         Relocation {
             asked_at,
-            into: None,
+            join: None,
         },
     );
 
@@ -184,7 +184,7 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
         "w1:p2".to_owned(),
         Relocation {
             asked_at,
-            into: None,
+            join: None,
         },
     );
 

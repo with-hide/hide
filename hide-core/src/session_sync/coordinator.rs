@@ -1178,6 +1178,7 @@ fn begin_read_connection(context: &SessionSyncContext, snapshot_started_at: Inst
         return false;
     };
     guard.begin_read_connection(context.read_target());
+    guard.release_join_barriers(context.read_target(), snapshot_started_at);
     let changed =
         guard.release_pane_move_publication_barriers(context.read_target(), snapshot_started_at);
     drop(guard);

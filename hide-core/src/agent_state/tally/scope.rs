@@ -575,7 +575,7 @@ fn sections(agents: &[&SidebarAgentSnapshot]) -> Vec<Section> {
 /// lists read. `family` indexes every device's rows once per refresh, and a
 /// tree opens its children there: a delegation crosses machines
 /// (`spawn --device`), so a parent's child is not always on its device.
-/// `threads` is a checkout's thread tab sessions, which only its sidebar tree
+/// `threads` is a checkout's bot group sessions, which only its sidebar tree
 /// draws (`tree_rows`); none for a project, a device or the whole.
 pub(super) fn scope(
     physical: &[&SidebarAgentSnapshot],
@@ -768,8 +768,9 @@ struct CheckoutInput {
     id: String,
     summary: crate::model::CheckoutAgentSummary,
     tabs: Vec<(Option<String>, Vec<super::close::PaneInput>)>,
-    /// Its thread tabs, whose sessions its sidebar tree draws (`thread_tab_rows`).
-    thread_tabs: Vec<String>,
+    /// Its bot groups' tabs, whose sessions its sidebar tree draws
+    /// (`bot_tab_rows`).
+    bot_tabs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -907,8 +908,8 @@ struct DeviceRows<'a> {
 /// external tool or a bot thread keeps, which the raised Needs You and
 /// Sessions lists draw and no checkout's tree does (PRD hide-ai-work-home
 /// D-17, PRD hide-external-control B29, PRD Hide Bot 2 B20), then the
-/// sessions in the checkout's bot thread tabs (`threads`, from
-/// `thread_tab_rows`), which the tree draws under their tab while every other
+/// sessions in the tabs of the checkout's bot groups (`threads`, from
+/// `bot_tab_rows`), which the tree draws under their tab while every other
 /// list still leaves them out (operator 2026-12-04).
 fn tree_rows<'a>(
     listed: &[&'a SidebarAgentSnapshot],
@@ -923,12 +924,13 @@ fn tree_rows<'a>(
 }
 
 /// A checkout's bot thread sessions: the rows a bot thread keeps whose pane
-/// is in one of the checkout's thread tabs (`AgentGroupSnapshot::threads`).
-fn thread_tab_rows<'a>(
+/// is in a tab of one of the checkout's bot groups, its thread's tab or one
+/// the operator moved it to there.
+fn bot_tab_rows<'a>(
     checkout: &crate::model::CheckoutSnapshot,
     agents: &[&'a SidebarAgentSnapshot],
 ) -> Vec<&'a SidebarAgentSnapshot> {
-    let tabs = thread_tabs(checkout);
+    let tabs = bot_tabs(checkout);
     if tabs.is_empty() {
         return Vec::new();
     }
@@ -946,14 +948,15 @@ fn thread_tab_rows<'a>(
         .collect()
 }
 
-/// The checkout's thread tabs, every bot group's.
-fn thread_tabs(checkout: &crate::model::CheckoutSnapshot) -> Vec<&str> {
+/// The tabs of the checkout's bot groups.
+fn bot_tabs(checkout: &crate::model::CheckoutSnapshot) -> Vec<&str> {
     checkout
         .agent_groups
         .iter()
         .flat_map(|groups| &groups.groups)
-        .flat_map(|group| &group.threads)
-        .map(|thread| thread.tab_id.as_str())
+        .filter(|group| group.role == Some(crate::agent_groups::GroupRole::Desk))
+        .flat_map(|group| &group.tabs)
+        .map(String::as_str)
         .collect()
 }
 
@@ -1135,7 +1138,7 @@ impl Cache {
                                     )
                                 })
                                 .collect(),
-                            thread_tabs: thread_tabs(c).into_iter().map(str::to_owned).collect(),
+                            bot_tabs: bot_tabs(c).into_iter().map(str::to_owned).collect(),
                         })
                         .collect(),
                 })
@@ -1311,7 +1314,7 @@ impl Cache {
                         (project.device_id.clone(), checkout.id.clone()),
                         scope(
                             &physical,
-                            &thread_tab_rows(checkout, &device.agents),
+                            &bot_tab_rows(checkout, &device.agents),
                             members,
                             &device.agents,
                             &family,

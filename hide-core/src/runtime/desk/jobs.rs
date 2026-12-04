@@ -1765,17 +1765,8 @@ impl Runtime {
             let mut next = mark.clone();
             next.intent.clone_from(&spawn.intent);
             // What the mark says of its placement and of 한눈에 is about one
-            // pane: a start retried in a new pane is placed and listed again.
-            // A mark saved before it named its pane is about the pane there
-            // now.
-            if next.pane.as_deref() != Some(pane.as_str()) {
-                if next.pane.is_some() {
-                    next.grouped = false;
-                    next.moved_out = false;
-                    next.glanced = false;
-                }
-                next.pane = Some(pane.clone());
-            }
+            // pane.
+            next.follow_pane(&pane);
             // Put among 한눈에's sessions once, when its pane is first found;
             // one pushed out after it stays out, so a refresh never churns
             // a full list.
@@ -1811,9 +1802,15 @@ impl Runtime {
                     .desk_intent_thread(&spawn.intent)
                     .and_then(|thread| self.desk_thread_bot(thread))
                     .unwrap_or_else(|| crate::desk::bots::DEFAULT_BOT.to_owned());
+                // Another bot's group is the operator's move only once Hide
+                // placed it: before, it is the group every bot shared in an
+                // older Hide, which hands it to its own bot.
                 match self.desk_job_standing(&pane, &bot) {
                     Some((_, _, super::thread_tab::Standing::Own)) => next.grouped = true,
                     Some((_, _, super::thread_tab::Standing::Operator)) if next.grouped => {
+                        next.moved_out = true;
+                    }
+                    Some((_, _, super::thread_tab::Standing::OtherBot)) if next.bot_placed => {
                         next.moved_out = true;
                     }
                     _ => {}
