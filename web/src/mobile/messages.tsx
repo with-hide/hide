@@ -164,7 +164,7 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       case "letter": {
         const name = row.letter.peer?.name ?? null;
         const press = name ? onSession(name) : null;
-        return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <Button variant="text" size="inline" className="pointer-events-auto min-w-0 truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</Button> : undefined} />;
+        return <LetterBand className="-mx-md" letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <Button variant="text" size="inline" className="pointer-events-auto min-w-0 truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</Button> : undefined} />;
       }
       case "end": {
         const press = onSession(row.end.session.name);

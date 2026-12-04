@@ -280,6 +280,14 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
     assert_eq!(hello["silent_limit_ms"], 45_000);
     // No Tailscale here, so no direct door is named.
     assert!(hello.get("direct").is_none(), "{hello}");
+    // The QR and the hello name this machine as another Hide names it: its
+    // computer name, not the host name macOS ends with `.local`.
+    let named = hide_platform::host::computer_name()
+        .ok()
+        .as_deref()
+        .and_then(hide_peer::link::clean_name);
+    assert_eq!(hello["mac_name"].as_str(), named.as_deref(), "{hello}");
+    assert_eq!(Some(qr.name.as_str()), named.as_deref());
     receive(&mut device, &mut first, "agents").await;
     let listed = state(&mut shell, |s| {
         s["phones"].as_array().is_some_and(|p| p.len() == 1) && s["phones"][0]["connected"] == true

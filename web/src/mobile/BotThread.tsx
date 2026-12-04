@@ -16,7 +16,7 @@ import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
+import { answeredLine, DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -231,16 +231,19 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
           <span className="min-w-0 truncate text-foreground">{item.line}</span>
         </p>
       );
-    case "answered":
+    case "answered": {
+      const line = answeredLine(item);
+      if (!line) return null;
       return (
         <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item="answered">
           <CornerDownRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
           <SessionName name={item.name} />
           <span className="shrink-0">{t("desk.botAnswered")}</span>
           <span aria-hidden="true">·</span>
-          <span className="min-w-0 truncate font-mono text-foreground">{item.sent}</span>
+          <span className="min-w-0 truncate text-foreground">{"words" in line ? line.words : t(`desk.answered.${line.answer}`)}</span>
         </p>
       );
+    }
     case "session_end":
       return (
         <div data-phone-bot-item="session_end">
@@ -286,7 +289,7 @@ function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply"
   ], [item.sessions, item.missions]);
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
-      {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
+      {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
       {item.truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}

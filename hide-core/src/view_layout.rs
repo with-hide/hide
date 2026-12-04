@@ -85,6 +85,21 @@ impl DisplayKind {
     }
 }
 
+/// Whether `path` names an HTML file (`.html`, `.htm` or `.xhtml`, in any
+/// case), which a View shows as the page it is; the window's copy of this
+/// rule is `isHtmlFile` in `web/src/address.ts`.
+pub(crate) fn is_html_file(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "html" | "htm" | "xhtml"
+            )
+        })
+}
+
 /// What a View shows, which is all that makes two Views the same one: a
 /// file by its path, a diff by its path and Changes group, a page by its
 /// address and an outside file by its grant, since it carries no path. A

@@ -441,23 +441,51 @@ impl ThreadAnswer {
     }
 }
 
-/// What a send typed, as a Hide Bot thread's line keeps it: the text, then
-/// each key by its name.
-fn answered_words(
-    text: Option<&str>,
-    keys: &[crate::engine::keys::PaneKey],
-    enter: bool,
-) -> String {
-    let mut words: Vec<String> = text
-        .filter(|text| !text.is_empty())
-        .map(|text| text.to_owned())
-        .into_iter()
+/// A Hide Bot thread's line for a send that answered one of its sessions'
+/// prompts (PRD Hide Bot 2 B17): `sent`, the text and then each key by its
+/// name, as a reader older than `answer` draws it; what the send did; and the
+/// text it typed. Which choice keys picked is never named: nothing the core
+/// holds establishes the row they landed on (operator 2026-12-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnsweredLine {
+    pub sent: String,
+    pub answer: crate::model::DeskAnswered,
+    pub words: Option<String>,
+}
+
+/// The line a send of `text`, `keys` and then Enter when `enter` leaves:
+/// typed text as typed, else what its first key that answers did, refused
+/// for Esc or Ctrl-C and picked for Enter. `None` for keys that answer
+/// nothing, such as ones that only move the highlight.
+fn answered_line(text: Option<&str>, keys: &[PaneKey], enter: bool) -> Option<AnsweredLine> {
+    use crate::model::DeskAnswered;
+    let text = text.filter(|text| !text.is_empty());
+    let pressed: Vec<PaneKey> = keys
+        .iter()
+        .copied()
+        .chain(enter.then_some(PaneKey::Enter))
         .collect();
-    words.extend(keys.iter().map(|key| format!("[{}]", key.name())));
-    if enter {
-        words.push("[enter]".to_owned());
-    }
-    words.join(" ")
+    let sent = text
+        .map(str::to_owned)
+        .into_iter()
+        .chain(pressed.iter().map(|key| format!("[{}]", key.name())))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let answer = match text {
+        Some(_) => DeskAnswered::Typed,
+        None => match pressed
+            .iter()
+            .find(|key| matches!(key, PaneKey::Enter | PaneKey::Esc | PaneKey::CtrlC))?
+        {
+            PaneKey::Esc | PaneKey::CtrlC => DeskAnswered::Refused,
+            _ => DeskAnswered::Chose,
+        },
+    };
+    Some(AnsweredLine {
+        sent,
+        answer,
+        words: text.map(str::to_owned),
+    })
 }
 
 impl Prepared {
@@ -550,7 +578,7 @@ impl Prepared {
                     "outcome":outcome.as_ref().err().map_or("sent", |(code, _)| code.as_str()),
                     "text_landed":landed.text,"keys_landed":landed.keys})
                 );
-                let typed = answered_words(text.as_deref(), &keys, enter);
+                let line = answered_line(text.as_deref(), &keys, enter);
                 let sent = PaneSent {
                     pane,
                     text_sent: landed.text,
@@ -558,8 +586,8 @@ impl Prepared {
                     enter_sent: landed.keys && enter,
                 };
                 if outcome.is_ok()
-                    && let (Some(answer), Some(pane), Some(runtime)) =
-                        (thread_answer, noted.as_deref(), runtime.upgrade())
+                    && let (Some(answer), Some(line), Some(pane), Some(runtime)) =
+                        (thread_answer, line, noted.as_deref(), runtime.upgrade())
                 {
                     let mut runtime = runtime
                         .lock()
@@ -568,7 +596,7 @@ impl Prepared {
                         answer.thread,
                         answer.agent_id.as_deref(),
                         pane,
-                        &typed,
+                        line,
                     );
                 }
                 match outcome {
@@ -969,6 +997,51 @@ fn wait_for_shell(engine: &dyn crate::engine::Engine, pane: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Operator 2026-12-04: a Hide Bot's answered line says typed words as
+    /// typed and else only what its first answering key did, never a choice
+    /// and never a key's name; `sent` keeps the text and keys an older reader
+    /// draws, and keys that only move the highlight leave no line.
+    #[test]
+    fn an_answered_line_says_the_typed_words_or_what_the_first_answering_key_did() {
+        use crate::model::DeskAnswered::{Chose, Refused, Typed};
+        let line = |text: Option<&str>, keys: &[PaneKey], enter: bool| {
+            answered_line(text, keys, enter).map(|line| (line.sent, line.answer, line.words))
+        };
+        let words = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            line(None, &[PaneKey::Down], true),
+            Some(("[down] [enter]".to_owned(), Chose, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::Enter, PaneKey::Down], false),
+            Some(("[enter] [down]".to_owned(), Chose, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::Down, PaneKey::Esc], false),
+            Some(("[down] [esc]".to_owned(), Refused, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::CtrlC], false),
+            Some(("[ctrl-c]".to_owned(), Refused, None))
+        );
+        // Typed words stay whole, brackets in them included.
+        assert_eq!(
+            line(Some("Select [enter]"), &[], true),
+            Some((
+                "Select [enter] [enter]".to_owned(),
+                Typed,
+                words("Select [enter]")
+            ))
+        );
+        assert_eq!(
+            line(Some("[down]"), &[], false),
+            Some(("[down]".to_owned(), Typed, words("[down]")))
+        );
+        // Keys that only move the highlight say nothing.
+        assert_eq!(line(None, &[PaneKey::Down, PaneKey::Up], false), None);
+        assert_eq!(line(Some(""), &[PaneKey::Tab], false), None);
+    }
 
     #[test]
     fn each_limit_refuses_one_past_it_and_takes_the_limit_itself() {
