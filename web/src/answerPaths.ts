@@ -25,7 +25,9 @@
 import { requestFileBytesWithTotal } from "./fileBytes";
 import { hostBridge } from "./host";
 import { windowDeviceId } from "./screenMachine";
-import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
+import type { DeskOutput } from "./desk";
+import { projectPlace } from "./projects";
+import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
 import { absolutePathRoot, longestRoot, normalize, parseToken, underFolder } from "./terminalLinks";
@@ -48,6 +50,9 @@ export type WrittenPath = { from: number; to: number; written: string };
 export type FoundAnswerPath =
   | { kind: "project"; path: string; device: string; root: string }
   | { kind: "outside"; path: string };
+
+/** A project a Hide Bot thread worked in, by the catalog's id and its name (`DeskThreadRow.projects`). */
+export type ThreadProject = { id: string; label: string };
 
 /** A project's folder on its machine, under which a relative path of a Hide Bot thread's own words is read. */
 export type AnswerFolder = { device: string; cwd: string };
@@ -130,6 +135,45 @@ function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): 
     .filter((workspace) => workspace.device_id === device)
     .flatMap((workspace) => workspace.checkouts.map((checkout) => ({ root: checkout.path, owner: checkout.path })));
   return longestRoot(path, roots)?.owner ?? null;
+}
+
+/** Folders a Hide Bot thread's own words read a relative path under; past it the rest are not read. */
+export const MAX_THREAD_FOLDERS = 8;
+
+/**
+ * Where a Hide Bot thread's own words read a relative path, and the projects its replies tab's `파일` lists (operator
+ * 2026-12-04): the projects its sessions went to, at their home checkouts, then each file the bot itself opened in the
+ * thread (`opened`, the thread's own Views), its own folder and each above it up to the checkout that holds it, nearest
+ * first, with that checkout's project. The bot runs in no folder Hide knows, and the path it writes is relative to where
+ * it worked, which is where what it opened is; a file no listed checkout holds adds nothing. At most
+ * `MAX_THREAD_FOLDERS` folders.
+ */
+export function threadPlaces(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): { projects: ThreadProject[]; folders: AnswerFolder[] } {
+  const listed: ThreadProject[] = [...projects];
+  const folders: AnswerFolder[] = [];
+  const addFolder = (folder: AnswerFolder) => {
+    if (folders.length < MAX_THREAD_FOLDERS && !folders.some((one) => one.device === folder.device && one.cwd === folder.cwd)) folders.push(folder);
+  };
+  for (const project of projects) {
+    const place = projectPlace(rest, project.id);
+    if (place) addFolder({ device: place.device, cwd: place.checkout.path });
+  }
+  for (const file of opened) {
+    if (file.path === null) continue;
+    const device = file.device_id ?? localDeviceId(rest);
+    const path = normalize(file.path);
+    const root = file.checkout ?? lexicalOwner(rest, device, path);
+    const place = root ? checkoutAtRoot(rest, device, root) : null;
+    if (!place) continue;
+    const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
+    if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });
+    const top = place.checkout.path.replace(/\/+$/u, "");
+    for (let folder = path.slice(0, path.lastIndexOf("/")); folder.length >= top.length && folder.startsWith(top); folder = folder.slice(0, folder.lastIndexOf("/"))) {
+      addFolder({ device, cwd: folder });
+      if (folder === top) break;
+    }
+  }
+  return { projects: listed, folders };
 }
 
 type Check = { exists: boolean; at: number };

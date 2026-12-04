@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, type AnswerFolder, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
+import { answerPlace, threadPlaces, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -804,16 +804,15 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     // A swept thread takes no more replies, so its unsent words go with it.
     useUiStore.getState().setDeskThreadDraft(thread, EMPTY_DRAFT);
   }, [gone, actions, thread]);
-  // The bot's own words read a relative path under the projects its sessions went to, the folders `파일` lists (operator 2026-12-04).
+  // The projects the thread worked in and the folders its bot's own words read a relative path under: its sessions'
+  // projects, then what the bot opened in it (`threadPlaces`, operator 2026-12-04).
   const snapshot = useShellStore((s) => s.rest);
-  const answerFolders = useMemo<AnswerFolder[]>(() => (row?.projects ?? NO_PROJECTS).flatMap((project) => {
-    const place = projectPlace(snapshot, project.id);
-    return place ? [{ device: place.device, cwd: place.checkout.path }] : [];
-  }), [row?.projects, snapshot]);
+  const glance = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const places = useMemo(() => threadPlaces(snapshot, row?.projects ?? NO_PROJECTS, glance.filter((file) => file.thread === thread)), [snapshot, row?.projects, glance, thread]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   return (
-    <AnswerFolders.Provider value={answerFolders}>
+    <AnswerFolders.Provider value={places.folders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} />
@@ -821,7 +820,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
         <>
-          <ThreadShelfLine thread={thread} projects={row.projects ?? NO_PROJECTS} tabs={tabs} actions={actions} deskActions={deskActions} />
+          <ThreadShelfLine thread={thread} projects={places.projects} tabs={tabs} actions={actions} deskActions={deskActions} />
           <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} box={box} posts={posts} />
         </>
       )}
@@ -838,7 +837,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
  * their pull requests, and at its right end `파일` for the projects the catalog lists of those its sessions went to.
  * Each opens as it would from its session's tab, and with nothing gathered there is no row.
  */
-function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thread: number; projects: NonNullable<DeskThreadRow["projects"]>; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions }) {
+function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thread: number; projects: readonly ThreadProject[]; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions }) {
   const agents = useShellStore((s) => s.agents);
   const remote = useShellStore((s) => s.rest?.status?.remote);
   const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
