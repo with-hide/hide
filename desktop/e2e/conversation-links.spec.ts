@@ -100,7 +100,7 @@ test("a conversation's links open in Hide on a plain click and in the browser on
     // A plain click opens the address inside Hide, as a browser display of the Workspace in front, and nothing more
     // reaches the system.
     await cover.locator(".cm-md-link", { hasText: INSIDE }).click();
-    await expect(page.locator("[data-browser-address]")).toHaveText(INSIDE.replace(/^https?:\/\//, ""));
+    await expect(page.locator("[data-browser-address]")).toHaveValue(INSIDE.replace(/^https?:\/\//, ""));
     await expect(page.locator("[data-browser-display]")).toHaveCount(1);
     expect(await opened()).toEqual(want);
 
