@@ -978,6 +978,9 @@ test.describe("the Android app's notifications", () => {
         "HidePush.registration": () => granted() ? answer() : { found: false },
         "HidePush.forget": () => ({}),
         "HidePush.takeOpen": () => ({}),
+        // No notification is shown in this page's stand-in, so there is nothing to close.
+        "HidePush.notices": () => ({ rooms: [], delivered: [] }),
+        "HidePush.settle": () => ({ closed: 0 }),
       };
       Object.assign(window, { Capacitor: {
         getPlatform: () => "android",
@@ -1005,7 +1008,7 @@ test.describe("the Android app's notifications", () => {
     const receive = await openAndroidApp(page, relay);
     await expect(page.locator('[data-phone-notifications="off"]')).toBeVisible();
     await receive.click();
-    await expect.poll(() => registrations(relay)).toEqual([{ type: "fcm_registration", token: REGISTRATION.token, key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth }, opens: ["own"] }]);
+    await expect.poll(() => registrations(relay)).toEqual([{ type: "fcm_registration", token: REGISTRATION.token, key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth }, opens: ["own", "list"] }]);
     await expect(page.locator('[data-phone-notifications="on"]')).toBeVisible();
     await expect(receive).toHaveAttribute("aria-checked", "true");
   });

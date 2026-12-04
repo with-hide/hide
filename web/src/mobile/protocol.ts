@@ -604,14 +604,11 @@ export type AgentKey = { device_id: string; pane_id: string };
  */
 export type NoticeOpens = ("own" | "list")[];
 
-/** What this page's worker words and opens (`public/m/sw.js`). */
-export const NOTICE_OPENS: NoticeOpens = ["own", "list"];
-
 /**
- * What the app's own notification code words (`mobile/`): no batch yet, so its computer sends it each batch's first
- * line, which the app words as it always has.
+ * What this page's worker (`public/m/sw.js`) and the apps' own notification code (`mobile/`) word and open; an app before
+ * mission-126 said `own` alone, so its computer sends it each batch's first line.
  */
-export const APP_NOTICE_OPENS: NoticeOpens = ["own"];
+export const NOTICE_OPENS: NoticeOpens = ["own", "list"];
 
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
