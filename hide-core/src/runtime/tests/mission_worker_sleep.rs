@@ -75,12 +75,22 @@ fn record(pane: &str) -> SleepRecord {
     .unwrap()
 }
 
-/// The two-tab session with `front` in front: the lead in t1, and, when
-/// `worker` gives its status, the worker in t2.
+/// The two-tab session with `front` in front: the lead at work in t1, and,
+/// when `worker` gives its status, the worker in t2.
 fn session(front: &str, worker: Option<&str>) -> SessionSnapshotPayload {
-    let mut payload = tab_order_payload(CHECKOUT, &TABS, &TABS, front);
+    session_with(&TABS, front, "working", worker)
+}
+
+/// [`session`] over the tabs `tabs`, with the lead's status `lead`.
+fn session_with(
+    tabs: &[&str],
+    front: &str,
+    lead: &str,
+    worker: Option<&str>,
+) -> SessionSnapshotPayload {
+    let mut payload = tab_order_payload(CHECKOUT, tabs, tabs, front);
     let mut agents = vec![serde_json::json!({
-        "id": "lead", "pane_id": LEAD, "agent": "claude", "agent_status": "working",
+        "id": "lead", "pane_id": LEAD, "agent": "claude", "agent_status": lead,
         "state_change_seq": 1, "cwd": CHECKOUT,
         "agent_session": {"kind": "id", "value": native(LEAD)},
         "lineage_session": crate::engine::tokens::session_digest(&native(LEAD)),
@@ -738,7 +748,7 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
             letter.bell_sent = rung;
             letter.handed = handed;
         });
-        let waits = crate::agent_sleep::LetterWaits::of(&runtime.delivery_state().unwrap());
+        let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap());
         assert_eq!(
             waits.holds(&worker),
             holds,
@@ -753,7 +763,7 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
         letter.handed = false;
         letter.kind = "progress".into();
     });
-    let waits = crate::agent_sleep::LetterWaits::of(&runtime.delivery_state().unwrap());
+    let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap());
     assert!(!waits.holds(&worker));
 }
 
@@ -786,7 +796,7 @@ fn a_bell_for_an_older_letter_ends_the_hold_of_the_letters_it_names() {
         .unwrap()
         .created_at_unix_ms;
     let holds = |runtime: &Runtime| {
-        crate::agent_sleep::LetterWaits::of(&runtime.delivery_state().unwrap()).holds(&worker)
+        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap()).holds(&worker)
     };
     assert!(holds(&runtime), "both letters wait");
     // A bell for another session in the pane, or for another pane, names
@@ -953,6 +963,62 @@ fn a_merged_pull_request_or_a_closed_mission_finishes_the_node() {
     runtime.missions.book.missions[0].status = crate::missions::MissionStatus::Cancelled;
     runtime.save_missions();
     assert_eq!(marks(&runtime), ["agent-2", "agent-3"]);
+}
+
+/// Operator decision 2026-12-04: an open mission's Conductor moves its
+/// mission on, so memory pressure takes it only once no other agent on the
+/// machine can sleep, though it rested as long as its worker and its pane
+/// comes first by id, and the hours never take it until its mission closes.
+/// Both rest off screen, behind a third tab in front.
+#[test]
+fn an_open_missions_conductor_sleeps_last_under_pressure_and_never_by_the_hours() {
+    let resting = || {
+        let tabs = [TABS[0], TABS[1], "w-order:t3"];
+        let mut runtime = live(session_with(&tabs, tabs[2], "idle", Some("idle")));
+        runtime.missions.book.missions.push(mission("working"));
+        runtime.save_missions();
+        assert!(
+            runtime
+                .agent_sleep_on_screen(None)
+                .is_disjoint(&[LEAD, WORKER].map(str::to_owned).into_iter().collect())
+        );
+        runtime
+    };
+    let start = unix_milliseconds();
+
+    let mut runtime = resting();
+    let at = start + 40 * MINUTE;
+    pressure(&mut runtime, MemoryPressure::Warning, at);
+    runtime.tick_agent_sleep(at);
+    assert_eq!(phase(&runtime, LEAD), None, "the Conductor is passed over");
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    assert!(runtime.ingest_agent_sleep_end(WORKER, Ok(4)));
+    let at = at + MINUTE;
+    pressure(&mut runtime, MemoryPressure::Warning, at);
+    runtime.tick_agent_sleep(at);
+    assert_eq!(
+        phase(&runtime, LEAD),
+        Some(SleepPhase::Ending),
+        "with no other agent left, pressure takes the Conductor"
+    );
+
+    let mut runtime = resting();
+    let day = start + 25 * 60 * MINUTE;
+    runtime.tick_agent_sleep(day);
+    assert_eq!(
+        phase(&runtime, LEAD),
+        None,
+        "the hours never take a Conductor"
+    );
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Ending));
+    runtime.missions.book.missions[0].status = crate::missions::MissionStatus::Done;
+    runtime.save_missions();
+    runtime.tick_agent_sleep(day + MINUTE);
+    assert_eq!(
+        phase(&runtime, LEAD),
+        Some(SleepPhase::Ending),
+        "its mission closed, it sleeps by the hours"
+    );
 }
 
 /// B11: with sleep set to Off, a finish puts nothing to sleep.
