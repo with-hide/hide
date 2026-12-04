@@ -1014,8 +1014,8 @@ impl Runtime {
                     Err(error) => {
                         self.relocation_refused(&pane_id);
                         // The request's stamp stays, so the next attempt waits
-                        // out RELOCATION_RETRY_INTERVAL_MS: dropping it here
-                        // re-sent a refused move on every tick.
+                        // out RELOCATION_RETRY_INTERVAL_MS from the refusal:
+                        // dropping it here re-sent a refused move on every tick.
                         // Deliberately not a `pane.` diagnostic: the pane
                         // header reads those, and this failure must not
                         // appear over a child the operator never asked to

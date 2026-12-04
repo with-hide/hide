@@ -1122,11 +1122,36 @@ fn a_refused_join_lets_both_tabs_go_and_the_session_joins_after_its_interval() {
     let ends = runtime.pane_relocations_in_flight[&second].asked_at + interval;
     assert!(!runtime.tick_relocation_retries(ends - 1));
     assert_eq!(joining(&runtime, &second), None, "not before its interval");
-    // Its interval ends (the placing pass reads the clock, so the ask is
-    // moved back): the next tick asks it again.
-    let ends = past_the_interval(&mut runtime, &second) + interval;
-    runtime.relocation_retries_looked_ms = ends - 1;
     assert!(runtime.tick_relocation_retries(ends));
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+}
+
+/// The engine's refusal comes after the join's interval ended, as a busy
+/// runtime can take it, so the tick passed that end while the join still
+/// held its tabs: the interval counts from the refusal, and the tick asks
+/// the session again once that one ends, with no layout in between (review
+/// of #3537, round 3).
+#[test]
+fn a_join_refused_after_its_interval_ended_is_asked_again_by_the_tick() {
+    let mut runtime = setup_in(&[TABS[1], TABS[2]]);
+    let second = format!("{}:p", TABS[2]);
+    let interval = crate::runtime::RELOCATION_RETRY_INTERVAL_MS;
+    place(&mut runtime);
+    let asked = past_the_interval(&mut runtime, &second);
+    assert!(!runtime.tick_relocation_retries(asked + interval));
+    assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
+
+    answer(
+        &mut runtime,
+        &second,
+        TABS[1],
+        Err(Some("the engine refused the move")),
+    );
+    assert_eq!(joining(&runtime, &second), None);
+    let refused = runtime.pane_relocations_in_flight[&second].asked_at;
+    assert!(refused > asked + interval, "counted from the refusal");
+    assert!(!runtime.tick_relocation_retries(refused + interval - 1));
+    assert!(runtime.tick_relocation_retries(refused + interval));
     assert_eq!(joining(&runtime, &second), Some(TABS[1].to_owned()));
 }
 
