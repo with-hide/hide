@@ -4,7 +4,7 @@ import { ConnectionLine, OfflineText } from "./OfflineText";
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
 import { PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
@@ -32,6 +32,7 @@ import {
   OWN_LINE_KINDS,
   ownCount,
   ownGroups,
+  pinnedFirst,
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
@@ -156,7 +157,8 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const otherPhones = usePhone((s) => s.otherPhones);
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
-  const groups = usePhone((s) => s.groups);
+  const listedGroups = usePhone((s) => s.groups);
+  const groups = useMemo(() => (listedGroups ? pinnedFirst(listedGroups) : null), [listedGroups]);
   const omitted = usePhone((s) => s.agentsOmitted);
   const devices = usePhone((s) => s.devices);
   const installHint = usePhone((s) => s.installHint);

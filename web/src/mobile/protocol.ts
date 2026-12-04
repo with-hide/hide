@@ -48,6 +48,8 @@ export type PhoneAgent = {
   wait_subagents?: number;
   /** The operator's ★ to revisit it, drawn where the desktop row draws it; absent without one, and from a Mac that predates it. */
   starred?: true;
+  /** When the operator pinned the session (with-hide/hide#3587): it stands in 고정 and offers Unpin; absent while not pinned. */
+  pinned_at_unix_ms?: number;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
   agent_kind: string;
@@ -99,7 +101,8 @@ export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms"
 /** What a parent's descendants are doing: asking the operator, working, finished. */
 export type Descendants = { asking: number; working: number; done: number };
 
-export type GroupId = "needs_you" | "done" | "revisit" | "working" | "seen";
+/** `pinned`: the sessions the operator pinned, first, in pin order (with-hide/hide#3587), drawn by this bundle from each row's pin (`pinnedFirst`); a computer never sends it. */
+export type GroupId = "pinned" | "needs_you" | "done" | "revisit" | "working" | "seen";
 
 /** A conversation intent has no pane address, lineage or filesystem path. */
 export type PhoneSleepingSession = {
@@ -446,7 +449,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes `session_pin` (with-hide/hide#3587); absent from every computer before it, which offers no pin. */ pin?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -518,6 +521,7 @@ export type ServerFrame =
   /** An upload frame taken (hided/src/mobile/uploads.rs): a chunk on disk (`seq`), every byte in (`done`), or refused with why (`failed`). */
   | { type: "attach_ack"; stage: string; seq?: number; begun?: boolean; done?: boolean; cancelled?: boolean; failed?: string }
   | { type: "human_turn_result"; request_id?: string; ok: boolean; reason: string | null }
+  | { type: "session_pin_result"; request_id?: string; ok: boolean; reason: string | null }
   /** Accepted for dispatch; progress and refusal remain on the core-owned row. A pane's wake answers with `sleepTarget` of its key as `sleep_id`. */
   | { type: "sleep_result"; request_id?: string; sleep_id: string; ok: boolean; reason: string | null }
   | ({ type: "start_catalog" } & StartCatalog)
@@ -549,6 +553,8 @@ export type PhoneMessage =
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
   | { type: "wake_agent"; request_id: string; device_id: string; pane_id: string; fresh?: boolean }
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
+  /** Pin or Unpin a root session, only to a computer whose hello says `pin`; answered by a `session_pin_result` (with-hide/hide#3587). */
+  | { type: "session_pin"; request_id: string; device_id: string; pane_id: string; pinned: boolean }
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
   /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
@@ -712,6 +718,33 @@ export const LEGACY_OWN_GROUPS: OwnGroups = { mission_asks: "needs_you", automat
 /** One kind of own lines: the group its core puts it in and how many there are. */
 export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
 
+/** When a top row's session was pinned, or null for a row that is not (a sleeping conversation never is). */
+export function pinnedAt(row: GroupRow): number | null {
+  return row.kind === "agent" ? (row.pinned_at_unix_ms ?? null) : null;
+}
+
+/**
+ * The computer's groups with the sessions the operator pinned taken out of theirs into 고정, first, in the order they were pinned
+ * (with-hide/hide#3587). A row that asks for the operator stays in 내 차례; the computer sends every row in its own group, which its
+ * counts and notices read, so a bundle that predates pins lists them as before.
+ */
+export function pinnedFirst(groups: readonly AgentGroup[]): AgentGroup[] {
+  const pinned: GroupRow[] = [];
+  const take = (rows: readonly GroupRow[]) => rows.filter((row) => (pinnedAt(row) === null ? true : (pinned.push(row), false)));
+  const rest = groups.flatMap((group) => {
+    if (group.group === "needs_you" || group.group === "pinned") return [group];
+    const rows = take(group.rows);
+    const more = take(group.more ?? []);
+    const moved = group.rows.length - rows.length + (group.more?.length ?? 0) - more.length;
+    if (moved === 0) return [group];
+    const count = group.count - moved;
+    return count > 0 ? [{ ...group, count, rows, ...(group.more ? { more } : {}) }] : [];
+  });
+  if (pinned.length === 0) return [...groups];
+  pinned.sort((left, right) => pinnedAt(left)! - pinnedAt(right)!);
+  return [{ group: "pinned", count: pinned.length, rows: pinned }, ...rest];
+}
+
 /** How many own lines stand in `group`. */
 export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
   return lines.reduce((sum, line) => sum + (line.group === group ? line.count : 0), 0);
@@ -722,7 +755,7 @@ export function ownMark(group: GroupId): "turn" | "done" {
   return group === "needs_you" ? "turn" : "done";
 }
 
-const GROUP_ORDER: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
+const GROUP_ORDER: readonly GroupId[] = ["pinned", "needs_you", "done", "revisit", "working", "seen"];
 
 /** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */
 export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): GroupId[] {
@@ -736,6 +769,7 @@ export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): 
 }
 
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
+  pinned: "mobile.group.pinned",
   needs_you: "mobile.group.needs_you",
   done: "mobile.group.done",
   revisit: "mobile.group.revisit",

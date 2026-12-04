@@ -4,7 +4,7 @@ import { emptyScope } from "../test/legacyAgentScope";
 // day an issue states.
 
 import { describe, expect, it } from "vitest";
-import { checkoutAgentRows, issueDate, layerDependencies, stageOf } from "./projectBoard";
+import { checkoutAgentRows, issueDate, layerDependencies, pinnedSessions, stageOf } from "./projectBoard";
 import type { AgentRow, Checkout, PrState, PullRequest, Workspace } from "./snapshot";
 
 function pr(badge: PullRequest["badge"], checks: PullRequest["checks"] = "unknown", draft = false, state: PrState = "pending"): PullRequest {
@@ -101,5 +101,21 @@ describe("checkoutAgentRows", () => {
 
     expect(rows?.map((row) => [row.agent.pane_id, row.depth])).toEqual([["root", 0], ["remote:win:pane:child", 1]]);
     expect(() => checkoutAgentRows(workspace, [parent], "sidebar")).toThrow("Missing agent occurrence");
+  });
+});
+
+// with-hide/hide#3587: a project's pinned sessions stand first, in pin order.
+describe("pinnedSessions", () => {
+  it("lists a project's pinned root sessions once each, in the order they were pinned", () => {
+    const row = (pane_id: string, pinned_at_unix_ms?: number) => ({ pane_id, pinned_at_unix_ms }) as AgentRow;
+    const ref = (pane_id: string, depth: number) => ({ pane_id, occurrence: 0, depth });
+    const withRows = (id: string, rows: ReturnType<typeof ref>[]) => {
+      const base = checkout(id, { panes: rows.map((r) => r.pane_id) });
+      return { ...base, agent_scope: { ...base.agent_scope, tree: { ...base.agent_scope.tree, rows } } } as unknown as Checkout;
+    };
+    const agents = [row("lead", 20), row("worker"), row("child", 5), row("other", 10)];
+    const workspace = { checkouts: [withRows("main", [ref("lead", 0), ref("child", 1), ref("worker", 0)]), withRows("wt", [ref("other", 0), ref("lead", 0)])] } as unknown as Workspace;
+
+    expect(pinnedSessions(workspace, agents).map((agent) => agent.pane_id)).toEqual(["other", "lead"]);
   });
 });

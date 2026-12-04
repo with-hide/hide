@@ -5,11 +5,11 @@
 // not there yet. Pure, so every rule is tested without a socket.
 
 import { isOnce } from "../automationWords";
-import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
+import { missionsOnWire, pinnedAt, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
 import type { Presence } from "./presence";
 
 /** The groups the gathered view carries, in the same order as a single computer's list. */
-export const GATHERED_GROUPS: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
+export const GATHERED_GROUPS: readonly GroupId[] = ["pinned", "needs_you", "done", "revisit", "working", "seen"];
 
 /** A saved computer the gathered view lists: its room and the name this phone keeps for it. */
 export type GatheredHost = { room: string; name: string };
@@ -39,6 +39,11 @@ function newestFirst(rows: GatheredRow[]): GatheredRow[] {
   return rows.map((row, index) => ({ row, index })).sort((a, b) => movedAt(b.row.row) - movedAt(a.row.row) || a.index - b.index).map(({ row }) => row);
 }
 
+/** In the order the sessions were pinned; two pinned at the same instant keep their computer's order. */
+function pinOrder(rows: GatheredRow[]): GatheredRow[] {
+  return rows.map((row, index) => ({ row, index })).sort((a, b) => (pinnedAt(a.row.row) ?? 0) - (pinnedAt(b.row.row) ?? 0) || a.index - b.index).map(({ row }) => row);
+}
+
 /** Every group in list order, each joined across every source; a group no computer has is left out. */
 export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] {
   const gathered: GatheredGroup[] = [];
@@ -55,7 +60,9 @@ export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] 
       for (const row of group.rows) rows.push({ host: source.host, here: source.here, row });
       for (const row of group.more ?? []) more.push({ host: source.host, here: source.here, row });
     }
-    if (count > 0) gathered.push({ group: id, count, rows: newestFirst(rows), more: newestFirst(more), moreAsleep });
+    // 고정 keeps the order the sessions were pinned in, across computers too (with-hide/hide#3587).
+    const order = id === "pinned" ? pinOrder : newestFirst;
+    if (count > 0) gathered.push({ group: id, count, rows: order(rows), more: order(more), moreAsleep });
   }
   return gathered;
 }

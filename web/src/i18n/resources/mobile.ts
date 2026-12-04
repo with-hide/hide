@@ -2,6 +2,7 @@ import type { Catalog, Catalogs } from "../schema";
 
 // Names, tasks, transcripts, terminal output and places are caller data.
 export const mobileEnglish = {
+  "mobile.group.pinned": "Pinned",
   "mobile.group.needs_you": "Needs You",
   "mobile.group.done": "Unread",
   "mobile.group.revisit": "Revisit",
@@ -293,6 +294,7 @@ export const mobileEnglish = {
 } as const;
 
 const ko = {
+  "mobile.group.pinned": "고정",
   "mobile.group.needs_you": "내 차례",
   "mobile.group.done": "읽을 것",
   "mobile.group.revisit": "다시 볼 것",
@@ -584,6 +586,7 @@ const ko = {
 } satisfies Catalog<typeof mobileEnglish>;
 
 const zhCN = {
+  "mobile.group.pinned": "已固定",
   "mobile.group.needs_you": "轮到你",
   "mobile.group.done": "待读",
   "mobile.group.revisit": "稍后再看",
@@ -875,6 +878,7 @@ const zhCN = {
 } satisfies Catalog<typeof mobileEnglish>;
 
 const ja = {
+  "mobile.group.pinned": "ピン留め",
   "mobile.group.needs_you": "自分の番",
   "mobile.group.done": "未読",
   "mobile.group.revisit": "あとで見る",

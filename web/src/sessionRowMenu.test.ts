@@ -19,7 +19,7 @@ const drawn = (agent: AgentRow, place: SessionRowPlace) =>
 
 describe("one menu for a session's row in every list", () => {
   it("draws the same items in the 태스크 list and the project tree, each with the keys its list binds", () => {
-    const items = ["Go to terminal", "─", "Revisit later", "Resolve", "─", "Rename…", "Copy name and ID", "Copy session id", "─", "Archive session", "Close session"];
+    const items = ["Go to terminal", "─", "Pin", "Revisit later", "Resolve", "─", "Rename…", "Copy name and ID", "Copy session id", "─", "Archive session", "Close session"];
     expect(drawn(root(), tasks)).toEqual(["View record Space", "Go to terminal ↩", ...items.slice(1)]);
     expect(drawn(root(), projects)).toEqual(["View record", "Go to terminal ⌥3", ...items.slice(1)]);
   });
@@ -31,6 +31,12 @@ describe("one menu for a session's row in every list", () => {
   it("offers 치우기 on a read ask and 다시 볼 것에서 빼기 on a starred one", () => {
     expect(drawn(root({ revisit: { read_ask: true, starred: false } as AgentRow["revisit"] }), tasks)).toContain("Put away");
     expect(drawn(root({ revisit: { read_ask: false, starred: true } as AgentRow["revisit"] }), tasks)).toContain("Done revisiting");
+  });
+
+  it("offers 고정 on a root and 고정 해제 on a pinned one (with-hide/hide#3587)", () => {
+    expect(drawn(root(), tasks)).toContain("Pin");
+    expect(drawn(root({ pinned_at_unix_ms: 1 }), tasks)).toContain("Unpin");
+    expect(drawn(root({ delegated: true, lineage_parent_pane_id: "p0" }), tasks)).not.toContain("Pin");
   });
 
   it("disables what needs a session id until the agent reports one", () => {

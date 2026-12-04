@@ -66,6 +66,26 @@ export function checkoutAgentRows(workspace: Workspace, agents: AgentRow[], cont
   }));
 }
 
+/**
+ * The sessions of `workspace` the operator pinned (with-hide/hide#3587): the
+ * root rows of every checkout whose row carries a pin, once each, in the
+ * order they were pinned, which no activity moves.
+ */
+export function pinnedSessions(workspace: Workspace, agents: AgentRow[]): AgentRow[] {
+  const seen = new Set<string>();
+  const pinned: AgentRow[] = [];
+  for (const checkout of workspace.checkouts) {
+    for (const ref of checkout.agent_scope.tree.rows) {
+      if (ref.depth !== 0 || seen.has(ref.pane_id)) continue;
+      const agent = agents.find((row) => row.pane_id === ref.pane_id);
+      if (agent?.pinned_at_unix_ms == null) continue;
+      seen.add(ref.pane_id);
+      pinned.push(agent);
+    }
+  }
+  return pinned.sort((left, right) => left.pinned_at_unix_ms! - right.pinned_at_unix_ms!);
+}
+
 /** One arrow of a dependency graph: from the blocker to the node it blocks. */
 export type DependencyEdge = { from: string; to: string };
 

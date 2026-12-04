@@ -49,6 +49,8 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   // A ★ or 다시 볼 것에서 빼기 that did not hold leaves the row as it was and says so once (PRD revisit-group B22, B23).
   if (error.kind === "revisit.save_failed") return said(translate("taskLens.revisit.saveFailed"));
   if (error.kind === "revisit.capacity") return said(translate("taskLens.revisit.capacity"));
+  // A pin past the cap pins nothing and says so once (with-hide/hide#3587).
+  if (error.kind === "session_pin.capacity") return said(translate("taskLens.pin.capacity"));
   return null;
 }
 

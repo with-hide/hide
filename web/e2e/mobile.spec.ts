@@ -1282,3 +1282,48 @@ test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge
     await relay.stop();
   }
 });
+
+test("a session pinned on the phone stands first in 고정, in pin order, and leaves it on Unpin (with-hide/hide#3587)", async ({ browser, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const fixture = await startFixture();
+  const relay = await startLoopbackRelay();
+  let daemon: Daemon | null = null;
+  let context: BrowserContext | null = null;
+  try {
+    daemon = await startHided(fixture, "mobile-pin", undefined, relay.env);
+    const [one, two] = fixture.panes;
+    await openMobileSettings(page, daemon);
+    context = await phoneContext(browser, relay);
+    const phone = await context.newPage();
+    await phone.goto(await shownPairingUrl(page, relay));
+    await connectButton(phone).tap();
+    await expect(phone.locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
+    await expect(phone.locator('[data-phone-group="pinned"]')).toHaveCount(0);
+
+    const pin = async (pane: string) => {
+      await phone.locator(`[data-phone-agent$="|${pane}"]`).first().tap();
+      await phone.locator('[data-phone-pin="unpinned"]').tap();
+      await expect(phone.locator('[data-phone-pin="pinned"]')).toBeVisible({ timeout: 20_000 });
+      await phone.locator('[data-phone-back="true"]').tap();
+    };
+    await pin(two);
+    await pin(one);
+    const pinned = phone.locator('[data-phone-group="pinned"] [data-phone-agent]');
+    await expect(pinned).toHaveCount(2, { timeout: 20_000 });
+    // In the order they were pinned, whatever moved last; the group stands first.
+    expect(await pinned.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-phone-agent")!.split("|")[1]))).toEqual([two, one]);
+    await expect(phone.locator("[data-phone-group]").first()).toHaveAttribute("data-phone-group", "pinned");
+    await screenshot(phone, "mobile-phone-pinned");
+
+    await phone.locator(`[data-phone-group="pinned"] [data-phone-agent$="|${two}"]`).tap();
+    await phone.locator('[data-phone-pin="pinned"]').tap();
+    await expect(phone.locator('[data-phone-pin="unpinned"]')).toBeVisible({ timeout: 20_000 });
+    await phone.locator('[data-phone-back="true"]').tap();
+    await expect(pinned).toHaveCount(1, { timeout: 20_000 });
+  } finally {
+    await context?.close();
+    daemon?.stop();
+    fixture.stop();
+    await relay.stop();
+  }
+});

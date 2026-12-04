@@ -353,7 +353,10 @@ pub mod phone {
         workspace.get("unlisted").and_then(Value::as_bool) != Some(true)
     }
 
-    /// The groups in the order the phone draws them.
+    /// The groups in the order the phone draws them. A bundle that knows
+    /// pins draws the sessions the operator pinned before them, from each
+    /// row's `pinned_at_unix_ms` (with-hide/hide#3587), so every row keeps
+    /// its group here for the counts and the notices.
     pub const GROUP_ORDER: [&str; 5] = ["needs_you", "done", "revisit", "working", "seen"];
 
     /// The most bytes one application message to a phone may hold: the
@@ -454,6 +457,12 @@ pub mod phone {
         /// row carries none, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub starred: bool,
+        /// When the operator pinned the session (with-hide/hide#3587): a
+        /// bundle that knows pins lists the row in 고정, in pin order, unless
+        /// it asks for the operator, and offers Unpin; absent for a row not
+        /// pinned, so a bundle that predates it reads nothing new.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub pinned_at_unix_ms: Option<u64>,
         /// The external tool whose work the row is, by its name, which the
         /// phone leads the row's second line with as the desktop's sidebar
         /// row does: the phone has no tool's cell, so a tool's person's turn
@@ -1155,9 +1164,12 @@ pub mod phone {
         }
         let roots = roots(agents);
         for agent in agents {
-            // A starred task still waits in 다시 볼 것 after it resolved itself.
+            let pinned_at = agent.get("pinned_at_unix_ms").and_then(Value::as_u64);
+            // A starred task still waits in 다시 볼 것 after it resolved
+            // itself, and a pinned one stays listed.
             if agent.get("resolved").is_some_and(|value| !value.is_null())
                 && agent.pointer("/revisit/starred").and_then(Value::as_bool) != Some(true)
+                && pinned_at.is_none()
             {
                 continue;
             }
@@ -1217,6 +1229,7 @@ pub mod phone {
                     .and_then(crate::agent_state::first_line_cut),
                 read: read_ask,
                 starred,
+                pinned_at_unix_ms: pinned_at,
                 tool: agent
                     .pointer("/tool/name")
                     .and_then(Value::as_str)

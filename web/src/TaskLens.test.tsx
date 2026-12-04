@@ -447,8 +447,8 @@ it("offers the session menu every list draws on a right-click, and its 이름 �
   await act(async () => { task.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   // The project tree's agent row draws the same ids (sessionRowMenu.test.ts); a working task cannot be resolved.
-  expect(items.map((item) => item.getAttribute("data-menu-item"))).toEqual(["record", "pane", "revisit", "rename_session", "copy_reference", "copy_session_id", "archive", "close"]);
-  await act(async () => items[3]!.click());
+  expect(items.map((item) => item.getAttribute("data-menu-item"))).toEqual(["record", "pane", "pin", "revisit", "rename_session", "copy_reference", "copy_session_id", "archive", "close"]);
+  await act(async () => items.find((item) => item.getAttribute("data-menu-item") === "rename_session")!.click());
   const field = task.querySelector<HTMLInputElement>("[data-session-renaming]")!;
   expect(field.value).toBe("작업 a");
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;

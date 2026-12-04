@@ -3365,6 +3365,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "revisit_star", payload: { pane_id: paneId } });
     },
 
+    /** Pin or Unpin a root session: pinned sessions stand first in their project, in pin order (with-hide/hide#3587). */
+    setSessionPinned(paneId: string, pinned: boolean) {
+      dispatch({ schema_version: 2, kind: "session_pin_set", payload: { pane_id: paneId, pinned } });
+    },
+
     /** 다시 볼 것에서 빼기: the ★ goes and the read ask standing now is put away (D-05). */
     finishRevisit(paneId: string) {
       dispatch({ schema_version: 2, kind: "revisit_done", payload: { pane_id: paneId } });

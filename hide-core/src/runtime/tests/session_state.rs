@@ -1083,3 +1083,95 @@ fn a_published_letter_reaches_the_rows_turn_card_and_a_step_of_it_does_not_move_
     runtime.publish_delivery(std::sync::Arc::new(ledger), false);
     assert_eq!(runtime.snapshot.navigator.agents, before);
 }
+
+fn two_sessions() -> Runtime {
+    let mut runtime = runtime();
+    runtime.snapshot.navigator.agents = project_agents(serde_json::from_value(json!({
+        "agents": [
+            {"pane_id":"lead", "agent":"claude", "agent_status":"idle", "state_change_seq":1},
+            {"pane_id":"worker", "agent":"claude", "agent_status":"working", "state_change_seq":2},
+        ]
+    })).unwrap()).agents;
+    runtime
+}
+
+fn pinned_at(runtime: &Runtime, pane: &str) -> Option<u64> {
+    runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .find(|row| row.pane_id == pane)
+        .and_then(|row| row.pinned_at_unix_ms)
+}
+
+/// with-hide/hide#3587: Pin on a session's row lays the pin on the row and
+/// keeps it across a save; pinning twice keeps the first place, Unpin takes
+/// it off, and a pane that closes takes its pin with it.
+#[test]
+fn a_pinned_session_keeps_its_pin_on_its_row_until_unpinned_or_its_pane_closes() {
+    let mut runtime = two_sessions();
+    let _dirs = hold_dirs(&mut runtime);
+    assert!(runtime.set_session_pinned("lead", true));
+    let first = pinned_at(&runtime, "lead").expect("the row carries its pin");
+    assert!(
+        !runtime.set_session_pinned("lead", true),
+        "pinned twice keeps its place"
+    );
+    assert_eq!(pinned_at(&runtime, "lead"), Some(first));
+    assert!(runtime.set_session_pinned("worker", true));
+    assert!(
+        pinned_at(&runtime, "worker").unwrap() > first,
+        "a later pin stands after an earlier one"
+    );
+    assert_eq!(
+        runtime.snapshot.ui_state.pinned_sessions.get("lead"),
+        Some(&first)
+    );
+    assert!(!runtime.set_session_pinned("gone", true));
+    assert!(
+        !runtime
+            .snapshot
+            .ui_state
+            .pinned_sessions
+            .contains_key("gone")
+    );
+
+    assert!(runtime.set_session_pinned("worker", false));
+    assert_eq!(pinned_at(&runtime, "worker"), None);
+    assert!(!runtime.set_session_pinned("worker", false));
+
+    runtime.prune_resolved_sessions(|pane| pane == "lead");
+    assert!(runtime.snapshot.ui_state.pinned_sessions.is_empty());
+}
+
+/// with-hide/hide#3587: a pinned row reaches the phone with its pin and
+/// keeps its own group, which its counts and notices read; the bundle draws
+/// 고정 from the pin. A pinned row that resolved itself stays listed.
+#[test]
+fn the_phone_gets_a_pinned_row_in_its_own_group_with_its_pin() {
+    let mut runtime = two_sessions();
+    let _dirs = hold_dirs(&mut runtime);
+    runtime.set_session_pinned("worker", true);
+    let rows = runtime.snapshot.navigator.agents.clone();
+    let phone =
+        crate::agent_state::phone::project(&json!({"navigator": {"agents": rows}}), "local");
+    let worker = phone
+        .agents()
+        .find(|agent| agent.pane_id == "worker")
+        .unwrap();
+    assert_eq!(worker.group, "working");
+    assert_eq!(worker.pinned_at_unix_ms, pinned_at(&runtime, "worker"));
+    let lead = phone
+        .agents()
+        .find(|agent| agent.pane_id == "lead")
+        .unwrap();
+    assert!(lead.pinned_at_unix_ms.is_none());
+
+    let worker_row = rows.iter().find(|row| row.pane_id == "worker").unwrap();
+    let mut resolved = serde_json::to_value(worker_row).unwrap();
+    resolved["resolved"] = json!({"at_unix_ms": 1});
+    let phone =
+        crate::agent_state::phone::project(&json!({"navigator": {"agents": [resolved]}}), "local");
+    assert_eq!(phone.agents().count(), 1);
+}

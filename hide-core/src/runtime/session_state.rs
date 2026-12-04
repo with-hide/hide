@@ -3,6 +3,11 @@
 use super::*;
 use crate::agent_state::{escalation, sessions};
 
+/// The most sessions pinned at once on this computer, its devices'
+/// included: a pin keeps one row in sight, and a list of pins longer than a
+/// screen keeps none.
+pub(crate) const MAX_PINNED_SESSIONS: usize = 32;
+
 impl Runtime {
     pub(super) fn session_fold_keys(&self) -> HashSet<String> {
         self.snapshot
@@ -133,6 +138,62 @@ impl Runtime {
         } else {
             false
         }
+    }
+
+    /// Pin or Unpin on a session's row (with-hide/hide#3587): a root
+    /// session's pane stands first in its project, in the order pins were
+    /// made, on every screen and the phone. Pinning a pinned row keeps its
+    /// place; a delegated child is not pinned, since it stands under its
+    /// root.
+    pub(super) fn set_session_pinned(&mut self, pane: &str, pinned: bool) -> bool {
+        let pins = &self.snapshot.ui_state.pinned_sessions;
+        if !pinned {
+            if !pins.contains_key(pane) {
+                return false;
+            }
+            self.snapshot.ui_state.pinned_sessions.remove(pane);
+        } else {
+            if pins.contains_key(pane) {
+                return false;
+            }
+            let Some(row) = self.session_rows().find(|row| row.pane_id == pane) else {
+                self.push_diagnostic(
+                    "session_pin.unavailable",
+                    format!("Pane {pane} is no longer an agent"),
+                );
+                return false;
+            };
+            if row.lineage_parent_pane_id.is_some() {
+                self.push_diagnostic(
+                    "session_pin.not_root",
+                    format!("Pane {pane} is a delegated child"),
+                );
+                return false;
+            }
+            if pins.len() >= MAX_PINNED_SESSIONS {
+                self.set_error(
+                    "session_pin.capacity",
+                    format!("At most {MAX_PINNED_SESSIONS} sessions can be pinned"),
+                    false,
+                );
+                return true;
+            }
+            // Strictly after every pin there is, so two pins in one
+            // millisecond keep the order they were made in.
+            let at = pins
+                .values()
+                .max()
+                .map_or(0, |last| last.saturating_add(1))
+                .max(unix_milliseconds());
+            self.snapshot
+                .ui_state
+                .pinned_sessions
+                .insert(pane.to_owned(), at);
+        }
+        self.persist_ui_state();
+        self.sync_session_state();
+        self.refresh_agent_scopes();
+        true
     }
 
     /// The mark as it stands, a change waiting on its save included.
@@ -388,6 +449,11 @@ impl Runtime {
             .ui_state
             .session_resolution_inputs
             .retain(|pane, _| !gone(pane));
+        let pins = self.snapshot.ui_state.pinned_sessions.len();
+        self.snapshot
+            .ui_state
+            .pinned_sessions
+            .retain(|pane, _| !gone(pane));
         let revisits = self.snapshot.ui_state.revisit_sessions.len();
         self.snapshot
             .ui_state
@@ -395,6 +461,7 @@ impl Runtime {
             .retain(|pane, _| !gone(pane));
         self.pending_revisit.retain(|pane, _| !gone(pane));
         if revisits != self.snapshot.ui_state.revisit_sessions.len()
+            || pins != self.snapshot.ui_state.pinned_sessions.len()
             || before
                 != (
                     self.snapshot.ui_state.resolved_sessions.len(),
@@ -631,6 +698,12 @@ impl Runtime {
                     current
                 });
             row.revisit = sessions::revisit_of(row, mark);
+            row.pinned_at_unix_ms = self
+                .snapshot
+                .ui_state
+                .pinned_sessions
+                .get(&row.pane_id)
+                .copied();
         }
         self.lay_session_pulls(&mut rows);
         if !stale_revisits.is_empty() || !adopted_revisits.is_empty() {

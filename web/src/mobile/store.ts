@@ -256,6 +256,8 @@ type PhoneState = {
   takesFiles: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
+  /** Whether the open computer takes Pin and Unpin on a session (`pin` in its hello on this page, with-hide/hide#3587); false until it says so. */
+  pins: boolean;
   /** The files on the reply bar of the open detail (`uploads.ts`), in the order they were picked. */
   files: ComposerFile[];
   /** The one line under them: what was left out, or why an upload stopped. */
@@ -384,6 +386,7 @@ const initial: PhoneState = {
   answer: false,
   takesFiles: false,
   queues: false,
+  pins: false,
   files: [],
   fileNotice: null,
   sent: [],
@@ -484,6 +487,7 @@ export function applyFrame(frame: ServerFrame): void {
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
         queues: frame.queue === true,
+        pins: frame.pin === true,
       });
       return;
     case "queue":
