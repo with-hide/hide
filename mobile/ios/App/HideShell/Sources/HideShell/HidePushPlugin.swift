@@ -228,7 +228,7 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
     /// never another computer's, and its 내 차례 count (`count`) joins the icon number.
     @objc func settle(_ call: CAPPluginCall) {
         guard let room = room(call) else { return }
-        let close = (call.getArray("close") as? [String] ?? []).filter { !$0.isEmpty && $0.count <= 768 }
+        let close = (call.getArray("close") ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty && $0.count <= 768 }
         guard let count = call.getInt("count"), count >= 0 else { fail(call, "invalid_count"); return }
         let center = center()
         center.getDeliveredNotifications { [weak self] shown in
