@@ -183,7 +183,7 @@ test("filters the room's threads by a project in 개요 through the core and lis
     await expect(rows).toHaveCount(2);
     // The core records the fixture project on thread 1 once its sessions run there; thread 2 is under 프로젝트 없음.
     const fixture = page.locator("[data-desk-glance-project]:not([data-desk-glance-project='none'])");
-    await expect(fixture).toHaveCount(1, { timeout: 20_000 });
+    await expect(fixture).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the core's session pass records the fixture project on thread 1 once it has read this machine's projects
     await expect(fixture.locator("[data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "1");
     await expect(page.locator("[data-desk-glance-project='none'] [data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "2");
     await screenshot(page, "hide-bot-rooms-projects");
