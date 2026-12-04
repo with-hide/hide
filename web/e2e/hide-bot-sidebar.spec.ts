@@ -155,8 +155,26 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");
 
-    // Opened, its replies are read: the dot goes with the 내 차례 line, the question stays.
-    await page.locator("[data-desk-thread-open='1']").click();
+    // Operator 2026-12-04: the row's words are there to select and copy. A drag over them, and a press on them, the
+    // time, the PDF's tile or the row's empty space, opens nothing; only the reply bar does.
+    const words = row.locator("[data-desk-thread-text]");
+    const box = (await words.boundingBox())!;
+    await page.mouse.move(box.x + 1, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: daemon.origin });
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("어제 머지된 PR 요약해 줘");
+    await words.click();
+    await row.locator("time").first().click();
+    await files.locator('[data-desk-attachment-kind="file"]').click();
+    await row.click({ position: { x: (await row.boundingBox())!.width - 8, y: 8 } });
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
+    await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
+
+    // Opened by the keyboard on its reply bar, its replies are read: the dot goes with the 내 차례 line, the question stays.
+    await row.locator("[data-desk-thread-bar] button[data-desk-thread-open='1']").press("Enter");
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]')).toContainText(QUESTION);
     await expect(page.locator('[data-desk-ask="1"]')).toHaveCount(0);
     await expect(row).not.toHaveAttribute("data-desk-thread-unread", /.*/);
