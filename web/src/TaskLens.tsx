@@ -17,7 +17,6 @@ import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type Tre
 import { SubagentTreeRow } from "./components/subagent-row";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { childrenOf } from "./components/agent-tree-popover";
-import { Elapsed } from "./components/elapsed";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";

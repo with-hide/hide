@@ -896,7 +896,7 @@ impl Runtime {
             return letters
                 .iter()
                 .find(|owed| owed.wakes())
-                .map(|owed| SessionCall::letter(owed));
+                .map(SessionCall::letter);
         }
         let rests =
             !facts.turn && line.line_since_ms.is_none() && !line.can_go() && !self.desk_owes(line);
