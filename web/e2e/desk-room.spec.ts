@@ -387,6 +387,54 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
   }
 });
 
+test("past the composer's cap the caret's line stays in view after Shift+Enter, a paste and an @ pick, and a line written inside the view scrolls nothing, in Desk's box and the session's (mission-130 composer-caret) @platform", async ({ page }) => {
+  // e2e: whether a line is in view is the real window's layout and scrolling, which jsdom does not have.
+  test.setTimeout(120_000);
+  const desk = await startDesk(page, "desk-room-caret");
+  try {
+    await openBesideHideBot(page, desk.pane);
+    const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
+    for (const scope of [page.locator("[data-desk-chat-column]"), panel]) {
+      const input = scope.locator("[data-desk-composer-input]");
+      // The words end where the caret stands, so its line shows when less than half a line is left under the view.
+      const endShows = () => expect.poll(() => input.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop < parseFloat(getComputedStyle(box).lineHeight) / 2)).toBe(true);
+      await input.click();
+      for (let line = 0; line < 12; line += 1) {
+        await page.keyboard.insertText(`line ${line}`);
+        await page.keyboard.press("Shift+Enter");
+      }
+      await expect.poll(() => input.evaluate((box) => box.scrollTop)).toBeGreaterThan(0);
+      await endShows();
+
+      await input.evaluate((box) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", "pasted one\npasted two\npasted three\n");
+        // Only Desk's box inserts a paste from code; a text box's paste is the browser's own, which this does not drive.
+        if (box instanceof HTMLTextAreaElement) return;
+        box.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      });
+      await endShows();
+
+      // A pick while the operator has scrolled up to read: its words land at the caret, out of view until shown.
+      await page.keyboard.insertText("see @");
+      await expect(page.locator("[data-desk-mention-popover] [role=option]").first()).toBeVisible();
+      await input.evaluate((box) => { box.scrollTop = 0; });
+      await page.keyboard.press("Enter");
+      await expect(page.locator("[data-desk-mention-popover]")).toHaveCount(0);
+      await endShows();
+
+      // A line started inside the view moves nothing.
+      for (let line = 0; line < 4; line += 1) await page.keyboard.press("ArrowUp");
+      const still = await input.evaluate((box) => box.scrollTop);
+      await page.keyboard.press("Shift+Enter");
+      expect(await input.evaluate((box) => box.scrollTop)).toBe(still);
+    }
+  } finally {
+    desk.daemon.stop();
+    desk.engine.stop();
+  }
+});
+
 type Box = { x: number; y: number; width: number; height: number };
 
 test("a session beside Desk that sleeps in its own pane dims its conversation under 에이전트 깨우기 with no box, which wakes it in that pane (PRD desk-2-ui B43) @platform", async ({ page }) => {
