@@ -69,7 +69,7 @@ impl Kind {
 /// app bundle and a project (`.xcodeproj`) are not results and stay the
 /// system opener's.
 const EXTENSIONS: &[(Kind, &[&str])] = &[
-    (Kind::Html, &["html", "htm"]),
+    (Kind::Html, hide_platform::path::HTML_EXTENSIONS),
     (
         Kind::Image,
         &[

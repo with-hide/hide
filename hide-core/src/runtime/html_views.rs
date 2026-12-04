@@ -46,7 +46,7 @@ fn html_shown(display: &Display) -> Option<(String, HtmlForm)> {
     match display.kind {
         DisplayKind::Browser => crate::view_layout::file_of_page(display.url.as_deref()?)
             .map(|path| (path, HtmlForm::Page)),
-        DisplayKind::File if crate::view_layout::is_html_file(&display.path) => {
+        DisplayKind::File if hide_platform::path::is_html_file(&display.path) => {
             Some((display.path.clone(), HtmlForm::Source))
         }
         _ => None,

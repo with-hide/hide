@@ -468,7 +468,7 @@ impl ActionSource {
             })?;
         let path = hide_platform::path::wire_join(&self.root.path, &relative);
         if matches!(self.kind, SourceKind::Browser) {
-            if !crate::view_layout::is_html_file(&path) {
+            if !hide_platform::path::is_html_file(&path) {
                 return Err(Refusal {
                     reason: "not_html",
                     next_action: "Choose a readable HTML file inside this checkout",

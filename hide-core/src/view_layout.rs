@@ -145,25 +145,13 @@ pub fn browser_address(url: &str) -> bool {
         && rest.len() > 2
 }
 
-/// Whether `path` is an HTML file (`.html`, `.htm` or `.xhtml`, in any
-/// case), which opens as its page.
-pub fn is_html_file(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            ["html", "htm", "xhtml"]
-                .iter()
-                .any(|html| extension.eq_ignore_ascii_case(html))
-        })
-}
-
 /// How a checkout's file opens, the one answer every open reads (operator
 /// decision 2026-12-04): an HTML file as its page, at its `file:` address,
 /// wherever it is opened, unless the open asks for its source; any other
 /// file as its document (`None`).
 pub fn page_of_file(path: &str, source: bool) -> Option<String> {
-    (!source && is_html_file(path)).then(|| hide_platform::path::to_file_url(path, ""))
+    (!source && hide_platform::path::is_html_file(path))
+        .then(|| hide_platform::path::to_file_url(path, ""))
 }
 
 /// The HTML file a page shows, read from its `file:` address; `None` for a
@@ -171,7 +159,7 @@ pub fn page_of_file(path: &str, source: bool) -> Option<String> {
 pub fn file_of_page(url: &str) -> Option<String> {
     hide_platform::path::from_file_url(url)
         .map(|(path, _)| path)
-        .filter(|path| is_html_file(path))
+        .filter(|path| hide_platform::path::is_html_file(path))
 }
 
 /// A page title as a browser display keeps it: one line, cut at the cap.

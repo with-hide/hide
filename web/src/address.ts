@@ -13,9 +13,14 @@ export function hasScheme(text: string): boolean {
   return /^[a-z][a-z0-9+.-]+:/iu.test(text) && !HOST_PORT.test(text);
 }
 
-/** Whether a file is a page (`.html`, `.htm`, `.xhtml`), which opens in a View as the page it is. */
+/** The extensions of an HTML file, which opens in a View as the page it is: the core's `HTML_EXTENSIONS` (`hide_platform::path`). */
+export const HTML_EXTENSIONS: readonly string[] = ["html", "htm", "xhtml"];
+
+/** Whether a file is a page: its extension is one of `HTML_EXTENSIONS`, in any case. */
 export function isHtmlFile(path: string): boolean {
-  return /\.x?html?$/i.test(path);
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && HTML_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
 }
 
 /**
