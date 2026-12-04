@@ -2254,15 +2254,20 @@ fn open_control(display_id: &str, refusal: &serde_json::Value) -> serde_json::Va
 /// Whether `answer` is a page Hide Bot's agent opened on its own desk, which
 /// is the operator's to read: no agent drives it and no `--wait` reads its
 /// load, so the answer says so where an open page's control goes, instead of
-/// asking for it (`desk/opens.rs` in the core).
-fn desk_page_answer(answer: &mut serde_json::Value) -> bool {
+/// asking for it (`desk/opens.rs` in the core), and says that a `--wait`
+/// given was not read.
+fn desk_page_answer(answer: &mut serde_json::Value, wait: bool) -> bool {
     if answer["result"]["context"]["workspace_id"] != hide_core::workspace_control::DESK_CALLER {
         return false;
     }
     answer["result"]["browser_control"] = serde_json::json!({
         "state": "unavailable",
         "reason": "desk_page_operator_only",
-        "next_action": "The page is on Hide Bot's desk for the operator to read; no agent drives it",
+        "next_action": if wait {
+            "The page is on Hide Bot's desk for the operator to read; no agent drives it or waits for its load, so --wait was not read"
+        } else {
+            "The page is on Hide Bot's desk for the operator to read; no agent drives it"
+        },
     });
     true
 }
@@ -2322,7 +2327,7 @@ fn browser_open(
         },
         request_id,
     )?;
-    if desk_page_answer(&mut answer) {
+    if desk_page_answer(&mut answer, wait) {
         crate::cli_answer::print(&answer);
         return Ok(());
     }
@@ -3978,7 +3983,7 @@ mod tests {
             }})
         };
         let mut desk = answer("hide:desk");
-        assert!(desk_page_answer(&mut desk));
+        assert!(desk_page_answer(&mut desk, false));
         assert_eq!(
             desk["result"]["browser_control"],
             serde_json::json!({"state": "unavailable", "reason": "desk_page_operator_only", "next_action": "The page is on Hide Bot's desk for the operator to read; no agent drives it"})
@@ -3990,8 +3995,16 @@ mod tests {
             ),
             (Some("v1"), Some(3))
         );
+        // A --wait is not read there, and the answer says so.
+        let mut waited = answer("hide:desk");
+        assert!(desk_page_answer(&mut waited, true));
+        assert!(
+            waited["result"]["browser_control"]["next_action"]
+                .as_str()
+                .is_some_and(|step| step.ends_with("so --wait was not read"))
+        );
         let mut pane = answer("workspace:a");
-        assert!(!desk_page_answer(&mut pane));
+        assert!(!desk_page_answer(&mut pane, true));
         assert_eq!(pane, answer("workspace:a"));
     }
 

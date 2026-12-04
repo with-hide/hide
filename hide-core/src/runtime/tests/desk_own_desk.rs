@@ -775,6 +775,13 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
 
     let again = agent_page(&mut runtime, "p-1", &url).unwrap();
     assert_eq!(again, opened, "the same request answers the same open");
+    assert_eq!(
+        agent_page(&mut runtime, "p-1", "https://example.com/other")
+            .unwrap_err()
+            .reason,
+        "request_id_reused",
+        "and a different open with it is refused, as a pane's is"
+    );
     let pages = |runtime: &Runtime| {
         runtime
             .desk_views()
@@ -796,6 +803,14 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
     assert_eq!(desk_front(&runtime), web.view_id);
     assert!(unseen(&runtime, &desk, &web.view_id));
     assert_eq!(pages(&runtime), 2);
+
+    // A deck opened at a slide lands there: the address keeps its fragment.
+    let slide = hide_platform::path::to_file_url(&deck.to_string_lossy(), "#slide3");
+    let at = agent_page(&mut runtime, "p-3", &slide).expect("Desk opens the deck at a slide");
+    assert_eq!(
+        page(&runtime, &at.view_id).url.as_deref(),
+        Some(slide.as_str())
+    );
 }
 
 /// A page is checked as Desk's file is: an HTML file outside every project,
@@ -841,6 +856,42 @@ fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_a
         reason(agent_page(&mut runtime, "address", "https://exa mple.com/")),
         "invalid_address"
     );
+    // A `..` that leaves the project is read where it leads.
+    let up = format!(
+        "{}/../{}/mock.html",
+        other.to_string_lossy(),
+        outside.file_name().unwrap().to_string_lossy()
+    );
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "up",
+            &hide_platform::path::to_file_url(&up, "")
+        )),
+        "path_outside_checkout"
+    );
+    // A file on another host is no file of a project here.
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "host",
+            &format!(
+                "file://elsewhere{}",
+                other.join("mock.html").to_string_lossy()
+            )
+        )),
+        "invalid_address"
+    );
+    // A link inside the project to a page outside it is not read through.
+    #[cfg(unix)]
+    {
+        let link = other.join("link.html");
+        std::os::unix::fs::symlink(outside.join("mock.html"), &link).unwrap();
+        assert_eq!(
+            reason(agent_page(&mut runtime, "link", &page(&link))),
+            "html_unavailable"
+        );
+    }
     assert_eq!(
         reason(desk_action(
             &mut runtime,
@@ -858,6 +909,7 @@ fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_a
         runtime.snapshot.desk_view.as_ref().map(|view| view.opened),
         Some(0)
     );
+    assert_eq!(runtime.snapshot.status.last_error, None);
 }
 
 #[test]
@@ -1509,4 +1561,40 @@ fn a_view_of_an_html_file_opens_from_its_row_as_its_page_whoever_opened_it() {
         !unseen(&runtime, &key, &session),
         "the session's View is seen"
     );
+}
+
+/// A View of an HTML file whose last read could not read it opens from its
+/// row as any file's View does, its tab saying why, rather than as a page
+/// that cannot load.
+#[cfg(unix)]
+#[test]
+fn a_view_of_an_html_file_desk_could_not_read_opens_from_its_row_as_its_tab_saying_why() {
+    use crate::view_layout::DisplayKind;
+    use std::os::unix::fs::PermissionsExt;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("own-desk-html-locked");
+    let deck = other.join("locked.html");
+    std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
+    std::fs::set_permissions(&deck, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    // A mode bit locks a file only for an account that is not root.
+    if std::fs::read(&deck).is_ok() {
+        return;
+    }
+    open_on_desk(&mut runtime, "workspace:other", &other_checkout, &deck);
+    let view = desk_views(&mut runtime)[0].id.clone();
+    let desk = (runtime.node.as_str().to_owned(), "hide:desk".to_owned());
+
+    open_output_named(&mut runtime, &desk, &view, "follow:locked");
+
+    assert!(
+        runtime
+            .desk_views()
+            .unwrap()
+            .displays()
+            .all(|display| display.kind != DisplayKind::Browser),
+        "no page opens"
+    );
+    assert_eq!(desk_front(&runtime), view, "its tab is in front");
+    let receipt = open_receipt(&runtime, "follow:locked").expect("its receipt");
+    assert_eq!(receipt.display_id.as_deref(), Some(view.as_str()));
+    std::fs::set_permissions(&deck, std::fs::Permissions::from_mode(0o644)).expect("unlock");
 }

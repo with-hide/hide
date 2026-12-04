@@ -20,6 +20,7 @@
 use std::collections::VecDeque;
 
 use crate::runtime::Runtime;
+use crate::runtime::desk::views::PageRefused;
 use crate::runtime::workspace_control::{DESK_REFUSAL, path_within};
 use crate::workspace_control::{
     Action, ActionMaterial, ActionPreparation, ActionResult, ActionSource, Context, Refusal,
@@ -29,10 +30,20 @@ use crate::workspace_control::{
 /// the file again, which brings its tab in front as before.
 const OPENS_ANSWERED: usize = 16;
 
-/// The answers to the recent opens, each by the request id that made it.
+/// The answers to the recent opens, each with the caller and the open that
+/// made it.
 #[derive(Default)]
 pub(super) struct DeskOpens {
-    answered: VecDeque<ActionResult>,
+    answered: VecDeque<Answered>,
+}
+
+/// One open's answer, kept by the request that made it: Desk's agent on its
+/// machine, in its grant, and what it opened.
+struct Answered {
+    device_id: String,
+    grant: u64,
+    action: Action,
+    answer: ActionResult,
 }
 
 /// `hide diff open` from Desk: Desk's desk has no diff tab.
@@ -61,12 +72,30 @@ const INVALID_ADDRESS: Refusal = Refusal {
     next_action: "Use an http or https address, or the absolute path of an HTML file inside a project Hide shows",
 };
 
+/// A file Desk's desk did not take after its host read it.
+const FILE_REFUSED: Refusal = Refusal {
+    reason: "desk_open_refused",
+    next_action: "Desk's desk could not take it (no room, or it could not be read); ask the operator to close a tab, then open it again",
+};
+
+/// A page Desk's desk did not take, by its own reason: Desk's agent reads
+/// it here, and the operator's window shows nothing for it, since the
+/// operator did not ask (design principle 13); the core's log has it. A full
+/// desk is no reason: the tab looked at longest ago leaves to make room.
+fn page_refused(refused: PageRefused) -> Refusal {
+    Refusal {
+        reason: refused.reason,
+        next_action: "Desk's desk did not take the page; tell the operator it was refused and why",
+    }
+}
+
 /// What Desk's agent asks to show the operator.
 enum Shown<'a> {
     /// `hide file open`: the file, in the app's file view.
     File(&'a str),
-    /// `hide browser open` of an HTML file (a `file:` address): its page.
-    FilePage(String),
+    /// `hide browser open` of an HTML file (a `file:` address): its page,
+    /// with the address's query or fragment.
+    FilePage(String, &'a str),
     /// `hide browser open` of any other address: its page.
     Address(&'a str),
 }
@@ -76,7 +105,7 @@ impl Shown<'_> {
     fn path(&self) -> Option<&str> {
         match self {
             Self::File(path) => Some(*path),
-            Self::FilePage(path) => Some(path.as_str()),
+            Self::FilePage(path, _) => Some(path.as_str()),
             Self::Address(_) => None,
         }
     }
@@ -99,7 +128,7 @@ fn shown_of(action: &Action) -> Result<Shown<'_>, Refusal> {
                 return Ok(Shown::Address(url));
             }
             hide_platform::path::from_file_url(url)
-                .map(|(path, _)| Shown::FilePage(path))
+                .map(|(path, suffix)| Shown::FilePage(path, suffix))
                 .ok_or(INVALID_ADDRESS)
         }
         Action::OpenDiff { .. } => Err(DIFF_UNSUPPORTED),
@@ -194,8 +223,8 @@ impl Runtime {
     ) -> Result<ActionPreparation, Refusal> {
         self.desk_open_caller(device_id, grant, expected)?;
         let shown = shown_of(action)?;
-        if let Some(answer) = self.desk_open_by_request(request_id) {
-            return Ok(ActionPreparation::Cached(Ok(answer)));
+        if let Some(answer) = self.desk_open_by_request(device_id, grant, request_id, action) {
+            return Ok(ActionPreparation::Cached(answer));
         }
         let Some(path) = shown.path() else {
             return Ok(ActionPreparation::Ready);
@@ -228,8 +257,8 @@ impl Runtime {
     ) -> Result<ActionResult, Refusal> {
         self.desk_open_caller(device_id, grant, expected)?;
         let shown = shown_of(action)?;
-        if let Some(answer) = self.desk_open_by_request(request_id) {
-            return Ok(answer);
+        if let Some(answer) = self.desk_open_by_request(device_id, grant, request_id, action) {
+            return answer;
         }
         let material = material?;
         // The catalog may have moved while the host read the file.
@@ -250,30 +279,24 @@ impl Runtime {
         // A refusal is the agent's to read, and neither counts as an open nor
         // stands for this request, so asking again once there is room opens.
         let view = match (&shown, read) {
-            (Shown::File(_), Some((target, material))) => {
-                self.desk_open_read_file(&target.workspace_id, &target.checkout_id, material)
-            }
+            (Shown::File(_), Some((target, material))) => self
+                .desk_open_read_file(&target.workspace_id, &target.checkout_id, material)
+                .ok_or(FILE_REFUSED),
             // The page of the file its host read, by its real path in the
             // checkout, loading from that checkout on its machine.
-            (Shown::FilePage(_), Some((target, material))) => self
-                .desk_open_file_page(
+            (Shown::FilePage(_, suffix), Some((target, material))) => self
+                .desk_place_file_page(
                     &target.workspace_id,
                     &target.checkout_id,
                     Some(&target.device_id),
                     &material.path,
-                    None,
+                    suffix,
                 )
-                .ok(),
-            (Shown::Address(url), _) => self.desk_open_page(url, None).ok(),
+                .map_err(page_refused),
+            (Shown::Address(url), _) => self.desk_place_page(url, None).map_err(page_refused),
             // A file's open always has its host's read (`Shown::path`).
-            (_, None) => None,
-        };
-        let Some(view) = view else {
-            return Err(Refusal {
-                reason: "desk_open_refused",
-                next_action: "Desk's desk could not take it (no room, or it could not be read); ask the operator to close a tab, then open it again",
-            });
-        };
+            (_, None) => Err(CHECKOUT_UNAVAILABLE),
+        }?;
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
         let key = self.desk_key();
@@ -296,7 +319,12 @@ impl Runtime {
         if answered.len() >= OPENS_ANSWERED {
             answered.pop_front();
         }
-        answered.push_back(answer.clone());
+        answered.push_back(Answered {
+            device_id: device_id.to_owned(),
+            grant,
+            action: action.clone(),
+            answer: answer.clone(),
+        });
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
             "kind": "desk.open",
@@ -323,12 +351,28 @@ impl Runtime {
         Ok(())
     }
 
-    fn desk_open_by_request(&self, request_id: &str) -> Option<ActionResult> {
-        self.desk
-            .opens
-            .answered
-            .iter()
-            .find(|answer| answer.request_id == request_id)
-            .cloned()
+    /// The answer the same caller's open with `request_id` already has, or
+    /// its refusal when that request opened something else, as a pane's
+    /// action with a reused request id is refused.
+    fn desk_open_by_request(
+        &self,
+        device_id: &str,
+        grant: u64,
+        request_id: &str,
+        action: &Action,
+    ) -> Option<Result<ActionResult, Refusal>> {
+        let kept = self.desk.opens.answered.iter().find(|kept| {
+            kept.device_id == device_id
+                && kept.grant == grant
+                && kept.answer.request_id == request_id
+        })?;
+        Some(if kept.action == *action {
+            Ok(kept.answer.clone())
+        } else {
+            Err(Refusal {
+                reason: "request_id_reused",
+                next_action: "Use a new request ID for a different action",
+            })
+        })
     }
 }
