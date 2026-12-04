@@ -3633,6 +3633,8 @@ pub(super) mod tests {
         assert!(bot.sends().is_empty());
 
         bot.codex("blocked", 3, Some(5), 30);
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
         let row = &bot.runtime.snapshot.navigator.agents[0];
         assert!(
             row.blocked && row.turn.phase == crate::model::TurnPhase::Asking,

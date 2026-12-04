@@ -3171,7 +3171,7 @@
                     "type": "string"
                 },
                 "suggestion": {
-                    "description": "What the pane's agent itself drew in its empty input box, which `text` shows as the screen does: the next prompt it suggests (Claude Code dim, Grok italic) or its placeholder (Codex's `Ask Codex to do anything`), as its composer declaration reads it. Nobody typed it. Absent when the box holds typed text or nothing, when the pane's agent declares no composer, and when its screen could not be read; a read with styling (`--format ansi`) never carries it, since the style is in its text.",
+                    "description": "What the pane's agent itself drew in its empty input box, which `text` shows as the screen does: a placeholder its composer declaration names, such as the next prompt Claude Code (dim) or Grok (italic) suggests, or Codex's `Ask Codex to do anything`. Nobody typed it. Absent when the box holds typed text or nothing, when the pane's agent declares no composer, when its screen could not be read whole, and when `text`, read a moment before the screen, does not show it; a read with styling (`--format ansi`) never carries it, since the style is in its text.",
                     "type": [
                         "string",
                         "null"
@@ -12724,7 +12724,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:26c1a5f1d8426af336af9bfba0e5c4a67c6ac0eb69a7550d30a7c2cf5ab7a66b",
+    "digest": "sha256:16a61fd6e03784d43dbcc15494a99d80a9d78b7781e84f1340067327a1594067",
     "envelopes": {
         "access": {
             "answer": "value",
