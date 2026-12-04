@@ -200,10 +200,16 @@ describe("the sweep when the app opens", () => {
     await act(async () => root.render(<StartPage />));
     await act(flush);
     expect([...watched.keys()].sort()).toEqual([MAC, MINI]);
+    held = [];
+    watched.get(MAC)!({ online: true, lastSeen: 1, gathered: groups([]), omitted: 0, ownGroups: OWN, ownKnown: known() });
+    await act(async () => { await vi.waitFor(() => expect(held).toHaveLength(1)); });
     let hidden = true;
     vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     expect(watched.size, "the app left the front").toBe(0);
+    await act(async () => { held!.shift()!(); await flush(); });
+    expect(settles, "a list read before the app left the front settles nothing").toEqual([]);
+    held = null;
     hidden = false;
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await flush(); });
     expect([...watched.keys()].sort()).toEqual([MAC, MINI]);
