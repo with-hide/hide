@@ -20,6 +20,9 @@ pub(in crate::runtime) enum ThreadPlace {
     Settled,
     /// The engine moves it into its thread's tab.
     Join(ThreadJoin),
+    /// Its thread tab's layout is not read yet: the frame that brings it
+    /// runs the placing step again, which places it then.
+    Unread,
     /// Its tab could not join its bot's group (the checkout's groups are
     /// full); asked again after the relocation interval.
     Retry,
@@ -91,7 +94,7 @@ impl Runtime {
                         down,
                     }),
                     // Its layout is not read yet.
-                    None => ThreadPlace::Retry,
+                    None => ThreadPlace::Unread,
                 }
             }
             // The thread's first session here, or the first after its tab

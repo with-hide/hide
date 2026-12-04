@@ -2318,9 +2318,12 @@ impl Runtime {
         let mut retry = Vec::new();
         for (pane_id, thread) in bot_sessions {
             // A session already in its thread's tab is settled even while its
-            // move waits for an answer; only a new request waits.
+            // move waits for an answer; only a new request waits. One whose
+            // thread tab's layout is unread records nothing: the frame that
+            // brings the layout runs this step again, and nothing else would.
             match self.desk_thread_place(&pane_id, thread) {
                 super::desk::thread_tab::ThreadPlace::Settled => settled.push(pane_id),
+                super::desk::thread_tab::ThreadPlace::Unread => {}
                 _ if waiting(&self.pane_relocations_in_flight, &pane_id) => {}
                 super::desk::thread_tab::ThreadPlace::Retry => retry.push(pane_id),
                 super::desk::thread_tab::ThreadPlace::Join(join) => joins.push((pane_id, join)),

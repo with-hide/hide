@@ -298,6 +298,45 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 
+/// A session whose thread tab's layout a pass did not read is asked to join
+/// on the next pass that reads it, however soon: nothing else wakes the step,
+/// so a wait there would leave it in its own tab until some unrelated update.
+#[test]
+fn a_session_waiting_for_its_thread_tab_s_layout_joins_on_the_pass_that_reads_it() {
+    let mut runtime = setup_in(&[TABS[1], TABS[2], TABS[3]]);
+    let thread = runtime.test_thread();
+    let into = |runtime: &Runtime, pane: &str| {
+        runtime
+            .pane_relocations_in_flight
+            .get(pane)
+            .map(|asked| asked.into.clone())
+    };
+    place(&mut runtime);
+    assert_eq!(
+        into(&runtime, "w-order:t3:p"),
+        Some(Some(TABS[1].to_owned()))
+    );
+    // The second session landed, and the next frame lacks the thread tab's layout.
+    runtime.ingest_session(Ok(joined_payload(TABS[1], TABS[2])));
+    runtime.sync_workspace_view();
+    thread_rows(&mut runtime, thread, &[TABS[1], TABS[2], TABS[3]]);
+    runtime
+        .snapshot
+        .pane_layouts
+        .retain(|layout| layout.tab_id != TABS[1]);
+    runtime.relocate_delegated_child_panes();
+    assert_eq!(into(&runtime, "w-order:t4:p"), None, "nothing to halve yet");
+    // The frame after it has the layout again, well inside the retry interval.
+    runtime.ingest_session(Ok(joined_payload(TABS[1], TABS[2])));
+    runtime.sync_workspace_view();
+    thread_rows(&mut runtime, thread, &[TABS[1], TABS[2], TABS[3]]);
+    place(&mut runtime);
+    assert_eq!(
+        into(&runtime, "w-order:t4:p"),
+        Some(Some(TABS[1].to_owned()))
+    );
+}
+
 /// Sessions found on one pass (an update, a restart) are placed in the
 /// order they started, whatever order their rows come in: the thread's
 /// first session makes its tab.
