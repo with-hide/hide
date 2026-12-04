@@ -142,24 +142,17 @@ export const MAX_THREAD_FOLDERS = 8;
 
 /**
  * Where a Hide Bot thread's own words read a relative path, and the projects its replies tab's `파일` lists (operator
- * 2026-12-04): the projects its sessions went to, at their home checkouts, then each file the bot itself opened in the
- * thread (`opened`, the thread's own Views), its own folder and each above it up to the checkout that holds it, nearest
- * first, with that checkout's project. The bot runs in no folder Hide knows, and the path it writes is relative to where
- * it worked, which is where what it opened is; a file no listed checkout holds adds nothing. At most
- * `MAX_THREAD_FOLDERS` folders.
+ * 2026-12-04): first each file the bot itself opened in the thread (`opened`, the thread's own Views), its own folder and
+ * each above it up to the checkout that holds it, nearest first, since the bot's relative path is relative to where it
+ * worked; then the projects its sessions went to, at their home checkouts. Every checkout root is kept before any folder
+ * between a file and its root (`MAX_THREAD_FOLDERS` counts both), so a file opened deep inside a checkout never pushes a
+ * root out; a file no listed checkout holds, or one not written as an absolute path, adds nothing.
  */
 export function threadPlaces(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): { projects: ThreadProject[]; folders: AnswerFolder[] } {
   const listed: ThreadProject[] = [...projects];
-  const folders: AnswerFolder[] = [];
-  const addFolder = (folder: AnswerFolder) => {
-    if (folders.length < MAX_THREAD_FOLDERS && !folders.some((one) => one.device === folder.device && one.cwd === folder.cwd)) folders.push(folder);
-  };
-  for (const project of projects) {
-    const place = projectPlace(rest, project.id);
-    if (place) addFolder({ device: place.device, cwd: place.checkout.path });
-  }
+  const chains: { device: string; between: string[]; root: string }[] = [];
   for (const file of opened) {
-    if (file.path === null) continue;
+    if (file.path === null || !absolutePathRoot(file.path)) continue;
     const device = file.device_id ?? localDeviceId(rest);
     const path = normalize(file.path);
     const root = file.checkout ?? lexicalOwner(rest, device, path);
@@ -168,12 +161,33 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
     const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
     if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });
     const top = place.checkout.path.replace(/\/+$/u, "");
-    for (let folder = path.slice(0, path.lastIndexOf("/")); folder.length >= top.length && folder.startsWith(top); folder = folder.slice(0, folder.lastIndexOf("/"))) {
-      addFolder({ device, cwd: folder });
-      if (folder === top) break;
-    }
+    const between: string[] = [];
+    for (let folder = path.slice(0, path.lastIndexOf("/")); folder.length > top.length && folder.startsWith(`${top}/`); folder = folder.slice(0, folder.lastIndexOf("/"))) between.push(folder);
+    chains.push({ device, between, root: top });
   }
-  return { projects: listed, folders };
+  const homes = projects.flatMap((project) => {
+    const place = projectPlace(rest, project.id);
+    return place ? [{ device: place.device, cwd: place.checkout.path }] : [];
+  });
+  const same = (a: AnswerFolder, b: AnswerFolder) => a.device === b.device && a.cwd === b.cwd;
+  const roots: AnswerFolder[] = [];
+  for (const root of [...chains.map((chain) => ({ device: chain.device, cwd: chain.root })), ...homes]) if (!roots.some((one) => same(one, root))) roots.push(root);
+  let room = Math.max(0, MAX_THREAD_FOLDERS - roots.length);
+  const folders: AnswerFolder[] = [];
+  const add = (folder: AnswerFolder) => {
+    if (!folders.some((one) => same(one, folder))) folders.push(folder);
+  };
+  for (const chain of chains) {
+    for (const cwd of chain.between) {
+      if (room === 0) break;
+      if (folders.some((one) => same(one, { device: chain.device, cwd }))) continue;
+      add({ device: chain.device, cwd });
+      room -= 1;
+    }
+    add({ device: chain.device, cwd: chain.root });
+  }
+  for (const home of homes) add(home);
+  return { projects: listed, folders: folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0)) };
 }
 
 type Check = { exists: boolean; at: number };

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, threadPlaces, writtenPaths } from "./answerPaths";
+import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadPlaces, writtenPaths } from "./answerPaths";
 import type { DeskOutput } from "./desk";
 import { requestFileBytesWithTotal } from "./fileBytes";
 import { hostBridge, type ProbedPath } from "./host";
@@ -89,6 +89,18 @@ describe("findAnswerPaths", () => {
     expect(places.folders.map((folder) => folder.cwd)).toEqual(["/work/hide/course/materials/part1", "/work/hide/course/materials", "/work/hide/course", "/work/hide"]);
     const found = await findAnswerPaths(["materials/part1/deck.html", "materials/gone.html"], { device: "core", cwd: null, folders: places.folders }, rest, "core");
     expect([...found]).toEqual([["materials/part1/deck.html", { kind: "project", path: "/work/hide/course/materials/part1/deck.html", device: "core", root: "/work/hide" }]]);
+  });
+
+  // Review of #3532: the folder cap keeps every checkout root before any folder between a file and its root, so a file
+  // opened deep inside a checkout never pushes a root out, and a path that is not absolute adds nothing.
+  it("keeps every checkout root when a deep file fills the folder cap, and skips a View with no absolute path", () => {
+    const deep: DeskOutput = { id: "d2", kind: "doc", label: "x.md", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "/work/hide", path: "/work/hide/a/b/c/d/e/f/g/h/i/x.md", url: null };
+    const loose: DeskOutput = { ...deep, id: "d3", checkout: null, path: "relative/x.md" };
+    const places = threadPlaces(rest, [{ id: "w2", label: "repo" }], [deep, loose]);
+    expect(places.folders).toHaveLength(MAX_THREAD_FOLDERS);
+    expect(places.folders[0]!.cwd).toBe("/work/hide/a/b/c/d/e/f/g/h/i");
+    expect(places.folders).toContainEqual({ device: "core", cwd: "/work/hide" });
+    expect(places.folders).toContainEqual({ device: "deepbox", cwd: "/home/me/repo" });
   });
 
   it("makes a file of this computer outside every project an outside chip, and one a symlink leads into a project that project's file", async () => {
