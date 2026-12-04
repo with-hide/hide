@@ -121,7 +121,7 @@ function checkoutHolding(rest: SnapshotRest | null | undefined, device: string, 
 }
 
 /** A pull request's number from its address's last part (`…/pull/12`, `…/merge_requests/12`). */
-function pullNumber(url: string): number | null {
+export function pullNumber(url: string): number | null {
   const found = /\/(\d+)\/?(?:[?#].*)?$/u.exec(url);
   return found ? Number(found[1]) : null;
 }
