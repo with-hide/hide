@@ -312,7 +312,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
 function letterWriter(peer: DeskSessionRef | null, at: number | null, bots: SessionBots): SessionWriter | null {
   if (peer === null) return null;
   // Hide's own notices and letters are Hide's message, its face and name; `>_` stays for a sender nothing names.
-  if (letterFromHide(peer.name)) return botWriter(HIDE_FACE, at);
+  if (letterFromHide(peer)) return botWriter(HIDE_FACE, at);
   const thread = letterThread(peer.name);
   if (thread === null) return { key: `session:${peer.pane_id ?? peer.name}`, at, sender: { kind: "session", session: peer } };
   const bot = bots.ofThread(thread);
@@ -338,10 +338,10 @@ function writerFace(sender: Sender, agent: string | null): ReactNode {
   }
 }
 
-/** The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. */
 /**
- * A message head's name. Another session's is its chip, which goes to that session: its letters and its end stand in
- * its message without naming it again, so the head is where the conversation reaches it (review round 1).
+ * The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. Another
+ * session's is its chip, which goes to that session: its letters and its end stand in its message without naming it
+ * again, so the head is where the conversation reaches it (review round 1).
  */
 function writerName(sender: Sender, names: { me: string; agent: string }, onSession: (session: DeskSessionRef) => void): ReactNode {
   switch (sender.kind) {

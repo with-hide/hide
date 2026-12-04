@@ -34,12 +34,6 @@ const SIZE = {
   bar: "size-(--size-icon-lg) rounded-sm",
 } as const;
 
-/**
- * The agent's logo a `message` or `bar` face wears at its lower-right corner, a small corner mark (operator
- * 2026-12-04); `!` because `AgentLogo` joins its own height and width after a caller's class rather than merging them.
- */
-const AGENT_BADGE: Partial<Record<BotFaceSize, string>> = { message: "size-(--size-bot-face-badge-message)!", bar: "size-(--size-bot-face-badge-bar)!" };
-
 export type BotFaceSize = keyof typeof SIZE;
 
 /** A Hide Bot as its face reads it (`DeskBot`'s fields). */
@@ -48,7 +42,7 @@ export type DeskBotFaceOf = { default: boolean; name: string; look: BotLook | nu
 type BotFaceProps = {
   size: BotFaceSize;
   mode?: BotModeKind;
-  /** The agent that wrote what the face stands beside (a reply, a reply bar): its logo, read from its definition, at the face's lower-right corner; `message` and `bar` sizes only. */
+  /** The agent that wrote a message, whose logo goes at the message face's lower-right corner. */
   agent?: string | null;
   className?: string;
 } & ({ name: string; bot?: undefined } | { bot: DeskBotFaceOf; name?: undefined });
@@ -64,14 +58,13 @@ type BotFaceProps = {
  * is always beside it or in the control's accessible name.
  */
 export function BotFace({ name, bot, size, mode, agent = null, className }: BotFaceProps) {
-  const badge = agent ? AGENT_BADGE[size] : undefined;
-  if (badge) {
+  if (agent && size === "message") {
     // The logo sits on the face's corner in a ring of the ground under it, as Hide AI's owl sits on a logo's.
     return (
-      <span aria-hidden="true" className={cn("relative flex shrink-0", className)} data-bot-face-agent={agent ?? undefined}>
+      <span aria-hidden="true" className={cn("relative flex shrink-0", className)} data-bot-face-agent={agent}>
         {bot ? <BotFace bot={bot} size={size} /> : <BotFace name={name} size={size} />}
         <span className="pointer-events-none absolute -right-xxs -bottom-xxs flex rounded-xs bg-background ring-2 ring-background">
-          <AgentLogo kind={agent} className={badge} />
+          <AgentLogo kind={agent} className="size-(--size-bot-face-badge-message)!" />
         </span>
       </span>
     );

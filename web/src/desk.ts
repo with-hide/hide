@@ -75,12 +75,11 @@ export function letterThread(sender: string): number | null {
 }
 
 /**
- * Whether a letter is Hide's own (operator 2026-12-04, "Hide는 Hide로"): its notices and progress letters ring as
- * `Hide` (`🦉 Hide 진행: …`), and a line a bot thread or a tool rang before the doorbell named them
- * (`bell_sender`, `hide-core/src/delivery/doorbell.rs`) still reads `hide`; Hide wrote both, so both are Hide's.
+ * An unplaced sender called `Hide` is Hide's notice or progress letter. Old bells rung as `hide` also draw as Hide
+ * when the reader has no session for them. A placed sender can have either name.
  */
-export function letterFromHide(sender: string): boolean {
-  return sender === "Hide" || sender === "hide";
+export function letterFromHide(sender: DeskSessionRef): boolean {
+  return !sender.pane_id && sender.agent_kind === null && (sender.name === "Hide" || sender.name === "hide");
 }
 
 /** Every card Desk has (D-86): its jobs, their missions' workers, and the other sessions its conversation names or opened beside it. */
