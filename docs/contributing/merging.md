@@ -14,6 +14,7 @@ A stack lets the later of two conflicting pull requests resolve the conflict onc
    Work that only might overlap an open pull request starts from main, like work that does not: most pull requests touch `docs/UI_BEHAVIOR.md` or `docs/ARCHITECTURE.md`, so stacking on a guessed overlap would put nearly every pull request in one line.
 2. After the first push, as a draft pull request or a branch, run `python3 scripts/merge-order.py <number>`, or `--branch <name>` before there is a pull request.
    It merges the branch and every open pull request with main in memory (`git merge-tree`) and those results with each other, so a conflict it reports is the one the branch would meet once the other merged.
+   Act on its `Do:` line and nothing else; `Stay as you are` is the usual answer.
    No conflict, or one only in documents and design files (`*.md`, `*.pen`, `site/`), leaves the branch where it is; a documents-only conflict is resolved once, by merging main right before the merge.
    A conflict in code goes to step 3.
 3. For a code conflict with an open pull request A, the script's `Do:` line says which of these applies:
@@ -56,6 +57,8 @@ Whoever merges uses the `ship` skill and watches the first completed push run th
 ### Which green pull request merges first
 
 Only the reviewer merges, so one person keeps the order.
+Before a merge, the lead only, and this includes a merge `/ship` is about to make: run `python3 scripts/merge-order.py` with no argument first and add the green pull requests to the merge queue in the order it prints (`gh pr merge <number> --match-head-commit <head>`); a delegated session never merges.
+[`.claude/skills/merge-green/SKILL.md`](../../.claude/skills/merge-green/SKILL.md) is that procedure step by step, for any agent runtime: the queue checks each one on main with the ones ahead of it and merges it, without asking the operator again, and the merged branch's worktree is removed.
 When more than one pull request is green, `python3 scripts/merge-order.py` lists the ones that may merge now, in this order:
 
 1. The one whose merge breaks the fewest open pull requests: it counts the green and running pull requests that would then conflict in code, and leaves out a red one, which has to push again anyway.

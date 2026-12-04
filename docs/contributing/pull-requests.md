@@ -76,7 +76,9 @@ Leave out root-cause analysis, implementation plans, proposed fixes, patches and
 An issue that runs past 8,000 characters is closed automatically.
 An issue that does not use one of the forms (it lacks the headings of the bug form, the feature request form or the development issue form) gets the label `needs-template` and one comment; it goes away when the description is fixed, and an issue still without a form after 7 days is closed.
 Maintainers are not checked.
-The repository's issues hold user bug reports and feature requests and, beside them, development issues: the ones CI files (flaky tests, nightly failures, the agent canary; [docs/TESTING.md](../../docs/TESTING.md#flaky-tests)) and the ones a contributor opens with the Development issue form, which carry the `development` label.
+Every issue about Hide's code lives in the public with-hide/hide, so a contributor reads the same issues a maintainer does: user bug reports and feature requests through their forms, and development issues (flaky tests, nightly failures, the agent canary, follow-ups) beside them.
+CI files its own under the `quarantine`, `nightly-failure` and `agent-canary` labels ([docs/TESTING.md](../../docs/TESTING.md#flaky-tests)); a contributor or an agent opens one with the Development issue form's headings and the `development` label (`gh issue create --repo with-hide/hide --label development`, or the `issue` skill, which reads that form).
+A pull request that ends one names it, `Closes #N`.
 
 A bug report is a real contribution.
 It does not reserve the work: a maintainer may fix it before you do.
@@ -175,10 +177,14 @@ For build-free discovery use `bash scripts/verify-web.sh desktop e2e-list --repo
 Desktop CI discovers and checks each shard with `e2e-list`, then executes with `desktop e2e`, which always builds the current host once before Playwright.
 Direct local `desktop e2e` and both packages' standalone build/e2e scripts keep their preparation; no command opts execution into stale desktop output.
 
+Run the lanes the diff touches before opening the pull request, and change a gate that is wrong in the same pull request with the reason in the description.
+
 For coding-agent work, use the installed `ship` skill to open or update the pull request against `main` and answer the template.
 Use that skill for an approved merge too, subject to [Merging into main](merging.md#merging-into-main); a delegated session never merges.
 Do not open a pull request by hand with `gh pr create`: that path has skipped the `pr-assets` upload step and left UI changes without images.
 Follow the skill's verification prerequisites, and use its `screenshots` command to upload cropped UI evidence and put the returned image lines under Summary before publishing.
+Write the template in English, in the order a reviewer reads it: above the fold `Summary` (`Problem`, then a `Before → After` table of what the user gets, the screen and the flow), `Decide`, `Hard to undo` and `Not verified`, plus `Accountability` from a contributor outside the maintainers; below it the folded `Evidence`, `Tests` (`Layer`, `Catches`, `Repeat`, `Waits`, only when the diff adds or changes a test), `Risky files` and `Verification record` blocks; answer from the diff, not from intent, and delete the lines that do not apply rather than filling them with "N/A".
+A pull request whose diff touches a screen (`web/src`, `site/`, `design/`) shows it: crop the candidate's panel, upload it with the `ship` skill's `screenshots` command (`--no-run --file <png> --caption "<one line>"`; a PRD run drops `--no-run`), and put the image it prints in the `Screen` row of the `Before → After` table; when there is a reason to show nothing, write it as one line `No screenshot: <reason>` for the reviewer to judge.
 Write the issue it finishes on the `Closes #N` line and nothing else there; a big issue split across several pull requests gets one sub-issue per piece, and each pull request closes its own.
 `Related:` names only the PRD path and the pull requests this one follows or depends on, because Hide and GitHub relate a pull request to an issue only through a closing keyword.
 
@@ -250,9 +256,13 @@ Neither procedure removes anything from public Git history, tags or previously p
 
 ## Evidence
 
-Screenshots, traces, sample output, and run logs are run artifacts, not source.
-They never enter a commit; write them under `agents/runs/<slug>/`, which is ignored, and attach a copy to the pull request when a reviewer needs to see it.
-`AGENTS.md` records why: a committed evidence tree once carried a browser profile with cookies and 184 screenshots showing a home directory.
+Screenshots, traces, sample output, run logs, browser profiles, and verification transcripts are run artifacts, not source, and they do not belong in a commit.
+They once did: an evidence tree reached 123 MB and carried a browser profile with cookies and 184 screenshots showing the workstation's home directory, and it is still reachable from `origin/main`, so treat everything that was in it as public.
+
+- Write run artifacts under `agents/runs/<slug>/`, which is local-only, so nothing there can reach a commit by accident; attach a copy to the pull request when a reviewer needs to see it.
+- Never add a path under `docs/verification/` or `docs/screenshots/`; `check-no-workstation-identity.sh` refuses them even past a `git add -f`, and refuses a browser profile file by shape.
+- When a document needs to cite evidence, state the finding and how it was measured; do not commit the artifact so a path can be linked.
+  A verification claim is proven to the person reading the run, in the receipt and the run directory, not to the repository.
 
 ## License of contributions
 
