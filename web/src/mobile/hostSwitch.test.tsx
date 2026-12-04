@@ -211,6 +211,17 @@ it("saves this bundle's protocol for a computer saved at an older one once its h
   await vi.waitFor(() => expect(saved()?.protocol).toBe(PHONE_PROTOCOL));
 });
 
+it("keeps a computer by the name its hello gives, so a phone paired before shows the new name on its next connect", async () => {
+  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
+    { room: A, name: "mac-a.local", protocol: 5, lastSeen: null },
+    { room: B, name: "Mac B", protocol: 5, lastSeen: null },
+  ]));
+  const { usePhone } = await pageOnA();
+  expect(usePhone.getState().macName).toBe("Mac A");
+  const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; name: string }[]).find((host) => host.room === A);
+  await vi.waitFor(() => expect(saved()?.name).toBe("Mac A"));
+});
+
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {
   const { connection, hosts } = await pageOnA();
   await act(async () => connection.openAddress(hosts.missionLink({ room: B }, "m1")));

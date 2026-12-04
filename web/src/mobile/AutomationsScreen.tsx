@@ -160,11 +160,11 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
                 head={<><AutomationMark kind={isOnce(automation) ? "once" : "repeat"} className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
                 line={
                   <span className="min-w-0 break-keep wrap-anywhere">
-                    {computer ? <DeviceTag label={computer} computer /> : null}
                     <span className="text-muted-foreground">{t("mobile.tab.automations")} </span>
                     <span className="text-warning" data-phone-automation-ask-line={paused.reason}>{t("mobile.automations.ask", { reason: pauseReasonText(paused.reason, t) })}</span>
                   </span>
                 }
+                foot={computer ? <DeviceTag label={computer} computer /> : undefined}
               />
             </span>
             <ResumeButton automation={automation} connected={connected} />
@@ -199,10 +199,10 @@ export function AutomationLookRows({ computer, group = "done" }: { computer?: st
                 head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
                 line={
                   <span className="min-w-0 break-keep wrap-anywhere">
-                    {computer ? <DeviceTag label={computer} computer /> : null}
                     <PhoneLookLine automation={automation} />
                   </span>
                 }
+                foot={computer ? <DeviceTag label={computer} computer /> : undefined}
               />
             </span>
           </div>

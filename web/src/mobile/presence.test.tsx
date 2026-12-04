@@ -71,7 +71,8 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
   const row = container.querySelector<HTMLElement>(`[data-phone-gathered-mission="${MINI.room}|m-merge"]`)!;
   expect(row.textContent).toContain("Merge permission");
-  expect(row.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("맥미니");
+  // Only that computer has rows here, so its row names no computer.
+  expect(row.querySelector("[data-phone-computer]")).toBeNull();
   expect(container.querySelectorAll("[data-phone-mission]")).toHaveLength(1);
   await act(async () => row.querySelector<HTMLElement>("[data-phone-mission]")!.click());
   expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&mission=m-merge`);
@@ -95,7 +96,7 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
   expect(needs()!.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
   const there = container.querySelector<HTMLElement>('[data-phone-gathered-bot-asks] [data-phone-bot-ask="desk:12:40"]')!;
   expect(there.textContent).toContain("서명 키를 새로 만들까요?");
-  expect(there.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("맥미니");
+  expect(there.querySelector("[data-phone-computer]")).toBeNull();
   await act(async () => there.querySelector<HTMLElement>("button")!.click());
   expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, open: "hide:bot|desk:12:40" })}`);
   // This computer's own question stands beside it with this computer's mark.
@@ -103,8 +104,21 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
   expect(needs()!.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const here = [...container.querySelectorAll<HTMLElement>('[data-phone-bot-ask="desk:3:7"]')];
   expect(here).toHaveLength(1);
+  // Two computers' questions now: each names its computer.
   expect(here[0]!.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("MacBook");
+  expect(there.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("맥미니");
   // Answered there, it leaves here.
   await send({ type: "bots", bots: [deploy], rows: [], asks: [] });
   expect(container.querySelector('[data-phone-bot-ask="desk:12:40"]')).toBeNull();
+});
+
+// A Mac from before the computer name gives its host name in its hello, and the phone shows it as sent.
+it("shows the name another computer's hello gives, an older Mac's host name as it is", async () => {
+  patch({ groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", device_id: "mac", pane_id: "p1", root_pane_id: "p1", group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: "p1", place: null, device_label: null, changed_at_unix_ms: 1, line: null, status_code: "waiting", demand: "none", emphasized: true, holds_notification: true }] }] });
+  await act(async () => root.render(<GatheredList hosts={[MAC, MINI]} activeRoom={MAC.room} dim={false} watch={watchHost} />));
+  const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
+  await send({ type: "hello", mac_name: "old-mini.local" });
+  await send({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", device_id: "mini", pane_id: "p2", root_pane_id: "p2", group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: "p2", place: null, device_label: null, changed_at_unix_ms: 2, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false }] }], devices: [] });
+  const row = container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|mini|p2"]`)!;
+  expect(row.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("old-mini.local");
 });

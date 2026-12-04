@@ -326,17 +326,17 @@ export function SleepingRow({ session }: { session: PhoneSleepingSession }) {
  * opens that computer's bundle on the agent as a notification does. A sleeping conversation of another computer opens that
  * computer's own list, where its wake is. `dim` is the open computer's unreachable list, which dims only its own rows.
  */
-export function GatheredRowItem({ item, dim }: { item: GatheredRow; dim: boolean }) {
+export function GatheredRowItem({ item, dim, computer }: { item: GatheredRow; dim: boolean; computer: string | undefined }) {
   const { row } = item;
   if (row.kind === "sleeping" && item.here) return <SleepingRow session={row} />;
   return (
     <li className={item.here && dim ? "opacity-(--opacity-dimmed)" : undefined} data-phone-gathered={`${item.host.room}|${rowKey(row)}`}>
-      {row.kind === "agent" ? <GatheredAgentRow agent={row} item={item} /> : <GatheredSleepingRow session={row} item={item} />}
+      {row.kind === "agent" ? <GatheredAgentRow agent={row} item={item} computer={computer} /> : <GatheredSleepingRow session={row} item={item} computer={computer} />}
     </li>
   );
 }
 
-function GatheredAgentRow({ agent, item }: { agent: PhoneAgent; item: GatheredRow }) {
+function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: GatheredRow; computer: string | undefined }) {
   const { t } = useInterfaceTranslation();
   const elapsed = useElapsed(agentSince(agent));
   const words = agent.status_code === "sleeping" && agent.mark === "asleep" ? t("panes.sleep.sleeping") : markWords(t, agent);
@@ -359,7 +359,7 @@ function GatheredAgentRow({ agent, item }: { agent: PhoneAgent; item: GatheredRo
         end={elapsed}
         line={
           <>
-            <PlaceParts agent={agent} project computer={item.host.name} />
+            <PlaceParts agent={agent} project />
             {/* A person's turn says what it waits on; its Done is on the row's own computer. */}
             {turn ? (
               <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span>
@@ -370,12 +370,13 @@ function GatheredAgentRow({ agent, item }: { agent: PhoneAgent; item: GatheredRo
             ) : null}
           </>
         }
+        foot={computer ? <DeviceTag label={computer} computer /> : undefined}
       />
     </RowButton>
   );
 }
 
-function GatheredSleepingRow({ session, item }: { session: PhoneSleepingSession; item: GatheredRow }) {
+function GatheredSleepingRow({ session, item, computer }: { session: PhoneSleepingSession; item: GatheredRow; computer: string | undefined }) {
   const { t } = useInterfaceTranslation();
   const caption = t(sleepingCaption(session));
   return (
@@ -387,7 +388,8 @@ function GatheredSleepingRow({ session, item }: { session: PhoneSleepingSession;
       <TwoLineRow
         lead={<StatusMark mark="asleep" data-phone-mark="asleep" />}
         head={<span className="min-w-0 flex-1 truncate text-title text-subtle-foreground">{session.title}</span>}
-        line={<><DeviceTag label={item.host.name} computer /><span className="min-w-0 truncate text-muted-foreground">{caption}</span></>}
+        line={<span className="min-w-0 truncate text-muted-foreground">{caption}</span>}
+        foot={computer ? <DeviceTag label={computer} computer /> : undefined}
       />
     </RowButton>
   );

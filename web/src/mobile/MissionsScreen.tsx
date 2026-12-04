@@ -113,7 +113,7 @@ export function MissionAskRows({ computer }: { computer?: string } = {}) {
 }
 
 /** Another computer's mission that is its own 내 차례 item, in the gathered view with that computer's mark; `onOpen` opens it there. */
-export function OtherMissionAskRow({ mission, computer, onOpen }: { mission: PhoneMission; computer: string; onOpen: () => void }) {
+export function OtherMissionAskRow({ mission, computer, onOpen }: { mission: PhoneMission; computer: string | undefined; onOpen: () => void }) {
   const [entry] = missionEntries([mission]);
   return entry ? <OpenRow entry={entry} computer={computer} onOpen={onOpen} /> : null;
 }
@@ -148,7 +148,7 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
           <span className="flex min-w-0 flex-1 flex-col gap-xs">
             {/* A question wraps in full; the other lines keep to two. */}
             {text ? <span className={cn("break-keep wrap-anywhere", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
-            {mission.nodes.length > 0 || mission.device_label || computer ? (
+            {mission.nodes.length > 0 || mission.device_label ? (
               <span className="flex min-w-0 flex-wrap items-center gap-sm text-muted-foreground">
                 {mission.nodes.length > 0 ? (
                   <>
@@ -158,11 +158,11 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
                   </>
                 ) : null}
                 {mission.device_label ? <DeviceTag label={mission.device_label} /> : null}
-                {computer ? <DeviceTag label={computer} computer /> : null}
               </span>
             ) : null}
           </span>
         }
+        foot={computer ? <DeviceTag label={computer} computer /> : undefined}
       />
     </RowButton>
   );
