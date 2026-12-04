@@ -653,9 +653,24 @@ impl OwnEngine<'_> {
     /// Tells the watcher the session changed, once per change, and has it
     /// saved.
     fn changed(&self) {
-        self.settle_early();
+        self.announce(false);
+    }
+
+    /// [`Self::changed`] for a change that names an agent's session: it is
+    /// saved before the watcher hears of it, so whatever the core knows of
+    /// an agent's session a next daemon restores, however this one ends.
+    fn session_named(&self) {
+        self.announce(true);
+    }
+
+    fn announce(&self, session_named: bool) {
+        let early_named = self.settle_early();
         if let Some(saving) = self.shared.saving.get() {
-            saving.changed();
+            if session_named || early_named {
+                saving.changed_now();
+            } else {
+                saving.changed();
+            }
         }
         let wake = self
             .shared
@@ -683,7 +698,9 @@ impl OwnEngine<'_> {
                 if applied.rules_for.is_some() {
                     self.give_rules(pane);
                 }
-                if applied.changed {
+                if applied.session_named {
+                    self.session_named();
+                } else if applied.changed {
                     self.changed();
                 }
             }
@@ -707,10 +724,10 @@ impl OwnEngine<'_> {
         }
     }
 
-    /// Lays the facts kept for panes that have entered the topology since.
-    /// A pane that never enters (its start failed) is dropped once
-    /// [`EARLY_FACTS_CAP`] newer ones wait.
-    fn settle_early(&self) {
+    /// Lays the facts kept for panes that have entered the topology since:
+    /// whether they named an agent's session. A pane that never enters (its
+    /// start failed) is dropped once [`EARLY_FACTS_CAP`] newer ones wait.
+    fn settle_early(&self) -> bool {
         let entered = {
             let mut early = self
                 .shared
@@ -718,7 +735,7 @@ impl OwnEngine<'_> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if early.is_empty() {
-                return;
+                return false;
             }
             let topology = self.topology();
             let (entered, waiting): (Vec<_>, Vec<_>) = early
@@ -728,6 +745,7 @@ impl OwnEngine<'_> {
             entered
         };
         let catalog = self.shared.definitions.get();
+        let mut named = false;
         for (pane, facts) in entered {
             let applied = self.topology().apply_facts(&pane, &facts, &catalog);
             if let Ok(applied) = applied {
@@ -738,8 +756,10 @@ impl OwnEngine<'_> {
                 if applied.rules_for.is_some() {
                     self.give_rules(&pane);
                 }
+                named |= applied.session_named;
             }
         }
+        named
     }
 
     /// Queues the pane's current decision in topology order. A caller that
@@ -1811,7 +1831,9 @@ impl<'g> Engine for OwnEngine<'g> {
         if applied.rules_for.is_some() {
             self.give_rules(pane);
         }
-        if applied.changed {
+        if applied.session_named {
+            self.session_named();
+        } else if applied.changed {
             self.changed();
         }
         // The first session the resumed agent names is the conversation it
@@ -2385,11 +2407,11 @@ impl<'g> Engine for OwnEngine<'g> {
                 code: "unknown_agent".to_owned(),
                 message: format!("no agent definition names {kind}"),
             })?;
-        if self
+        let named = self
             .topology()
-            .set_agent_session(pane, &definition.id, session)?
-        {
-            self.changed();
+            .set_agent_session(pane, &definition.id, session)?;
+        if named {
+            self.session_named();
         }
         Ok(())
     }
@@ -4152,6 +4174,64 @@ mod tests {
             holders.wait_typed(&pane),
             "claude --resume s-1 || printf 'hide: %s ended with a failure after its resume; this pane is a shell now.\\n' 'Claude Code'\r"
         );
+    }
+
+    /// 2026-12-04 (#3505): Windows' `hide stop` ends the daemon at once, and
+    /// an agent whose session was reported within the saver's settle came
+    /// back with none, so the next daemon refused every `hide` command from
+    /// it. A session the engine is told of, by the agent's hook or by the
+    /// core, is in the saved session once the telling returns, before any
+    /// end of the engine.
+    #[test]
+    fn an_agent_session_is_saved_before_its_report_returns() {
+        use hide_node_link::holders::ScreenState;
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let holders = Holders::found(HolderRecovery::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        let (_, _, hooked) = engine
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        let reported = engine
+            .split_pane_at(
+                WAIT,
+                &hooked,
+                ClosedSplitDirection::Right,
+                &wire(&folder),
+                0.5,
+                Env::new(),
+            )
+            .unwrap();
+        holders.say(&hooked, &running("2.1.318", ScreenState::Working));
+        // What the next daemon reads when this one ends now, without its
+        // engine ending: the file as it is.
+        let saved = || {
+            restore::read(
+                &hide_kit::layout::engine_session_in(&place.engine_dir),
+                &hide_kit::layout::engine_backups_in(&place.engine_dir),
+            )
+            .to_saved()
+            .workspaces
+            .into_iter()
+            .flat_map(|workspace| workspace.tabs)
+            .flat_map(|tab| tab.panes)
+            .filter_map(|pane| Some((pane.id, pane.agent?.session?)))
+            .collect::<BTreeMap<String, String>>()
+        };
+        engine
+            .hook_session(&hooked, "claude-code", "s-1", None)
+            .unwrap();
+        assert_eq!(saved().get(&hooked).map(String::as_str), Some("s-1"));
+        engine
+            .report_agent_session(WAIT, &reported, "claude", "s-2", 1)
+            .unwrap();
+        assert_eq!(saved().get(&reported).map(String::as_str), Some("s-2"));
     }
 
     fn restore_error(engine: &OwnEngine<'_>, pane: &str) -> Option<String> {

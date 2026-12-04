@@ -12,7 +12,12 @@
 //! changed and wakes it, it waits [`SETTLE`] for the changes of the same
 //! operation to land, reads the session once under the topology lock and
 //! replaces the file whole, durably, outside it; so an operation writes it
-//! at most once, and the last change is written as the engine ends. A file
+//! at most once, and the last change is written as the engine ends. A change
+//! that names an agent's session is written at once instead, and its caller
+//! goes on only once it is on disk ([`SaveSignal::changed_now`]): a daemon
+//! can end without ending its engine (Windows' `hide stop` ends it at once,
+//! as a crash does), and an agent whose session the next daemon does not
+//! find has every `hide` command refused until it is started again. A file
 //! this build cannot read is never deleted or overwritten in place: it is
 //! moved to `hide_kit::layout::engine_backups`, the newest [`BACKUPS_KEPT`]
 //! kept, with the reason in the diagnostic log.
@@ -32,6 +37,10 @@ pub(super) const FORMAT: u32 = 1;
 /// How long the saving thread lets one operation's changes land before it
 /// writes them once.
 pub(super) const SETTLE: Duration = Duration::from_millis(200);
+
+/// The longest a change written at once holds its caller: a disk that takes
+/// longer lets the caller go on, the write landing when it does.
+pub(super) const NOW_WAIT: Duration = Duration::from_secs(2);
 
 /// How many unreadable saved sessions are kept.
 pub(super) const BACKUPS_KEPT: usize = 3;
@@ -290,13 +299,37 @@ pub(super) fn write(path: &Path, saved: &Saved) -> Result<(), String> {
 #[derive(Default)]
 struct Pending {
     changed: bool,
+    /// A change is waited on: written without the settle.
+    now: bool,
     ending: bool,
+    /// The saving thread has returned, and writes nothing more.
+    ended: bool,
+    /// How many times the thread has read the session to write it, and the
+    /// last read whose write has finished (or failed, which is logged): a
+    /// change marked while read `n` runs is in read `n + 1`.
+    reads: u64,
+    written: u64,
 }
 
-/// The one thread that saves the session: [`Saver::changed`] wakes it, and
-/// dropping the saver writes the last change and ends it.
+#[derive(Default)]
+struct Saving {
+    pending: Mutex<Pending>,
+    /// Wakes the thread.
+    wake: Condvar,
+    /// Wakes the callers waiting for a write ([`SaveSignal::changed_now`]).
+    written: Condvar,
+}
+
+impl Saving {
+    fn pending(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The one thread that saves the session: [`SaveSignal::changed`] wakes it,
+/// and dropping the saver writes the last change and ends it.
 pub(super) struct Saver {
-    pending: Arc<(Mutex<Pending>, Condvar)>,
+    saving: Arc<Saving>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -307,14 +340,18 @@ impl Saver {
         path: PathBuf,
         session: impl Fn() -> Option<Saved> + Send + 'static,
     ) -> Result<Self, String> {
-        let pending: Arc<(Mutex<Pending>, Condvar)> = Arc::default();
-        let waiting = Arc::clone(&pending);
+        let saving: Arc<Saving> = Arc::default();
+        let thread_saving = Arc::clone(&saving);
         let thread = std::thread::Builder::new()
             .name("own-engine-save".to_owned())
-            .spawn(move || save_loop(&path, &waiting, &session))
+            .spawn(move || {
+                save_loop(&path, &thread_saving, &session);
+                thread_saving.pending().ended = true;
+                thread_saving.written.notify_all();
+            })
             .map_err(|error| format!("the session's saving thread did not start: {error}"))?;
         Ok(Self {
-            pending,
+            saving,
             thread: Some(thread),
         })
     }
@@ -322,62 +359,84 @@ impl Saver {
     /// What marks the session changed, for every view of the engine; only
     /// the saver's owner ends the thread.
     pub(super) fn signal(&self) -> SaveSignal {
-        SaveSignal(Arc::clone(&self.pending))
+        SaveSignal(Arc::clone(&self.saving))
     }
 }
 
 /// Wakes the saving thread for a change; a change marked after the saver
 /// ended is not written.
-pub(super) struct SaveSignal(Arc<(Mutex<Pending>, Condvar)>);
+pub(super) struct SaveSignal(Arc<Saving>);
 
 impl SaveSignal {
     /// Marks the session changed; the thread writes it once the operation's
     /// changes have landed.
     pub(super) fn changed(&self) {
-        let (pending, wake) = &*self.0;
-        pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .changed = true;
-        wake.notify_one();
+        self.0.pending().changed = true;
+        self.0.wake.notify_one();
+    }
+
+    /// Marks the session changed and returns once a write that read it after
+    /// this change has finished, at most [`NOW_WAIT`] later: for a change the
+    /// next daemon must find however this one ends. Never call it under the
+    /// topology lock, which the write reads the session under.
+    pub(super) fn changed_now(&self) {
+        let mut held = self.0.pending();
+        if held.ended {
+            return;
+        }
+        held.changed = true;
+        held.now = true;
+        let read = held.reads + 1;
+        self.0.wake.notify_one();
+        let (held, waited) = self
+            .0
+            .written
+            .wait_timeout_while(held, NOW_WAIT, |held| held.written < read && !held.ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            drop(held);
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "engine.session_save_slow",
+                "waited_ms": NOW_WAIT.as_millis() as u64,
+            }));
+        }
     }
 }
 
 impl Drop for Saver {
     fn drop(&mut self) {
-        let (pending, wake) = &*self.pending;
-        pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .ending = true;
-        wake.notify_one();
+        self.saving.pending().ending = true;
+        self.saving.wake.notify_one();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
-fn save_loop(
-    path: &Path,
-    pending: &(Mutex<Pending>, Condvar),
-    session: &dyn Fn() -> Option<Saved>,
-) {
-    let (state, wake) = pending;
+fn save_loop(path: &Path, saving: &Saving, session: &dyn Fn() -> Option<Saved>) {
     loop {
-        let mut held = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = saving.pending();
         while !held.changed && !held.ending {
-            held = wake.wait(held).unwrap_or_else(PoisonError::into_inner);
+            held = saving
+                .wake
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
         }
-        if !held.ending {
-            // The operation's other changes land meanwhile; an ending
-            // writes at once.
-            held = wake
-                .wait_timeout_while(held, SETTLE, |held| !held.ending)
+        if !held.ending && !held.now {
+            // The operation's other changes land meanwhile; an ending, or a
+            // change waited on, writes at once.
+            held = saving
+                .wake
+                .wait_timeout_while(held, SETTLE, |held| !held.ending && !held.now)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
         let (changed, ending) = (held.changed, held.ending);
         held.changed = false;
+        held.now = false;
+        held.reads += 1;
+        let read = held.reads;
         drop(held);
         if changed
             && let Some(saved) = session()
@@ -390,6 +449,8 @@ fn save_loop(
                 "message": why,
             }));
         }
+        saving.pending().written = read;
+        saving.written.notify_all();
         if ending {
             return;
         }
