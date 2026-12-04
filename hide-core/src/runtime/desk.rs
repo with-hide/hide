@@ -3385,23 +3385,22 @@ impl Runtime {
         }
     }
 
-    /// Whether Desk can talk to `agent` now: `checking` until this
-    /// machine's agents are first checked (a launch marks the kit busy with
-    /// no agent rows before its first check; a missed automation post placed
-    /// then waits for the check in the seat line), `off` when the check has
-    /// it switched off or not at all, else what the worker last found.
+    /// Whether Desk can talk to `agent` now: `checking` while this machine's
+    /// first agent check since launch is still outstanding (the kit busy
+    /// with no check answered; a missed automation post placed then waits for
+    /// it in the seat line), `off` when it is not switched on in the catalog,
+    /// which includes a kit that is unavailable or refused, else what the
+    /// worker last found.
     fn desk_agent_state(&self, agent: AdapterId) -> DeskAgentState {
-        let Some(kit) = self
-            .kit_states
-            .get(self.node.as_str())
-            .filter(|kit| !kit.agents.is_empty())
-        else {
+        // A check that answered leaves agent rows, or says why there are none.
+        if self.kit_states.get(self.node.as_str()).is_some_and(|kit| {
+            kit.busy && kit.agents.is_empty() && kit.unavailable.is_none() && kit.refused.is_none()
+        }) {
             return DeskAgentState::Checking;
-        };
-        let enabled = kit
-            .agents
-            .iter()
-            .any(|row| row.id == agent.catalog().id && row.enabled);
+        }
+        let enabled = self
+            .catalog_kit_agent(self.node.as_str(), agent.catalog().id)
+            .is_some_and(|row| row.enabled);
         if !enabled {
             return DeskAgentState::Off;
         }

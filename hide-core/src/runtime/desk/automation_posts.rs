@@ -469,8 +469,20 @@ fn a_run_waits_for_hide_bot_s_worker_and_a_run_with_no_post_is_left_to_open() {
     );
 }
 
-/// B12, B19: a time that comes before this machine's agents are first
-/// checked (a core that just started, catching up a missed time) places its
+/// The core as a launch leaves it: this machine's kit queued and busy, no
+/// check answered yet. Returns what the check had found before, to answer it
+/// with.
+fn launch(runtime: &mut Runtime) -> crate::model::KitSnapshot {
+    let node = runtime.node.as_str().to_owned();
+    let checked = runtime
+        .kit_states
+        .remove(&node)
+        .expect("the agents were read");
+    runtime.queue_local_kit_launch();
+    checked
+}
+
+/// A time that comes while this machine's agents are first checked writes its
 /// post, which waits in the seat line for the check, and stops nothing for
 /// a person; an agent the check has switched off still stops it.
 #[test]
@@ -478,17 +490,7 @@ fn a_time_before_the_agents_are_first_checked_posts_and_waits_for_the_check() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = core(root.path());
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
-    let node = runtime.node.as_str().to_owned();
-    // A launch marks this machine's kit busy before its first check: an
-    // entry with no agent rows yet.
-    let launch = crate::model::KitSnapshot {
-        busy: true,
-        ..Default::default()
-    };
-    let kit = runtime
-        .kit_states
-        .insert(node.clone(), launch)
-        .expect("the agents were read");
+    let mut checked = launch(&mut runtime);
 
     assert!(runtime.tick_automations(due + 5 * MINUTE_MS));
     let shown = show(&mut runtime, &id);
@@ -500,15 +502,58 @@ fn a_time_before_the_agents_are_first_checked_posts_and_waits_for_the_check() {
     );
 
     settle(&mut runtime, due + 5 * MINUTE_MS);
-    let mut off = kit;
-    for agent in &mut off.agents {
+    for agent in &mut checked.agents {
         agent.enabled = false;
     }
-    runtime.kit_states.insert(node, off);
+    let node = runtime.node.as_str().to_owned();
+    runtime.set_kit_state(&node, checked);
     assert_eq!(
         automations(&mut runtime, json!({"call": "run", "id": id})).expect("the run is made")["paused"],
         "automation_agent_missing"
     );
+}
+
+/// B19: on a machine whose agents cannot be checked, because the kit does not
+/// run there or its pass refused, there are no agent rows either; the time
+/// stops the automation for a person and writes no post that would wait with
+/// no end.
+#[test]
+fn a_time_on_a_machine_whose_kit_cannot_check_agents_stops_for_a_person() {
+    type Answer = fn(&mut Runtime);
+    let answers: [(&str, Answer); 2] = [
+        ("unavailable", |runtime| {
+            runtime.set_local_kit_unavailable(
+                crate::model::KitUnavailable::Standalone,
+                "a daemon outside the app",
+            );
+        }),
+        ("refused", |runtime| {
+            let node = runtime.node.as_str().to_owned();
+            let refusal = hide_kit::KitRefusal {
+                cause: hide_kit::RefusalCause::Busy,
+                path: None,
+                variable: None,
+                stop: None,
+                detail: "another Hide holds the lock".to_owned(),
+            };
+            runtime.ingest_kit_report(&node, &hide_kit::KitReport::refused(refusal));
+        }),
+    ];
+    for (name, answer) in answers {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = core(root.path());
+        let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+        launch(&mut runtime);
+        answer(&mut runtime);
+
+        assert!(runtime.tick_automations(due));
+        let shown = show(&mut runtime, &id);
+        assert_eq!(
+            shown["paused"]["reason"], "agent_missing",
+            "{name}: {shown}"
+        );
+        assert!(room(&mut runtime).is_empty(), "{name}: no post waits");
+    }
 }
 
 /// D-14: deleting the bot stops its automations for the operator; resume
