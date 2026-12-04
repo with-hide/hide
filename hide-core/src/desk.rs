@@ -1014,6 +1014,19 @@ pub(crate) struct Stored {
         deserialize_with = "views_leniently"
     )]
     pub views: crate::view_layout::Layout,
+    /// Each Hide Bot thread's own desk (operator decision 2026-12-04), the
+    /// same tree as `views` under the thread's own key ([`DeskSlot`]): what
+    /// its bot, its sessions and the operator opened in that thread. Only a
+    /// desk holding a tab is kept, at most [`MAX_THREAD_DESKS`], in the order
+    /// they changed, the one changed longest ago first and going first. Read
+    /// on its own (`thread_views_leniently`), and an older Hide reads past
+    /// the key.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "thread_views_leniently"
+    )]
+    pub thread_views: Vec<ThreadDesk>,
     /// The sessions 한눈에 lists at Desk's right: the
     /// ones Desk started and the ones the operator opened beside Desk, by
     /// pane, the oldest first, at most [`MAX_GLANCE_SESSIONS`]. Each entry is
@@ -1080,6 +1093,72 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
     layout.display_count() == 0
 }
 
+/// Which of Hide Bot's desks a View folder names (operator decision
+/// 2026-12-04): the room's own, for what is opened outside any thread (개요,
+/// a session opened from it), or a thread's, for what its bot, its sessions
+/// and the operator opened in that thread. Every place that asks whether a
+/// key is a desk, and which, reads [`DeskSlot::of_path`].
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum DeskSlot {
+    #[default]
+    Room,
+    Thread(u64),
+}
+
+/// The folder a thread's desk is keyed under, before the thread's number.
+const DESK_THREAD_PREFIX: &str = "hide:desk/thread/";
+
+impl DeskSlot {
+    /// The desk of `thread`, the room's for none.
+    pub fn of_thread(thread: Option<u64>) -> Self {
+        thread.map_or(Self::Room, Self::Thread)
+    }
+
+    /// The thread whose desk this is, none for the room's.
+    pub fn thread(self) -> Option<u64> {
+        match self {
+            Self::Room => None,
+            Self::Thread(thread) => Some(thread),
+        }
+    }
+
+    /// The folder the desk is keyed under on the core's node: Desk's caller
+    /// name for the room's, which no checkout's absolute path can be on any
+    /// system, and under it `/thread/<n>` for a thread's, which no seat's
+    /// caller id (`hide:desk:<grant>`) can be either.
+    pub fn path(self) -> String {
+        match self {
+            Self::Room => crate::workspace_control::DESK_CALLER.to_owned(),
+            Self::Thread(thread) => format!("{DESK_THREAD_PREFIX}{thread}"),
+        }
+    }
+
+    /// The desk `path` names, spelled as [`Self::path`] spells it, or none
+    /// for any other folder.
+    pub fn of_path(path: &str) -> Option<Self> {
+        if path == crate::workspace_control::DESK_CALLER {
+            return Some(Self::Room);
+        }
+        let number = path.strip_prefix(DESK_THREAD_PREFIX)?;
+        let thread: u64 = number.parse().ok()?;
+        (thread > 0 && thread.to_string() == number).then_some(Self::Thread(thread))
+    }
+}
+
+/// The thread desks Desk's store keeps; past it the one changed longest ago
+/// goes, its tabs closed (engineering principle 15).
+pub(crate) const MAX_THREAD_DESKS: usize = 16;
+
+/// One thread's own desk in Desk's store.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadDesk {
+    pub thread: u64,
+    /// When it last changed, which decides the one that goes past
+    /// [`MAX_THREAD_DESKS`].
+    pub used_ms: u64,
+    pub views: crate::view_layout::Layout,
+}
+
 /// Reads Desk's desk on its own and settles it as a Workspace's stored desk
 /// is settled (`Layout::repair`): a View this build would never write (an
 /// outside file, a diff, a run's summary, a file with no checkout, a card
@@ -1089,7 +1168,11 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
 fn views_leniently<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<crate::view_layout::Layout, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(desk_views_of(serde_json::Value::deserialize(deserializer)?))
+}
+
+/// One desk's tree read as [`views_leniently`] reads it.
+fn desk_views_of(value: serde_json::Value) -> crate::view_layout::Layout {
     let mut layout: crate::view_layout::Layout = match serde_json::from_value(value) {
         Ok(layout) => layout,
         Err(error) => {
@@ -1097,7 +1180,7 @@ fn views_leniently<'de, D: serde::Deserializer<'de>>(
                 "component": "desk", "kind": "desk_store.views_unreadable",
                 "error": error.to_string(),
             }));
-            return Ok(crate::view_layout::Layout::default());
+            return crate::view_layout::Layout::default();
         }
     };
     let notes = settle_desk_views(&mut layout);
@@ -1107,7 +1190,53 @@ fn views_leniently<'de, D: serde::Deserializer<'de>>(
             "notes": notes,
         }));
     }
-    Ok(layout)
+    layout
+}
+
+/// Reads each thread's desk on its own, its tree as [`views_leniently`]
+/// reads one, then holds the list to one desk a thread, each holding a tab,
+/// and to the [`MAX_THREAD_DESKS`] changed last, oldest first.
+fn thread_views_leniently<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ThreadDesk>, D::Error> {
+    let entries = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries,
+        _ => {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk_store.thread_views_unreadable",
+            }));
+            return Ok(Vec::new());
+        }
+    };
+    let total = entries.len();
+    let mut desks: Vec<ThreadDesk> = entries
+        .into_iter()
+        .filter_map(|mut entry| {
+            let thread = entry.get("thread")?.as_u64().filter(|thread| *thread > 0)?;
+            let used_ms = entry.get("used_ms")?.as_u64()?;
+            let views = desk_views_of(entry.get_mut("views")?.take());
+            (views.display_count() > 0).then_some(ThreadDesk {
+                thread,
+                used_ms,
+                views,
+            })
+        })
+        .collect();
+    desks.sort_by_key(|desk| desk.used_ms);
+    let mut settled: Vec<ThreadDesk> = Vec::with_capacity(desks.len());
+    for desk in desks {
+        settled.retain(|kept| kept.thread != desk.thread);
+        settled.push(desk);
+    }
+    let excess = settled.len().saturating_sub(MAX_THREAD_DESKS);
+    settled.drain(..excess);
+    if settled.len() < total {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk", "kind": "desk_store.thread_views_dropped",
+            "dropped": total - settled.len(),
+        }));
+    }
+    Ok(settled)
 }
 
 /// What [`views_leniently`] does to a read tree, with a note per repair.
@@ -1823,6 +1952,109 @@ mod tests {
         assert_eq!(page.origin.as_ref(), Some(&origin));
     }
 
+    /// Operator decision 2026-12-04: the room's desk keeps Desk's caller
+    /// name and each thread's desk is keyed under it by its number, spelled
+    /// one way only, so no checkout's path and no seat's caller id
+    /// (`hide:desk:<grant>`) reads as a desk.
+    #[test]
+    fn a_desk_key_reads_as_the_room_or_one_thread_and_nothing_else_does() {
+        assert_eq!(DeskSlot::of_path("hide:desk"), Some(DeskSlot::Room));
+        assert_eq!(
+            DeskSlot::of_path("hide:desk/thread/12"),
+            Some(DeskSlot::Thread(12))
+        );
+        for slot in [
+            DeskSlot::Room,
+            DeskSlot::Thread(1),
+            DeskSlot::Thread(u64::MAX),
+        ] {
+            assert_eq!(DeskSlot::of_path(&slot.path()), Some(slot));
+        }
+        for other in [
+            "hide:desk:12",
+            "hide:desk/thread/",
+            "hide:desk/thread/0",
+            "hide:desk/thread/012",
+            "hide:desk/thread/+1",
+            "hide:desk/thread/12/x",
+            "hide:desk/thread/18446744073709551616",
+            "/work/hide:desk",
+            "C:/hide:desk/thread/1",
+            "",
+        ] {
+            assert_eq!(DeskSlot::of_path(other), None, "{other}");
+        }
+    }
+
+    /// A restart keeps each thread's desk as it was saved, one desk a
+    /// thread, and at most [`MAX_THREAD_DESKS`] of them, the ones changed
+    /// last; a desk with no tab or that does not read is dropped alone, and
+    /// an older Hide's store with no thread desks reads as none.
+    #[test]
+    fn a_restart_reads_back_the_sixteen_thread_desks_changed_last() {
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let desk = |thread: u64, used_ms: u64| {
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut file =
+                views.new_display(&format!("/p/t{thread}.md"), DisplayKind::File, None, false);
+            file.origin = Some(ViewOrigin {
+                device_id: "d".into(),
+                path: "/p".into(),
+            });
+            views.append(&area, file).unwrap();
+            ThreadDesk {
+                thread,
+                used_ms,
+                views,
+            }
+        };
+        let stored = Stored {
+            thread_views: (1..=18).map(|thread| desk(thread, thread * 10)).collect(),
+            ..Stored::default()
+        };
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        let desks = value["thread_views"].as_array_mut().unwrap();
+        // An older copy of thread 18's desk, an empty one and one that does
+        // not read.
+        desks.push(serde_json::to_value(desk(18, 1)).unwrap());
+        desks.push(
+            serde_json::to_value(ThreadDesk {
+                thread: 30,
+                used_ms: 999,
+                views: Layout::default(),
+            })
+            .unwrap(),
+        );
+        desks.push(serde_json::json!({"thread": "x", "used_ms": 1000, "views": {}}));
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+
+        let threads: Vec<u64> = read.thread_views.iter().map(|desk| desk.thread).collect();
+        assert_eq!(threads, (3..=18).collect::<Vec<_>>(), "the 16 changed last");
+        assert_eq!(
+            read.thread_views.last().unwrap().used_ms,
+            180,
+            "the newest copy"
+        );
+        assert_eq!(read.thread_views[0].views.display_count(), 1);
+
+        let mut older: serde_json::Value =
+            serde_json::from_slice(&encode(&Stored::default()).unwrap()).unwrap();
+        assert!(
+            older.get("thread_views").is_none(),
+            "no key while there is none"
+        );
+        older.as_object_mut().unwrap().remove("thread_views");
+        assert!(
+            decode(&serde_json::to_vec(&older).unwrap())
+                .unwrap()
+                .thread_views
+                .is_empty()
+        );
+    }
+
     /// The fields of Desk's store that name a machine, which the node-id
     /// migration does not map yet (with-hide/hide issue 3044): a View's
     /// checkout's machine and the machine of the agent that opened it (Desk's
@@ -1835,6 +2067,9 @@ mod tests {
         "/marks/*/pane",
         "/named/*/session/device_id",
         "/queue/*/command/machine",
+        "/thread_views/*/views/root/area/displays/*/opener/device_id",
+        "/thread_views/*/views/root/area/displays/*/openers/*/device_id",
+        "/thread_views/*/views/root/area/displays/*/origin/device_id",
         "/views/root/area/displays/*/opener/device_id",
         "/views/root/area/displays/*/openers/*/device_id",
         "/views/root/area/displays/*/origin/device_id",
@@ -1915,6 +2150,12 @@ mod tests {
             state: QueuedState::Waiting,
             code: None,
         });
+        // A thread's desk holds the same Views as the room's.
+        stored.thread_views.push(ThreadDesk {
+            thread: 1,
+            used_ms: 1,
+            views: stored.views.clone(),
+        });
         let saved: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
 
         fn walk(
@@ -1994,6 +2235,87 @@ mod tests {
                 .unwrap_or_else(|| panic!("{tag}: the mark is read"));
             assert_eq!(mark.pane.as_deref(), Some(pane), "{tag}");
             assert!(mark.grouped && mark.glanced, "{tag}");
+        }
+    }
+
+    /// A thread's desk naming its device, as this build saves it, over every
+    /// folder a release wrote: a page loading from a connected device's
+    /// checkout and opened by an agent there. The start's migrations leave
+    /// both machine ids as they were, a second start writes nothing, and the
+    /// desk reads back the same. No release writes `thread_views` yet, so this
+    /// build's own code writes it (docs/TESTING.md, Upgrading a released state
+    /// folder).
+    #[test]
+    fn a_thread_desks_device_over_a_released_state_folder_is_the_same_at_the_next_start() {
+        use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+        use crate::view_feedback::Opener;
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let folders = fixtures();
+        assert!(!folders.is_empty(), "no released state folder was found");
+        let device = "de510000000000000000000000000002";
+        let opener = Opener {
+            device_id: device.into(),
+            terminal_id: "p1".into(),
+            session: None,
+            resume: None,
+            resume_path: None,
+            provider: "claude".into(),
+            name: "release-state-session".into(),
+            profile: None,
+            thread: Some(1),
+        };
+        for folder in folders {
+            let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+            let state = started(&folder);
+            let path = hide_kit::layout::desk_store(state.path());
+            let mut stored = DeskStore::new(path.clone()).restore();
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut page = views.new_display("", DisplayKind::Browser, None, false);
+            page.url = Some("file:///work/report.html".into());
+            page.origin = Some(ViewOrigin {
+                device_id: device.into(),
+                path: "/work".into(),
+            });
+            page.opener = Some(opener.clone());
+            page.openers = vec![opener.clone()];
+            views.append(&area, page).unwrap();
+            stored.thread_views.push(ThreadDesk {
+                thread: 1,
+                used_ms: 1,
+                views,
+            });
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+
+            assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+            let read = DeskStore::new(path).restore();
+            let desk = read
+                .thread_views
+                .iter()
+                .find(|desk| desk.thread == 1)
+                .unwrap_or_else(|| panic!("{tag}: the thread's desk is read"));
+            let page = desk
+                .views
+                .displays()
+                .next()
+                .unwrap_or_else(|| panic!("{tag}: its page is read"));
+            assert_eq!(
+                page.origin.as_ref().map(|origin| origin.device_id.as_str()),
+                Some(device),
+                "{tag}"
+            );
+            assert_eq!(
+                page.opener.as_ref().map(|opener| opener.device_id.as_str()),
+                Some(device),
+                "{tag}"
+            );
+            assert_eq!(page.openers, std::slice::from_ref(&opener), "{tag}");
         }
     }
 

@@ -19,7 +19,7 @@ import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
+import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
@@ -27,7 +27,7 @@ import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAct
 import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, useThreadFilesRequest, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
-import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -713,7 +713,7 @@ function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: s
 function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: RoomActions; chat: React.ReactNode; /** The older rows the center list loaded, where an open thread past the newest finds its row. */ older: readonly DeskThreadRow[] }) {
   const place = useUiStore((s) => s.deskRoom);
   const lane = useShellStore((s) => s.desk?.lane ?? NO_WIDTHS);
-  const view = useShellStore((s) => deskViewOf(s.rest));
+  const view = useShellStore((s) => deskViewOf(s.rest, deskThread(place)));
   // The session's checkout, which Desk's Explorer lists whatever is in front (B37); on a thread's replies tab the
   // project its `파일` picked (Doop 12-04 ⑨, 3).
   const scopePlace = (rest: SnapshotRest | null) => (place.session ? checkoutOfPane(rest, place.session) : place.folder ? projectPlace(rest, place.folder) : null);
@@ -1178,20 +1178,22 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
 }
 
 /**
- * B35: a file Desk's agent puts on Desk's desk shows it while this window
- * shows Desk; on any other screen nothing moves, and the tab waits on the desk
- * until something next opens there. Only a move of the core's count after the room opened shows it.
+ * B35: a file Desk's agent puts on the desk this window's room shows shows it
+ * while this window shows Desk; on any other screen or another thread nothing
+ * moves, and the tab waits on its desk until something next opens there. Only
+ * a move of that desk's number after the room came to it shows it.
  */
 function useDeskAgentOpens() {
-  const opened = useShellStore((s) => deskViewOf(s.rest)?.opened ?? null);
-  const seen = useRef(opened);
+  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const view = useShellStore((s) => deskViewOf(s.rest, thread));
+  const seen = useRef<DeskOpenSeen>({ thread, opened: view?.opened ?? null });
   useEffect(() => {
     const before = seen.current;
-    seen.current = opened;
-    // Only a count that grew is an open: Desk switched on again, or a core
-    // that restarted from zero, shows nothing.
-    if (opened !== null && before !== null && opened > before) useUiStore.getState().setDeskRoom(showDesk);
-  }, [opened]);
+    seen.current = { thread, opened: view?.opened ?? null };
+    // Another thread's desk coming in front, Desk switched on again, or a
+    // core that restarted from zero shows nothing (`agentOpenedHere`).
+    if (agentOpenedHere(before, thread, view)) useUiStore.getState().setDeskRoom(showDesk);
+  }, [thread, view]);
 }
 
 /**

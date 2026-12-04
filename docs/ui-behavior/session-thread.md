@@ -85,7 +85,8 @@ A shell command still running reads `실행 중 0:12`, counted from when the ses
 Every agent's closing words use Desk's Markdown renderer and chat type (`MarkdownText` at the chat size: the subhead size, a relaxed leading, the sans face).
 An interim line uses the same renderer at body size.
 Both can be selected and copied, and links, including bare addresses, open as they do from the pane's terminal ([terminal.md](terminal.md), Terminal links).
-A plain click opens a browser display of the Workspace in front (Hide Bot's desk in a bot's room), and ⌘-click (Ctrl off macOS) opens the default browser ([files.md](files.md), Markdown Live).
+A plain click opens a browser display of the Workspace in front (in a bot's room, the desk of the thread it shows, or the room's own outside a thread).
+⌘-click (Ctrl off macOS) opens the default browser ([files.md](files.md), Markdown Live).
 The conversation draws only the rows near its scroll viewport, the same in Desk and in a pane: a row is the operator's words, a letter, one piece of the agent's words, a run's gray line or one of its opened calls, a new session or a mission, a turn's outputs, a question line, or the foot with the owl and the live call, so one long turn is never drawn whole (issue 3101; `conversationRows` in `web/src/components/conversation/rows.ts`, drawn by `useThreadList` in `thread-view.tsx`); at its foot it follows what the session writes, and only scrolling up leaves the foot.
 In a panel wider than the editor measure (`--size-editor-measure`, 680px) the rows and the input box keep to one centred column of that width; a narrower panel fills.
 A pane's conversation covers the terminal on the terminal's own ground (`bg-background`), as Desk's room does, and starts under the pane's turn row, the same row with the same words and presses the terminal shows, in one line, two or none as the View menu sets both modes ([agent-panes.md](agent-panes.md)).
