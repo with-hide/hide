@@ -174,7 +174,7 @@ export function CodeMirrorEditor({
         return { docPath: pathRef.current, root: checkout.path, source };
       },
       openUrl: (url, external) => {
-        if (openLinkRef.current) openLinkRef.current(url, external);
+        if (openLinkRef.current) openLinkRef.current.open(url, external);
         else useShellStore.getState().noteDiagnostic("editor: a link was pressed with no link opener around the editor");
       },
       openPath: (path) => onOpenPathRef.current(path),

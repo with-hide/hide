@@ -20,7 +20,7 @@ import { markdownLive, type LiveFiles } from "./editor/markdownLivePlugin";
 import { fencedCode } from "./editor/markdownLive";
 import type { InlinePart } from "./mobile/markdown";
 import { baseTheme, liveTheme } from "./editor/theme";
-import { LinkOpenContext, type OpenLink } from "./linkOpen";
+import { LinkOpenContext, type LinkOpener } from "./linkOpen";
 import { useShellStore } from "./store";
 
 // The chrome sets the editor's monospace on `.cm-content` and the card's
@@ -286,11 +286,11 @@ function partsOf(chips: readonly MarkdownChip[], copyCode: CopyText | undefined,
  * the screen around it gives (`LinkOpenContext`), read when the link is
  * pressed; a text names no file of its own, so a relative path stays words.
  */
-function linkFiles(opener: { current: OpenLink | null }): LiveFiles {
+function linkFiles(opener: { current: LinkOpener | null }): LiveFiles {
   return {
     base: () => null,
     openUrl: (url, external) => {
-      if (opener.current) opener.current(url, external);
+      if (opener.current) opener.current.open(url, external);
       else useShellStore.getState().noteDiagnostic("markdown text: a link was pressed with no link opener around the text");
     },
     openPath: () => {},
@@ -315,7 +315,7 @@ export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode, 
   const latest = useRef({ text, chips, copyCode, mark });
   latest.current = { text, chips, copyCode, mark };
   // A pressed link opens where the screen around the text says (docs/ui-behavior/terminal.md, Terminal links).
-  const opener = useRef<OpenLink | null>(null);
+  const opener = useRef<LinkOpener | null>(null);
   opener.current = useContext(LinkOpenContext);
   // The editor lives as long as the text's size; the language pack lights it up once.
   useLayoutEffect(() => {

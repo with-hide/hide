@@ -13,7 +13,8 @@ import { SessionChipProvider } from "./components/desk/session-chip";
 import { ThreadPanel } from "./components/desk/thread-panel";
 import type { DeskSessionRef } from "./desk";
 import { useSessionChipSource } from "./sessionChipSource";
-import { LinkOpenContext } from "./linkOpen";
+import { LinkOpenContext, type LinkOpener } from "./linkOpen";
+import { holdsCommandKey } from "./host";
 
 /** The same session panel Desk uses, over a pane's still-mounted terminal. */
 export function PaneConversation({ paneId, actions }: { paneId: string; actions: Actions }) {
@@ -31,8 +32,8 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   // A name in the conversation shows the same card on a rest as in Desk's, Desk on or off.
   const chips = useSessionChipSource(onSession);
   // A link in the conversation is this pane's, as one its terminal prints.
-  const openLink = useCallback((url: string, modifier: boolean) => actions.openClickedLink(url, modifier, paneId), [actions, paneId]);
-  return <LinkOpenContext.Provider value={openLink}><SessionChipProvider source={chips}><ThreadPanel
+  const linkOpener = useMemo<LinkOpener>(() => ({ open: (url, modifier) => actions.openClickedLink(url, modifier, paneId), modifier: holdsCommandKey }), [actions, paneId]);
+  return <LinkOpenContext.Provider value={linkOpener}><SessionChipProvider source={chips}><ThreadPanel
     job={job} paneId={paneId} actions={actions} paneConversation handedBy={handedBy} focused answer={answer} onAnswered={() => setAnswer(false)}
     asks={row?.open_asks?.items}
     onAsk={(id, status) => { const session = row ? askingSession(row) : null; if (session) actions.setMissedStatus(session, id, status); }}

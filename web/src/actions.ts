@@ -93,7 +93,7 @@ import {
 import { focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
-import { clickAsksSystem, linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
+import { clickAsksSystem, isMailAddress, linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
 import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
 import type { AiItemRef } from "./hideAi";
 import { automationOpening, homeOpening } from "./hideAiOrigin";
@@ -4480,20 +4480,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "file_index_all", payload: prefer ? { query, prefer } : { query } });
     },
 
-    /** A palette pick opens in the checkout's preview tab (B12) and closes the palette. */
+    /**
+     * A palette pick opens in the checkout's preview tab (B12) and closes the palette; finding a file to
+     * edit, it opens an HTML file's source, as Desk's palette does (docs/ui-behavior/files.md, An HTML file's one tab).
+     */
     openIndexEntry(path: string) {
       ui().closeOverlay();
       // The core's selected_path may already be this file from an earlier
       // open, so the row is highlighted from the pick itself (B3).
       ui().setExplorerSelection(path);
-      openInFront(path, true, "file_open");
+      openInFront(path, true, "file_open", false, true);
     },
 
-    /** A pick from "Open file to the side": a pinned display beside the active area (S7 B4). */
+    /** A pick from "Open file to the side": a pinned display beside the active area (S7 B4), an HTML file's source. */
     openIndexEntryBeside(path: string) {
       ui().closeOverlay();
       ui().setExplorerSelection(path);
-      openInFront(path, false, "file_open", true);
+      openInFront(path, false, "file_open", true, true);
     },
 
     /**
@@ -4732,7 +4735,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
         return;
       }
-      const where = linkHere("page", external);
+      const where = linkHere(isMailAddress(url) ? "mail" : "page", external);
       if (where.to === "workspace") return this.openBrowser(url, where.workspace, undefined, undefined, openerPane);
       if (where.to === "desk") return this.openBrowser(url, where.workspace);
       window.open(url, "_blank", "noopener,noreferrer");

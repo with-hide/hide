@@ -22,10 +22,21 @@ export type LinkWhere =
   | { to: "none" };
 
 /**
- * What a link names: a web address, a file or a folder of a registered
- * checkout, or a file or folder of this computer outside every checkout.
+ * What a link names: a web address, a mail address (`mailto:`), a file or a
+ * folder of a registered checkout, or a file or folder of this computer
+ * outside every checkout.
  */
-export type LinkPressed = "page" | "file" | "folder" | "outside";
+export type LinkPressed = "page" | "mail" | "file" | "folder" | "outside";
+
+/**
+ * Whether `url` is a mail address, which no View shows: only the system's
+ * mail app opens it, whatever the click or the Opening setting, and the
+ * desktop host hands the system nothing but a web or mail address
+ * (`desktop/src/main/externalLink.ts`).
+ */
+export function isMailAddress(url: string): boolean {
+  return /^mailto:/i.test(url);
+}
 
 /** Where the press happened: the screen, the Workspace whose Views are in front, and Hide Bot's desk (null while Hide Bot is off). */
 export type LinkPlace = { screen: Screen | null | undefined; front: ViewWorkspace | null; desk: ViewWorkspace | null };
@@ -45,26 +56,34 @@ export function clickAsksSystem(pressed: LinkPressed, modifier: boolean, linkOpe
 
 /**
  * `external` says the operator asked for the operating system: a modifier
- * click as `clickAsksSystem` reads it, or a choice that names it. A press in
+ * click as `clickAsksSystem` reads it, or a choice that names it; a mail
+ * address goes there however it was pressed. A press in
  * a bot's room never leaves the room: what Hide Bot's desk cannot hold (a
  * folder, a file outside every checkout) goes to the system as the modifier
  * sends it, where the desktop host reveals a folder or a program rather than
  * running it.
  */
 export function linkWhere(pressed: LinkPressed, external: boolean, { screen, front, desk }: LinkPlace): LinkWhere {
-  if (external) return { to: "system" };
+  if (external || pressed === "mail") return { to: "system" };
   if (screen?.kind === "workspace" && front) return { to: "workspace", workspace: front };
   if (screen?.kind === "desk" && desk) return pressed === "folder" || pressed === "outside" ? { to: "system" } : { to: "desk", workspace: desk };
   return { to: "none" };
 }
 
-/** Opens a web address a text links to, clicked with or without the modifier (`actions.openClickedLink`). */
-export type OpenLink = (url: string, modifier: boolean) => void;
+/**
+ * What a text's links reach inside the app: `open` opens a web address
+ * clicked with or without the modifier (`actions.openClickedLink`), and
+ * `modifier` reads whether a click held it (`holdsCommandKey`), so a renderer
+ * the phone shares (`mobile/markdown.tsx`) reads it without the desktop host.
+ */
+export type LinkOpener = { open: (url: string, modifier: boolean) => void; modifier: (press: { metaKey: boolean; ctrlKey: boolean }) => boolean };
 
 /**
- * The opener a read-only text's links reach (`MarkdownText`): the app's
- * `actions.openClickedLink`, and inside a pane's conversation the same with that
- * pane named, so its device's address goes through it and its agent opens the
- * View. Null outside the app (a gallery scene).
+ * The opener a text's links reach (`MarkdownText`, and the phone's renderer
+ * where the app draws it: a pull request's body, a turn's answer): the app's
+ * `actions.openClickedLink`, and inside a pane's conversation the same with
+ * that pane named, so its device's address goes through it and its agent
+ * opens the View. Null outside the app (a gallery scene) and on the phone,
+ * whose links leave for its browser.
  */
-export const LinkOpenContext = createContext<OpenLink | null>(null);
+export const LinkOpenContext = createContext<LinkOpener | null>(null);

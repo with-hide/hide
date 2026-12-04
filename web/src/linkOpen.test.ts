@@ -44,6 +44,12 @@ describe("where a pressed link opens", () => {
     expect(linkWhere("page", false, at({ kind: "workspace" }, { front: null }))).toEqual({ to: "none" });
   });
 
+  it("hands a mail address to the system however it is pressed, on every screen", () => {
+    for (const screen of [{ kind: "workspace" }, { kind: "desk" }, { kind: "main" }] as Screen[]) {
+      for (const modifier of [false, true]) expect(linkWhere("mail", modifier, at(screen))).toEqual({ to: "system" });
+    }
+  });
+
   it("reads a click's modifier as the system, swapped for a web address alone when the default browser is chosen", () => {
     const table = (["hide", "browser"] as LinkOpen[]).flatMap((choice) => pressed.flatMap((what) => [false, true].map((modifier) => [choice, what, modifier, clickAsksSystem(what, modifier, choice)])));
     expect(table).toEqual([
@@ -118,6 +124,27 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
     actions.openLink("https://example.com/d", false, "w1:p1");
     expect(browser).toHaveBeenLastCalledWith("https://example.com/c", "_blank", "noopener,noreferrer");
     expect(sent.map((event) => (event.payload as { url: string }).url)).toEqual(["https://example.com/b", "https://example.com/d"]);
+  });
+
+  it("hands a clicked mail address to the system's mail app under either Opening setting, with or without the modifier", () => {
+    const browser = vi.spyOn(window, "open").mockReturnValue(null);
+    useUiStore.setState({ screen: { kind: "workspace" } });
+    for (const linkOpen of ["hide", "browser"] as LinkOpen[]) {
+      useShellStore.setState({ rest: { ...rest, ui_state: { link_open: linkOpen } } as unknown as SnapshotRest });
+      for (const modifier of [false, true]) actions.openClickedLink("mailto:team@example.com", modifier, "w1:p1");
+    }
+    expect(browser.mock.calls).toEqual(Array.from({ length: 4 }, () => ["mailto:team@example.com", "_blank", "noopener,noreferrer"]));
+    expect(sent).toEqual([]);
+  });
+
+  it("opens a palette pick of an HTML file, and its pick to the side, as its source, the side pick beside the active area", () => {
+    useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, focused_workspace_id: "w1", focused_checkout_id: "c1" } } as unknown as SnapshotRest });
+    actions.openIndexEntry("/repo/index.html");
+    actions.openIndexEntryBeside("/repo/index.html");
+    expect(sent.filter((event) => event.kind === "file_open").map((event) => event.payload)).toEqual([
+      expect.objectContaining({ path: "/repo/index.html", preview: true, source: true }),
+      expect.objectContaining({ path: "/repo/index.html", preview: false, beside: true, source: true }),
+    ]);
   });
 
   it("opens a checkout's file chip on Hide Bot's desk in a bot's room, and in its default application on the modifier", () => {

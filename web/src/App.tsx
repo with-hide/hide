@@ -1,7 +1,7 @@
 import { InterfaceLanguageBoundary, translate, useInterfaceTranslation } from "./i18n/client";
 import { agentCapacityNotice } from "./agentLayout";
 import { storeAskNotice, storeAskNoticeChanges } from "./storeAskNotice";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { createActions, type Actions } from "./actions";
 import { identity, moveBuffer, tabBufferKey, type BufferKey } from "./buffers";
 import { BrowserHost } from "./BrowserDisplay";
@@ -40,7 +40,7 @@ import { ShortcutSheet } from "./ShortcutSheet";
 import { Sidebar } from "./sidebar";
 import { RemoteStage } from "./RemoteStage";
 import { TitleRow } from "./TitleRow";
-import { hostBridge, readEditorAvailability } from "./host";
+import { holdsCommandKey, hostBridge, readEditorAvailability } from "./host";
 import { RegionFailed, RenderBoundary, ShellFailed, SidebarFailed, TitleRowFailed } from "./RenderBoundary";
 import { focusedRemoteDevice, frontCheckout } from "./snapshot";
 import { OPEN_ANSWER_TIMEOUT_MS, openingProgress, startupScreen, waitingForSavedWorkspace } from "./navigation";
@@ -66,7 +66,7 @@ import { configureAutomationCalls } from "./automationCall";
 import { configureDeskThreadCalls } from "./deskThreadCall";
 import { configureGuestCloseCalls } from "./guestCloseCall";
 import { OpeningStatus } from "./OpeningStatus";
-import { LinkOpenContext } from "./linkOpen";
+import { LinkOpenContext, type LinkOpener } from "./linkOpen";
 import { connectShell, type DispatchFn } from "./ws";
 
 const noop: DispatchFn = () => {};
@@ -76,7 +76,7 @@ export function App() {
   const socketOpenRef = useRef<() => boolean>(() => false);
   const actions: Actions = useMemo(() => createActions((event) => dispatchRef.current(event)), []);
   // Every link a text draws opens through the one link rule (`linkWhere`).
-  const openLink = useCallback((url: string, modifier: boolean) => actions.openClickedLink(url, modifier), [actions]);
+  const linkOpener = useMemo<LinkOpener>(() => ({ open: (url, modifier) => actions.openClickedLink(url, modifier), modifier: holdsCommandKey }), [actions]);
   useUsageWindowHint(actions);
   useAgentNotifications(actions);
   useGithubLook(actions);
@@ -394,7 +394,7 @@ export function App() {
     </RenderBoundary>
   );
   return (
-    <LinkOpenContext.Provider value={openLink}>
+    <LinkOpenContext.Provider value={linkOpener}>
       <TooltipProvider>
         <InterfaceLanguageBoundary />
         <RenderBoundary region="shell" fallback={<ShellFailed />}>
