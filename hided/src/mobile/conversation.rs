@@ -28,7 +28,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use hide_agent_adapter::AccountKey;
 use hide_core::engine::{EngineHandle, PaneSessionKind};
-use hide_session::thread::{HideCall, ThreadCursor, ThreadRead, ThreadRequest, read_pane_thread};
+use hide_session::thread::{
+    HideCall, LetterAnswer, ThreadCursor, ThreadRead, ThreadRequest, read_pane_thread,
+};
 use hide_session::{Accounts, Agent, SessionIdentity};
 use serde_json::{Map, Value, json};
 
@@ -46,7 +48,7 @@ const PAGE_UPDATES: usize = 600;
 /// One update with its part never reaches it ([`ITEM_BYTES`]), so every page
 /// carries at least one and nothing is passed over.
 const FRAME_BYTES: usize = 160 * 1024;
-/// The unfinished replies held for one open conversation, in memory bytes.
+/// The independent memory budgets for pending calls and orphaned results.
 const REPLY_HISTORY_BYTES: usize = 160 * 1024;
 /// The most bytes one update and its part take as sent, with its id and the
 /// part's key: a message's words at six bytes a character escaped
@@ -197,6 +199,9 @@ pub struct Page {
     pub before: Option<u64>,
     /// The Hide parts of the entries' calls, by tool call id.
     pub parts: BTreeMap<String, HideCall>,
+    /// Internal ledger evidence for replies whose results were on a later
+    /// page already sent. These results are never sent as another update.
+    pub reply_completions: Vec<Value>,
     /// On an append, the id of the first entry the phone holds that the live
     /// page read otherwise this time: the phone drops it and every later one
     /// before taking `entries` (`Form::Thread` only).
@@ -329,6 +334,80 @@ struct Older {
     /// The id of the oldest entry the phone was sent, the cursor its pull
     /// names.
     oldest: Option<u64>,
+    /// Results already sent without their calls, within a separate byte
+    /// budget. Entry ids let a live rewrite discard results it invalidated.
+    answers: BTreeMap<u64, (String, LetterAnswer, usize)>,
+}
+
+impl Older {
+    fn remember_answers(&mut self, page: &Page) {
+        if let Some(first) = page.drop_from {
+            self.answers.retain(|entry, _| *entry < first);
+        }
+        let calls = calls_on_page(&page.entries);
+        let mut bytes: usize = self.answers.values().map(|(_, _, size)| size).sum();
+        for entry in &page.entries {
+            let Some(id) = entry.update["toolCallId"]
+                .as_str()
+                .filter(|id| !calls.contains(id))
+            else {
+                continue;
+            };
+            if !matches!(
+                entry.update["status"].as_str(),
+                Some("completed" | "failed")
+            ) {
+                continue;
+            }
+            let Some(answer) = LetterAnswer::of(&entry.update) else {
+                continue;
+            };
+            let name_bytes = match &answer {
+                LetterAnswer::Addressed(name) => name.len(),
+                _ => 0,
+            };
+            let size =
+                std::mem::size_of::<(u64, String, LetterAnswer, usize)>() + id.len() + name_bytes;
+            if size > REPLY_HISTORY_BYTES {
+                continue;
+            }
+            if let Some((_, _, replaced)) =
+                self.answers.insert(entry.id, (id.to_owned(), answer, size))
+            {
+                bytes -= replaced;
+            }
+            bytes += size;
+            while bytes > REPLY_HISTORY_BYTES
+                && let Some((_, (_, _, size))) = self.answers.pop_first()
+            {
+                bytes -= size;
+            }
+        }
+    }
+
+    fn answer_replies(&mut self, page: &mut Page) {
+        let calls = calls_on_page(&page.entries);
+        let mut completions = Vec::new();
+        self.answers.retain(|_, (id, answer, _)| {
+            if !calls.contains(id.as_str()) {
+                return true;
+            }
+            let Some(part) = page.parts.get_mut(id) else {
+                return false;
+            };
+            completions.extend(answer.recover_reply(id, part));
+            false
+        });
+        page.reply_completions = completions;
+    }
+}
+
+fn calls_on_page(entries: &[Entry]) -> BTreeSet<&str> {
+    entries
+        .iter()
+        .filter(|entry| entry.update["sessionUpdate"] == "tool_call")
+        .filter_map(|entry| entry.update["toolCallId"].as_str())
+        .collect()
 }
 
 /// The id the first entry of a conversation takes: room for 2^52 older
@@ -386,6 +465,7 @@ impl Live {
             .entries
             .iter()
             .map(|entry| &entry.update)
+            .chain(&page.reply_completions)
             .filter(|update| {
                 update["sessionUpdate"] == "tool_call_update"
                     && matches!(update["status"].as_str(), Some("completed" | "failed"))
@@ -607,6 +687,7 @@ impl Transcript {
             before: newest.before.clone(),
             next_id: FIRST_ID - 1,
             oldest: None,
+            answers: BTreeMap::new(),
         }));
         let mut open = Self {
             source,
@@ -652,6 +733,7 @@ impl Transcript {
         Pager {
             reader: self.reader.clone(),
             older: Arc::clone(&self.older),
+            form: self.form,
         }
     }
 
@@ -753,11 +835,16 @@ impl Transcript {
                 self.end = page.end;
                 let sent = Page {
                     entries,
-                    before: None,
                     parts,
                     drop_from,
+                    ..Page::default()
                 };
                 self.remember_replies(&sent);
+                if let Ok(mut older) = self.older.lock()
+                    && older.oldest.is_some()
+                {
+                    older.remember_answers(&sent);
+                }
                 return Ok(Tail::Entries(sent));
             }
             // The live page filled: the phone holds it whole, and the next
@@ -830,9 +917,8 @@ impl Transcript {
         }
         Ok(Tail::Entries(Page {
             entries,
-            before: None,
             parts,
-            drop_from: None,
+            ..Page::default()
         }))
     }
 }
@@ -842,6 +928,7 @@ impl Transcript {
 pub struct Pager {
     reader: Reader,
     older: Arc<Mutex<Older>>,
+    form: Form,
 }
 
 impl Pager {
@@ -934,6 +1021,7 @@ impl Pager {
             older.stale = true;
             older.held.clear();
             older.marks.clear();
+            older.answers.clear();
             older.before = None;
             older.oldest = None;
             return Err(ReadError::Refused("conversation_cursor_stale".to_owned()));
@@ -958,12 +1046,21 @@ impl Pager {
             .collect::<Vec<_>>();
         let more = !older.held.is_empty() || older.before.is_some();
         older.oldest = entries.first().map(|entry| entry.id).filter(|_| more);
-        Ok(Page {
+        let mut page = Page {
             before: older.oldest,
             entries,
             parts,
-            drop_from: None,
-        })
+            ..Page::default()
+        };
+        if self.form != Form::Messages {
+            older.answer_replies(&mut page);
+            if more {
+                older.remember_answers(&page);
+            } else {
+                older.answers.clear();
+            }
+        }
+        Ok(page)
     }
 }
 
@@ -1468,7 +1565,7 @@ pub fn named_sessions(page: &Page) -> (Vec<Value>, BTreeMap<String, HideCall>) {
             json!({"_meta": {"hide": {"from": hide["from"], "summary": hide["summary"]}}})
         })
         .collect();
-    ledger_updates.extend(updates.filter_map(|update| {
+    ledger_updates.extend(updates.chain(&page.reply_completions).filter_map(|update| {
         let id = update["toolCallId"].as_str()?;
         let part = page.parts.get(id)?;
         if !unaddressed(part)
@@ -2074,6 +2171,126 @@ mod tests {
             append_reply_result(&session);
             assert_updated_address(&mut open);
         }
+    }
+
+    #[test]
+    fn the_phone_names_a_completed_reply_the_first_time_it_scrolls_to_the_call() {
+        let cut = r#"{"ok":true,"value":{"#;
+        let full = r#"{"ok":true,"value":{"to":"agent-5"}}"#;
+        let refused = r#"{"ok":false,"error":{"#;
+        for (output, recovered) in [(cut, true), (full, false), (refused, false)] {
+            let session = Session::new(&[]);
+            session.append(&[session.human("Please reply.", 0), reply_call(&session)]);
+            let padding = json!({
+                "type": "file-history-snapshot",
+                "padding": "x".repeat(hide_session::thread::THREAD_PAGE_BYTES as usize),
+            })
+            .to_string();
+            session.append(&[padding]);
+            for index in 0..=PAGE_MESSAGES {
+                session.append(&[session.human("Another update.", 2 + index as u32)]);
+            }
+            session.append(&[session.record(
+                "user",
+                json!([{"type": "tool_result", "tool_use_id": "r1", "content": output}]),
+                120,
+            )]);
+            let (open, first) = session.open(Form::Thread);
+            let result = first
+                .entries
+                .iter()
+                .find(|entry| entry.update["toolCallId"] == "r1")
+                .unwrap();
+            assert_eq!(result.update["sessionUpdate"], "tool_call_update");
+            assert!(!first.parts.contains_key("r1"));
+            let mut older = open.pager().before(first.before.unwrap()).unwrap();
+            let (evidence, asked) = named_sessions(&older);
+            assert_eq!(evidence.len(), usize::from(recovered));
+            if recovered {
+                assert_eq!(evidence[0]["toolCallId"], "r1");
+                assert_eq!(
+                    evidence[0]["_meta"]["hide"]["at_ms"],
+                    result.update["_meta"]["hide"]["at_ms"]
+                );
+                assert!(evidence[0]["_meta"]["hide"]["at_ms"].is_u64());
+                assert!(
+                    matches!(asked.get("r1"), Some(HideCall::Letter { intent: Some(intent), .. }) if intent == "ok")
+                );
+                // The ledger's answer to the original completion, as in
+                // the core's exact-envelope test.
+                let HideCall::Letter { to, .. } = older.parts.get_mut("r1").unwrap() else {
+                    unreachable!()
+                };
+                *to = Some("agent-5".into());
+            }
+            let sessions = if output == refused {
+                json!({})
+            } else {
+                json!({"agent-5": {"pane_id": "w1:p5", "machine": "mac"}})
+            };
+            let frame = fields(&older, Form::Thread, sessions);
+            let expected = if output == refused {
+                Value::Null
+            } else {
+                json!("agent-5")
+            };
+            assert_eq!(frame["parts"]["r1"]["to"], expected);
+            assert!(
+                frame["updates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|entry| entry["update"]["toolCallId"] != "r1"
+                        || entry["update"]["sessionUpdate"] == "tool_call")
+            );
+            assert!(serde_json::to_vec(&frame).unwrap().len() + FRAME_REST_BYTES <= FRAME_LIMIT);
+        }
+    }
+
+    #[test]
+    fn history_results_stay_bounded_and_disappear_on_rewrite_or_reset() {
+        let session = Session::new(&[]);
+        session.append(&[session.human("Please reply.", 0)]);
+        let (mut open, _) = session.open(Form::Thread);
+        let page = Page {
+            entries: (FIRST_ID..FIRST_ID + 3)
+                .map(|id| {
+                    Entry::new(
+                        id,
+                        json!({
+                            "sessionUpdate": "tool_call_update", "status": "completed",
+                            "toolCallId": format!("{id}-{}", "x".repeat(REPLY_HISTORY_BYTES / 2)),
+                        }),
+                    )
+                })
+                .collect(),
+            ..Page::default()
+        };
+        {
+            let mut history = open.older.lock().unwrap();
+            history.remember_answers(&page);
+            assert_eq!(
+                history.answers.keys().copied().collect::<Vec<_>>(),
+                [FIRST_ID + 2]
+            );
+            history.remember_answers(&Page {
+                drop_from: Some(FIRST_ID + 2),
+                ..Page::default()
+            });
+            assert!(history.answers.is_empty());
+            history.remember_answers(&page);
+            assert!(!history.answers.is_empty());
+        }
+        std::fs::rename(&session.path, session.path.with_extension("old")).unwrap();
+        std::fs::write(
+            &session.path,
+            format!("{}\n", session.human("Another session record.", 0)),
+        )
+        .unwrap();
+        assert_eq!(open.poll().unwrap(), Tail::Reset);
+        drop(open);
+        let (new, _) = session.open(Form::Thread);
+        assert!(new.older.lock().unwrap().answers.is_empty());
     }
 
     #[test]

@@ -158,6 +158,91 @@ pub fn letter_refused(output: &str) -> bool {
         })
 }
 
+/// The part of a letter's result the thread needs to place its recipient.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LetterAnswer {
+    Addressed(String),
+    Refused,
+    Completed(Option<u64>),
+}
+
+impl LetterAnswer {
+    pub fn of(update: &Value) -> Option<Self> {
+        if update["sessionUpdate"] != "tool_call_update" {
+            return None;
+        }
+        let texts = || {
+            update["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|content| content["content"]["text"].as_str())
+        };
+        if let Some(to) = texts().find_map(letter_addressee) {
+            return Some(Self::Addressed(to));
+        }
+        match update["status"].as_str() {
+            Some("failed") => Some(Self::Refused),
+            _ if texts().any(letter_refused) => Some(Self::Refused),
+            Some("completed") => Some(Self::Completed(update["_meta"]["hide"]["at_ms"].as_u64())),
+            _ => None,
+        }
+    }
+
+    /// Merge the result with the command that made it. A cut result leaves
+    /// a reply's intent available so the core can find its own envelope.
+    pub fn apply(&self, part: &mut HideCall) -> bool {
+        let HideCall::Letter {
+            to,
+            reply_to,
+            intent,
+            ..
+        } = part
+        else {
+            return false;
+        };
+        match self {
+            Self::Addressed(name) if to.as_ref() != Some(name) => {
+                *to = Some(name.clone());
+                *intent = None;
+                true
+            }
+            Self::Refused => {
+                *intent = None;
+                true
+            }
+            Self::Completed(_) => to.is_none() && reply_to.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Rejoin a later result to a reply the thread first reads on an older
+    /// page. Only a clipped completion asks the ledger to recover an address.
+    pub fn recover_reply(&self, id: &str, part: &mut HideCall) -> Option<Value> {
+        if !matches!(
+            part,
+            HideCall::Letter {
+                to: None,
+                reply_to: Some(_),
+                intent: Some(_),
+                ..
+            }
+        ) {
+            return None;
+        }
+        self.apply(part);
+        let Self::Completed(at_ms) = self else {
+            return None;
+        };
+        Some(serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "status": "completed",
+            "toolCallId": id,
+            "_meta": {"hide": {"at_ms": at_ms}}
+        }))
+    }
+}
+
 /// The View a `hide browser|file|diff open` call's output names: the
 /// `view_id` of the answer it printed, or of a `--wait` refusal that came
 /// after the View was placed (`applied`), whose View stands; a refused

@@ -31,6 +31,7 @@ Two snapshot sections carry it, each on its own revision and replaced whole: `se
 Each page carries the ACP updates as `hide-session` wrote them and its `parts`: a shell call whose command is a `hide` command that makes a Hide part (`hide task set|node|approve|drop`, `hide agent spawn`, `hide letter send|reply`, `hide browser|file|diff open`, `hide mission ...`) is named by what it made, by its tool call id (`hide_session::thread::hide_call`).
 A spawn takes its agent id and a letter its addressee from the call's output when that arrives, on the same page or a later one (B26).
 When a completed reply's output names no one, the core makes one pass over the delivery ledger for the page (`address_replies`).
+An older desktop page pairs its replies with the matching results on the later pages the thread already holds, including its live page.
 It takes the send-time addressee of the one retained reply matching the sender's device and session, original letter, intent, and written body, filtering by completion time where recorded.
 A refused or ambiguous reply, or one with no matching letter, stays unaddressed.
 The first handoff preserves a reply's send-time addressee in `sent_to`, while `to` and `recipient` follow the delivery handoff.

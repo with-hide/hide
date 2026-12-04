@@ -45,8 +45,8 @@ mod hide_call;
 mod pi;
 
 pub use hide_call::{
-    HideCall, ViewKind, hide_call, letter_addressee, letter_refused, opened_view, recorded_syntax,
-    spawned_agent,
+    HideCall, LetterAnswer, ViewKind, hide_call, letter_addressee, letter_refused, opened_view,
+    recorded_syntax, spawned_agent,
 };
 
 use crate::source::frame::{Forward, Frame};

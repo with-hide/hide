@@ -69,6 +69,8 @@ A completed reply with no addressee goes to the same core lookup as the desktop,
 Its completion can send a changed part for an earlier call using that call's id, even when the result starts a new source page.
 The live reader keeps unfinished replies from the initial page, older pulls and live updates within a separate 160 KiB budget.
 It removes a reply when its result arrives or the phone drops its entry, and drops the oldest first at the cap.
+For a phone paging backward, the reader keeps the compact results sent without their calls within a second 160 KiB budget.
+It matches each result to its call as the call first appears, clears rewritten results, and releases the cache when the conversation closes or has no older pages.
 A frame of the thread stays within what the relay carries (`FRAME_LIMIT`): its updates and parts take at most 160 KiB as sent, escapes counted, one update with its part at most the largest message escaped and 24 KiB more, and its sessions and other fields the rest.
 The page reserves room for each reply's recovered addressee and its placement before the core addresses it.
 At that bound a newest or older page stops short and the rest waits for the phone's pull, and an append past it sends the newest page anew, whose rest the pull reaches, so nothing is passed over and no frame is dropped.

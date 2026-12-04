@@ -4188,7 +4188,7 @@ mod tests {
                 .collect(),
             before: None,
             parts,
-            drop_from: None,
+            ..conversation::Page::default()
         };
         let mut asked = None;
         let sessions = placed(&mut page, Form::Thread, |_, parts| {
