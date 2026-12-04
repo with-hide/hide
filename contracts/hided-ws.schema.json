@@ -1045,6 +1045,38 @@
       "additionalProperties": false,
       "properties": { "color_theme": { "$ref": "#/$defs/colorTheme" } }
     },
+    "linkOpen": {
+      "description": "Where a plain click on a web link opens, `ui_state.link_open`: hide as a browser display (in the Workspace in front, or on Hide Bot's desk in a bot's room) and the default (a store without the field opens hide), browser in the default browser. Cmd-click (Ctrl off macOS) always opens the other way. Files and folders are not covered. A stored value the core does not know opens hide with the diagnostic ui_state.link_open_unknown.",
+      "enum": ["hide", "browser"]
+    },
+    "linkOpenSetPayload": {
+      "description": "Payload of link_open_set. This event alone edits where a web link opens; ui_state_update never changes it, a value outside linkOpen is refused, and the current value again saves nothing.",
+      "type": "object",
+      "required": ["link_open"],
+      "additionalProperties": false,
+      "properties": { "link_open": { "$ref": "#/$defs/linkOpen" } }
+    },
+    "htmlForm": {
+      "description": "What a View of an HTML file shows: its page or its source text.",
+      "type": "string",
+      "enum": ["page", "source"]
+    },
+    "viewShowAsPayload": {
+      "description": "Payload of view_show_as. The View display_id of workspace, which shows a checkout's HTML file as its page or its source, turns into the other form in place: the same tab, where it stands. A source with unsaved work does not turn into its page.",
+      "type": "object",
+      "required": ["workspace", "display_id", "form"],
+      "additionalProperties": false,
+      "properties": {
+        "workspace": {
+          "type": "object",
+          "required": ["device_id", "path"],
+          "additionalProperties": false,
+          "properties": { "device_id": { "type": "string" }, "path": { "type": "string" } }
+        },
+        "display_id": { "type": "string" },
+        "form": { "$ref": "#/$defs/htmlForm" }
+      }
+    },
     "accessMode": {
       "description": "What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.",
       "oneOf": [

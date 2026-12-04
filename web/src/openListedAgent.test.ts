@@ -104,7 +104,7 @@ it("opens an automation run's View in the run's screen", () => {
 
 // mission-123 conv-marks: a page a session's conversation names, pressed, goes to that View while it is open, in focus
 // mode as its chip opens it; once closed, its HTML file opens as the page a terminal's click on it opens.
-it("opens a conversation's page in its View while it is open, and its HTML file as a page once it closed", () => {
+it("opens a conversation's page in its View while it is open, and its HTML file as any file once it closed, which the core shows as its page", () => {
   const { events, actions } = open([{ pane_id: "w1:p1" }]);
   const rest = useShellStore.getState().rest!;
   useShellStore.setState({ rest: {
@@ -128,10 +128,10 @@ it("opens a conversation's page in its View while it is open, and its HTML file 
   expect(actions.openPageView("w1:p1", "v8", repo)).toBe(false);
   expect(actions.openPageView("w1:p1", "v9", repo)).toBe(false);
   expect(events).toEqual([]);
-  actions.openThreadFile({ kind: "project", path: "/repo/agents/runs/m/목업 1.html", device: "mac", root: "/repo" }, "w1:p1");
-  expect(events).toEqual([{ schema_version: 2, kind: "browser_open", payload: { url: "file:///repo/agents/runs/m/%EB%AA%A9%EC%97%85%201.html", workspace: { device_id: "mac", path: "/repo" }, reveal: true, request_id: expect.stringMatching(/^follow:/), opener_pane: "w1:p1" } }]);
-  // Any other file opens as the file it is.
+  actions.openFileLink({ kind: "project", path: "/repo/agents/runs/m/목업 1.html", device: "mac", root: "/repo" }, false, "w1:p1");
+  // One reveal_path, as any file of its checkout opens; the core opens an HTML file as its page (view_layout::page_of_file).
+  expect(events).toEqual([{ schema_version: 2, kind: "reveal_path", payload: { path: "/repo/agents/runs/m/목업 1.html", workspace_id: undefined, checkout_id: "c-1", is_directory: false, opener_pane: "w1:p1" } }]);
   events.length = 0;
-  actions.openThreadFile({ kind: "project", path: "/repo/notes.md", device: "mac", root: "/repo" }, "w1:p1");
-  expect(events.map((event) => event.kind)).toEqual(["file_open"]);
+  actions.openFileLink({ kind: "project", path: "/repo/notes.md", device: "mac", root: "/repo" }, false, "w1:p1");
+  expect(events.map((event) => event.kind)).toEqual(["reveal_path"]);
 });
