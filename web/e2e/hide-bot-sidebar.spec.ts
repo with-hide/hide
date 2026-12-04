@@ -143,14 +143,14 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     // Hide Bot's room with no thread open: the row is unread and asks.
     await page.locator('[data-sidebar-bot="hide"]').click();
     const row = page.locator('[data-desk-thread-row="1"]');
-    // The left edge carries unread alone; the operator's turn is the reply bar's dot, beside the answering agent's badge.
+    // The left edge carries unread alone. The reply bar's face carries the turn dot, and the agent's logo follows the time.
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
     await expect(row.locator('[data-desk-thread-dot="unread"]')).toBeVisible();
     await expect(row.locator('[data-desk-thread-bar] [data-desk-thread-state="asking"]')).toBeVisible();
     const line = row.locator("[data-desk-thread-preview]");
     await expect(line).toHaveAttribute("data-desk-thread-preview", "summary");
     await expect(line).toHaveText(QUESTION);
-    await expect(row.locator("[data-desk-thread-bar] [data-bot-face-agent='claude']")).toBeVisible();
+    await expect(row.locator("[data-desk-thread-bar] time + [data-agent-mark='claude']")).toBeVisible();
     const files = row.locator('[data-desk-thread-files="2"]');
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");

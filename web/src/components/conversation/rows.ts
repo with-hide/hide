@@ -46,7 +46,7 @@ export const runKeys = (run: Pick<ToolRun, "lines">): string[] => run.lines.map(
  * delivered as a prompt), the other session when the record names it, its kind, its first line and its whole text.
  * `command` is what the session typed to send it.
  */
-export type Letter = { key: string; direction: "sent" | "received"; peer: DeskSessionRef | null; kind: LetterKind | null; first: string; text: string; command: string | null };
+export type Letter = { key: string; direction: "sent" | "received"; from?: string; peer: DeskSessionRef | null; kind: LetterKind | null; first: string; text: string; command: string | null };
 
 /** One thing a turn holds, in the order the session wrote it. */
 export type TurnItem =
@@ -154,7 +154,7 @@ function sentLetter(line: HideLine & { part: Extract<ThreadHidePart, { kind: "le
 /** A letter delivered to the session as a prompt, as its band draws it: a doorbell's line by the first line it names. */
 export function receivedLetter(line: UserLine): Letter {
   const text = line.text.trim();
-  return { key: line.id, direction: "received", peer: line.peer, kind: line.letterKind, first: line.summary ?? firstLine(text), text, command: null };
+  return { key: line.id, direction: "received", from: line.from, peer: line.peer, kind: line.letterKind, first: line.summary ?? firstLine(text), text, command: null };
 }
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
@@ -281,7 +281,8 @@ export type RowGap = "none" | "turn" | "part" | "member" | "foot";
 type RowOf =
   /** The operator's words, or an interrupted turn's one quiet word; `handed` when Desk handed the session its task. */
   | { kind: "user"; line: UserLine; handed: boolean }
-  | { kind: "letter"; letter: Letter; open: boolean }
+  /** A letter's band; `at` is when a received one came, the time its writer's message heads with. */
+  | { kind: "letter"; letter: Letter; open: boolean; at: number | null }
   /** Hide's doorbell line for a delegated session's end, drawn as that end's line (`SessionEndLine`). */
   | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
@@ -345,7 +346,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
       if (turn.user.end) push({ key: turn.user.id, kind: "end", end: turn.user.end });
       else if (turn.user.origin === "letter") {
         const letter = receivedLetter(turn.user);
-        push({ key: letter.key, kind: "letter", letter, open: open.has(letter.key) });
+        push({ key: letter.key, kind: "letter", letter, open: open.has(letter.key), at: turn.user.atMs });
       } else push({ key: turn.user.id, kind: "user", line: turn.user, handed: handed && index === 0 });
     }
     const current = working && index === turns.length - 1;
@@ -372,7 +373,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           return;
         }
         case "letter":
-          push({ key: item.letter.key, kind: "letter", letter: item.letter, open: open.has(item.letter.key) });
+          push({ key: item.letter.key, kind: "letter", letter: item.letter, open: open.has(item.letter.key), at: null });
           return;
         case "part":
           push({ key: placeOf(item.line), kind: "part", line: item.line });

@@ -352,9 +352,14 @@ impl Actor {
 /// until the agent starts again under its hook (with-hide/hide#3394).
 pub const NATIVE_IDENTITY_NEXT_ACTION: &str = "Hide has no session for the agent in this pane, or for the agent the command names, because that agent's hook has not reported one; ask the operator to exit that agent and start it again in its pane, resuming its conversation, then run the same command again with the same intent; if it still fails, Settings > Agents shows whether the agent's hook is in place";
 
-/// A name or pane a pane may never claim: it would read as a Factory, as
-/// Hide itself or as the operator.
+/// A reserved name for a new registration.
 pub(crate) fn reserved_name(value: &str) -> bool {
+    reserved_actor_name(value) || is_hide_name(value)
+}
+
+/// A name or pane reserved for code-owned identities. A live pane may still
+/// act under a registration that an older build allowed.
+pub(crate) fn reserved_actor_name(value: &str) -> bool {
     // A name that reads as the operator's once trimmed or in another case is
     // the operator's too: the labeler trims a sender's name.
     let operator = value.trim().to_lowercase();
@@ -362,6 +367,14 @@ pub(crate) fn reserved_name(value: &str) -> bool {
         || value.starts_with(HIDE_PREFIX)
         || operator.starts_with(OPERATOR_PREFIX)
         || operator == OPERATOR_NAME
+}
+
+/// The bare name Hide uses in notices. Existing pane registrations under it
+/// may still act; new registrations reserve the name.
+pub(crate) fn is_hide_name(value: &str) -> bool {
+    value
+        .trim()
+        .eq_ignore_ascii_case(hide_session::bell_line::BELL_HIDE_SENDER)
 }
 
 /// A pane's native session as a letter pull names it: the helper's own

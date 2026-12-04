@@ -234,16 +234,19 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  // PRD B7, B8, B30 (Doop `가독성 (Slack처럼) 12-03`, ReplyBar): a thread answering a follow-up keeps its reply count
-  // and the answering agent's badge on the bot's face; a new post shows its state's dot alone.
-  it("keeps a thinking thread's reply count and agent badge once it has replies, and shows a new post's state alone", async () => {
+  it("shows the answering agent after the reply time and omits both while waiting for a seat", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
+    const bar = () => row().querySelector("[data-desk-thread-bar]")!;
     await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    // The agent that answered is the badge on the bot's face, read from its definition, and named for a screen reader.
-    expect(row().querySelector("[data-desk-thread-bar] [data-bot-face-agent='claude']")).not.toBeNull();
-    expect(row().querySelector("[data-desk-thread-bar]")?.textContent).toContain("Claude Code");
+    const logo = bar().querySelector("[data-agent-mark='claude']");
+    expect(logo?.previousElementSibling?.tagName).toBe("TIME");
+    expect(logo?.closest("[data-bot-face]")).toBeNull();
+    expect(bar().textContent).toContain("Claude Code");
+    await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2 } }));
+    expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
@@ -294,6 +297,10 @@ describe("Hide Bot's room", () => {
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     expect(row().querySelector("[data-desk-thread-preview]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", null]);
+    // Operator 2026-12-04: the mark is the face's corner dot, as a sidebar tile wears its own, out of the line's words.
+    expect(mark()?.getAttribute("data-bot-dot")).toBe("mark");
+    expect(mark()?.className).toContain("absolute");
+    expect(mark()?.previousElementSibling?.matches("[data-bot-face-agent], [data-bot-face]")).toBe(true);
     expect(row().textContent, "no state word for a question").not.toMatch(/Asking/);
     plain();
 
