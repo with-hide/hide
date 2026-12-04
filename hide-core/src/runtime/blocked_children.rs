@@ -55,8 +55,6 @@ struct Start {
 
 struct Owed {
     key: String,
-    /// When the core first read the block.
-    since: u64,
     /// The block as the engine dated it: the moment the child last changed
     /// state, which a restart keeps (`labels::store`), else when this core
     /// first read the block. The parent's cell's revision.
@@ -136,7 +134,6 @@ impl BlockedChildren {
                         row.pane_id.clone(),
                         Owed {
                             key,
-                            since,
                             fact,
                             parent: row.lineage_parent_pane_id.clone()?,
                             parent_session: row.declared_parent_session.clone(),
@@ -163,20 +160,6 @@ impl Runtime {
         }
         let owed = std::mem::take(&mut self.blocked_children.owed);
         for (pane, owed) in owed {
-            // A prompt the parent was told with the child's turn wakes it no
-            // more (`Runtime::child_told_with_turn`); one shown after that
-            // turn reached it is new. The grace still raises the root.
-            if self
-                .agent_row(&pane)
-                .is_some_and(|row| self.child_told_with_turn(row, Some(owed.since)))
-            {
-                crate::diagnostic!(json!({
-                    "component": "delivery", "kind": "child_blocked.turn_reached",
-                    "pane_id": pane, "parent_pane_id": owed.parent,
-                }));
-                self.blocked_children.told.insert(pane, owed.key);
-                continue;
-            }
             let Some(target) = self.blocked_parent(&owed) else {
                 crate::diagnostic!(json!({
                     "component": "delivery", "kind": "child_blocked.note_unaddressed",

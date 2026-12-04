@@ -599,17 +599,10 @@ impl Runtime {
     fn desk_session_asks(&self, row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
         let mut asks = Vec::new();
         let human = row.human_turn.as_ref().filter(|turn| turn.own);
-        // What the thread was told with the session's turn wakes it no more
-        // (`Runtime::child_told_with_turn`): a prompt on the screen dates
-        // from when the row turned to it, and one with no date is new; a
-        // question Hide read from the turn's words is the turn's.
-        let told = if row.blocked {
-            row.changed_at_unix_ms
-                .is_some_and(|since| self.child_told_with_turn(row, Some(since)))
-        } else {
-            self.child_told_with_turn(row, None)
-        };
-        if human.is_some() || own_prompt(row) && !told {
+        // A question Hide read from a turn that already reached the thread
+        // wakes it no more (`Runtime::child_told_with_turn`); a prompt on the
+        // screen is the session's turn asking, which reached no one.
+        if human.is_some() || own_prompt(row) && !self.child_told_with_turn(row) {
             let since_ms = human
                 .and_then(|turn| turn.since_unix_ms)
                 .or(row.changed_at_unix_ms)
@@ -3624,7 +3617,8 @@ pub(super) mod tests {
 
     /// What a session shows after its turn reached the thread is new: a menu
     /// it opens at rest after it reported, as Codex does near its usage
-    /// limit, wakes the thread as a prompt (`Runtime::child_told_with_turn`).
+    /// limit, is a prompt that makes its turn ask again
+    /// (`agent_state::agent_turn::own_phase`), and it wakes the thread.
     #[test]
     fn a_prompt_a_session_shows_after_its_reported_turn_still_wakes_its_thread() {
         use crate::model::TurnEnd;
@@ -3639,12 +3633,36 @@ pub(super) mod tests {
 
         let row = &mut bot.runtime.snapshot.navigator.agents[0];
         row.blocked = true;
+        row.demand = "approval".into();
+        row.turn.phase = crate::model::TurnPhase::Asking;
         row.changed_at_unix_ms = Some(50);
         bot.runtime.desk_note_session_asks();
         bot.settle();
         let sends = bot.sends();
         assert_eq!(sends.len(), 1, "{sends:?}");
         assert!(sends[0].1.contains("blocked at a prompt"), "{}", sends[0].1);
+    }
+
+    /// A report the session sent before the core saw its turn begin, while
+    /// the turn's request is still unread, is that turn's report for the end
+    /// and for a question Hide then reads from its words alike
+    /// (`child_ends::turn_report`): the question stands, so the end is never
+    /// judged, and still wakes the thread no more.
+    #[test]
+    fn a_report_before_the_core_saw_its_turn_begin_holds_a_question_read_after_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.codex("idle", 1, None, 1);
+        bot.letter("report", "finished before the next poll");
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1);
+        ended(&mut bot.runtime, 0, sends[0].0);
+        bot.codex("working", 2, None, 20);
+        bot.codex("done", 3, None, 30);
+        judged_question(&mut bot);
+        assert!(bot.sends().is_empty(), "the report was the only wake");
+        assert!(bot.end_lines().is_empty());
+        assert!(bot.runtime.desk.parent.asks.is_empty());
     }
 
     /// A silent turn reaches the thread once too: by Hide's end line when
