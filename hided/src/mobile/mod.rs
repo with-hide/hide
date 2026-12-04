@@ -40,7 +40,7 @@ pub mod store;
 pub mod tailscale;
 pub mod uploads;
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -51,13 +51,13 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 
 use crate::core::CoreHandle;
-use hide_core::delivery::worker::{HumanNotice, HumanNoticeKind};
+use crate::notifier::Recipient;
 use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
 use projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection};
 use store::{
-    ApnsRegistration, FcmRegistration, MobileSettings, Notifications, PhoneRecord, PushMode,
+    ApnsRegistration, FcmRegistration, MobileSettings, Notifications, Opens, PhoneRecord, PushMode,
     PushSubscription,
 };
 use tailscale::CliSource;
@@ -191,6 +191,8 @@ struct Outgoing {
     payload: Value,
     /// A waiting root's notice's serial (`LiveNotices`); `None` for a human delivery notice.
     generation: Option<u64>,
+    /// The canonical notice, even on a legacy phone that sees a batch's lead.
+    notice_key: Option<AgentKey>,
     /// The place rule gave this notice to the phones because no computer takes it (`Judged::placed`): no computer
     /// shows it later, so it goes whatever the phones' rest says, at its first send and after a hold alike.
     placed: bool,
@@ -229,11 +231,11 @@ impl LiveNotices {
         self.current.remove(tag);
     }
 
-    fn is_current(&self, payload: &Value, generation: Option<u64>) -> bool {
-        generation.is_none_or(|generation| {
-            payload
-                .get("tag")
-                .and_then(Value::as_str)
+    fn is_current(&self, notice: &Outgoing) -> bool {
+        notice.generation.is_none_or(|generation| {
+            let tag = notice.notice_key.as_ref().map(AgentKey::tag);
+            tag.as_deref()
+                .or_else(|| notice.payload.get("tag").and_then(Value::as_str))
                 .and_then(|tag| self.current.get(tag))
                 == Some(&generation)
         })
@@ -258,18 +260,30 @@ struct Job {
     notice: Outgoing,
 }
 
-/// What one follower pass gives the phones ([`judge_pass`]).
-#[derive(Debug, PartialEq)]
+/// What one notifier pass gives the phones ([`notice_pass`]).
+#[derive(Debug, Default, PartialEq)]
 struct Judged {
-    notices: Vec<push::Notice>,
-    /// The roots among `notices` that are the phones' by the place rule
-    /// though a computer is in use: one a computer was handed and did not
-    /// take, or one no computer could be handed (PRD device-connect-iroh
-    /// B71). No computer shows such a notice later, so the phones' rest
-    /// does not hold it back.
-    placed: BTreeSet<AgentKey>,
-    /// The roots whose notices close.
+    rings: Vec<PhoneRing>,
+    /// The notices that close, by key.
     seen: BTreeSet<AgentKey>,
+    /// Pass-local legacy clears, sent only with a push from this pass.
+    legacy: BTreeMap<Recipient, BTreeSet<String>>,
+    /// How many lines 내 차례 has as this pass read it, which each notice
+    /// carries for the phone's app icon number (`push::with_lines`).
+    lines: usize,
+}
+
+/// One ring for the phones.
+#[derive(Clone, Debug, PartialEq)]
+struct PhoneRing {
+    notice: push::Notice,
+    /// What a phone whose app reads no batch is sent instead.
+    lead: push::Notice,
+    /// The place rule gave it to the phones though a computer may be in
+    /// use: one a computer was handed and did not take, or one no computer
+    /// could be handed (PRD device-connect-iroh B71). No computer shows it
+    /// later, so the phones' rest does not hold it back.
+    placed: bool,
 }
 
 /// Withdraws the waiting notices a follower handed out when it ends, on every path (`Mobile::withdraw_waiting`).
@@ -278,6 +292,16 @@ struct WithdrawOnExit(Arc<Mobile>);
 impl Drop for WithdrawOnExit {
     fn drop(&mut self) {
         self.0.withdraw_waiting();
+    }
+}
+
+/// Whether a phone whose app opens `opens` opens the notice `payload` that
+/// is a line's no agent row carries, or a batch's.
+fn opens_payload(opens: store::Opens, payload: &Value) -> bool {
+    if payload.get("kind").and_then(Value::as_str) == Some(push::LineKind::List.as_str()) {
+        opens.list
+    } else {
+        opens.own
     }
 }
 
@@ -311,13 +335,12 @@ struct Inner {
     relay_link: Option<relay::Link>,
     /// Renderer connections with Settings › Devices open.
     observers: HashSet<u64>,
-    /// Closes owned by each phone until transport preparation succeeds (PRD D-21).
-    pending_clear: HashMap<String, BTreeSet<AgentKey>>,
     /// Notices for an iOS app phone that found no relay link, kept until one is up (`Held`).
     held: HashMap<String, VecDeque<Held>>,
     /// Which waiting root's notice is current (`LiveNotices`).
     live: LiveNotices,
-    phone_notices: push::PhoneNotices,
+    /// The one notifier's state (`crate::notifier`).
+    notices: crate::notifier::Notifier,
     /// Input request ids each phone sent, and how each ended (PRD B27).
     inputs: HashMap<String, VecDeque<(String, InputState)>>,
     /// Whether a pass is owed for a change no pass has read yet.
@@ -537,12 +560,16 @@ pub struct Mobile {
     /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
     /// built from the core's own `desk` and `desk_threads` sections.
     bots: watch::Sender<Arc<PhoneBots>>,
+    /// This machine's missions and automations in 내 차례, read in full for
+    /// the notifier, past the caps of the phone's frames.
+    own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
     /// What the start sheet lists, republished when it changes.
     catalog: watch::Sender<Arc<start::Catalog>>,
     /// The core's answers to start requests, for the requests waiting on them.
     answers: watch::Sender<start::Answers>,
     starts: start::Desk,
     meta: watch::Sender<PhoneMeta>,
+    notice_moves: watch::Sender<()>,
     live: Mutex<HashMap<u64, LivePhone>>,
     /// The agents the core was last told the phones have open
     /// (`announce_viewing`); held while the core is told, so two changes
@@ -648,10 +675,11 @@ impl Mobile {
                 relay_keys: None,
                 relay_link: None,
                 observers: HashSet::new(),
-                pending_clear: HashMap::new(),
                 held: HashMap::new(),
                 live: LiveNotices::default(),
-                phone_notices: push::PhoneNotices::default(),
+                notices: crate::notifier::Notifier::new(crate::notifier::Rung::load(
+                    &config.state_dir,
+                )),
                 inputs: HashMap::new(),
                 reconcile_owed: PassOwed(true),
                 paired_code: None,
@@ -667,6 +695,7 @@ impl Mobile {
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
             bots: watch::channel(Arc::new(PhoneBots::default())).0,
+            own_asks: watch::channel(Arc::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
             starts,
@@ -675,6 +704,7 @@ impl Mobile {
                 ..PhoneMeta::default()
             })
             .0,
+            notice_moves: watch::channel(()).0,
             live: Mutex::new(HashMap::new()),
             viewing_announced: Mutex::new(BTreeSet::new()),
             vapid,
@@ -684,6 +714,11 @@ impl Mobile {
             relay_task: Mutex::new(None),
             resident_task: Mutex::new(None),
         });
+        let restored = mobile.lock().notices.standing_tags();
+        crate::desktop_notices::DesktopNotices::publish_peers(
+            &mobile.config.desktop.peer_notices(),
+            &restored,
+        );
         // A notice for an app phone carries the relay room, which comes from these keys. The
         // supervisor's first pass makes them too, but a notice can be delivered before that pass
         // runs (`push_payload`), and one that finds no keys is dropped with its closes; making
@@ -859,7 +894,10 @@ impl Mobile {
     /// desktop window has notifications on, or a computer that may open
     /// this machine is connected), so they share one snapshot read per burst.
     fn follower_active(&self) -> bool {
-        self.keep_alive() || self.config.desktop.judging()
+        self.config.desktop.judging() || {
+            let inner = self.lock();
+            !inner.phones.none_current() || inner.notices.has_recipients()
+        }
     }
 
     /// Republishes the phone's automations when they changed, and records
@@ -960,6 +998,27 @@ impl Mobile {
 
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
         self.catalog.subscribe()
+    }
+
+    pub(super) fn subscribe_notice_moves(&self) -> watch::Receiver<()> {
+        self.notice_moves.subscribe()
+    }
+
+    pub(super) fn phone_notice_state(&self, phone_id: &str) -> Option<Value> {
+        let inner = self.lock();
+        if !inner
+            .phones
+            .get(phone_id)
+            .is_some_and(|phone| phone.opens().notice_state)
+        {
+            return None;
+        }
+        let tags = inner
+            .notices
+            .tags_for(&Recipient::Phone(phone_id.to_owned()));
+        let state =
+            crate::notifier::notice_state(tags, hide_core::agent_state::phone::FRAME_LIMIT - 32);
+        Some(json!({"type": "notice_state", "tags": state.tags, "complete": state.complete}))
     }
 
     pub fn subscribe_meta(&self) -> watch::Receiver<PhoneMeta> {
@@ -1170,7 +1229,7 @@ impl Mobile {
                     // A slow Push never delays the existing settings checks.
                     // No timer/queue joins pane input or agent refresh.
                     pending_delivery = Some(tokio::task::spawn_blocking(move || {
-                        mobile.deliver_delivery()
+                        mobile.claim_observer_warnings()
                     }));
                 }
             }
@@ -1218,41 +1277,26 @@ impl Mobile {
         }
     }
 
-    fn deliver_delivery(&self) {
+    /// Claims the observer warnings nobody read within the hour: the claim
+    /// puts each watched row in the operator's turn
+    /// (`agent_state::escalation`), and that line is its only notice.
+    fn claim_observer_warnings(&self) {
         if *self.stopping.borrow() {
             return;
         }
-        let notices = match self
+        match self
             .config
             .core
             .prepare_delivery_human()
             .and_then(|prepared| prepared.run(Duration::from_secs(5)))
         {
-            Ok(notices) => notices,
-            Err(code) => {
-                hide_core::diagnostic!(
-                    json!({"component":"delivery","kind":"human.claim_failed","code":code})
-                );
-                return;
-            }
-        };
-        for notice in notices {
-            if *self.stopping.borrow() {
-                return;
-            }
-            let Err(push) = self.push_delivery(&notice) else {
-                continue;
-            };
-            if *self.stopping.borrow() {
-                return;
-            }
-            // Its ledger claim remains consumed when the phone could not be
-            // reached. A restart never becomes an external resend. The record
-            // names the notice and the reason, never its text.
-            hide_core::diagnostic!(json!({
-                "component": "delivery", "kind": "human.channels_failed",
-                "notice": notice.kind.code(), "letter_id": notice.id, "push": push,
-            }));
+            Ok(claimed) if !claimed.is_empty() => hide_core::diagnostic!(json!({
+                "component": "delivery", "kind": "human.claimed", "watches": claimed.len(),
+            })),
+            Ok(_) => {}
+            Err(code) => hide_core::diagnostic!(
+                json!({"component":"delivery","kind":"human.claim_failed","code":code})
+            ),
         }
     }
 
@@ -1267,10 +1311,7 @@ impl Mobile {
         let mut payload = push::payload(notice, clear);
         // One lock and one clone on the path every notice takes: the pair is made when the roads
         // come to be wanted (`prepare_relay_keys`), and this reads what that left. A delivery that
-        // still finds none makes it rather than dropping the notice over its room, because the
-        // notice carries the closes: a start whose key write failed would otherwise lose both.
-        // That one write is the price of not losing the notice, and only a daemon that never made
-        // its pair pays it.
+        // still finds none makes it before the first notice needs its room.
         let prepared = self.lock().relay_keys.clone();
         let keys = match prepared {
             Some(keys) => keys,
@@ -1299,46 +1340,6 @@ impl Mobile {
             .as_ref()
             .map(|serve| format!("https://{}", serve.dns_name))
             .unwrap_or_else(|| "mailto:hide@localhost".into())
-    }
-
-    fn push_delivery(&self, notice: &HumanNotice) -> Result<(), &'static str> {
-        let (targets, subject) = {
-            let inner = self.lock();
-            let targets = Self::routes(&inner, None);
-            push::notice_route(
-                inner.settings.push_mode,
-                self.config.desktop.rests_phone(),
-                targets.len(),
-            )?;
-            (targets, Self::push_subject(&inner))
-        };
-        let payload = self.push_payload(
-            &push::Notice {
-                key: AgentKey {
-                    device_id: notice.actor.device_id.clone(),
-                    pane_id: notice.actor.pane_id.clone(),
-                },
-                // A delivery notice names the agent that has not answered,
-                // and the phone words the cause from its state key. A
-                // mission notice is the mission's turn for the operator: its
-                // title, then the node that waits.
-                title: notice.recipient.clone(),
-                status_code: None,
-                detail: (notice.kind == HumanNoticeKind::MissionAttention)
-                    .then(|| notice.about.clone()),
-                subject: None,
-                state: match notice.kind {
-                    HumanNoticeKind::ObserverUnconfirmed => push::NoticeState::ObserverUnconfirmed,
-                    HumanNoticeKind::MissionAttention => push::NoticeState::NeedsYou,
-                },
-                place: match notice.kind {
-                    HumanNoticeKind::ObserverUnconfirmed => notice.about.clone(),
-                    HumanNoticeKind::MissionAttention => String::new(),
-                },
-            },
-            &BTreeSet::new(),
-        )?;
-        self.send_notice(targets, &subject, &payload)
     }
 
     /// Tells each owed new phone (D-70): to the connected computers that may
@@ -1375,6 +1376,8 @@ impl Mobile {
                 device_id: String::new(),
                 pane_id: String::new(),
             },
+            kind: push::LineKind::Agent,
+            count: 1,
             title,
             status_code: None,
             detail: Some(phone.name.clone()),
@@ -1651,10 +1654,15 @@ impl Mobile {
     pub fn revoke(&self, phone_id: &str, reason: &str) {
         let removed = {
             let mut inner = self.lock();
-            inner.pending_clear.remove(phone_id);
             inner.inputs.remove(phone_id);
             inner.held.remove(phone_id);
-            inner.phones.revoke(phone_id)
+            let removed = inner.phones.revoke(phone_id);
+            if removed.is_some() {
+                inner
+                    .notices
+                    .forget_recipient(&Recipient::Phone(phone_id.to_owned()));
+            }
+            removed
         };
         if let Some(phone) = removed {
             hide_core::diagnostic!(json!({
@@ -2034,26 +2042,22 @@ impl Mobile {
         }
     }
 
-    pub fn set_subscription(
-        &self,
-        phone_id: &str,
-        push: PushSubscription,
-        opens_own: bool,
-    ) -> bool {
+    pub fn set_subscription(&self, phone_id: &str, push: PushSubscription, opens: Opens) -> bool {
         if !push::subscription_valid(&push) {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.refused", "phone_id": phone_id,
             }));
             return false;
         }
-        let changed =
-            self.lock()
-                .phones
-                .set_registration(phone_id, phones::Way::Web(push), opens_own);
+        let changed = self
+            .lock()
+            .phones
+            .set_registration(phone_id, phones::Way::Web(push), opens);
         if changed {
+            self.notice_moves.send_replace(());
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.stored", "phone_id": phone_id,
-                "opens_own": opens_own,
+                "opens_own": opens.own, "opens_list": opens.list,
             }));
             self.publish();
         }
@@ -2063,44 +2067,40 @@ impl Mobile {
     /// Stores an iOS app phone's APNs registration, given inside its
     /// encrypted session; `false` when its shape is wrong. Neither the token
     /// nor the key reaches a log.
-    pub fn set_apns(
-        &self,
-        phone_id: &str,
-        registration: ApnsRegistration,
-        opens_own: bool,
-    ) -> bool {
+    pub fn set_apns(&self, phone_id: &str, registration: ApnsRegistration, opens: Opens) -> bool {
         let valid = push::registration_valid(&registration);
         self.set_app(
             phone_id,
             "apns",
             valid,
             phones::Way::Apns(registration),
-            opens_own,
+            opens,
         )
     }
 
     /// Stores an Android app phone's FCM registration, as `set_apns` stores
     /// an iOS app's.
-    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration, opens_own: bool) -> bool {
+    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration, opens: Opens) -> bool {
         let valid = push::fcm_registration_valid(&registration);
         self.set_app(
             phone_id,
             "fcm",
             valid,
             phones::Way::Fcm(registration),
-            opens_own,
+            opens,
         )
     }
 
-    /// `opens_own`: the app opens a notice of a line that is no agent's, as
-    /// the registration said (PRD Hide Bot 2 B37); stored with the way.
+    /// `opens`: what the app opens of a notice beyond an agent's line, as the
+    /// registration said (PRD Hide Bot 2 B37, mission-126); stored with the
+    /// way.
     fn set_app(
         &self,
         phone_id: &str,
         service: &str,
         valid: bool,
         way: phones::Way,
-        opens_own: bool,
+        opens: Opens,
     ) -> bool {
         if !valid {
             hide_core::diagnostic!(json!({
@@ -2109,59 +2109,16 @@ impl Mobile {
             }));
             return false;
         }
-        let changed = self
-            .lock()
-            .phones
-            .set_registration(phone_id, way, opens_own);
+        let changed = self.lock().phones.set_registration(phone_id, way, opens);
         if changed {
+            self.notice_moves.send_replace(());
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.stored", "phone_id": phone_id,
-                "service": service, "opens_own": opens_own,
+                "service": service, "opens_own": opens.own, "opens_list": opens.list,
             }));
             self.publish();
         }
         true
-    }
-
-    /// Reserve a phone's closes only while preparing a transport request. Jobs
-    /// and holds own no closes. Crypto/signing runs outside the lock; failure
-    /// restores this subset alongside closes recorded by concurrent senders.
-    fn prepare_with_clear<T, E>(
-        &self,
-        phone_id: &str,
-        payload: &Value,
-        prepare: impl FnOnce(&Value) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let clear = self
-            .lock()
-            .pending_clear
-            .remove(phone_id)
-            .unwrap_or_default();
-        if clear.is_empty() {
-            return prepare(payload);
-        }
-        let mut outgoing = payload.clone();
-        let mut tags = payload
-            .get("clear")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        tags.extend(clear.iter().map(|key| json!(key.tag())));
-        outgoing["clear"] = json!(tags);
-        let prepared = prepare(&outgoing);
-        if prepared.is_err() {
-            let mut inner = self.lock();
-            // Revocation owns removal of the phone's state, even if it raced
-            // preparation. Do not resurrect it on a later failure.
-            if inner.phones.get(phone_id).is_some() {
-                inner
-                    .pending_clear
-                    .entry(phone_id.to_owned())
-                    .or_default()
-                    .extend(clear);
-            }
-        }
-        prepared
     }
 
     fn send_web(
@@ -2172,9 +2129,24 @@ impl Mobile {
         subscription: &PushSubscription,
         payload: &Value,
     ) -> push::SendOutcome {
-        match self.prepare_with_clear(phone_id, payload, |payload| {
-            push::prepare(vapid, subject, subscription, payload, now_ms() / 1000)
-        }) {
+        let payload = {
+            let inner = self.lock();
+            let mut payload = payload.clone();
+            if inner
+                .phones
+                .get(phone_id)
+                .is_some_and(|phone| phone.opens().notice_state)
+            {
+                push::with_notice_state(
+                    &mut payload,
+                    inner
+                        .notices
+                        .tags_for(&Recipient::Phone(phone_id.to_owned())),
+                );
+            }
+            payload
+        };
+        match push::prepare(vapid, subject, subscription, &payload, now_ms() / 1000) {
             Ok(request) => request.send(),
             Err(message) => push::SendOutcome::Failed(message),
         }
@@ -2188,13 +2160,15 @@ impl Mobile {
     /// dropped (`token_gone`); every other `Err` names why nothing was
     /// delivered, and none is retried (`docs/RELAY_PROTOCOL.md`, Push relay).
     pub fn push_to_app(&self, phone_id: &str, payload: &Value) -> Result<(), &'static str> {
-        let (registration, link) = {
+        let (registration, link, payload) = {
             let inner = self.lock();
             let phone = inner.phones.current().find(|phone| phone.id == phone_id);
             // Judged with the registration it goes by: a phone that registered
             // again from an older app since the notice was made is not sent a
             // line that is no agent's.
-            if push::payload_is_own(payload) && !phone.is_some_and(|phone| phone.opens_own) {
+            if push::payload_is_own(payload)
+                && !phone.is_some_and(|phone| opens_payload(phone.opens(), payload))
+            {
                 return Err("not_opened");
             }
             let registration = phone
@@ -2204,7 +2178,16 @@ impl Mobile {
                 })
                 .ok_or("no_registration")?;
             let link = inner.relay_link.clone().ok_or("relay_unavailable")?;
-            (registration, link)
+            let mut payload = payload.clone();
+            if phone.is_some_and(|phone| phone.opens().notice_state) {
+                push::with_notice_state(
+                    &mut payload,
+                    inner
+                        .notices
+                        .tags_for(&Recipient::Phone(phone_id.to_owned())),
+                );
+            }
+            (registration, link, payload)
         };
         // The token the answer is about, the service for the diagnostic, and
         // Apple's environment, which says which build a refused token is for.
@@ -2212,15 +2195,14 @@ impl Mobile {
             AppRegistration::Apns(apns) => (apns.token.clone(), "apns", Some(apns.environment)),
             AppRegistration::Fcm(fcm) => (fcm.token.clone(), "fcm", None),
         };
-        let request =
-            self.prepare_with_clear(phone_id, payload, |payload| match &registration {
-                AppRegistration::Apns(apns) => {
-                    push::app_request(apns, payload).map(relay::AppRequest::Apns)
-                }
-                AppRegistration::Fcm(fcm) => {
-                    push::fcm_request(fcm, payload).map(relay::AppRequest::Fcm)
-                }
-            })?;
+        let request = match &registration {
+            AppRegistration::Apns(apns) => {
+                push::app_request(apns, &payload).map(relay::AppRequest::Apns)
+            }
+            AppRegistration::Fcm(fcm) => {
+                push::fcm_request(fcm, &payload).map(relay::AppRequest::Fcm)
+            }
+        }?;
         match link.push(request)? {
             PushOutcome::Delivered => Ok(()),
             PushOutcome::TokenGone => {
@@ -2261,6 +2243,7 @@ impl Mobile {
             Outgoing {
                 payload,
                 generation,
+                notice_key: None,
                 placed: false,
             },
         );
@@ -2299,10 +2282,13 @@ impl Mobile {
 
     /// Keeps a notice for `phone_id` until the relay link is up, replacing the one held for the same agent tag and
     /// dropping the oldest past `HELD_PER_PHONE`; a waiting notice whose root stopped waiting is not kept (`false`).
-    fn hold(&self, phone_id: &str, notice: Outgoing) -> bool {
+    fn hold(&self, phone_id: &str, mut notice: Outgoing) -> bool {
         let mut inner = self.lock();
-        if !inner.live.is_current(&notice.payload, notice.generation) {
+        if !inner.live.is_current(&notice) {
             return false;
+        }
+        if let Some(payload) = notice.payload.as_object_mut() {
+            payload.remove("clear");
         }
         let held = inner.held.entry(phone_id.to_owned()).or_default();
         hold_in(held, notice, std::time::Instant::now());
@@ -2312,9 +2298,7 @@ impl Mobile {
     /// Whether a notice is still worth sending: always for a human delivery notice, and for a waiting root's only
     /// while its serial is current. Asked right before each send, under the lock a close takes.
     fn is_current(&self, notice: &Outgoing) -> bool {
-        self.lock()
-            .live
-            .is_current(&notice.payload, notice.generation)
+        self.lock().live.is_current(notice)
     }
 
     /// Whether the phones' rest holds `notice` back now: a waiting root's notice while a computer is in use
@@ -2331,16 +2315,24 @@ impl Mobile {
         }
         let Inner { live, held, .. } = inner;
         for queue in held.values_mut() {
-            queue.retain(|held| live.is_current(&held.notice.payload, held.notice.generation));
+            queue.retain(|held| live.is_current(&held.notice));
         }
     }
 
-    /// The follower stopped tracking the phones' notices (Mobile off, no phone, or the follower ended): no waiting
-    /// notice it handed out is sent or held any longer. Human delivery notices stay.
+    /// The follower stopped (Mobile off with no computer to show a notice,
+    /// or the follower ended): the notifier starts over at its next pass,
+    /// which seeds, and no phone notice it handed out is sent or held any
+    /// longer. What was rung stays rung.
     fn withdraw_waiting(&self) {
+        self.withdraw_phones();
+        self.lock().notices.reset();
+    }
+
+    /// No phone takes notices now: none handed out is sent or held any
+    /// longer.
+    fn withdraw_phones(&self) {
         let mut inner = self.lock();
         inner.live.current.clear();
-        inner.phone_notices.reset();
         for queue in inner.held.values_mut() {
             queue.retain(|held| held.notice.generation.is_none());
         }
@@ -2624,13 +2616,13 @@ impl Mobile {
                         true
                     }
                 });
+                self.own_asks.send_replace(Arc::default());
                 tokio::select! {
                     _ = self.wake.notified() => continue,
                     _ = self.config.desktop.judge_wanted() => continue,
                     _ = stopping.changed() => return,
                 }
             }
-            let mut changed = false;
             let core = Arc::clone(&self.config.core);
             let have_revision = cursor;
             let read = tokio::task::spawn_blocking(move || core.snapshot(have_revision)).await;
@@ -2663,6 +2655,17 @@ impl Mobile {
                     &asks.0,
                     &asks.1,
                 ));
+            }
+            if section_moved || matches!(rest_moved, Ok(true)) {
+                let own =
+                    hide_core::agent_state::push::OwnAsks::read(&rest, automations.as_deref());
+                self.own_asks.send_if_modified(|current| {
+                    let moved = **current != own;
+                    if moved {
+                        *current = Arc::new(own);
+                    }
+                    moved
+                });
             }
             let desk_moved = payload.desk.is_some() || payload.desk_threads.is_some();
             if let Some(section) = &payload.desk {
@@ -2753,7 +2756,7 @@ impl Mobile {
                         *current = Arc::new(prs);
                         true
                     });
-                    changed = self.projection.send_if_modified(|current| {
+                    self.projection.send_if_modified(|current| {
                         if **current == next {
                             false
                         } else {
@@ -2765,30 +2768,7 @@ impl Mobile {
                 Ok(false) => {}
             }
             let current = Arc::clone(&self.projection.borrow());
-            let phone_on = self.keep_alive();
-            if !phone_on {
-                self.withdraw_waiting();
-            }
-            let own = push::OwnLines::of(&self.bots(), &self.missions(), &self.automations());
-            let judged = {
-                let mut inner = self.lock();
-                let phone_mode = phone_on.then_some(inner.settings.push_mode);
-                judge_pass(
-                    &mut inner.phone_notices,
-                    phone_mode,
-                    &self.config.desktop,
-                    push::TurnLines {
-                        agents: &current,
-                        own: &own,
-                    },
-                    changed,
-                    cursor != 0,
-                    std::time::Instant::now(),
-                )
-            };
-            if let Some(judged) = judged {
-                self.deliver(judged.notices, &judged.placed, judged.seen, &current);
-            }
+            self.notice_pass(&current, cursor != 0);
             // A phone notice waiting out its moment, or a notice another
             // computer was handed and has not answered, wakes the follower
             // when it is due. A change already there goes first, so the
@@ -2797,7 +2777,7 @@ impl Mobile {
             // the judging pass on the projection this follower already holds.
             loop {
                 let settle = [
-                    self.lock().phone_notices.next_due(),
+                    self.lock().notices.next_due(),
                     self.config.desktop.next_due(),
                 ]
                 .into_iter()
@@ -2822,104 +2802,129 @@ impl Mobile {
                             break;
                         }
                         let current = Arc::clone(&self.projection.borrow());
-                        let phone_on = self.keep_alive();
-                        let own = push::OwnLines::of(&self.bots(), &self.missions(), &self.automations());
-                        let judged = {
-                            let mut inner = self.lock();
-                            let phone_mode = phone_on.then_some(inner.settings.push_mode);
-                            judge_pass(
-                                &mut inner.phone_notices,
-                                phone_mode,
-                                &self.config.desktop,
-                                push::TurnLines { agents: &current, own: &own },
-                                false,
-                                false,
-                                std::time::Instant::now(),
-                            )
-                        };
-                        if let Some(judged) = judged {
-                            self.deliver(judged.notices, &judged.placed, judged.seen, &current);
-                        }
+                        self.notice_pass(&current, false);
                     }
                 }
             }
         }
     }
 
-    /// Sends each notice to every subscribed phone the mode allows, on a
-    /// blocking thread: a push service's latency never holds the follower.
-    /// `placed` are the roots among them the place rule gave the phones
-    /// ([`Judged::placed`]). `seen` are the roots whose notices close: they
-    /// ride as tags to close on each phone's next push, and none of their
-    /// notices is sent or held from now on (`LiveNotices`).
-    fn deliver(
-        self: &Arc<Self>,
-        notices: Vec<push::Notice>,
-        placed: &BTreeSet<AgentKey>,
-        seen: BTreeSet<AgentKey>,
-        projection: &Projection,
-    ) {
+    /// One pass of the one notifier over 내 차례 as this follower holds it:
+    /// the agents' projection and this machine's own lines. What rings goes
+    /// to its place, what is withdrawn is closed wherever it went, and the
+    /// rung ledger's write runs off every lock. `read`: a list was read from
+    /// the core, so a notifier that has not seeded seeds from it.
+    fn notice_pass(self: &Arc<Self>, current: &Projection, read: bool) {
+        let list = hide_core::agent_state::push::TurnList::of(
+            current,
+            &self.bots(),
+            &self.own_asks.borrow(),
+        );
+        let phone_on = self.keep_alive();
+        if !phone_on {
+            self.withdraw_phones();
+        }
+        let judged = {
+            let mut inner = self.lock();
+            let phone_mode = phone_on.then_some(inner.settings.push_mode);
+            notice_pass(
+                &mut inner.notices,
+                phone_mode,
+                &self.config.desktop,
+                &list,
+                read,
+                std::time::Instant::now(),
+                now_ms(),
+            )
+        };
+        if let Some(judged) = judged {
+            self.deliver(judged, current);
+            self.notice_moves.send_replace(());
+        }
+        if let Some(save) = self.lock().notices.save() {
+            tokio::task::spawn_blocking(move || save.run());
+        }
+    }
+
+    /// Prepares one job for each routed phone. Record the intended
+    /// recipients before a job can go out, and recheck before sending.
+    fn deliver(self: &Arc<Self>, judged: Judged, projection: &Projection) {
+        let Judged {
+            rings,
+            seen,
+            lines,
+            legacy,
+        } = judged;
         let (targets, subject) = {
             let mut inner = self.lock();
-            let ids: Vec<String> = inner
-                .phones
-                .current()
-                .map(|phone| phone.id.clone())
-                .collect();
-            if !seen.is_empty() {
-                for id in &ids {
-                    inner
-                        .pending_clear
-                        .entry(id.clone())
-                        .or_default()
-                        .extend(seen.iter().cloned());
-                }
-                Self::close_waiting(&mut inner, &seen);
-            }
-            // A line that is no agent's goes only to a phone whose app opens
-            // it; an older app would open it as an agent's.
-            let targets: Vec<(String, Route, bool)> = inner
+            Self::close_waiting(&mut inner, &seen);
+            let targets: Vec<_> = inner
                 .phones
                 .current()
                 .filter_map(|phone| {
-                    Route::of(phone).map(|route| (phone.id.clone(), route, phone.opens_own))
+                    Route::of(phone).map(|route| (phone.id.clone(), route, phone.opens()))
                 })
                 .collect();
-            let subject = inner
-                .settings
-                .serve
-                .as_ref()
-                .map(|serve| format!("https://{}", serve.dns_name))
-                .unwrap_or_else(|| "mailto:hide@localhost".to_owned());
-            (targets, subject)
+            (targets, Self::push_subject(&inner))
         };
         let mut jobs = Vec::new();
-        for notice in notices {
-            if self.viewed(&notice.key, projection) {
+        for ring in rings {
+            if ring.notice.kind == push::LineKind::Agent
+                && self.viewed(&ring.notice.key, projection)
+            {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_push", "kind": "push.skipped", "reason": "viewing",
                 }));
                 continue;
             }
-            let generation = self.lock().live.stamp(notice.key.tag());
-            let own = push::is_own(&notice.key);
-            for (phone_id, route, opens_own) in &targets {
-                if own && !opens_own {
+            let generation = self.lock().live.stamp(ring.notice.key.tag());
+            for (phone_id, route, opens) in &targets {
+                let notice = if ring.notice.kind == push::LineKind::List && !opens.list {
+                    &ring.lead
+                } else {
+                    &ring.notice
+                };
+                if push::is_own(&notice.key) && !opens.own {
                     continue;
                 }
-                // A withdrawable job or held notice must never own a close.
-                match self.push_payload(&notice, &BTreeSet::new()) {
+                match self.push_payload(notice, &BTreeSet::new()) {
                     Ok(mut payload) => {
                         if let Some(agent) = projection.find(&notice.key) {
                             push::with_ask(&mut payload, agent);
                         }
+                        push::with_lines(&mut payload, lines);
+                        let to = Recipient::Phone(phone_id.clone());
+                        let mut inner = self.lock();
+                        if !inner
+                            .phones
+                            .get(phone_id)
+                            .is_some_and(|phone| phone.opens() == *opens)
+                        {
+                            continue;
+                        }
+                        if !inner
+                            .notices
+                            .can_deliver(&ring.notice.key, &to, phones::MAX_PHONES)
+                        {
+                            hide_core::diagnostic!(json!({
+                                "component": "mobile_push", "kind": "push.failed", "reason": "notice_recipients_full",
+                            }));
+                            continue;
+                        }
+                        inner.notices.delivered(
+                            &ring.notice.key,
+                            to,
+                            notice.key.tag(),
+                            opens.notice_state,
+                        );
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
                             route: route.clone(),
                             notice: Outgoing {
                                 payload,
                                 generation: Some(generation),
-                                placed: placed.contains(&notice.key),
+                                notice_key: Some(ring.notice.key.clone()),
+                                placed: ring.placed,
                             },
                         });
                     }
@@ -2935,18 +2940,28 @@ impl Mobile {
             return;
         }
         let mobile = Arc::clone(self);
-        tokio::task::spawn_blocking(move || mobile.send_jobs(jobs, &subject));
+        tokio::task::spawn_blocking(move || mobile.send_jobs_with_legacy(jobs, &subject, legacy));
     }
 
     /// Sends the jobs of one burst in order, on a blocking thread. Each is
     /// checked right before it goes: one whose root stopped waiting since
     /// `deliver` made it is withdrawn, not sent or held.
+    #[cfg(test)]
     fn send_jobs(&self, jobs: Vec<Job>, subject: &str) -> Vec<Handoff> {
+        self.send_jobs_with_legacy(jobs, subject, BTreeMap::new())
+    }
+
+    fn send_jobs_with_legacy(
+        &self,
+        jobs: Vec<Job>,
+        subject: &str,
+        mut legacy: BTreeMap<Recipient, BTreeSet<String>>,
+    ) -> Vec<Handoff> {
         let mut outcomes = Vec::new();
         for Job {
             phone_id,
             route,
-            notice,
+            mut notice,
         } in jobs
         {
             if !self.is_current(&notice) {
@@ -2958,6 +2973,22 @@ impl Mobile {
             }
             if self.rested(&notice) {
                 continue;
+            }
+            let to = Recipient::Phone(phone_id.clone());
+            if let Some(tags) = legacy.remove(&to) {
+                let inner = self.lock();
+                if inner
+                    .phones
+                    .get(&phone_id)
+                    .is_some_and(|phone| !phone.opens().notice_state)
+                {
+                    let cleared: Vec<_> = tags
+                        .into_iter()
+                        .filter(|tag| !inner.notices.legacy_stands(&to, tag))
+                        .take(hide_peer::protocol::core::MAX_CLEAR_TAGS)
+                        .collect();
+                    notice.payload["clear"] = json!(cleared);
+                }
             }
             outcomes.push(Handoff::Tried);
             let subscription = match route {
@@ -2974,7 +3005,7 @@ impl Mobile {
             if push::payload_is_own(&payload)
                 && !self.lock().phones.current().any(|phone| {
                     phone.id == phone_id
-                        && phone.opens_own
+                        && opens_payload(phone.opens(), &payload)
                         && phone.push.as_ref() == Some(&subscription)
                 })
             {
@@ -3027,63 +3058,150 @@ impl Mobile {
     }
 }
 
-/// One follower pass's judgement of the projection `current` for each side
-/// that wants it: the phones' push transitions while Mobile keeps the
-/// follower (`phone_on`), the computers' while one could show a notice (B38,
-/// `DesktopNotices::judging`). A projection that `changed` is observed by
-/// each side on; once `read`, a side that is on but unseeded is seeded from
-/// what this follower last read, so a wait that began while that side was off
-/// is never announced late (B33). The phones' notices due `at`, the ones no
-/// computer took, and the agents whose notices to close are returned; a
-/// computer's go out as a frame here or on its stream.
-fn judge_pass(
-    phone: &mut push::PhoneNotices,
+/// One pass of the one notifier (`crate::notifier`) over `list`, and each
+/// ring taken to its place (D-60): this machine's windows, another computer
+/// in use, or the phones, which `phone_mode` says are on and how they rest.
+/// A notice another computer was handed and did not take goes to its next
+/// place first (B71). The phones are sent a ring that is theirs by the
+/// place rule, and every ring while they never rest (`PushMode::Always`).
+/// What is withdrawn closes wherever it went. `read`: a list was read from
+/// the core, so a notifier that has not seeded seeds from it (B33). Returns
+/// what the phones are sent and close.
+fn notice_pass(
+    notifier: &mut crate::notifier::Notifier,
     phone_mode: Option<PushMode>,
     desktop: &crate::desktop_notices::DesktopNotices,
-    lines: push::TurnLines<'_>,
-    changed: bool,
+    list: &hide_core::agent_state::push::TurnList,
     read: bool,
     at: std::time::Instant,
+    unix_ms: u64,
 ) -> Option<Judged> {
-    let (current, own) = (lines.agents, lines.own);
-    let phone_on = phone_mode.is_some();
-    let (mut notices, mut seen, mut placed) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
-    // What another computer was handed and did not take by now goes to its
-    // next place first (B71), so the phones' rest is read as it stands then.
-    let mut fallen = desktop.expire(at);
-    let resting = || phone_mode.is_some_and(|mode| !push::mode_allows(mode, desktop.rests_phone()));
-    // The lines of 내 차례 that are no agent's come from the phones' own
-    // frames, so they are judged when they moved though no agent did.
-    if phone_on && (changed || phone.own_moved(own)) {
-        (notices, seen) = phone.observe_with_rest(current, own, at, resting(), changed);
-    }
-    if changed && desktop.judging() {
-        fallen.extend(desktop.observe(current, at));
-    }
-    if !phone_on {
-        phone.reset();
-    } else if read && !phone.seeded() {
-        phone.seed(current, own, at);
-    }
-    if read && desktop.seed_pending() {
-        desktop.observe(current, at);
-    }
-    if phone_on {
-        notices.extend(phone.due(current, at));
-        if resting() {
-            notices.clear();
+    use crate::desktop_notices::{DesktopNotices, MAX_COMPUTERS, Placed};
+    use crate::notifier::record_withdrawn;
+    let mut judged = Judged {
+        lines: list.len(),
+        ..Judged::default()
+    };
+    let peer_notices = desktop.peer_notices();
+    // Withdraw before expiring handoffs, so an answered row never falls
+    // through to the next place in the same pass (B71).
+    let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
+    let mut computers = Vec::new();
+    for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
+        record_withdrawn(withdrawn);
+        for (to, tag) in &withdrawn.legacy {
+            judged
+                .legacy
+                .entry(to.clone())
+                .or_default()
+                .insert(tag.clone());
         }
-        // The phones are the place of a notice no computer took, or could
-        // be handed: it goes though a computer is in use.
-        let theirs = phone.fall(&fallen, current);
-        placed.extend(theirs.iter().map(|notice| notice.key.clone()));
-        notices.extend(theirs);
+        if withdrawn.went.computer {
+            computers.push(withdrawn.key.clone());
+        }
+        if withdrawn.went.phone {
+            judged.seen.insert(withdrawn.key.clone());
+        }
     }
-    (!notices.is_empty() || !seen.is_empty()).then_some(Judged {
-        notices,
-        placed,
-        seen,
-    })
+    desktop.withdraw_notices(&computers);
+    let always = phone_mode == Some(PushMode::Always);
+    // What another computer was handed and did not take by now goes to its
+    // next place (B71), if its line still stands. A phone that is sent
+    // every ring already has it.
+    let expired = desktop.expire_routed(
+        at,
+        |key| notifier.stands(key),
+        |tag, peer| notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS),
+    );
+    let replaced = !expired.is_empty();
+    for (ring, placed) in expired {
+        let phone =
+            phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
+        record_ring(notifier, &mut judged, ring, &placed, phone, true);
+    }
+    let moved = pass
+        .as_ref()
+        .is_some_and(|pass| !pass.withdrawn.is_empty() || !pass.rings.is_empty());
+    for ring in pass.into_iter().flat_map(|pass| pass.rings) {
+        let placed = desktop.route(&ring, at, |tag, peer| {
+            notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
+        });
+        let phone =
+            phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
+        record_ring(
+            notifier,
+            &mut judged,
+            ring,
+            &placed,
+            phone,
+            placed == Placed::Fell,
+        );
+    }
+    if moved || replaced {
+        DesktopNotices::publish_peers(&peer_notices, &notifier.standing_tags());
+    }
+    judged.legacy.retain(|to, tags| {
+        let Recipient::Peer(peer) = to else {
+            return true;
+        };
+        let gone = tags
+            .iter()
+            .filter(|tag| !notifier.legacy_stands(to, tag))
+            .cloned()
+            .collect();
+        desktop.clear_legacy(peer, gone);
+        false
+    });
+    (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
+}
+
+/// Records where one ring went, each place on its own record (rule 5), and
+/// the recipients of the standing notice, and hands the phones theirs; `placed` on a phone ring sends it though the
+/// phones rest.
+fn record_ring(
+    notifier: &mut crate::notifier::Notifier,
+    judged: &mut Judged,
+    ring: crate::notifier::Ring,
+    placed: &crate::desktop_notices::Placed,
+    phone: bool,
+    sent_anyway: bool,
+) {
+    use crate::desktop_notices::Placed;
+    use crate::notifier::{Went, record_sent};
+    let computer = match placed {
+        Placed::Here => {
+            record_sent("desktop", &ring);
+            true
+        }
+        Placed::Computer {
+            key,
+            tag,
+            reads_state,
+        } => {
+            notifier.delivered(
+                &ring.notice.key,
+                Recipient::Peer(key.clone()),
+                tag.clone(),
+                *reads_state,
+            );
+            record_sent("computer", &ring);
+            true
+        }
+        Placed::Phone | Placed::Fell | Placed::Nowhere => false,
+    };
+    if phone {
+        record_sent("phone", &ring);
+    } else if !computer {
+        record_sent("none", &ring);
+    }
+    notifier.went(&ring.notice.key, Went { computer, phone });
+    if phone {
+        judged.rings.push(PhoneRing {
+            notice: ring.notice,
+            lead: ring.lead,
+            placed: sent_anyway,
+        });
+    }
 }
 
 /// A Mobile over a bare core in `directory`, for tests that drive it directly.
@@ -3158,6 +3276,7 @@ pub(super) fn test_mobile_from(
 mod tests {
     use super::*;
     use crate::desktop_notices::DesktopNotices;
+    use crate::notifier::ringing;
     use hide_core::agent_state::phone::project;
 
     /// The automations and missions the core counts as the operator's turn
@@ -3347,88 +3466,358 @@ mod tests {
         )
     }
 
-    /// What one pass hands each side, the phones' after their notices'
-    /// moment is up: the phones' notice count, and whether a desktop frame
-    /// went out.
+    fn turn_list(current: &Projection) -> hide_core::agent_state::push::TurnList {
+        hide_core::agent_state::push::TurnList::of(
+            current,
+            &Default::default(),
+            &Default::default(),
+        )
+    }
+
+    /// A notifier with nothing rung and nothing saved.
+    fn notifier() -> crate::notifier::Notifier {
+        crate::notifier::Notifier::new(crate::notifier::Rung::in_memory())
+    }
+
+    /// What one pass of the notifier hands each side once its batch's
+    /// moment is up: the phones' rings, and whether a desktop frame went out.
     fn pass(
-        phone: &mut push::PhoneNotices,
-        phone_on: bool,
+        notices: &mut crate::notifier::Notifier,
+        phone_mode: Option<PushMode>,
         desktop: &DesktopNotices,
         current: &Projection,
     ) -> (usize, bool) {
         let mut frames = desktop.subscribe();
         let at = std::time::Instant::now();
-        let phones = [(true, at), (false, at + push::SETTLE)]
+        let list = turn_list(current);
+        let phones = [at, at + crate::notifier::SETTLE]
             .into_iter()
-            .filter_map(|(changed, at)| {
-                judge_pass(
-                    phone,
-                    phone_on.then_some(PushMode::AppClosed),
-                    desktop,
-                    push::TurnLines {
-                        agents: current,
-                        own: &push::OwnLines::default(),
-                    },
-                    changed,
-                    true,
-                    at,
-                )
-            })
-            .map(|judged| judged.notices.len())
+            .filter_map(|at| notice_pass(notices, phone_mode, desktop, &list, true, at, now_ms()))
+            .map(|judged| judged.rings.len())
             .sum();
         (phones, frames.try_recv().is_ok())
     }
 
+    /// A computer of this build that takes every notice it is handed.
+    struct Taking;
+    impl crate::desktop_notices::Computers for Taking {
+        fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
+            true
+        }
+
+        fn reads_lines(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    fn in_use() -> hide_core::notice_place::Seat {
+        hide_core::notice_place::Seat {
+            input: Some(std::time::Duration::ZERO),
+            shows: true,
+            phone: None,
+        }
+    }
+
     /// PRD device-connect-iroh B71: while another computer is the place the
-    /// phones rest, and a wait that computer did not take in time is the
+    /// phones rest, and a line that computer did not take in time is the
     /// phones' at once, on the timer alone.
     #[test]
-    fn a_wait_the_other_computer_did_not_take_reaches_the_phones() {
-        struct Taking;
-        impl crate::desktop_notices::Computers for Taking {
-            fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
-                true
-            }
-        }
-        let mut phone = push::PhoneNotices::default();
+    fn a_line_the_other_computer_did_not_take_reaches_the_phones() {
+        let mut notices = notifier();
         let desktop = DesktopNotices::new();
         desktop.set_computers(Arc::new(Taking));
-        desktop.peer_seat(
-            "macbook",
-            hide_core::notice_place::Seat {
-                input: Some(std::time::Duration::ZERO),
-                shows: true,
-                phone: None,
-            },
-        );
+        desktop.peer_seat("macbook", in_use());
         let at = std::time::Instant::now();
-        let mut judge = |current: &Projection, changed, at| {
-            judge_pass(
-                &mut phone,
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
                 Some(PushMode::AppClosed),
                 &desktop,
-                push::TurnLines {
-                    agents: current,
-                    own: &push::OwnLines::default(),
-                },
-                changed,
+                &turn_list(current),
                 true,
                 at,
+                now_ms(),
             )
-            .map(|judged| judged.notices.len())
+            .map(|judged| judged.rings.len())
         };
-        assert_eq!(judge(&projected("working", "none"), true, at), None);
+        assert_eq!(judge(&projected("working", "none"), at), None);
         let waiting = projected("needs_you", "approval");
-        assert_eq!(judge(&waiting, true, at), None);
-        assert_eq!(
-            judge(&waiting, false, at + push::SETTLE),
-            None,
+        assert_eq!(judge(&waiting, at), None, "the batch waits its moment");
+        let rang = at + crate::notifier::SETTLE;
+        assert_eq!(judge(&waiting, rang), None, "the computer has the notice");
+        let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+        assert_eq!(desktop.next_due(), Some(late));
+        assert_eq!(judge(&waiting, late), Some(1));
+        assert_eq!(judge(&waiting, late), None, "sent once");
+    }
+
+    /// A line answered in the same pass as the other computer's timeout is
+    /// withdrawn there and handed to no one: not this machine, not the
+    /// phones (structure review of 2026-12-04).
+    #[test]
+    fn a_line_answered_as_the_other_computer_times_out_goes_nowhere() {
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        desktop.set_computers(Arc::new(Taking));
+        desktop.peer_seat("macbook", in_use());
+        let at = std::time::Instant::now();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                Some(PushMode::AppClosed),
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        let working = projected("working", "none");
+        assert!(judge(&working, at).is_none());
+        let waiting = projected("needs_you", "approval");
+        assert!(judge(&waiting, at).is_none());
+        let rang = at + crate::notifier::SETTLE;
+        assert!(
+            judge(&waiting, rang).is_none(),
             "the computer has the notice"
         );
-        let late = at + hide_core::notice_place::TAKEN_WITHIN;
-        assert_eq!(desktop.next_due(), Some(late));
-        assert_eq!(judge(&waiting, false, late), Some(1));
-        assert_eq!(judge(&waiting, false, late), None, "sent once");
+        let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+        let judged = judge(&working, late);
+        assert!(
+            judged.as_ref().is_none_or(|judged| judged.rings.is_empty()),
+            "an answered line is sent nowhere: {:?}",
+            judged.map(|judged| judged.rings.len())
+        );
+        assert_eq!(desktop.next_due(), None, "and is no longer waited on");
+    }
+
+    /// Rule 5 on every hand-over: a batch another computer did not take is
+    /// recorded at each place it goes next, the next computer, this machine
+    /// or the phones, with its true size and its age as of then.
+    #[test]
+    fn a_notice_not_taken_is_recorded_wherever_it_goes_next() {
+        use crate::notifier::SENT;
+        let sends = |run: &mut dyn FnMut()| {
+            SENT.with(|sent| sent.borrow_mut().clear());
+            run();
+            SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
+                .into_iter()
+                .map(|record| {
+                    (
+                        record["channel"].as_str().unwrap().to_owned(),
+                        record["batch"].as_u64().unwrap(),
+                        record["age_ms"].as_u64(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Next goes: another computer, this machine, the phones.
+        for next in ["computer", "desktop", "phone"] {
+            let mut notices = notifier();
+            let desktop = DesktopNotices::new();
+            desktop.set_computers(Arc::new(Taking));
+            desktop.peer_seat("macbook", in_use());
+            if next == "computer" {
+                desktop.peer_seat(
+                    "windows",
+                    hide_core::notice_place::Seat {
+                        input: Some(std::time::Duration::from_secs(30)),
+                        ..in_use()
+                    },
+                );
+            }
+            let at = std::time::Instant::now();
+            let unix_ms = now_ms();
+            let mut judge = |current: &Projection, at, unix_ms| {
+                notice_pass(
+                    &mut notices,
+                    Some(PushMode::AppClosed),
+                    &desktop,
+                    &turn_list(current),
+                    true,
+                    at,
+                    unix_ms,
+                )
+            };
+            judge(&roots(2, 0), at, unix_ms);
+            judge(&roots(2, 2), at, unix_ms);
+            let rang = at + crate::notifier::SETTLE;
+            let first = sends(&mut || {
+                judge(&roots(2, 2), rang, unix_ms + 3_000);
+            });
+            assert_eq!(first.len(), 1, "{next}: {first:?}");
+            assert_eq!((first[0].0.as_str(), first[0].1), ("computer", 2));
+            let age = first[0].2.expect("the lines' age");
+            if next == "desktop" {
+                desktop.set(7, true);
+                desktop.activity(7, true);
+            }
+            let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+            let retried = sends(&mut || {
+                judge(&roots(2, 2), late, unix_ms + 8_000);
+            });
+            assert_eq!(
+                retried,
+                [(
+                    next.to_owned(),
+                    2,
+                    Some(age + hide_core::notice_place::TAKEN_WITHIN.as_millis() as u64)
+                )],
+                "{next}"
+            );
+        }
+    }
+
+    /// Another computer that records what it is told, of a build that reads
+    /// no batch when `older`, and can be reached while `reachable`.
+    #[derive(Default)]
+    struct Recording {
+        told: std::sync::Mutex<Vec<(String, hide_peer::protocol::core::CoreMessage)>>,
+        unreachable: std::sync::atomic::AtomicBool,
+        older: bool,
+    }
+    impl crate::desktop_notices::Computers for Recording {
+        fn tell(&self, key: &str, message: hide_peer::protocol::core::CoreMessage) -> bool {
+            if self.unreachable.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
+            self.told.lock().unwrap().push((key.to_owned(), message));
+            true
+        }
+
+        fn reads_lines(&self, _: &str) -> bool {
+            !self.older
+        }
+    }
+    impl Recording {
+        /// The tags each computer was told to close since the last look.
+        fn clears(&self) -> Vec<(String, Vec<String>)> {
+            std::mem::take(&mut *self.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(key, message)| match message {
+                    hide_peer::protocol::core::CoreMessage::NoticeClear { tags } => {
+                        Some((key, tags))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The ids and tags of the notices handed since the last look.
+        fn notices(&self) -> Vec<(u64, String)> {
+            std::mem::take(&mut *self.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(_, message)| match message {
+                    hide_peer::protocol::core::CoreMessage::Notice { id, notice, .. } => {
+                        Some((id, notice.tag()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// Root agents `(pane, asks since)`: a row with `Some` waits on the
+    /// operator on an ask of that moment, one with `None` is answered.
+    fn rows(of: &[(&str, Option<u64>)]) -> Projection {
+        let agents: Vec<Value> = of
+            .iter()
+            .map(|(pane, since)| {
+                json!({
+                    "pane_id": pane, "group": if since.is_some() { "needs_you" } else { "working" },
+                    "mark": "going", "identity_label": format!("Task {pane}"), "agent_kind": "claude",
+                    "changed_at_unix_ms": since.unwrap_or(1), "status_code": "idle",
+                    "demand": if since.is_some() { "approval" } else { "none" },
+                })
+            })
+            .collect();
+        let panes: Vec<Value> = of.iter().map(|(pane, _)| json!({"id": pane})).collect();
+        project(
+            &json!({"navigator": {"agents": agents,
+                "workspaces": [{"label": "my-app", "is_git": true, "checkouts": [
+                    {"label": "main", "branch": "main", "tabs": [{"panes": panes}]}]}],
+                "devices": [{"id": "node", "label": null}]}}),
+            "node",
+        )
+    }
+
+    /// An older computer uses the same display tag for a batch led by A
+    /// and for A alone. Its one clear waits until no standing notice on
+    /// that computer uses the tag.
+    #[test]
+    fn a_legacy_peer_receives_one_clear_after_the_last_notice_under_its_tag_ends() {
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        let computer = Arc::new(Recording {
+            older: true,
+            ..Recording::default()
+        });
+        desktop.set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
+        desktop.peer_seat("macbook", in_use());
+        let at = std::time::Instant::now();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        judge(&rows(&[]), at);
+        judge(&rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]), at);
+        judge(
+            &rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]),
+            at + crate::notifier::SETTLE,
+        );
+        let sent = computer.notices();
+        assert_eq!(
+            sent.iter().map(|(_, tag)| tag.as_str()).collect::<Vec<_>>(),
+            ["node|w1:p1"],
+            "the batch as its first line"
+        );
+        desktop.answered("macbook", sent[0].0, true);
+        desktop.peer_seat("macbook", in_use());
+
+        let later = at + crate::notifier::SETTLE * 2;
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]), later);
+        judge(
+            &rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]),
+            later + crate::notifier::SETTLE,
+        );
+        let sent = computer.notices();
+        assert_eq!(
+            sent.iter().map(|(_, tag)| tag.as_str()).collect::<Vec<_>>(),
+            ["node|w1:p1"],
+            "A alone"
+        );
+        desktop.answered("macbook", sent[0].0, true);
+        assert_eq!(computer.clears(), []);
+
+        let end = later + crate::notifier::SETTLE * 2;
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", None)]), end);
+        assert_eq!(
+            computer.clears(),
+            [],
+            "B's answer ends the batch, not A's newer notice"
+        );
+        judge(
+            &rows(&[("w1:p1", None), ("w1:p2", None)]),
+            end + crate::notifier::SETTLE,
+        );
+        assert_eq!(
+            computer.clears(),
+            [("macbook".to_owned(), vec!["node|w1:p1".to_owned()])]
+        );
+
+        judge(
+            &rows(&[("w1:p1", None), ("w1:p2", None)]),
+            end + crate::notifier::SETTLE * 2,
+        );
+        assert_eq!(computer.clears(), []);
+        assert_eq!(computer.notices(), []);
     }
 
     /// `count` root agents of one project, the first `asking` of them
@@ -3465,60 +3854,56 @@ mod tests {
 
     /// PRD device-connect-iroh B71 at the hand-over's cap: while another
     /// computer is in use and holds every notice computers may be handed,
-    /// one more wait is the phones' and is sent once though the phones
-    /// rest; a wait of the ordinary kind is still held back there.
+    /// one more line is the phones' and is sent once though the phones
+    /// rest; a notice of the ordinary kind is still held back there.
     #[tokio::test]
-    async fn a_wait_no_computer_can_be_handed_reaches_the_phones_though_one_is_in_use() {
+    async fn a_line_no_computer_can_be_handed_reaches_the_phones_though_one_is_in_use() {
         use crate::desktop_notices::MAX_HANDED;
-        struct Taking;
-        impl crate::desktop_notices::Computers for Taking {
-            fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
-                true
-            }
-        }
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = test_mobile_with(directory.path(), &gate, Arc::new(DesktopNotices::new()));
         let desktop = &mobile.config.desktop;
         desktop.set_computers(Arc::new(Taking));
-        desktop.peer_seat(
-            "macbook",
-            hide_core::notice_place::Seat {
-                input: Some(std::time::Duration::ZERO),
-                shows: true,
-                phone: None,
-            },
-        );
+        desktop.peer_seat("macbook", in_use());
         let at = std::time::Instant::now();
-        let judge = |current: &Projection| {
+        let full = roots(MAX_HANDED, MAX_HANDED);
+        for agent in full.agents() {
+            let key = AgentKey {
+                device_id: agent.device_id.clone(),
+                pane_id: agent.pane_id.clone(),
+            };
+            let notice = hide_core::agent_state::push::agent_notice(&key, agent);
+            assert!(matches!(
+                desktop.ring(&ringing(&notice, &notice), at),
+                crate::desktop_notices::Placed::Computer { .. }
+            ));
+        }
+        let judge = |current: &Projection, at| {
             let mut inner = mobile.lock();
-            judge_pass(
-                &mut inner.phone_notices,
+            notice_pass(
+                &mut inner.notices,
                 Some(PushMode::AppClosed),
                 desktop,
-                push::TurnLines {
-                    agents: current,
-                    own: &push::OwnLines::default(),
-                },
-                true,
+                &turn_list(current),
                 true,
                 at,
+                now_ms(),
             )
         };
-        assert_eq!(judge(&roots(MAX_HANDED + 1, 0)), None);
-        assert_eq!(
-            judge(&roots(MAX_HANDED + 1, MAX_HANDED)),
-            None,
-            "the computer has them all"
-        );
-        let over = roots(MAX_HANDED + 1, MAX_HANDED + 1);
-        let judged = judge(&over).expect("one more wait");
+        assert_eq!(judge(&roots(MAX_HANDED + 1, 0), at), None);
+        let over = roots(MAX_HANDED + 1, 1);
+        assert_eq!(judge(&over, at), None);
+        let judged = judge(&over, at + crate::notifier::SETTLE).expect("one more line");
         assert!(desktop.rests_phone(), "the computer is still in use");
-        assert_eq!(judged.notices.len(), 1);
-        let notice = &judged.notices[0];
-        assert_eq!(notice.key.pane_id, format!("w1:p{MAX_HANDED}"));
-        assert_eq!(judged.placed, BTreeSet::from([notice.key.clone()]));
-        assert_eq!(judge(&over), None, "sent once");
+        assert_eq!(judged.rings.len(), 1);
+        let ring = &judged.rings[0];
+        assert!(ring.placed);
+        assert_eq!(ring.notice.key.pane_id, "w1:p0");
+        assert_eq!(
+            judge(&over, at + crate::notifier::SETTLE),
+            None,
+            "sent once"
+        );
 
         // The send boundary, where the phones' rest is asked again: the
         // placed notice goes, and one of the ordinary kind does not.
@@ -3526,8 +3911,9 @@ mod tests {
             phone_id: "phone".to_owned(),
             route: Route::App,
             notice: Outgoing {
-                payload: tagged(&notice.key.tag()),
-                generation: Some(mobile.lock().live.stamp(notice.key.tag())),
+                payload: tagged(&ring.notice.key.tag()),
+                notice_key: None,
+                generation: Some(mobile.lock().live.stamp(ring.notice.key.tag())),
                 placed,
             },
         };
@@ -3541,176 +3927,99 @@ mod tests {
         );
     }
 
-    /// PRD device-connect-iroh B59, where two Hides can connect: a new wait
-    /// is announced in one place, the computer while someone uses it and its
-    /// window shows notices, and the phones otherwise.
+    /// PRD device-connect-iroh B59, mission-126: a new line rings in one
+    /// place, the computer while someone uses it and its window shows
+    /// notices, and the phones otherwise; the phones that never rest
+    /// (`PushMode::Always`) are rung beside the computer.
     #[test]
-    fn where_hides_connect_a_new_wait_is_announced_in_one_place() {
-        for (phone_on, desktop_on, in_use) in [
-            (true, true, true),
-            (true, true, false),
-            (true, false, true),
-            (false, true, true),
-            (false, true, false),
-            (false, false, false),
+    fn a_new_line_rings_in_one_place() {
+        for (phone, desktop_on, in_use) in [
+            (Some(PushMode::AppClosed), true, true),
+            (Some(PushMode::AppClosed), true, false),
+            (Some(PushMode::AppClosed), false, true),
+            (Some(PushMode::Always), true, true),
+            (None, true, true),
+            (None, true, false),
+            (None, false, false),
         ] {
-            let label = format!("phone {phone_on}, desktop {desktop_on}, in use {in_use}");
-            let mut phone = push::PhoneNotices::default();
+            let label = format!("phone {phone:?}, desktop {desktop_on}, in use {in_use}");
+            let mut notices = notifier();
             let desktop = DesktopNotices::new();
             desktop.set(1, desktop_on);
-            desktop.set_waiting(1, desktop_on);
             desktop.activity(1, in_use);
             assert_eq!(
-                pass(
-                    &mut phone,
-                    phone_on,
-                    &desktop,
-                    &projected("working", "none")
-                ),
+                pass(&mut notices, phone, &desktop, &projected("working", "none")),
                 (0, false),
                 "{label}: the first read only seeds"
             );
+            let here = desktop_on && in_use;
+            let phones = phone.is_some() && (!here || phone == Some(PushMode::Always));
             assert_eq!(
                 pass(
-                    &mut phone,
-                    phone_on,
+                    &mut notices,
+                    phone,
                     &desktop,
                     &projected("needs_you", "approval")
                 ),
-                if desktop_on && in_use {
-                    (0, true)
-                } else {
-                    (usize::from(phone_on), false)
-                },
-                "{label}: a new wait is announced in one place"
+                (usize::from(phones), here),
+                "{label}: a new line rings in one place"
             );
         }
+    }
 
-        // Only Done notices are on in the window of a computer in use: the
-        // phones do not rest for a wait the computer does not show, and the
-        // window itself leaves the frame's wait out.
-        let mut phone = push::PhoneNotices::default();
+    /// mission-126: someone steps away from the computer that showed a
+    /// line; the phones are rung only for lines that come after, never for
+    /// the one already shown, and the computer's notice closes when the
+    /// line leaves.
+    #[test]
+    fn after_stepping_away_only_new_lines_reach_the_phones() {
+        let mut notices = notifier();
         let desktop = DesktopNotices::new();
         desktop.set(1, true);
         desktop.activity(1, true);
-        pass(&mut phone, true, &desktop, &projected("working", "none"));
+        let phone = Some(PushMode::AppClosed);
         assert_eq!(
-            pass(
-                &mut phone,
-                true,
-                &desktop,
-                &projected("needs_you", "approval")
-            ),
-            (1, true)
+            pass(&mut notices, phone, &desktop, &roots(2, 0)),
+            (0, false)
         );
+        assert_eq!(
+            pass(&mut notices, phone, &desktop, &roots(2, 1)),
+            (0, true),
+            "shown on the computer in use"
+        );
+        desktop.activity(1, false);
+        assert_eq!(
+            pass(&mut notices, phone, &desktop, &roots(2, 1)),
+            (0, false),
+            "the line already shown is not sent again"
+        );
+        assert_eq!(
+            pass(&mut notices, phone, &desktop, &roots(2, 2)),
+            (1, false),
+            "a new line is the phones'"
+        );
+        let (_, closed) = pass(&mut notices, phone, &desktop, &roots(2, 0));
+        assert!(closed, "the computer's notice closes when its line leaves");
     }
 
-    /// B38, B33, with the computer in use and its window showing no waits,
-    /// so the phones do not rest: each side judges the shared projection only
-    /// while it is on, a side turned on later is seeded by what was already
-    /// waiting, and the other side's switch never changes what a side
-    /// announces.
+    /// Notices start again once the follower restarts: what stood when it
+    /// stopped is seeded, not told, on every side.
     #[test]
-    fn each_side_announces_only_while_on_and_a_late_side_is_seeded_not_told() {
-        for (phone_on, desktop_on) in [(true, true), (true, false), (false, true), (false, false)] {
-            let label = format!("phone {phone_on}, desktop {desktop_on}");
-            let mut phone = push::PhoneNotices::default();
-            let desktop = DesktopNotices::default();
-            desktop.set(1, desktop_on);
-            // The computer is in use, so a notice may reach its window.
-            desktop.activity(1, true);
-            assert_eq!(
-                pass(
-                    &mut phone,
-                    phone_on,
-                    &desktop,
-                    &projected("working", "none")
-                ),
-                (0, false),
-                "{label}: the first read only seeds"
-            );
-            assert_eq!(
-                pass(
-                    &mut phone,
-                    phone_on,
-                    &desktop,
-                    &projected("needs_you", "approval")
-                ),
-                (usize::from(phone_on), desktop_on),
-                "{label}: a new wait is announced by each side that is on"
-            );
-        }
-
-        // A side turned on while an agent already waits is seeded, not told,
-        // and the other side keeps announcing as before.
-        let mut phone = push::PhoneNotices::default();
+    fn a_reset_notifier_seeds_what_stands_and_rings_what_comes_after() {
+        let mut notices = notifier();
         let desktop = DesktopNotices::default();
+        desktop.set(1, true);
+        desktop.activity(1, true);
         let waiting = projected("needs_you", "approval");
-        assert_eq!(
-            pass(&mut phone, true, &desktop, &projected("working", "none")),
-            (0, false)
-        );
-        assert_eq!(pass(&mut phone, true, &desktop, &waiting), (1, false));
-        desktop.set(1, true);
-        // The computer is in use, so a notice may reach its window.
-        desktop.activity(1, true);
-        let mut frames = desktop.subscribe();
-        assert!(
-            judge_pass(
-                &mut phone,
-                Some(PushMode::AppClosed),
-                &desktop,
-                push::TurnLines {
-                    agents: &waiting,
-                    own: &push::OwnLines::default()
-                },
-                false,
-                true,
-                std::time::Instant::now()
-            )
-            .is_none()
-        );
-        assert!(
-            frames.try_recv().is_err(),
-            "the desktop is seeded with the wait that was there"
-        );
-        assert!(
-            pass(&mut phone, true, &desktop, &projected("seen", "none")).1,
-            "and clears it once seen"
-        );
-
-        let mut phone = push::PhoneNotices::default();
-        let desktop = DesktopNotices::default();
-        desktop.set(1, true);
-        // The computer is in use, so a notice may reach its window.
-        desktop.activity(1, true);
-        assert_eq!(
-            pass(&mut phone, false, &desktop, &projected("working", "none")),
-            (0, false)
-        );
-        assert_eq!(pass(&mut phone, false, &desktop, &waiting), (0, true));
-        assert!(
-            judge_pass(
-                &mut phone,
-                Some(PushMode::AppClosed),
-                &desktop,
-                push::TurnLines {
-                    agents: &waiting,
-                    own: &push::OwnLines::default()
-                },
-                false,
-                true,
-                std::time::Instant::now()
-            )
-            .is_none(),
-            "Mobile turned on later is seeded with the wait, not told"
-        );
-        assert_eq!(
-            pass(&mut phone, true, &desktop, &projected("working", "none")),
-            (0, false)
-        );
-        assert_eq!(pass(&mut phone, true, &desktop, &waiting), (1, true));
+        pass(&mut notices, None, &desktop, &projected("working", "none"));
+        notices.reset();
+        let phone = Some(PushMode::Always);
+        assert_eq!(pass(&mut notices, phone, &desktop, &waiting), (0, false));
+        assert_eq!(pass(&mut notices, phone, &desktop, &waiting), (0, false));
+        let (_, cleared) = pass(&mut notices, phone, &desktop, &projected("seen", "none"));
+        assert!(cleared, "a line seeded is still closed when it leaves");
     }
+
     fn tagged(tag: &str) -> Value {
         json!({"tag": tag, "state": "needs_you", "title": tag})
     }
@@ -3720,6 +4029,7 @@ mod tests {
         Outgoing {
             payload,
             generation,
+            notice_key: None,
             placed: false,
         }
     }

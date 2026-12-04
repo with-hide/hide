@@ -4731,6 +4731,37 @@ impl ColorTheme {
     }
 }
 
+/// Where a plain click on a web link opens (Settings > General > Opening): in
+/// Hide, as a browser display, or in the default browser; ⌘-click (Ctrl off
+/// macOS) always opens it the other way. Files and folders are not covered:
+/// they open in Hide on a plain click whatever it says. Hide is the default,
+/// including for a store written before the choice existed (operator
+/// decision 2026-12-04).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkOpen {
+    #[default]
+    Hide,
+    Browser,
+}
+
+impl LinkOpen {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hide => "hide",
+            Self::Browser => "browser",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "hide" => Some(Self::Hide),
+            "browser" => Some(Self::Browser),
+            _ => None,
+        }
+    }
+}
+
 /// Which agent's sessions the list shows: every one, or the one whose
 /// session format `hide_session::Agent` names. It rides the wire as `all` or
 /// as that type's serde name (`claude`, `codex`, `antigravity`, ...), which is
@@ -5736,6 +5767,9 @@ pub struct UiStateSnapshot {
     /// The palette every window draws in; `color_theme_set` owns it.
     #[serde(default)]
     pub color_theme: ColorTheme,
+    /// Where a plain click on a web link opens; `link_open_set` owns it.
+    #[serde(default)]
+    pub link_open: LinkOpen,
     /// None follows each client's system language. Raw JSON preserves an
     /// invalid stored selection through unrelated saves without publishing it.
     #[serde(default, serialize_with = "serialize_interface_language")]
@@ -5774,10 +5808,6 @@ pub struct UiStateSnapshot {
     /// the wire.
     #[serde(skip)]
     pub product_active_days: crate::product_analytics::ActiveDays,
-    /// Done notifications are independent of Needs You; a fresh install
-    /// leaves them off. Persistence migrates the former shared switch.
-    #[serde(default)]
-    pub desktop_notifications_done: bool,
     /// The screens whose one-line introduction was shown once (B43).
     #[serde(default)]
     pub screen_intros_seen: BTreeSet<ScreenIntro>,
@@ -6754,6 +6784,7 @@ impl Default for UiStateSnapshot {
             agent_logo_mode: AgentLogoMode::Hidden,
             pane_turn_row_mode: PaneTurnRowMode::OneLine,
             color_theme: ColorTheme::Hide,
+            link_open: LinkOpen::Hide,
             interface_language: None,
             usage: Default::default(),
             agent_onboarding: None,
@@ -6764,7 +6795,6 @@ impl Default for UiStateSnapshot {
             product_analytics_enabled: true,
             rail_counts_shown: true,
             product_active_days: Default::default(),
-            desktop_notifications_done: false,
             screen_intros_seen: BTreeSet::new(),
             sidebar_width: default_sidebar_width(),
             font_size: default_font_size(),
@@ -11407,6 +11437,15 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "color_theme", &color_themes);
         checked.insert("color_theme");
+
+        let link_opens = [LinkOpen::Hide, LinkOpen::Browser];
+        for variant in link_opens {
+            match variant {
+                LinkOpen::Hide | LinkOpen::Browser => {}
+            }
+        }
+        assert_wire(&contract, "link_open", &link_opens);
+        checked.insert("link_open");
 
         {
             use crate::missions::{

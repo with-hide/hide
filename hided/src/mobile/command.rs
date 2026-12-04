@@ -508,6 +508,10 @@ mod tests {
                 self.0.lock().unwrap().push((key.to_owned(), message));
                 true
             }
+
+            fn reads_lines(&self, _: &str) -> bool {
+                true
+            }
         }
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());

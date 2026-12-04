@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::*;
 use crate::agent_sleep::{
-    Awake, DECISION_INTERVAL_MS, LetterWaits, SLEEP_RETRY_BACKOFF_MS, Settled, SleepCause,
+    Awake, DECISION_INTERVAL_MS, PaneSessions, SLEEP_RETRY_BACKOFF_MS, Settled, SleepCause,
     SleepMachine, SleepPhase, SleepRecord, SleepScope, WakeMode, valid_after_hours,
 };
 use crate::agent_sleep_engine::{self, SleepTarget, WakeOutcome, WakeRequest};
@@ -205,14 +205,18 @@ impl Runtime {
             .iter()
             .map(|(pane_id, backoff)| (pane_id.clone(), backoff.until_unix_ms))
             .collect::<HashMap<_, _>>();
-        // Sleep set to Off sleeps nothing, so no letter is read for it; a
-        // store that could not load keeps no letter.
-        let letters = match (
+        // Sleep set to Off sleeps nothing, so no letter or Conductor is read
+        // for it; a store that could not load keeps no letter, and names no
+        // Conductor, which the minute after it loads does.
+        let (letters, conductors) = match (
             self.snapshot.ui_state.agent_sleep_after_hours,
             &self.delivery_ledger,
         ) {
-            (Some(_), Ok(ledger)) => LetterWaits::of(ledger),
-            _ => LetterWaits::default(),
+            (Some(_), Ok(ledger)) => (
+                PaneSessions::letters(ledger),
+                PaneSessions::conductors(ledger, &self.missions.book),
+            ),
+            _ => (PaneSessions::default(), PaneSessions::default()),
         };
         let queued = self.input_queue_panes();
         let awake = Awake {
@@ -220,6 +224,7 @@ impl Runtime {
             backoff_until: &backoff_until,
             letters: &letters,
             queued: &queued,
+            conductors: &conductors,
         };
         let store = &self.snapshot.ui_state.agent_sleep;
         let due = store.due(
@@ -241,7 +246,8 @@ impl Runtime {
 
     /// Memory pressure's part of the minute decision: while the machine
     /// reports warning or critical, the one agent there that has rested
-    /// longest, half an hour at least, sleeps, by the same end and within the
+    /// longest, half an hour at least, sleeps, an open mission's Conductor
+    /// only when no other agent there can, by the same end and within the
     /// same cap as every other sleep; the hours rule's own picks (`taken`)
     /// are not counted twice. The level is the last answer the machine's
     /// coordinator read off the lock; a failed or stale one sleeps nothing.

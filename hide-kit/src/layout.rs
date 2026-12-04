@@ -439,6 +439,13 @@ pub fn product_analytics_id(state_dir: &Path) -> PathBuf {
     state_dir.join(PRODUCT_ANALYTICS_ID)
 }
 
+/// The asks of 내 차례 the daemon's notifier already rang, oldest first and
+/// capped, so a line never rings twice for one ask across a restart
+/// (mission-126); its owner is `hided::notifier::Rung`.
+pub fn notices_rung(state_dir: &Path) -> PathBuf {
+    state_dir.join("notices-rung.json")
+}
+
 pub fn usage_store(state_dir: &Path) -> PathBuf {
     state_dir.join(USAGE_STORE)
 }

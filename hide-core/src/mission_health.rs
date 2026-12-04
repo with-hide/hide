@@ -1187,31 +1187,6 @@ pub(crate) fn held_of(mission: &Mission, node: Node<'_>) -> Option<(HeldReason, 
     ))
 }
 
-/// Whether the operator was told of what holds `mission`'s node `at`.
-pub(crate) fn held_notified(mission: &Mission, at: usize) -> bool {
-    let node = mission.node_at(at);
-    node.attention
-        .as_ref()
-        .is_some_and(|attention| attention.notified)
-        || mission
-            .wakes
-            .iter()
-            .any(|wake| wake.node == node.key && wake.standing() && wake.notified)
-}
-
-/// Marks what holds `mission`'s node `at` told to the operator.
-pub(crate) fn mark_held_notified(mission: &mut Mission, at: usize) {
-    let key = mission.nodes[at].key.clone();
-    if let Some(attention) = mission.nodes[at].attention.as_mut() {
-        attention.notified = true;
-    }
-    for wake in &mut mission.wakes {
-        if wake.node == key && wake.standing() {
-            wake.notified = true;
-        }
-    }
-}
-
 /// The nodes of `mission` whose cell stands unresolved and owes its
 /// Conductor a move now (`held_of`): on a node not dropped and not excused
 /// where a stall is (`stall_excused`), so a node whose only wait is its gate,

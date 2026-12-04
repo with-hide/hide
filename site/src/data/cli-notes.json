@@ -407,7 +407,7 @@
     "example": "hide checkout remove ../hide-fix-login --delete-branch"
   },
   "file open": {
-    "line": "Shows a file to the operator in Hide's View as a tab, where it waits until they look at it; it needs Hide's window open, and while the operator is looking at another pane of your checkout, the file waits in your session's Files list instead of taking the screen. A program outside Hide's panes and outside every project names the project with --repo <path>.",
+    "line": "Shows a file to the operator in Hide's View as a tab, where it waits until they look at it, an HTML file as its page unless --source asks for its text; it needs Hide's window open, and while the operator is looking at another pane of your checkout, the file waits in your session's Files list instead of taking the screen. A program outside Hide's panes and outside every project names the project with --repo <path>.",
     "example": "hide file open docs/spec.md"
   },
   "diff open": {

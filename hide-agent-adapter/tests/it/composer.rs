@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use hide_agent_adapter::composer::{Miss, PANE_FLOOR_COLUMNS, Verdict};
+use hide_agent_adapter::composer::{Input, Miss, PANE_FLOOR_COLUMNS, Verdict};
 use hide_agent_adapter::{ADAPTERS, AgentId};
 
 fn screen(name: &str) -> String {
@@ -197,8 +197,13 @@ fn claude_reads_its_suggestion_as_empty_and_anything_typed_or_taken_as_text() {
     }
     let pasted = screen("claude-2.1.332-suggest-4-pasted");
     assert!(claude.holds(&pasted, "line one\nline two\nline three\nline four\n"));
+    let suggested = screen("claude-2.1.332-suggest-0-suggested");
+    assert_eq!(
+        claude.draft_or_empty(&suggested, "CI 결과 알려줘"),
+        Ok(false)
+    );
     let taken = screen("claude-2.1.332-suggest-6-taken");
-    assert!(claude.holds(&taken, "CI 결과 알려줘"));
+    assert_eq!(claude.draft_or_empty(&taken, "CI 결과 알려줘"), Ok(true));
 }
 
 /// omp 19.2.1 in the agent journey's pane at 80 columns on Linux on
@@ -659,4 +664,95 @@ fn every_measured_agent_takes_one_paste_except_grok_on_windows() {
     assert!(AgentId::Grok.takes_one_paste(false));
     assert!(!AgentId::Grok.takes_one_paste(true));
     assert!(!AgentId::Cursor.takes_one_paste(false));
+}
+
+/// Who put what a composer shows there (`hide pane read`'s `input`): the
+/// agent's own guess at the next prompt is a suggestion, never typed, on
+/// every agent that draws one in a pen of its own; text no drawing explains
+/// is typed; and where Hide cannot tell, because the agent's guess has no
+/// pen of its own or no composer is on the screen, the author is unknown
+/// (with-hide/hide thread 10: a Claude Code suggestion told to the operator
+/// as their unsent words).
+#[test]
+fn a_composer_names_a_suggestion_typed_text_and_an_author_it_cannot_tell() {
+    let suggestion = |text: &str| Input::Suggestion(text.to_owned());
+    let typed = |text: &str| Input::Typed(text.to_owned());
+    let claude = AgentId::ClaudeCode.adapter().composer.supported().unwrap();
+    for (name, want) in [
+        (
+            "claude-2.1.332-suggest-0-suggested",
+            suggestion("CI 결과 알려줘"),
+        ),
+        ("claude-2.1.332-suggest-1-typed", typed("abc")),
+        (
+            "claude-2.1.332-suggest-2-erased",
+            suggestion("CI 결과 알려줘"),
+        ),
+        ("claude-2.1.332-suggest-6-taken", typed("CI 결과 알려줘")),
+        // Its start hint is drawn dim too: the agent's words, not typed.
+        (
+            "claude-0-empty",
+            suggestion("Try \"write a test for actions.ts\""),
+        ),
+        ("claude-1-typed", typed("hello 안녕하세요")),
+    ] {
+        assert_eq!(claude.input(&screen(name)), want, "{name}");
+    }
+    let grok = AgentId::Grok.adapter().composer.supported().unwrap();
+    for console in ["suggest", "legacy"] {
+        let name = format!("grok-{console}-0-suggested");
+        assert!(
+            matches!(grok.input(&screen(&name)), Input::Suggestion(text) if !text.is_empty()),
+            "{name}"
+        );
+        // Typed letters before the rest of the guess are typed, the rest not.
+        let name = format!("grok-{console}-6-typed-prefix");
+        let Input::Typed(text) = grok.input(&screen(&name)) else {
+            panic!("{name}: typed");
+        };
+        let Input::Suggestion(guess) = grok.input(&screen(&format!("grok-{console}-0-suggested")))
+        else {
+            unreachable!()
+        };
+        assert!(
+            guess.starts_with(&text) && guess != text,
+            "{name}: {text:?} is the typed start of {guess:?}"
+        );
+    }
+    let codex = AgentId::Codex.adapter().composer.supported().unwrap();
+    assert_eq!(
+        codex.input(&screen("codex-0-empty")),
+        Input::Empty,
+        "a fixed hint is no suggestion"
+    );
+    assert_eq!(
+        codex.input(&screen("codex-1-typed")),
+        typed("hello 안녕하세요")
+    );
+    let omp = AgentId::Omp.adapter().composer.supported().unwrap();
+    assert_eq!(
+        omp.input(&screen("omp-19.2.1-predicted")),
+        Input::Unknown(Some("JOURNEY-FB3D0CB2".to_owned())),
+        "a guess in a pen typed text can take has no author Hide can tell"
+    );
+    assert_eq!(
+        omp.input(&screen("omp-1-typed")),
+        Input::Unknown(Some("hello 안녕하세요".to_owned())),
+        "nor has a draft in the same composer"
+    );
+    for (agent, name) in [
+        (AgentId::ClaudeCode, "claude"),
+        (AgentId::Codex, "codex"),
+        (AgentId::Grok, "grok"),
+        (AgentId::Pi, "pi"),
+        (AgentId::Omp, "omp"),
+        (AgentId::Antigravity, "agy"),
+    ] {
+        let composer = agent.adapter().composer.supported().expect(name);
+        assert_eq!(
+            composer.input("plain output\nno composer here"),
+            Input::Unknown(None),
+            "{name}: no composer"
+        );
+    }
 }

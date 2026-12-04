@@ -33,6 +33,7 @@ import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
+import { CompactionLine } from "../conversation/compaction-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
@@ -67,7 +68,7 @@ export type ThreadPartActions = {
   /** Puts a message's or a code block's words on the clipboard (Doop E2). */
   onCopy: CopyText;
   /** A file path the session's words name, pressed (feedback 2 frame M [2]); without it paths stay words. */
-  onFile?: (file: FoundAnswerPath) => void;
+  onFile?: (file: FoundAnswerPath, external: boolean) => void;
   /** Where the session's words were written, its machine and its own folder, where its relative paths are read: its pane's while the pane is there, its record's once it is gone; without it paths stay words. */
   place?: AnswerPlace | null;
 };
@@ -76,7 +77,7 @@ export type ThreadPartActions = {
 /** `place` is where the session's relative paths are read (null when its file paths stay words), `file` what a file chip's press does. */
 /** `machine` is where the session runs, from which a picture the operator sent it is read back (this one when null). */
 /** `mention` is what a press on a session or project its words name does (`@session(<id> <name>)`): a session goes to it, a project's chip opens nothing here. */
-type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath) => void; machine: string | null; mention: MentionPress };
+type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath, external: boolean) => void; machine: string | null; mention: MentionPress };
 
 /**
  * A `hide` call drawn as the Hide part it made (D-72, D-75, B26), with no
@@ -223,7 +224,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
 
 /**
  * What one row draws (mockup v3 sections 1-5, the activity rail's option B): the operator's words, a piece of the
- * agent's words, the views a turn opened, a question line or the foot; or a step on its message's rail (`link`): a
+ * agent's words, the views a turn opened, a question line, where the agent compacted or the foot; or a step on its message's rail (`link`): a
  * run's thought and counts or one of its opened calls, a new session or a mission, a letter, a session's end, or where
  * background work ended.
  */
@@ -270,6 +271,8 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => onToggle(row.key)} lead={false} />
         </RailItem>
       );
+    case "compaction":
+      return <CompactionLine />;
     case "foot":
       return foot(row.live);
   }
@@ -300,8 +303,8 @@ const AGENT: Sender = { kind: "agent" };
  * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and a letter from another
  * session and the end Hide's doorbell wrote for a session that ended are that session's; the agent's words, its calls and
  * their lines, the letters it sent, what Hide did, the Views, a question and the foot are the agent's message; a letter
- * no one can be named for, where background work ended and the word an interrupted turn leaves stand in the messages'
- * column as no one's.
+ * no one can be named for, where background work ended, where the agent compacted and the word an interrupted turn
+ * leaves stand in the messages' column as no one's.
  */
 function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | null {
   switch (row.kind) {
@@ -315,6 +318,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
     case "end":
       return peerWriter(row.end.session, row.end.atMs, bots);
     case "background":
+    case "compaction":
       return null;
     case "run":
     case "work":
@@ -734,7 +738,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
   const latest = useRef({ onCopy, onFile, onSession });
   latest.current = { onCopy, onFile, onSession };
   const copy = useCallback<CopyText>((text, what) => latest.current.onCopy(text, what), []);
-  const file = useCallback((found: FoundAnswerPath) => latest.current.onFile?.(found), []);
+  const file = useCallback((found: FoundAnswerPath, external: boolean) => latest.current.onFile?.(found, external), []);
   const mention = useCallback<MentionPress>((named) => (named.kind === "session" ? () => latest.current.onSession({ name: named.name, mark: named.mark ?? null, agent_kind: named.agent_kind ?? null, pane_id: named.id }) : undefined), []);
   return useMemo(() => ({ copy, place: onFile ? place : null, file, machine, mention }), [copy, place, onFile, file, machine, mention]);
 }

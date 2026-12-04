@@ -146,7 +146,7 @@ The app writes `hide-debug-taps` when the last step is pressed, and the script w
 The raw captures come back to this Mac and `mobile/scripts/store-shots.mjs compose-android` frames each in a device frame with its headline, as the iOS shots are, and writes the layout `supply` reads under `HIDE_STORE_SHOTS_OUT` (default `agents/runs/android-mission/store-assets`): `<locale>/images/phoneScreenshots/<file>.png` at 1080x1920 (24-bit, no alpha), `<locale>/images/featureGraphic.png` at 1024x500 (24-bit, the first shot's capture beside its words) and `<locale>/images/icon.png` at 512x512 (32-bit; the iOS app's icon art, which is a full square of the Android icon's background and owl).
 `compose-android` refuses a capture that is not 1080x1920, so a capture of another device or a failed screenshot is never framed.
 The shots carry no notification: the app's notifications are the system's own and are not part of a screen capture.
-The images are run artifacts and are never committed ([AGENTS.md](../../AGENTS.md#evidence-belongs-outside-the-repository)).
+The images are run artifacts and are never committed ([Evidence](../contributing/pull-requests.md#evidence)).
 
 ### In CI
 

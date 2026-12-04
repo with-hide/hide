@@ -1,14 +1,14 @@
 import { createContext, useContext, type ReactNode } from "react";
 
-// A floating surface (menu, popover, select, tooltip) draws --popover, the
-// ⌘K palette's step, the same as a modal's. Opened inside a modal it would
-// melt into the modal, so a modal marks what it holds and a floating surface
-// opened there sets --popover to --popover-nested, one step above the modal:
-// a menu always stands one step above the surface it opened on. React context
-// crosses the portal a floating surface renders through, which a CSS variable
-// set on the modal would not.
+// A floating surface (menu, popover, select, tooltip) draws --popover over the
+// page and --popover-nested inside a modal, where it stands above --dialog.
+// React context crosses the portal a floating part renders through, which a
+// CSS variable set on the modal would not.
 
 const InModal = createContext(false);
+
+export const modalSurfaceClass = "border-dialog-border bg-dialog shadow-modal";
+export const modalCardClass = `${modalSurfaceClass} rounded-lg dark:rounded-dialog`;
 
 /** Wraps a modal's content, so a floating surface opened from it draws one step above it. */
 export function ModalSurface({ children }: { children: ReactNode }) {

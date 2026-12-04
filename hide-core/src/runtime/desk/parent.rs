@@ -2848,7 +2848,6 @@ pub(super) mod tests {
             unreceived_by: None,
             path: Vec::new(),
             checkout: None,
-            human_notice: false,
         }];
         bot.runtime.snapshot.navigator.agents = vec![session, below];
         bot.runtime.desk_note_session_asks();
@@ -3180,7 +3179,6 @@ pub(super) mod tests {
             unreceived_by: None,
             path: Vec::new(),
             checkout: None,
-            human_notice: false,
         };
         bot.row(|row| {
             row.set_activity("working");

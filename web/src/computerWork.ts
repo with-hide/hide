@@ -9,6 +9,7 @@
 
 import type { Actions } from "./actions";
 import type { AgentKind } from "./agentPicker";
+import { openOwnLine } from "./agentNotices";
 import { guestPaneAddress } from "./guestWork";
 import { pairedMachines } from "./pairing";
 import { remotePaneAddress, remotePaneOf } from "./remote";
@@ -169,7 +170,7 @@ function makeStart(actions: Pick<Actions, "startAgent" | "createWorktree">, rest
 const kindOf = (work: Start) => ("checkout" in work.place ? "agent_start" : "worktree_create");
 
 export type ComputerWorkDeps = {
-  actions: Pick<Actions, "openListedAgent" | "openGuestPane" | "startAgent" | "createWorktree" | "createWorkspace">;
+  actions: Pick<Actions, "openListedAgent" | "openGuestPane" | "startAgent" | "createWorktree" | "createWorkspace" | "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread">;
   rest: () => SnapshotRest | null;
   /** Calls back on each snapshot; returns the unsubscribe. */
   subscribe: (listener: () => void) => () => void;
@@ -258,6 +259,7 @@ export function takeComputerWork(bridge: Pick<RemoteBridge, "onWork" | "workResu
     if (Date.now() >= current.until) {
       pending = null;
       if (work.op === "start") report(work, { request: work.request, outcome: "late" });
+      else if (work.op === "open") deps.note(`open from another computer: its ${work.line.kind} came too late; nothing opened`);
       else {
         deps.note(`show from another computer: ${work.pane} came too late; nothing opened`);
         if (work.request !== undefined) bridge.workResult?.({ request: work.request, outcome: "late" });
@@ -265,6 +267,11 @@ export function takeComputerWork(bridge: Pick<RemoteBridge, "onWork" | "workResu
       return;
     }
     if (!rest || !deps.connected() || !deps.open()) return;
+    if (work.op === "open") {
+      pending = null;
+      openOwnLine(deps.actions, work.line);
+      return;
+    }
     if (work.op === "show") {
       pending = null;
       if (work.request === undefined) return deps.actions.openListedAgent(work.pane);
@@ -322,7 +329,7 @@ export function takeComputerWork(bridge: Pick<RemoteBridge, "onWork" | "workResu
     // The same start asked again is the one already taken.
     if (work.op === "start" && (sent.has(work.request) || (pending?.work.op === "start" && pending.work.request === work.request))) return;
     if (pending?.work.op === "start") report(pending.work, { request: pending.work.request, outcome: "late" });
-    else if (pending?.work.request !== undefined) bridge.workResult?.({ request: pending.work.request, outcome: "late" });
+    else if (pending?.work.op === "show" && pending.work.request !== undefined) bridge.workResult?.({ request: pending.work.request, outcome: "late" });
     pending = { work, until: Date.now() + TAKE_WITHIN_MS, add: null };
     step();
   });

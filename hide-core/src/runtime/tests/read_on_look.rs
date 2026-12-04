@@ -1235,7 +1235,7 @@ fn a_device_rows_read_plan_review_stays_read_while_its_agent_rests_on_work_and_a
         publish(runtime);
     };
     // t1's device row as published, and the notices it sends.
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     let mut shown = |runtime: &Runtime| {
         let row = runtime
             .snapshot
@@ -1309,7 +1309,7 @@ fn a_device_rows_read_plan_review_stays_read_while_its_agent_rests_on_work_and_a
         ("done".into(), true, 1),
         "a turn that ends with nothing in progress is news"
     );
-    assert_eq!(notices.len(), 1);
+    assert!(notices.is_empty(), "news to read is never a notice");
     arrive(&mut runtime, ("done", 5), ("idle", 2), "t1");
     arrive(&mut runtime, ("done", 5), ("idle", 2), "t2");
     let (again, _) = shown(&runtime);

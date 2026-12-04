@@ -62,7 +62,7 @@ Run `node scripts/check-design-contract.mjs` before delivery.
 The public `design-contract.yml` workflow runs this same entrypoint and the contrast regression suite.
 
 - `check-web-tokens.mjs` refuses literal colors, sizes, radii and unchosen Tailwind values in web source.
-- `check-token-contrast.mjs` checks terminal text and secondary text against their backgrounds, and each see-through fill composited over every surface it can sit on, in both palettes and modes.
+- `check-token-contrast.mjs` checks terminal text and secondary text against their backgrounds, the dialog's text and outer edge against its surface, and each see-through fill composited over every surface it can sit on, in both palettes and modes.
 - `check-agent-logos.mjs` checks bundled agent marks against their public registries and asset manifest.
 - `check-ui-parts.mjs` refuses a raw control or layer outside `web/src/components/ui` beyond each file's count in `scripts/ui-parts-baseline.json`, and asks for `--update` when a count went down ([DESIGN_GUIDE.md](DESIGN_GUIDE.md#three-rules)).
 

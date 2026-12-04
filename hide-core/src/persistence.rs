@@ -8,12 +8,12 @@ use hide_platform::fs::identity::{self, FileId};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AgentLogoMode, ColorTheme, DeviceRegistration, OverviewGraphChoices, PRACTICE_CHAPTER_LIMIT,
-    PRACTICE_STEP_LIMIT, PaneCompletion, PaneReadRecord, PaneTurnRowMode, PracticeProgress,
-    RightPanelSection, SidebarLens, SidebarProject, TaskView, ThemePreference, UiStateSnapshot,
-    WorkspaceRegistration, default_accent_hex, default_font_size, default_pane_text_scale,
-    default_panel_visible, default_sidebar_width, default_terminal_font_size,
-    practice_chapter_id_valid,
+    AgentLogoMode, ColorTheme, DeviceRegistration, LinkOpen, OverviewGraphChoices,
+    PRACTICE_CHAPTER_LIMIT, PRACTICE_STEP_LIMIT, PaneCompletion, PaneReadRecord, PaneTurnRowMode,
+    PracticeProgress, RightPanelSection, SidebarLens, SidebarProject, TaskView, ThemePreference,
+    UiStateSnapshot, WorkspaceRegistration, default_accent_hex, default_font_size,
+    default_pane_text_scale, default_panel_visible, default_sidebar_width,
+    default_terminal_font_size, practice_chapter_id_valid,
 };
 
 const UI_STATE_SCHEMA_VERSION: u32 = 1;
@@ -168,6 +168,10 @@ struct StoredUiState {
     /// before the color theme existed, which loads as Hide (D-04).
     #[serde(default)]
     color_theme: Option<String>,
+    /// `hide` or `browser`, kept as text for the same reason as `theme`;
+    /// absent in a store written before the choice existed, which loads as Hide.
+    #[serde(default)]
+    link_open: Option<String>,
     #[serde(default)]
     interface_language: Option<serde_json::Value>,
     #[serde(default)]
@@ -188,9 +192,6 @@ struct StoredUiState {
     rail_counts_shown: bool,
     #[serde(default)]
     product_active_days: crate::product_analytics::ActiveDays,
-    /// Absent in a store from before the split: keep the old shared choice.
-    #[serde(default)]
-    desktop_notifications_done: Option<bool>,
     #[serde(default)]
     screen_intros_seen: BTreeSet<crate::model::ScreenIntro>,
     #[serde(default = "default_sidebar_width")]
@@ -451,6 +452,8 @@ pub enum UnrecognizedField {
     Theme,
     /// The color theme; Hide was used.
     ColorTheme,
+    /// Where a web link opens; Hide was used.
+    LinkOpen,
     /// The agent logo mode; hidden was used.
     AgentLogoMode,
     /// The pane turn row mode; one line was used.
@@ -670,6 +673,13 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             ColorTheme::Hide
         }),
     };
+    let link_open = match stored.link_open.as_deref() {
+        None => LinkOpen::Hide,
+        Some(value) => LinkOpen::parse(value).unwrap_or_else(|| {
+            unrecognized.push(UnrecognizedField::LinkOpen);
+            LinkOpen::Hide
+        }),
+    };
     let agent_logo_mode = match stored.agent_logo_mode.as_deref() {
         None => AgentLogoMode::Hidden,
         Some(value) => AgentLogoMode::parse(value).unwrap_or_else(|| {
@@ -841,6 +851,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             agent_logo_mode,
             pane_turn_row_mode,
             color_theme,
+            link_open,
             interface_language: stored.interface_language,
             usage: stored.usage.restored(),
             agent_onboarding: stored.agent_onboarding,
@@ -851,9 +862,6 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             product_analytics_enabled: stored.product_analytics_enabled,
             rail_counts_shown: stored.rail_counts_shown,
             product_active_days: stored.product_active_days,
-            desktop_notifications_done: stored
-                .desktop_notifications_done
-                .unwrap_or(stored.desktop_notifications),
             screen_intros_seen: stored.screen_intros_seen,
             sidebar_width: stored.sidebar_width,
             font_size: stored.font_size,
@@ -1057,6 +1065,7 @@ pub fn save(
         agent_logo_mode: Some(state.agent_logo_mode.as_str().to_owned()),
         pane_turn_row_mode: Some(state.pane_turn_row_mode.as_str().to_owned()),
         color_theme: Some(state.color_theme.as_str().to_owned()),
+        link_open: Some(state.link_open.as_str().to_owned()),
         interface_language: state.interface_language.clone(),
         usage: state.usage.clone(),
         agent_onboarding: state.agent_onboarding,
@@ -1067,7 +1076,6 @@ pub fn save(
         product_analytics_enabled: state.product_analytics_enabled,
         rail_counts_shown: state.rail_counts_shown,
         product_active_days: state.product_active_days,
-        desktop_notifications_done: Some(state.desktop_notifications_done),
         screen_intros_seen: state.screen_intros_seen.clone(),
         sidebar_width: state.sidebar_width,
         font_size: state.font_size,

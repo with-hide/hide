@@ -21,7 +21,7 @@ For the look only, this replaces 0042's "says nothing of its focus" and PRD devi
 Every input of the operator's look lives in `hide-core/src/runtime/look.rs`, on screens: this machine's own windows, taken together (`LookScreen::Own`), and each paired machine's view of this one, by that machine's key (`LookScreen::View`).
 Each screen has the same two levels: whether it shows now, and what it draws while it holds the keyboard, the Workspace screen or Desk's desk (`FocusScreen`).
 A row is read while the screen its focus was chosen on shows ([status-model.md](../status-model.md#hide-owns-the-read-axis-at-pane-level)); a View in front of the Workspace and the tab in front of Desk's desk are seen while a screen that shows holds the keyboard drawing it (`LookInputs::keyboard_draws`), on every screen by the same rule ([status-model.md](../status-model.md#a-view-to-look-at)).
-Every screen draws the core's one front Workspace and one Desk's desk, so two screens holding the keyboard at once see the View in front of each.
+Every screen draws the core's one front Workspace and the one desk of Desk's in front (the room's or a thread's, [0032](0032-desk.md)), so two screens holding the keyboard at once see the View in front of each.
 A feature reads only what `look.rs` answers (`looking_focus` and `chosen_shows` for a row, `keyboard_draws` for a View, `any_shows` and `shown_there` for agent sleep) and never an input; `Runtime::window_focus` is gone.
 
 **The view's keyboard.**

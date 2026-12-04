@@ -126,6 +126,10 @@ export type SnapshotSections =
   | PaneTurnRowMode
   | PaneTurnRowModeSetPayload
   | ColorThemeSetPayload
+  | LinkOpen
+  | LinkOpenSetPayload
+  | HtmlForm
+  | ViewShowAsPayload
   | TerminalFrame
   | AgentNotice
   | DesktopNoticesPayload
@@ -157,6 +161,14 @@ export type PaneTurnRowMode = "one_line" | "two_lines" | "off";
  * The palette every window draws in, `ui_state.color_theme`: hide is the landing page's Owl Field colors and the default (a store without the field opens hide), neutral the grey chrome. Independent of `ui_state.theme`, which picks light, dark or system. A stored value the core does not know opens hide with the diagnostic ui_state.color_theme_unknown.
  */
 export type ColorTheme = "hide" | "neutral";
+/**
+ * Where a plain click on a web link opens, `ui_state.link_open`: hide as a browser display (in the Workspace in front, or on Hide Bot's desk in a bot's room) and the default (a store without the field opens hide), browser in the default browser. Cmd-click (Ctrl off macOS) always opens the other way. Files and folders are not covered. A stored value the core does not know opens hide with the diagnostic ui_state.link_open_unknown.
+ */
+export type LinkOpen = "hide" | "browser";
+/**
+ * What a View of an HTML file shows: its page or its source text.
+ */
+export type HtmlForm = "page" | "source";
 /**
  * What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.
  */
@@ -826,6 +838,23 @@ export interface ColorThemeSetPayload {
   color_theme: ColorTheme;
 }
 /**
+ * Payload of link_open_set. This event alone edits where a web link opens; ui_state_update never changes it, a value outside linkOpen is refused, and the current value again saves nothing.
+ */
+export interface LinkOpenSetPayload {
+  link_open: LinkOpen;
+}
+/**
+ * Payload of view_show_as. The View display_id of workspace, which shows a checkout's HTML file as its page or its source, turns into the other form in place: the same tab, where it stands. A source with unsaved work does not turn into its page.
+ */
+export interface ViewShowAsPayload {
+  workspace: {
+    device_id: string;
+    path: string;
+  };
+  display_id: string;
+  form: HtmlForm;
+}
+/**
  * Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; both reach the pane's node directly and never the core.
  */
 export interface TerminalFrame {
@@ -837,7 +866,7 @@ export interface TerminalFrame {
   terminal_sequence: number;
 }
 /**
- * Payload of an agent_notice frame (PRD first-run-onboarding D-09): the daemon judged the agents' latest change the way the phone's push does. Each notice is a root agent that newly needs the operator or has finished; clear lists the tags of notifications to withdraw because the operator has seen that agent. Whether a notification shows, and its words, is the window's and the host's to decide. A notice goes to one place (PRD device-connect-iroh D-60): the frame carries this machine's own only while someone uses this computer, and one a machine this computer may open handed over because no one is at that machine, which carries `peer` and a tag of the form `peer:<connection id>|<that machine's tag>`; opening it shows that agent's pane on that machine's screen, or selects that machine's tile where the window draws no screen of it. `phones` says a phone was paired with a machine this computer may open (PRD device-connect-iroh D-70): the window shows it whichever notification switch is on and whoever is at this computer, named by that machine and the phone.
+ * Payload of an agent_notice frame (PRD first-run-onboarding D-09, mission-126): the daemon's one notifier rings each line that enters 내 차례 once, and nothing else. Each notice is one line, a root agent or a line no agent row carries (`kind`), or several lines that entered together as one (`kind` `list`, `count` lines, worded by its first); clear lists the tags of notifications to withdraw because their lines left 내 차례. Whether a notification shows, and its words, is the window's and the host's to decide. A notice goes to one place (PRD device-connect-iroh D-60): the frame carries this machine's own only while someone uses this computer, and one a machine this computer may open handed over because no one is at that machine, which carries `peer` and a tag of the form `peer:<connection id>|<that machine's tag>`; opening it shows that agent's pane on that machine's screen, or selects that machine's tile where the window draws no screen of it. `phones` says a phone was paired with a machine this computer may open (PRD device-connect-iroh D-70): the window shows it whichever notification switch is on and whoever is at this computer, named by that machine and the phone.
  */
 export interface AgentNotice {
   notices: {
@@ -849,7 +878,18 @@ export interface AgentNotice {
     device_id: string;
     pane_id: string;
     title: string;
+    /**
+     * `needs_you`; `done` only on a notice an older machine handed over, which the window does not show.
+     */
     state: "needs_you" | "done";
+    /**
+     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
+     */
+    kind?: "agent" | "mission" | "bot" | "automation" | "list";
+    /**
+     * How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.
+     */
+    count?: number;
     place: string;
     /**
      * The root row's status word code, or `look` for a View the operator has not looked at, worded as the eye mark (`To look at`, `볼 것`) with the View's name as detail. Optional for older frames.
@@ -933,6 +973,13 @@ export interface AgentNotice {
   }[];
   clear: string[];
   /**
+   * A complete set of turn notification tags that stand for one connected computer. The desktop host closes only that computer's other turn notifications.
+   */
+  peer_notice_state?: {
+    peer: string;
+    kept: string[];
+  };
+  /**
    * Phones newly paired with a machine this computer may open, each told once: `peer` is that machine's connection id (`navigator.peers[].key`), `phone` the name it gave the phone (at most 64 characters), and `tag` the notification's tag, of the form `peer:<connection id>|phone|<name>`. Absent when there are none.
    */
   phones?: {
@@ -942,12 +989,12 @@ export interface AgentNotice {
   }[];
 }
 /**
- * Payload of the `desktop_notices` client event, accepted only from a desktop window and never sent to the core: wanted says whether this window shows agent notifications. The daemon judges agent changes while any window wants them, and a window's closing withdraws its wish; turning on announces nothing that was already waiting.
+ * Payload of the `desktop_notices` client event, accepted only from a desktop window and never sent to the core: wanted says whether this window shows the notices of 내 차례. The daemon rings this computer while any window wants them, and a window's closing withdraws its wish; turning on announces nothing that was already waiting.
  */
 export interface DesktopNoticesPayload {
   wanted: boolean;
   /**
-   * Needs You enabled in this window; absent on older clients means wanted.
+   * Sent by a window from before the Done notice was removed, whose Needs You switch it was; the window wants notices only when both are true. Absent means wanted.
    */
   needs_you?: boolean;
 }
