@@ -89,7 +89,7 @@ export function HideBotsScene({ at }: SceneProps) {
   const made = at >= MADE;
   const opened = at >= OPENED;
   const asks = at >= ASKS;
-  const tiles = [told.hide, told.review, ...(made ? [told.deploy] : [])].map((one) => ({ bot: one, unread: one.id === told.review.id, turn: asks && one.id === DEPLOY_ID }));
+  const tiles = [told.hide, told.review, ...(made ? [told.deploy] : [])].map((one) => ({ bot: one, unread: one.id === told.review.id, turn: asks && one.id === DEPLOY_ID, working: at >= POSTED && one.id === DEPLOY_ID }));
   const posts = opened ? postsAt(at, told) : [];
   const glance = useMemo(() => sceneGlance(at, told), [at, told]);
   const titles: Record<number, string> = { 9: told.post, 10: told.askPost };

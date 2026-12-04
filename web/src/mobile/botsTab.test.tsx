@@ -140,6 +140,8 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
     expect(q('[data-phone-tab="bots"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await click('[data-phone-tab="bots"]');
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);
+    // A reply not read is green, as the desktop's tile (operator 2026-12-04); blue means work in progress.
+    expect(document.querySelector('[data-phone-bot="notes"] [data-bot-dot="unread"]')?.className).toContain("bg-success");
     expect(q("[data-phone-bot=hide] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("hide");
     expect(q("[data-phone-bot=deploy] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("fox:teal");
     expect(q("[data-phone-start]")).toBeNull();
@@ -148,6 +150,28 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
     await serve({ type: "bots", bots: [], rows: [] });
     expect(q('[data-phone-tab="bots"]')).toBeNull();
     expect(q("[data-phone-bots]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows a green unread dot alongside an open question and keeps the question's mark after reading", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, rows: [row(12, { unread: true })] });
+    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-bot="deploy"] button');
+    const thread = () => q('[data-phone-thread-row="12"]')!;
+    const left = () => thread().querySelector('[data-bot-dot="unread"]');
+    const face = () => thread().querySelector('[data-bot-face-with-dot="reply"]')!;
+    const status = () => face().querySelector("[data-phone-thread-state]");
+    expect(left()?.className).toContain("bg-success");
+    expect(face().querySelector("[data-bot-face]")).not.toBeNull();
+    expect(status()?.getAttribute("data-mark")).toBe("turn");
+
+    await serve(BOTS);
+    expect(left()).toBeNull();
+    expect(status()?.getAttribute("data-mark")).toBe("turn");
   } finally {
     await unmount();
   }

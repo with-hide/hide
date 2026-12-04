@@ -5,6 +5,7 @@
 // reads them through these and keeps only which room is in front
 // (`deskRoom.bot`).
 
+import type { BotTile } from "./components/sidebar-bots";
 import { DEFAULT_BOT } from "./deskRoom";
 import type { DeskBotEdit } from "./deskThreadCall";
 import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
@@ -69,6 +70,24 @@ export function startedBy(item: { bot?: string | null }): string | null {
 /** One bot's dots and counts (B2, B7). */
 export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): DeskBotThreads | null {
   return section?.bots?.find((one) => one.bot === bot) ?? null;
+}
+
+/**
+ * The sidebar's tiles: each bot with what its dot reads. A bot works while a thread of its wears the core's working
+ * mark on its reply bar (thinking, or a session it started at work); `counts.active` also counts a wait for a seat.
+ * Every such thread is among the core's rows or live rows.
+ */
+export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile<Bot>[] {
+  const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.mark === "going").map(rowBot));
+  return bots.map((bot) => {
+    const own = botThreads(section, bot.id);
+    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: working.has(bot.id) };
+  });
+}
+
+/** The one status the tile and palette show for a bot. */
+export function botTileDot(tile: Pick<BotTile, "turn" | "unread" | "working">): "turn" | "unread" | "working" | null {
+  return tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
 }
 
 /** Whether a row passes a room's project filter (B11): it worked in that project, or in none. */

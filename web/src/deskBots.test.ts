@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
+import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
 import type { DeskBot, DeskJob, DeskThreadRow } from "./snapshot";
 
@@ -127,5 +127,19 @@ describe("a bot's projects, case by case", () => {
     expect(names([CREATOR], CREATOR.id, gone), "its own working project, gone or not, is never named").toBe("");
     expect(names([CREATOR], APP.id, gone)).toBe("(creator)");
     expect(overview(rows, { id: CREATOR.id, name: "creator", gone: true }, gone)).toEqual(["(creator 일하는 곳 4)", "없음 1"]);
+  });
+});
+
+// Operator 2026-12-04: a tile's working dot is a thread that thinks or has a session at work, never a wait for a
+// seat, which the bot's `counts.active` counts too.
+describe("a bot's tile", () => {
+  const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
+  const marked = (number: number, bot: string | undefined, mark: DeskThreadRow["mark"]) => ({ number, bot, mark }) as unknown as DeskThreadRow;
+  const entry = (bot: string) => ({ bot, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false });
+
+  it("works only while a thread of it wears the core's working mark, one older than the listed rows too", () => {
+    const section = { bots: bots.map((bot) => entry(bot.id)), rows: [marked(3, undefined, "going"), marked(4, "b1", "waiting"), marked(5, "b2", "quiet")], live_rows: [marked(1, "b2", "going")] };
+    expect(botTiles(bots, section).map((tile) => [tile.bot.id, tile.working])).toEqual([["hide", true], ["b1", false], ["b2", true]]);
+    expect(botTiles(bots, null).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
   });
 });
