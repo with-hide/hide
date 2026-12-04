@@ -3498,4 +3498,107 @@ pub(super) mod tests {
             ]
         );
     }
+
+    /// Review round 2: a bot's send reads the session's screen right
+    /// before its keys, so an Enter on a highlight an earlier send moved to
+    /// the second row says that row's words; keys that only move say
+    /// nothing; a screen it cannot read leaves only what the key did.
+    #[test]
+    fn a_bot_send_says_the_row_its_session_screen_highlighted() {
+        use crate::model::DeskAnswered;
+        use hide_session::turns::{UserTurnContent, UserTurnFact, UserTurnKind};
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| {
+            row.set_activity("stopped");
+            row.demand = "question".into();
+            row.blocked = true;
+            row.user_turn = Some(UserTurnFact {
+                kind: UserTurnKind::Question,
+                content: Some(UserTurnContent::new("계속할까요?", ["예", "예, 이번만"])),
+            });
+        });
+        let node = bot.runtime.node.as_str().to_owned();
+        let answer = bot
+            .runtime
+            .desk_thread_send_target(1, &node, CHILD_PANE)
+            .unwrap();
+        assert_eq!(
+            answer.offered.ask,
+            Some(crate::operator_input::Ask::Question(2))
+        );
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(bot.runtime));
+        let screen = std::sync::Arc::new(std::sync::Mutex::new(Some(
+            "● 계속할까요?\n   1. 예\n ❯ 2. 예, 이번만\n".to_owned(),
+        )));
+        let engine = {
+            let screen = screen.clone();
+            crate::engine::fake::FakeEngine::start(move |method, _| match method {
+                "read_pane" => match screen.lock().unwrap().clone() {
+                    Some(text) => crate::engine::fake::reply(crate::engine::PaneText {
+                        text,
+                        truncated: false,
+                    }),
+                    None => crate::engine::fake::refused("pane_not_found", "gone"),
+                },
+                _ => crate::engine::fake::reply(()),
+            })
+        };
+        let send =
+            |keys: Vec<crate::engine::keys::PaneKey>, enter: bool| crate::pane_command::Prepared {
+                engine: Some(engine.engine()),
+                step: crate::pane_command::Step::Send {
+                    pane: CHILD_PANE.into(),
+                    raw: CHILD_PANE.into(),
+                    text: None,
+                    keys,
+                    enter,
+                    paste: false,
+                },
+                noted: Some(CHILD_PANE.into()),
+                caller: String::new(),
+                gate: None,
+                agent_kind: None,
+                runtime: std::sync::Arc::downgrade(&shared),
+                thread_answer: Some(answer.clone()),
+            };
+        assert!(
+            send(vec![crate::engine::keys::PaneKey::Down], false)
+                .run()
+                .is_ok()
+        );
+        assert!(send(Vec::new(), true).run().is_ok());
+        *screen.lock().unwrap() = None;
+        assert!(send(Vec::new(), true).run().is_ok());
+        let runtime = shared.lock().unwrap();
+        let kept: Vec<_> = runtime
+            .desk
+            .threads
+            .body(1)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Answered {
+                    sent,
+                    answer,
+                    words,
+                    ..
+                } => Some((sent.clone(), *answer, words.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (
+                    "[enter]".to_owned(),
+                    Some(DeskAnswered::Chose),
+                    Some("2. 예, 이번만".to_owned())
+                ),
+                ("[enter]".to_owned(), Some(DeskAnswered::Chose), None),
+            ]
+        );
+    }
 }
