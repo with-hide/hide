@@ -18,7 +18,7 @@ import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
-import { threadTabPlace } from "./threadTabs";
+import { threadTabPanesKey, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
@@ -779,7 +779,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const section = useShellStore((s) => s.deskThreads);
   const listed = useMemo(() => threadRow(thread, section, older), [thread, section, older]);
   const read = useDeskThreadPage(thread, listed?.rev ?? null, section?.sweep_rev ?? null);
-  const tabbed = useShellStore((s) => threadTabPlace(s.rest, thread) !== null);
+  const tabPanes = useShellStore((s) => threadTabPanesKey(s.rest, thread));
   const row = listed ?? read.page?.row ?? null;
   const session = useUiStore((s) => s.deskRoom.session);
   // The thread's posts' right-click, its first post's in the head too; a quote lands in the replies' box (B12, B14).
@@ -796,6 +796,12 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     return all;
   }, [read.page, live]);
   const tabs = useMemo(() => sessionTabs(read.page, cards), [read.page, cards]);
+  // `작업공간 ↗` while the thread has a tab, led by the sessions standing in it (Doop `Bot group tab 12-04` ④).
+  const workspace = useMemo(() => {
+    if (tabPanes === null) return undefined;
+    const standing = new Set(tabPanes.split("\n"));
+    return { sessions: tabs.filter((tab) => tab.card !== null && tab.pane !== null && standing.has(tab.pane)), onOpen: () => openThreadTab(actions, thread) };
+  }, [tabPanes, tabs, actions, thread]);
   // A session tab past the snapshot's cards and records is drawn from the page's (D-28, B13).
   const threadSessions = useMemo<ThreadSessions>(() => ({ cards: Object.values(cards), records: read.page?.records ?? NO_RECORDS, row }), [cards, read.page?.records, row]);
   const gone = read.state === "gone";
@@ -821,7 +827,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     <AnswerFolders.Provider value={places.folders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} onWorkspace={tabbed ? () => openThreadTab(actions, thread) : undefined} />
+      <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} workspace={workspace} />
       {session !== null ? (
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
