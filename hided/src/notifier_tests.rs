@@ -281,7 +281,7 @@ fn every_kind_of_line_rings_once_and_is_withdrawn_when_it_leaves() {
                     phone: true,
                 },
                 lead: None,
-                restored: false,
+                handed: Vec::new(),
             }],
             "{name}: withdrawn where it went"
         );
@@ -407,7 +407,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
                 phone: false,
             },
             lead: Some(lead),
-            restored: false,
+            handed: Vec::new(),
         }]
     );
 
@@ -577,7 +577,7 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         .map(|index| format!("ask-{index}"))
         .collect();
     rung.extend(&asks);
-    rung.drop_finished(0, &HashSet::from(["ask-0"]));
+    rung.drop_finished(0, &HashSet::from(["ask-0".to_owned()]));
     assert_eq!(rung.len(), RUNG_CAP);
     assert!(rung.contains("ask-0"), "a standing ask is kept");
     assert!(
@@ -585,9 +585,9 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         "the oldest finished go"
     );
     assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
-    let full = rung.save(Vec::new()).unwrap();
+    let full = rung.save(Vec::new(), Vec::new()).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save(Vec::new()).unwrap();
+    let later = rung.save(Vec::new(), Vec::new()).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);
@@ -678,6 +678,11 @@ fn a_standing_ask_survives_the_ledgers_cap_and_never_rings_again() {
     assert_eq!(notices.observe(&alone, at + SETTLE, MS).rings.len(), 1);
 
     // More lines than the ledger keeps come while the first still stands.
+    // Answered: listed, waiting on no one.
+    let answered: Vec<Value> = std::iter::once(standing.clone())
+        .chain((0..RUNG_CAP + 8).map(|index| agent(&format!("w2:p{index}"), false, 10)))
+        .collect();
+    let answered = list(&answered);
     let crowded: Vec<Value> = std::iter::once(standing.clone()).chain(others).collect();
     let crowded = list(&crowded);
     notices.observe(&crowded, at + SETTLE, MS);
@@ -708,8 +713,8 @@ fn a_standing_ask_survives_the_ledgers_cap_and_never_rings_again() {
     );
     assert!(notices.out.len() <= 2);
 
-    // They leave; the first stands on, its ask kept, and rings nothing.
-    let pass = notices.observe(&alone, at + SETTLE * 5, MS);
+    // They are answered; the first stands on, its ask kept, and rings nothing.
+    let pass = notices.observe(&answered, at + SETTLE * 5, MS);
     assert!(pass.rings.is_empty());
     assert_eq!(notices.rung.len(), RUNG_CAP);
     assert_eq!(
@@ -798,7 +803,7 @@ fn a_notice_shown_before_a_restart_is_withdrawn_under_its_own_tag_after_it() {
             "the batch's own tag, where it went (restored late: {restored_late})"
         );
         assert!(
-            pass.withdrawn[0].restored && pass.withdrawn[0].lead.is_some(),
+            pass.withdrawn[0].lead.is_some(),
             "kept from before the restart, with the first line an older computer showed"
         );
     }
@@ -884,4 +889,131 @@ fn notices_that_stand_stay_as_few_as_the_lines_listed() {
     }
     assert_eq!(withdrawn, 19, "each older batch was withdrawn");
     assert_eq!(notices.out.len(), 1);
+}
+
+/// Rule 4 at the cap for a line that is away: an ask of a line in its
+/// grace, restored from the file or vanished in this run, is in use like a
+/// listed one, so filling the ledger with new work never drops it, and the
+/// line back in its grace rings nothing (review of #3528, R1).
+#[test]
+fn an_ask_of_a_line_in_its_grace_survives_the_cap() {
+    let at = Instant::now();
+    let first = agent("w1:p1", true, 5);
+    let crowd = |waits: bool, at: u64, count: usize| -> Vec<Value> {
+        (0..count)
+            .map(|index| agent(&format!("w2:p{index}"), waits, at))
+            .collect()
+    };
+    for restart in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&list(&[]), at, MS);
+        let alone = list(std::slice::from_ref(&first));
+        notices.observe(&alone, at, MS);
+        assert_eq!(notices.observe(&alone, at + SETTLE, MS).rings.len(), 1);
+        // The ledger fills with others that are answered after; the first's
+        // ask is the oldest of it.
+        let waiting: Vec<Value> = std::iter::once(first.clone())
+            .chain(crowd(true, 9, RUNG_CAP - 1))
+            .collect();
+        notices.observe(&list(&waiting), at + SETTLE, MS);
+        assert_eq!(
+            notices
+                .observe(&list(&waiting), at + SETTLE * 2, MS)
+                .rings
+                .len(),
+            1
+        );
+        let answered: Vec<Value> = std::iter::once(first.clone())
+            .chain(crowd(false, 10, RUNG_CAP - 1))
+            .collect();
+        notices.observe(&list(&answered), at + SETTLE * 3, MS);
+        assert_eq!(notices.rung.len(), RUNG_CAP);
+        // The first goes away (its device dropped), and new work comes.
+        let newcomer = agent("w3:p1", true, 11);
+        let mut notices = if restart {
+            notices.save().expect("a write owed").run();
+            let mut restarted = Notifier::new(Rung::load(state));
+            restarted.observe(&list(std::slice::from_ref(&newcomer)), at, MS);
+            restarted
+        } else {
+            let away = list(std::slice::from_ref(&newcomer));
+            notices.observe(&away, at + SETTLE * 4, MS);
+            assert_eq!(
+                notices.observe(&away, at + SETTLE * 5, MS).rings.len(),
+                1,
+                "the new work rings"
+            );
+            notices
+        };
+        assert_eq!(notices.rung.len(), RUNG_CAP, "restart: {restart}");
+        // Back within the grace: the same line, rung already.
+        let back = list(&[first.clone(), newcomer.clone()]);
+        notices.observe(&back, at + SETTLE * 6, MS);
+        assert!(
+            notices.observe(&back, at + SETTLE * 8, MS).rings.is_empty(),
+            "restart: {restart}: the first rings nothing"
+        );
+    }
+}
+
+/// A batch whose line ended before a restart is written without it, so
+/// after the restart its last line's end withdraws it at once, not after
+/// the ended line's grace (review of #3528, R2).
+#[test]
+fn a_batch_written_after_one_of_its_lines_ended_ends_with_its_last() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let asking =
+        |asks: &[&str]| TurnList::of(&Projection::default(), &bots(asks), &OwnAsks::default());
+    let batch = {
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&asking(&[]), at, MS);
+        notices.observe(&asking(&["desk:12:1", "desk:12:2"]), at, MS);
+        let pass = notices.observe(&asking(&["desk:12:1", "desk:12:2"]), at + SETTLE, MS);
+        assert_eq!(pass.rings.len(), 1);
+        notices.save().expect("a write owed").run();
+        // One question answered: the batch now stands for the other alone.
+        assert!(
+            notices
+                .observe(&asking(&["desk:12:2"]), at + SETTLE * 2, MS)
+                .withdrawn
+                .is_empty()
+        );
+        notices.save().expect("the batch's change is written").run();
+        pass.rings[0].notice.key.clone()
+    };
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&asking(&["desk:12:2"]), at, MS);
+    let pass = restarted.observe(&asking(&[]), at + SETTLE, MS);
+    assert_eq!(
+        pass.withdrawn
+            .iter()
+            .map(|withdrawn| &withdrawn.key)
+            .collect::<Vec<_>>(),
+        [&batch]
+    );
+}
+
+/// The notices that stand never pass the cap, a first read after a restart
+/// included, and a file at the cap is read back whole (review of #3528, R7).
+#[test]
+fn the_notices_that_stand_stay_within_the_cap_through_a_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let rows: Vec<Value> = (0..RUNG_CAP + 4)
+        .map(|index| agent(&format!("w1:p{index}"), true, 5))
+        .collect();
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&rows[..RUNG_CAP / 2]), at, MS);
+    notices.save().expect("a write owed").run();
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&list(&rows), at, MS);
+    assert!(restarted.out.len() <= RUNG_CAP, "{}", restarted.out.len());
+    restarted.save().expect("a write owed").run();
+    let again = Notifier::new(Rung::load(state));
+    assert_eq!(again.out.len(), restarted.out.len());
 }

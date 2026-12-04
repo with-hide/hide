@@ -515,6 +515,17 @@ impl DesktopNotices {
                 },
             ) {
                 record("computer", Some(&key));
+                // The computer replaced whatever it showed under this tag:
+                // that notice is no longer the one its close would end.
+                let own = notice.key.tag();
+                handed.waiting.retain(|_, waiting| {
+                    waiting.key != key
+                        || waiting.wire != wire
+                        || waiting.ring.notice.key == notice.key
+                });
+                handed.shown.retain(|tag, shown| {
+                    shown.computer != key || shown.wire != wire || *tag == own
+                });
                 handed.waiting.insert(
                     id,
                     Waiting {
@@ -622,76 +633,70 @@ impl DesktopNotices {
         placed
     }
 
-    /// The notices under `keys` are over: this machine's windows close
-    /// them, and each computer that showed one, or was sent one, is told to.
+    /// The computers the notice under `key` is with now, each with the tag
+    /// it was sent under: the ones that showed it and the ones that have not
+    /// answered yet. The notifier keeps them for the notice's close
+    /// (`Notifier::handed`), across a restart too.
+    pub fn handed_of(&self, key: &AgentKey) -> Vec<crate::notifier::Close> {
+        let handed = self.handed();
+        let shown = handed
+            .shown
+            .get(&key.tag())
+            .map(|shown| (shown.computer.clone(), shown.wire.clone()));
+        handed
+            .waiting
+            .values()
+            .filter(|waiting| waiting.ring.notice.key == *key)
+            .map(|waiting| (waiting.key.clone(), waiting.wire.clone()))
+            .chain(shown)
+            .collect()
+    }
+
+    /// The notices under `keys` are over: this machine's windows close them,
+    /// and none is waited on or placed again. Each other computer is told by
+    /// the notifier's closes (`close_on`), which outlive a restart.
     pub fn withdraw_notices(&self, keys: &[AgentKey]) {
         if keys.is_empty() {
             return;
         }
-        let mut closing: HashMap<String, Vec<String>> = HashMap::new();
         {
             let mut handed = self.handed();
-            // Each computer is told the tag it was sent, which for one that
-            // reads no batch is the batch's first line's.
             for key in keys {
-                if let Some(shown) = handed.shown.remove(&key.tag()) {
-                    closing.entry(shown.computer).or_default().push(shown.wire);
-                }
-                handed.waiting.retain(|_, waiting| {
-                    if waiting.ring.notice.key != *key {
-                        return true;
-                    }
-                    closing
-                        .entry(waiting.key.clone())
-                        .or_default()
-                        .push(waiting.wire.clone());
-                    false
-                });
-            }
-        }
-        for (computer, tags) in closing {
-            for tags in tags.chunks(wire::MAX_CLEAR_TAGS) {
-                self.tell(
-                    &computer,
-                    CoreMessage::NoticeClear {
-                        tags: tags.to_vec(),
-                    },
-                );
+                handed.shown.remove(&key.tag());
+                handed
+                    .waiting
+                    .retain(|_, waiting| waiting.ring.notice.key != *key);
             }
         }
         self.frame(&[], keys);
     }
 
-    /// Notices shown before this daemon started, now over: which other
-    /// computer showed one, and under which tag, went with the last run, so
-    /// every computer that told its seat is told to close each under its
-    /// own tag and, for a batch, its first line's, the tag a computer that
-    /// reads no batch showed it under. A tag a computer does not show closes
-    /// nothing there.
-    pub fn withdraw_restored(&self, notices: &[(AgentKey, Option<AgentKey>)]) {
-        if notices.is_empty() {
-            return;
-        }
-        let tags: Vec<String> = notices
-            .iter()
-            .flat_map(|(key, lead)| {
-                std::iter::once(key.tag()).chain(lead.as_ref().map(AgentKey::tag))
-            })
-            .collect();
-        let computers: Vec<String> = {
-            let use_state = self.computer_use.lock().expect("computer use");
-            use_state.peers.keys().cloned().collect()
-        };
-        for computer in computers {
-            for tags in tags.chunks(wire::MAX_CLEAR_TAGS) {
-                self.tell(
-                    &computer,
-                    CoreMessage::NoticeClear {
-                        tags: tags.to_vec(),
-                    },
-                );
+    /// Tells each computer the tags it is to close; returns the closes that
+    /// could not be told (the computer is not connected), for the notifier
+    /// to keep until one can.
+    pub fn close_on(&self, closes: Vec<crate::notifier::Close>) -> Vec<crate::notifier::Close> {
+        let mut by_computer: HashMap<String, Vec<String>> = HashMap::new();
+        for (computer, tag) in closes {
+            let tags = by_computer.entry(computer).or_default();
+            if !tags.contains(&tag) {
+                tags.push(tag);
             }
         }
+        let mut failed = Vec::new();
+        for (computer, tags) in by_computer {
+            for chunk in tags.chunks(wire::MAX_CLEAR_TAGS) {
+                let told = self.tell(
+                    &computer,
+                    CoreMessage::NoticeClear {
+                        tags: chunk.to_vec(),
+                    },
+                );
+                if !told {
+                    failed.extend(chunk.iter().map(|tag| (computer.clone(), tag.clone())));
+                }
+            }
+        }
+        failed
     }
 
     /// One `agent_notice` frame for this machine's windows.
@@ -1240,7 +1245,9 @@ mod tests {
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 0)]);
         notices.answered("macbook", 0, true);
         assert_eq!(notices.next_due(), None);
+        let handed = notices.handed_of(&key());
         notices.withdraw_notices(&[key()]);
+        assert_eq!(notices.close_on(handed), []);
         assert_eq!(others.taken(), [("macbook".to_owned(), "clear", 1)]);
 
         // Someone sits down here: the next notice is this machine's own.
@@ -1307,10 +1314,11 @@ mod tests {
     }
 
     /// A computer that reads no batch showed the batch's first line, under
-    /// that line's tag: the batch's close names that tag, whether the
-    /// computer had said it showed it or not; and after a restart, every
-    /// computer is told to close a notice under its own tag and its first
-    /// line's (review of #3528, R2 and R3).
+    /// that line's tag: that is the tag the notice is with there, whether
+    /// the computer said it showed it or not, and the tag its close names;
+    /// a close to a computer that is not connected comes back to be kept;
+    /// and a newer notice sent under the same tag takes it from the older
+    /// one, whose end no longer names it (review of #3528, R3, R2, R13).
     #[test]
     fn a_close_names_the_tag_the_computer_was_sent() {
         let clears = |others: &Others| -> Vec<(String, Vec<String>)> {
@@ -1324,6 +1332,7 @@ mod tests {
         };
         let lead = agent();
         let all = batch(&lead, 2);
+        let sent = ("macbook".to_owned(), lead.key.tag());
         for acknowledged in [false, true] {
             let (notices, others) = with_others();
             others.older.lock().unwrap().insert("macbook".into());
@@ -1338,27 +1347,52 @@ mod tests {
             if acknowledged {
                 notices.answered("macbook", *id, true);
             }
+            assert_eq!(
+                notices.handed_of(&all.key),
+                [sent.clone()],
+                "acknowledged: {acknowledged}"
+            );
             notices.withdraw_notices(std::slice::from_ref(&all.key));
+            assert_eq!(notices.handed_of(&all.key), []);
+            assert_eq!(notices.close_on(notices_closes(&sent)), []);
             assert_eq!(
                 clears(&others),
-                [("macbook".to_owned(), vec![lead.key.tag()])],
-                "acknowledged: {acknowledged}"
+                [("macbook".to_owned(), vec![lead.key.tag()])]
             );
         }
 
+        // Not connected: the close comes back, to be told later.
         let (notices, others) = with_others();
-        notices.peer_seat("macbook", used(2));
-        notices.peer_seat("windows", used(9));
-        notices.withdraw_restored(&[(all.key.clone(), Some(lead.key.clone()))]);
-        let mut told = clears(&others);
-        told.sort();
+        others.unreachable.lock().unwrap().insert("macbook".into());
+        assert_eq!(notices.close_on(notices_closes(&sent)), [sent.clone()]);
+        others.unreachable.lock().unwrap().clear();
+        assert_eq!(notices.close_on(notices_closes(&sent)), []);
         assert_eq!(
-            told,
-            [
-                ("macbook".to_owned(), vec![all.key.tag(), lead.key.tag()]),
-                ("windows".to_owned(), vec![all.key.tag(), lead.key.tag()]),
-            ]
+            clears(&others),
+            [("macbook".to_owned(), vec![lead.key.tag()])]
         );
+
+        // A newer notice of the first line, sent alone to the same computer,
+        // takes its tag there from the batch.
+        let (notices, others) = with_others();
+        others.older.lock().unwrap().insert("macbook".into());
+        notices.peer_seat("macbook", used(2));
+        let at = Instant::now();
+        notices.ring(&ringing(&all, &lead), at);
+        notices.answered("macbook", 0, true);
+        notices.peer_seat("macbook", used(2));
+        notices.ring(&ringing(&lead, &lead), at);
+        assert_eq!(
+            notices.handed_of(&all.key),
+            [],
+            "the batch is no longer what it shows"
+        );
+        assert_eq!(notices.handed_of(&lead.key), [sent.clone()]);
+        drop(others);
+    }
+
+    fn notices_closes(close: &crate::notifier::Close) -> Vec<crate::notifier::Close> {
+        vec![close.clone()]
     }
 
     /// B71: a notice another machine hands over is shown only while someone

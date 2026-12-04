@@ -1937,8 +1937,12 @@ mod tests {
         assert_eq!(frame["payload"]["notices"][0]["peer"], pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["place"], "shop-api");
 
+        // The notice's close: its notifier tells the computer it was handed
+        // to, under the tag it was sent.
+        let handed = pair.pc_desktop.handed_of(&notice.key);
         pair.pc_desktop
             .withdraw_notices(std::slice::from_ref(&notice.key));
+        assert_eq!(pair.pc_desktop.close_on(handed), []);
         let frame: Value = serde_json::from_str(
             &within("the close on the Mac", windows.recv())
                 .await

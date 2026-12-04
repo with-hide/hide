@@ -3042,22 +3042,27 @@ fn notice_pass(
     // 2026-12-04).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
     let mut computers = Vec::new();
-    let mut restored = Vec::new();
+    // The closes owed from before go first: a computer that was not
+    // connected then may be now.
+    let mut closes = notifier.take_owed();
     for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
         record_withdrawn(withdrawn);
+        closes.extend(withdrawn.handed.iter().cloned());
         if withdrawn.went.computer {
             computers.push(withdrawn.key.clone());
-            if withdrawn.restored {
-                restored.push((withdrawn.key.clone(), withdrawn.lead.clone()));
-            }
         }
         if withdrawn.went.phone {
             judged.seen.insert(withdrawn.key.clone());
-            judged.seen.extend(withdrawn.lead.clone());
+            // A phone that reads no batch showed its first line under that
+            // line's tag, unless a newer notice of that line stands under it.
+            judged
+                .seen
+                .extend(withdrawn.lead.clone().filter(|lead| !notifier.stands(lead)));
         }
     }
     desktop.withdraw_notices(&computers);
-    desktop.withdraw_restored(&restored);
+    let unsent = desktop.close_on(closes);
+    notifier.owe(unsent);
     let always = phone_mode == Some(PushMode::Always);
     // What another computer was handed and did not take by now goes to its
     // next place (B71), if its line still stands. A phone that is sent
@@ -3065,7 +3070,7 @@ fn notice_pass(
     for (ring, placed) in desktop.expire(at, |key| notifier.stands(key)) {
         let phone =
             phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
-        record_ring(notifier, &mut judged, ring, &placed, phone, true);
+        record_ring(notifier, desktop, &mut judged, ring, &placed, phone, true);
     }
     let Some(pass) = pass else {
         return (!judged.rings.is_empty()).then_some(judged);
@@ -3076,6 +3081,7 @@ fn notice_pass(
             phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
         record_ring(
             notifier,
+            desktop,
             &mut judged,
             ring,
             &placed,
@@ -3087,10 +3093,12 @@ fn notice_pass(
 }
 
 /// Records where one ring went, each place on its own record (rule 5), and
-/// hands the phones theirs; `placed` on a phone ring sends it though the
+/// the computer and tag it was handed under for its close, and hands the
+/// phones theirs; `placed` on a phone ring sends it though the
 /// phones rest.
 fn record_ring(
     notifier: &mut crate::notifier::Notifier,
+    desktop: &crate::desktop_notices::DesktopNotices,
     judged: &mut Judged,
     ring: crate::notifier::Ring,
     placed: &crate::desktop_notices::Placed,
@@ -3116,6 +3124,9 @@ fn record_ring(
         record_sent("none", &ring);
     }
     notifier.went(&ring.notice.key, Went { computer, phone });
+    if let Placed::Computer(_) = placed {
+        notifier.handed(&ring.notice.key, &desktop.handed_of(&ring.notice.key));
+    }
     if phone {
         judged.rings.push(PhoneRing {
             notice: ring.notice,
@@ -3587,6 +3598,298 @@ mod tests {
                 "{next}"
             );
         }
+    }
+
+    /// Another computer that records what it is told, of a build that reads
+    /// no batch when `older`, and can be reached while `reachable`.
+    #[derive(Default)]
+    struct Recording {
+        told: std::sync::Mutex<Vec<(String, hide_peer::protocol::core::CoreMessage)>>,
+        unreachable: std::sync::atomic::AtomicBool,
+        older: bool,
+    }
+    impl crate::desktop_notices::Computers for Recording {
+        fn tell(&self, key: &str, message: hide_peer::protocol::core::CoreMessage) -> bool {
+            if self.unreachable.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
+            self.told.lock().unwrap().push((key.to_owned(), message));
+            true
+        }
+
+        fn reads_lines(&self, _: &str) -> bool {
+            !self.older
+        }
+    }
+    impl Recording {
+        /// The tags each computer was told to close since the last look.
+        fn clears(&self) -> Vec<(String, Vec<String>)> {
+            std::mem::take(&mut *self.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(key, message)| match message {
+                    hide_peer::protocol::core::CoreMessage::NoticeClear { tags } => {
+                        Some((key, tags))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The ids and tags of the notices handed since the last look.
+        fn notices(&self) -> Vec<(u64, String)> {
+            std::mem::take(&mut *self.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(_, message)| match message {
+                    hide_peer::protocol::core::CoreMessage::Notice { id, notice } => {
+                        Some((id, notice.tag()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// Root agents `(pane, asks since)`: a row with `Some` waits on the
+    /// operator on an ask of that moment, one with `None` is answered.
+    fn rows(of: &[(&str, Option<u64>)]) -> Projection {
+        let agents: Vec<Value> = of
+            .iter()
+            .map(|(pane, since)| {
+                json!({
+                    "pane_id": pane, "group": if since.is_some() { "needs_you" } else { "working" },
+                    "mark": "going", "identity_label": format!("Task {pane}"), "agent_kind": "claude",
+                    "changed_at_unix_ms": since.unwrap_or(1), "status_code": "idle",
+                    "demand": if since.is_some() { "approval" } else { "none" },
+                })
+            })
+            .collect();
+        let panes: Vec<Value> = of.iter().map(|(pane, _)| json!({"id": pane})).collect();
+        project(
+            &json!({"navigator": {"agents": agents,
+                "workspaces": [{"label": "my-app", "is_git": true, "checkouts": [
+                    {"label": "main", "branch": "main", "tabs": [{"panes": panes}]}]}],
+                "devices": [{"id": "node", "label": null}]}}),
+            "node",
+        )
+    }
+
+    /// A computer's tag belongs to the newest notice sent under it (review
+    /// of #3528, R13): a computer that reads no batch shows A+B as A; once
+    /// A rings alone to it, B's answer ends the batch with no close of A's
+    /// newer notice, and A's answer closes it. A phone that reads no batch
+    /// is spared the same wrong close.
+    #[test]
+    fn ending_an_older_batch_never_closes_its_first_lines_newer_notice() {
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        let computer = Arc::new(Recording {
+            older: true,
+            ..Recording::default()
+        });
+        desktop.set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
+        desktop.peer_seat("macbook", in_use());
+        let at = std::time::Instant::now();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        judge(&rows(&[]), at);
+        judge(&rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]), at);
+        judge(
+            &rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]),
+            at + crate::notifier::SETTLE,
+        );
+        let sent = computer.notices();
+        assert_eq!(
+            sent.iter().map(|(_, tag)| tag.as_str()).collect::<Vec<_>>(),
+            ["node|w1:p1"],
+            "the batch as its first line"
+        );
+        desktop.answered("macbook", sent[0].0, true);
+        desktop.peer_seat("macbook", in_use());
+
+        let later = at + crate::notifier::SETTLE * 2;
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]), later);
+        judge(
+            &rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]),
+            later + crate::notifier::SETTLE,
+        );
+        let sent = computer.notices();
+        assert_eq!(
+            sent.iter().map(|(_, tag)| tag.as_str()).collect::<Vec<_>>(),
+            ["node|w1:p1"],
+            "A alone"
+        );
+        desktop.answered("macbook", sent[0].0, true);
+        assert_eq!(computer.clears(), []);
+
+        let end = later + crate::notifier::SETTLE * 2;
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", None)]), end);
+        assert_eq!(
+            computer.clears(),
+            [],
+            "B's answer ends the batch, not A's newer notice"
+        );
+        judge(
+            &rows(&[("w1:p1", None), ("w1:p2", None)]),
+            end + crate::notifier::SETTLE,
+        );
+        assert_eq!(
+            computer.clears(),
+            [("macbook".to_owned(), vec!["node|w1:p1".to_owned()])]
+        );
+
+        // The phones: a batch's first line is cleared only while no newer
+        // notice of it stands.
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                Some(PushMode::AppClosed),
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        judge(&rows(&[]), at);
+        judge(&rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]), at);
+        judge(
+            &rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]),
+            at + crate::notifier::SETTLE,
+        );
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]), later);
+        let judged = judge(
+            &rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]),
+            later + crate::notifier::SETTLE,
+        )
+        .expect("A rings alone");
+        assert!(judged.seen.is_empty(), "the batch still stands for B");
+        let judged =
+            judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", None)]), end).expect("the batch ends");
+        assert!(
+            judged.seen.iter().all(|key| key.pane_id != "w1:p1"),
+            "{:?}",
+            judged.seen
+        );
+        assert_eq!(judged.seen.len(), 1);
+    }
+
+    /// A close a computer cannot be told now (not connected) is kept, across
+    /// a restart too, and told under its exact tag at a pass once it can be,
+    /// with no ring (review of #3528, R2).
+    #[test]
+    fn a_close_a_computer_could_not_be_told_reaches_it_once_it_is_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let computer = Arc::new(Recording::default());
+        let at = std::time::Instant::now();
+        let two = || rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]);
+        let batch_tag = {
+            let mut notices = crate::notifier::Notifier::new(crate::notifier::Rung::load(state));
+            let desktop = DesktopNotices::new();
+            desktop
+                .set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
+            desktop.peer_seat("macbook", in_use());
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(&rows(&[])),
+                true,
+                at,
+                now_ms(),
+            );
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(&two()),
+                true,
+                at,
+                now_ms(),
+            );
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(&two()),
+                true,
+                at + crate::notifier::SETTLE,
+                now_ms(),
+            );
+            let sent = computer.notices();
+            assert_eq!(sent.len(), 1);
+            notices.save().expect("a write owed").run();
+            sent[0].1.clone()
+        };
+        // The next daemon: its computer is not connected when the lines end.
+        let mut notices = crate::notifier::Notifier::new(crate::notifier::Rung::load(state));
+        let desktop = DesktopNotices::new();
+        desktop.set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
+        computer
+            .unreachable
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(&two()),
+                true,
+                at,
+                now_ms()
+            )
+            .is_none()
+        );
+        let answered = rows(&[("w1:p1", None), ("w1:p2", None)]);
+        notice_pass(
+            &mut notices,
+            None,
+            &desktop,
+            &turn_list(&answered),
+            true,
+            at + crate::notifier::SETTLE,
+            now_ms(),
+        );
+        assert_eq!(computer.clears(), []);
+        notices.save().expect("the owed close is written").run();
+
+        // And a restart later, the computer is back: the close reaches it.
+        let mut notices = crate::notifier::Notifier::new(crate::notifier::Rung::load(state));
+        computer
+            .unreachable
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        notice_pass(
+            &mut notices,
+            None,
+            &desktop,
+            &turn_list(&answered),
+            true,
+            at,
+            now_ms(),
+        );
+        assert_eq!(computer.clears(), [("macbook".to_owned(), vec![batch_tag])]);
+        assert_eq!(computer.notices(), [], "nothing rings again");
+        notice_pass(
+            &mut notices,
+            None,
+            &desktop,
+            &turn_list(&answered),
+            true,
+            at + crate::notifier::SETTLE,
+            now_ms(),
+        );
+        assert_eq!(computer.clears(), [], "told once");
     }
 
     /// `count` root agents of one project, the first `asking` of them

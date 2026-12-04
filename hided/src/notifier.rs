@@ -90,10 +90,13 @@ pub struct Withdrawn {
     /// A batch's first line, whose own notice a receiver that reads no batch
     /// was sent in its place.
     pub lead: Option<AgentKey>,
-    /// Kept from before a restart: which other computer was handed it, and
-    /// under which tag, is not known to this run.
-    pub restored: bool,
+    /// The other computers it was handed to, each with the tag it was sent
+    /// under: the closes they are owed.
+    pub handed: Vec<Close>,
 }
+
+/// A close one computer is owed: the tag it was sent a notice under.
+pub type Close = (String, String);
 
 /// Where a notice went: the follower says it once routed.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -104,19 +107,20 @@ pub struct Went {
 }
 
 /// A notice that stands, by its key. Kept with the rung asks, so a notice
-/// shown before a restart is still withdrawn under its own tag after it.
+/// shown before a restart is still withdrawn under its own tag after it,
+/// on each computer under the tag that computer was sent.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Out {
-    /// Read back from the file at a start: where it went beside this
-    /// machine is not known to this run (`Withdrawn::restored`).
-    #[serde(skip)]
-    restored: bool,
     kind: LineKind,
     /// A batch's first line (`Withdrawn::lead`).
     lead: Option<AgentKey>,
     /// The lines it stands for that have not left the list.
     rows: BTreeSet<AgentKey>,
     went: Went,
+    /// The other computers it was handed to, each with the tag it was sent
+    /// under, which its close names (`Notifier::handed`).
+    #[serde(default)]
+    handed: BTreeMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -138,11 +142,15 @@ pub struct Notifier {
     gone: BTreeMap<AgentKey, Instant>,
     /// Counts batches, so each has a tag of its own.
     batches: u64,
+    /// Closes no computer could be told yet (it was not connected), oldest
+    /// first, kept in the file and told at the next pass that can.
+    owed: VecDeque<Close>,
 }
 
 impl Notifier {
     pub fn new(mut rung: Rung) -> Self {
         let out = std::mem::take(&mut rung.restored).into_iter().collect();
+        let owed = std::mem::take(&mut rung.owed).into();
         Self {
             rung,
             listed: None,
@@ -150,6 +158,7 @@ impl Notifier {
             out,
             gone: BTreeMap::new(),
             batches: 0,
+            owed,
         }
     }
 
@@ -189,6 +198,71 @@ impl Notifier {
         self.out.contains_key(key)
     }
 
+    /// Records the computers the notice under `key` was handed to, each with
+    /// the tag it was sent: a computer's tag belongs to the newest notice
+    /// sent under it, so the same pair is taken from every other notice and
+    /// from the closes owed, and ending those never closes this one.
+    pub fn handed(&mut self, key: &AgentKey, handed: &[Close]) {
+        if handed.is_empty() || !self.out.contains_key(key) {
+            return;
+        }
+        let mut moved = false;
+        for (other, out) in &mut self.out {
+            if other == key {
+                continue;
+            }
+            out.handed.retain(|computer, tag| {
+                let taken = handed
+                    .iter()
+                    .any(|(to, sent)| to == computer && sent == tag);
+                moved |= taken;
+                !taken
+            });
+        }
+        let before = self.owed.len();
+        self.owed.retain(|close| !handed.contains(close));
+        moved |= self.owed.len() != before;
+        if let Some(out) = self.out.get_mut(key) {
+            for (computer, tag) in handed {
+                moved |= out.handed.insert(computer.clone(), tag.clone()).as_ref() != Some(tag);
+            }
+        }
+        if moved {
+            self.rung.touch();
+        }
+    }
+
+    /// The closes owed from before, for the caller to tell now; what it
+    /// cannot tell it gives back (`owe`).
+    pub fn take_owed(&mut self) -> Vec<Close> {
+        if self.owed.is_empty() {
+            return Vec::new();
+        }
+        self.rung.touch();
+        self.owed.drain(..).collect()
+    }
+
+    /// Closes no computer could be told: kept, the oldest dropped past
+    /// [`RUNG_CAP`] and said (`notice.close_dropped`).
+    pub fn owe(&mut self, closes: Vec<Close>) {
+        if closes.is_empty() {
+            return;
+        }
+        for close in closes {
+            if !self.owed.contains(&close) {
+                self.owed.push_back(close);
+            }
+        }
+        let over = self.owed.len().saturating_sub(RUNG_CAP);
+        if over > 0 {
+            self.owed.drain(..over);
+            hide_core::diagnostic!(json!({
+                "component": "notices", "kind": "notice.close_dropped", "closes": over,
+            }));
+        }
+        self.rung.touch();
+    }
+
     /// Records where a ring went, for its withdrawal.
     pub fn went(&mut self, key: &AgentKey, went: Went) {
         if let Some(out) = self.out.get_mut(key) {
@@ -209,23 +283,27 @@ impl Notifier {
             .iter()
             .map(|(key, out)| (key.clone(), out.clone()))
             .collect();
-        self.rung.save(out)
+        let owed = self.owed.iter().cloned().collect();
+        self.rung.save(out, owed)
     }
 
     /// Keeps `asks` rung if they fit under [`RUNG_CAP`], after dropping the
-    /// oldest asks no listed line stands for; false, reported once, when
-    /// they do not.
+    /// oldest asks of lines no longer in use; false, reported once, when
+    /// they do not. A line is in use while it is listed, a notice stands for
+    /// it, or it is in its grace (one restored from the file included): its
+    /// asks are never dropped, since it may ring them again.
     fn admit(&mut self, asks: &[String]) -> bool {
         let needed = asks.iter().filter(|ask| !self.rung.contains(ask)).count();
         if self.rung.order.len() + needed > RUNG_CAP {
-            let standing: HashSet<&str> = self
+            let in_use: HashSet<String> = self
                 .listed
                 .iter()
-                .flat_map(BTreeMap::values)
-                .flat_map(|row| &row.asks)
-                .map(String::as_str)
+                .flat_map(BTreeMap::keys)
+                .chain(self.out.values().flat_map(|out| &out.rows))
+                .chain(self.gone.keys())
+                .map(AgentKey::tag)
                 .collect();
-            self.rung.drop_finished(needed, &standing);
+            self.rung.drop_finished(needed, &in_use);
         }
         if self.rung.order.len() + needed > RUNG_CAP {
             self.rung.refused();
@@ -337,10 +415,15 @@ impl Notifier {
             if !self.admit(&row.asks) || kept.contains(row.key()) {
                 continue;
             }
+            if self.out.len() >= RUNG_CAP {
+                // As many notices stand as the cap: this line's leaving
+                // withdraws nothing it may have shown before.
+                self.rung.refused();
+                continue;
+            }
             self.out.insert(
                 row.key().clone(),
                 Out {
-                    restored: false,
                     kind: row.notice.kind,
                     lead: None,
                     rows: BTreeSet::from([row.key().clone()]),
@@ -348,6 +431,7 @@ impl Notifier {
                         computer: true,
                         phone: true,
                     },
+                    handed: BTreeMap::new(),
                 },
             );
             self.rung.touch();
@@ -419,10 +503,10 @@ impl Notifier {
         // still stands wherever the earlier one went; each line belongs to
         // this notice from now, so an older one left standing for none of
         // its lines is withdrawn.
-        let (went, restored) = self
+        let (went, handed) = self
             .out
             .get(&notice.key)
-            .map(|out| (out.went, out.restored))
+            .map(|out| (out.went, out.handed.clone()))
             .unwrap_or_default();
         let joined: BTreeSet<AgentKey> = keys.iter().cloned().collect();
         self.withdraw(&joined, Some(&notice.key), pass);
@@ -430,11 +514,11 @@ impl Notifier {
         self.out.insert(
             notice.key.clone(),
             Out {
-                restored,
                 kind: notice.kind,
                 lead: (notice.kind == LineKind::List).then(|| lead.key.clone()),
                 rows: keys.iter().cloned().collect(),
                 went,
+                handed,
             },
         );
         pass.rings.push(Ring {
@@ -446,20 +530,24 @@ impl Notifier {
     }
 
     /// Takes the lines of `left` out of every notice that stands for them
-    /// but `keep`; a notice none of whose lines stands is withdrawn.
+    /// but `keep`; a notice none of whose lines stands is withdrawn. Every
+    /// change of a notice's lines is written, so a restart reads them as
+    /// they are.
     fn withdraw(&mut self, left: &BTreeSet<AgentKey>, keep: Option<&AgentKey>, pass: &mut Pass) {
         let mut over = Vec::new();
+        let mut moved = false;
         for (key, out) in &mut self.out {
             if Some(key) == keep {
                 continue;
             }
             let before = out.rows.len();
             out.rows.retain(|row| !left.contains(row));
+            moved |= out.rows.len() != before;
             if out.rows.is_empty() && before > 0 {
                 over.push(key.clone());
             }
         }
-        if !over.is_empty() {
+        if moved {
             self.rung.touch();
         }
         for key in over {
@@ -469,7 +557,7 @@ impl Notifier {
                     kind: out.kind,
                     went: out.went,
                     lead: out.lead,
-                    restored: out.restored,
+                    handed: out.handed.into_iter().collect(),
                 });
             }
         }
@@ -540,9 +628,10 @@ fn withdrawn_record(withdrawn: &Withdrawn) -> serde_json::Value {
 pub struct Rung {
     order: VecDeque<String>,
     set: HashSet<String>,
-    /// The notices that stood when the file was written, for the notifier
-    /// that takes this ledger (`Notifier::new`).
+    /// The notices that stood when the file was written, and the closes
+    /// owed then, for the notifier that takes this ledger (`Notifier::new`).
     restored: Vec<(AgentKey, Out)>,
+    owed: Vec<Close>,
     /// Whether `notice.rung_full` was said for the ledger as it is.
     full: bool,
     file: Option<Arc<RungFile>>,
@@ -564,6 +653,7 @@ pub struct RungSave {
     generation: u64,
     asks: Vec<String>,
     out: Vec<(AgentKey, Out)>,
+    owed: Vec<Close>,
 }
 
 impl RungSave {
@@ -580,6 +670,7 @@ impl RungSave {
         let store = RungStore {
             asks: self.asks,
             out: self.out,
+            owed: self.owed,
         };
         if crate::mobile::store::write_logged(&self.file.path, &store) {
             *written = self.generation;
@@ -595,6 +686,9 @@ struct RungStore {
     /// it went; absent in a file from before they were kept.
     #[serde(default)]
     out: Vec<(AgentKey, Out)>,
+    /// Closes no computer could be told yet.
+    #[serde(default)]
+    owed: Vec<Close>,
 }
 
 impl Rung {
@@ -604,6 +698,7 @@ impl Rung {
             order: VecDeque::new(),
             set: HashSet::new(),
             restored: Vec::new(),
+            owed: Vec::new(),
             full: false,
             file: None,
             generation: 0,
@@ -622,9 +717,9 @@ impl Rung {
         rung.extend(&stored.asks[skip..]);
         rung.restored = stored.out;
         rung.restored.truncate(RUNG_CAP);
-        for (_, out) in &mut rung.restored {
-            out.restored = true;
-        }
+        rung.owed = stored.owed;
+        let skip = rung.owed.len().saturating_sub(RUNG_CAP);
+        rung.owed.drain(..skip);
         rung.generation = 0;
         rung.saved = 0;
         rung.file = Some(Arc::new(RungFile {
@@ -665,13 +760,15 @@ impl Rung {
         self.generation += 1;
     }
 
-    /// Drops the oldest asks not `standing`, as many as `needed` more asks
+    /// Drops the oldest asks of lines not `in_use` (by tag: an ask is its
+    /// line's tag, `#`, and what it asks), as many as `needed` more asks
     /// need to fit under [`RUNG_CAP`].
-    fn drop_finished(&mut self, needed: usize, standing: &HashSet<&str>) {
+    fn drop_finished(&mut self, needed: usize, in_use: &HashSet<String>) {
         let mut over = (self.order.len() + needed).saturating_sub(RUNG_CAP);
         let mut dropped = Vec::new();
         self.order.retain(|ask| {
-            if over == 0 || standing.contains(ask.as_str()) {
+            let line = ask.split_once('#').map_or(ask.as_str(), |(line, _)| line);
+            if over == 0 || in_use.contains(line) {
                 return true;
             }
             over -= 1;
@@ -697,7 +794,7 @@ impl Rung {
         self.full = true;
     }
 
-    fn save(&mut self, out: Vec<(AgentKey, Out)>) -> Option<RungSave> {
+    fn save(&mut self, out: Vec<(AgentKey, Out)>, owed: Vec<Close>) -> Option<RungSave> {
         let file = self.file.as_ref()?;
         if self.saved == self.generation {
             return None;
@@ -708,6 +805,7 @@ impl Rung {
             generation: self.generation,
             asks: self.order.iter().cloned().collect(),
             out,
+            owed,
         })
     }
 }
