@@ -221,6 +221,7 @@ impl Runtime {
                 device_id,
                 request_id,
             } => {
+                // A refusal sets the error the window shows, a change too.
                 self.desk_open_file_page(
                     &workspace_id,
                     &checkout_id,
@@ -228,7 +229,6 @@ impl Runtime {
                     &path,
                     request_id,
                 );
-                // A refusal sets the error the window shows, a change too.
                 true
             }
             OpenPayload::Card { card } => self.open_card_on(&self.desk_key(), &Place::Desk, card),
@@ -249,7 +249,7 @@ impl Runtime {
     /// checked the path only when it named this machine, so a name that is not
     /// the checkout's machine, or a path that is not absolute, opens nothing.
     /// Its receipt names the display, or why the checkout or the page was
-    /// refused.
+    /// refused. Whether the page opened.
     fn desk_open_file_page(
         &mut self,
         workspace_id: &str,
@@ -257,7 +257,7 @@ impl Runtime {
         named: Option<&str>,
         path: &str,
         request_id: Option<String>,
-    ) {
+    ) -> bool {
         let Some((device_id, checkout)) = self.workspace_key(workspace_id, checkout_id) else {
             self.set_error(
                 "file.invalid_context",
@@ -265,7 +265,7 @@ impl Runtime {
                 false,
             );
             self.desk_open_receipt(request_id, Err("desk_page_checkout_gone"));
-            return;
+            return false;
         };
         let named = named
             .filter(|device| !device.is_empty())
@@ -284,7 +284,7 @@ impl Runtime {
                 false,
             );
             self.desk_open_receipt(request_id, Err("desk_page_outside_checkout"));
-            return;
+            return false;
         }
         let url = hide_platform::path::to_file_url(path, "");
         let page = self.desk_open_page(
@@ -294,7 +294,9 @@ impl Runtime {
                 path: checkout,
             },
         );
+        let opened = page.is_ok();
         self.desk_open_receipt(request_id, page);
+        opened
     }
 
     /// A file of the checkout `workspace_id`/`checkout_id` in front of Desk's
@@ -399,9 +401,9 @@ impl Runtime {
     /// A View a session opened, as a tab of Desk's desk (D-12): a file of
     /// its checkout, a page at its address as a new page of Desk's that loads
     /// on the session's machine, a card as itself; a diff shows its file,
-    /// since Desk's desk has no diff tab. The session's View stays where it
-    /// is, and is seen once it opened here (B25, B34); one that did not open
-    /// stays to look at.
+    /// since Desk's desk has no diff tab; an HTML file shows its page. The
+    /// session's View stays where it is, and is seen once it opened here
+    /// (B25, B34); one that did not open stays to look at.
     fn desk_open_output(
         &mut self,
         key: WorkspaceKey,
@@ -413,6 +415,37 @@ impl Runtime {
             self.desk_open_receipt(request_id, Err("desk_output_gone"));
             return super::refused("desk_output_gone");
         };
+        // An HTML file an agent opened as a file, a session's or Desk's own
+        // agent's (which has no other way to open one), opens as its page,
+        // as a terminal's click on it does (operator decision 2026-12-02);
+        // the View stays where it is.
+        if display.kind == DisplayKind::File && crate::view_layout::is_html_file(&display.path) {
+            let opened = match self.display_source_of(&key, &display) {
+                // The core names the checkout's own machine: the path is the
+                // View's, checked against that checkout when its agent opened it.
+                Some((workspace_id, checkout_id)) => {
+                    let machine = self
+                        .workspace_key(&workspace_id, &checkout_id)
+                        .map(|(device_id, _)| device_id);
+                    self.desk_open_file_page(
+                        &workspace_id,
+                        &checkout_id,
+                        machine.as_deref(),
+                        &display.path,
+                        request_id,
+                    )
+                }
+                None => {
+                    self.desk_open_receipt(request_id, Err("desk_output_gone"));
+                    super::refused("desk_output_gone")
+                }
+            };
+            if opened {
+                self.mark_view_seen(&key, id);
+            }
+            // A refusal sets the error the window shows, a change either way.
+            return true;
+        }
         // A View already on Desk's desk (one Desk's agent opened, listed in
         // 한눈에) comes in front where it is, and is seen.
         if self.is_desk_key(&key) {

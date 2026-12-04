@@ -1269,3 +1269,86 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
     let refused = open_receipt(&runtime, "follow:outside").expect("the refusal's receipt");
     assert_eq!((refused.ok, refused.display_id), (false, None));
 }
+
+/// A View of an HTML file an agent opened as a file, Desk's own agent's on
+/// Desk's desk (its `hide file open` is the only open it has) or a session's
+/// in its checkout, opens from its row (a `뷰 N` row, a file of 개요) as the
+/// page a terminal's click on the file opens (operator decision 2026-12-02):
+/// a page of Desk's at the file's `file:` address, loading from the file's
+/// checkout, in front and named by the open's receipt. The View pressed stays
+/// where it is and is seen, and a second press brings the same page forward.
+#[test]
+fn a_view_of_an_html_file_opens_from_its_row_as_its_page_whoever_opened_it() {
+    use crate::view_layout::DisplayKind;
+    let (mut runtime, other, _) = desk_runtime_with_other("own-desk-html-view");
+    let deck = other.join("1-4 덱.html");
+    std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
+    let url = hide_platform::path::to_file_url(&deck.to_string_lossy(), "");
+    let node = runtime.node.as_str().to_owned();
+    let desk = (node.clone(), "hide:desk".to_owned());
+    let pages = |runtime: &Runtime| -> Vec<(String, Option<String>, Option<String>)> {
+        runtime
+            .desk_views()
+            .expect("Desk's desk")
+            .displays()
+            .filter(|display| display.kind == DisplayKind::Browser)
+            .map(|display| {
+                (
+                    display.id.clone(),
+                    display.url.clone(),
+                    display.origin.as_ref().map(|origin| origin.path.clone()),
+                )
+            })
+            .collect()
+    };
+
+    agent_open(&mut runtime, "r-1", &deck).expect("Desk's agent opens the deck");
+    let bots = desk_views(&mut runtime)[0].id.clone();
+    assert!(
+        unseen(&runtime, &desk, &bots),
+        "the bot's View waits to be looked at"
+    );
+
+    open_output_named(&mut runtime, &desk, &bots, "follow:bot");
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    let opened = pages(&runtime);
+    assert_eq!(
+        opened
+            .iter()
+            .map(|(_, url, origin)| (url.clone(), origin.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            Some(url.clone()),
+            Some(other.to_string_lossy().into_owned())
+        )],
+        "one page at the deck's address, loading from its checkout"
+    );
+    let page = opened[0].0.clone();
+    assert_eq!(desk_front(&runtime), page, "the page is in front");
+    let receipt = open_receipt(&runtime, "follow:bot").expect("its receipt");
+    assert!(receipt.ok);
+    assert_eq!(receipt.display_id.as_deref(), Some(page.as_str()));
+    assert!(
+        runtime.desk_views().unwrap().display(&bots).is_some(),
+        "the bot's View stays where it is"
+    );
+    assert!(!unseen(&runtime, &desk, &bots), "and is seen");
+
+    // A session's View of the same file, in its checkout, opens the same page.
+    let key = (node, other.to_string_lossy().into_owned());
+    let session = session_view(
+        &mut runtime,
+        &key,
+        DisplayKind::File,
+        &deck.to_string_lossy(),
+    );
+    open_output_named(&mut runtime, &key, &session, "follow:session");
+    assert_eq!(pages(&runtime).len(), 1, "no second page");
+    let receipt = open_receipt(&runtime, "follow:session").expect("its receipt");
+    assert_eq!(receipt.display_id.as_deref(), Some(page.as_str()));
+    assert_eq!(desk_front(&runtime), page);
+    assert!(
+        !unseen(&runtime, &key, &session),
+        "the session's View is seen"
+    );
+}
