@@ -47,7 +47,7 @@ fn a_file_or_page_the_thread_s_bot_opens_records_its_project_on_the_thread_once(
     agent_page(&mut runtime, "p-2", &url).expect("Desk opens a project's HTML file");
     assert_eq!(
         recorded(&runtime),
-        [owner.clone()],
+        std::slice::from_ref(&owner),
         "its page names its project"
     );
 
