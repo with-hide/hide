@@ -254,7 +254,8 @@ fn the_first_prompt_carries_the_global_instruction_once_with_memory_on_or_off() 
 }
 
 /// ADR 0068: a Hide Bot seat's Pi or omp gets what a pane's gets at its
-/// first prompt, the global instruction and Memory, and is held by the opener
+/// first prompt, the global instruction and Memory, a start text without the
+/// pane's own lines, and is held by the opener
 /// guard, but asks for no letter at a prompt or a tool: its thread's next
 /// turn carries them, so none reaches it twice.
 #[test]
@@ -276,6 +277,18 @@ fn a_hide_bot_seat_gets_a_panes_answers_but_takes_no_letter_for_pi_and_omp() {
             "{agent}"
         );
         assert_eq!(answer["letters"], json!([]), "{agent}");
+        // Its start text is a pane's less the pane's own lines.
+        let start = machine.run_as(
+            agent,
+            "start",
+            &json!({"cwd": machine.home, "version": version}),
+            Who::Seat,
+        );
+        assert_eq!(
+            start["context"],
+            json!(hide_agent_hooks::runtime::SEAT_START_CONTEXT),
+            "{agent}"
+        );
         let answer = machine.run_as(
             agent,
             "letters",

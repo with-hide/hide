@@ -187,6 +187,7 @@ fn session(input: &Input) -> Option<String> {
 fn start() -> Value {
     json!({
         "context": hide_agent_hooks::session_start_context(
+            hide_agent_hooks::runtime::Caller::current(),
             None,
             None,
             None,

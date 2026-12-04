@@ -286,6 +286,7 @@ fn run_basic_hook(agent: GuidanceAgent, arguments: &[String], started: Instant) 
             guidance::stdout(
                 agent,
                 &hide_agent_hooks::session_start_context(
+                    hide_agent_hooks::runtime::Caller::current(),
                     None,
                     None,
                     None,
@@ -575,7 +576,7 @@ fn antigravity_event(event: HookEvent, started: Instant) {
             let context = index.session_start(workspace.as_deref());
             // An answer with nothing in it has nothing to lose on its way.
             let printed = antigravity::inject(&context).is_none_or(|answer| print_line(&answer));
-            if let Some(pane) = hide_agent_hooks::pane::from_env() {
+            if let Some(pane) = hide_agent_hooks::pane::record_key() {
                 let owed = if printed {
                     index.start_owed()
                 } else {
@@ -658,7 +659,7 @@ fn antigravity_prompt(
         agent: Some(GuidanceAgent::Antigravity.id()),
         session: Some(conversation),
     };
-    let pane = hide_agent_hooks::pane::from_env();
+    let pane = hide_agent_hooks::pane::record_key();
     let owed = pane
         .as_deref()
         .and_then(|pane| counters::session_state(home, pane, who)?.start_owed);
@@ -1199,8 +1200,9 @@ fn run_hook(arguments: &[String], started: Instant) {
     let pulls = event == HookEvent::UserPromptSubmit && prompt_hook && takes_letters;
     let memory_runtime = runtime.filter(|_| memory_injection);
     // What the session's start did not give it, which this prompt asks for
-    // again (`hide_agent_hooks::memory`): one read of the pane's record.
-    let pane = hide_agent_hooks::pane::from_env();
+    // again (`hide_agent_hooks::memory`): one read of the pane's record, or
+    // a Hide Bot seat's own (ADR 0068).
+    let pane = hide_agent_hooks::pane::record_key();
     let owed = (event == HookEvent::UserPromptSubmit && memory_runtime.is_some())
         .then_some(pane.as_deref())
         .flatten()

@@ -158,11 +158,13 @@ fn prompt_payload(runtime: &str) -> Value {
 }
 
 /// A seat's session start carries the global instruction, the guide and
-/// Memory as a pane's does, and leaves out only the pane's Workspace note,
-/// which names a checkout a seat is not bound to. Grok's session start adds
-/// no context in a pane either (INSTALL.md), and says nothing in a seat.
+/// Memory as a pane's does, and leaves out only what is a pane's own: the
+/// Workspace note, which names a checkout a seat is not bound to, and the
+/// guide's lines for that checkout and for a pane beside it. Grok's session
+/// start adds no context in a pane either (INSTALL.md), and says nothing in a
+/// seat.
 #[test]
-fn a_seat_s_session_start_is_a_pane_s_but_for_the_workspace_note() {
+fn a_seat_s_session_start_is_a_pane_s_but_for_the_pane_s_own_lines() {
     for runtime in ["claude-code", "codex", "antigravity"] {
         let machine = Machine::new();
         let pane = machine.run(runtime, "SessionStart", &start_payload(runtime), Who::Pane);
@@ -174,6 +176,15 @@ fn a_seat_s_session_start_is_a_pane_s_but_for_the_workspace_note() {
             assert!(seat.contains(part), "{runtime} seat: {seat}");
         }
         assert!(!seat.contains("/srv/fixture-checkout"), "{runtime}: {seat}");
+        // The start text without the pane's own lines (ADR 0068).
+        for pane_only in [
+            "hide checkout show",
+            "hide agent spawn --beside",
+            "hide diff open",
+        ] {
+            assert!(pane.contains(pane_only), "{runtime} pane: {pane}");
+            assert!(!seat.contains(pane_only), "{runtime} seat: {seat}");
+        }
         let calls = machine.take_calls();
         assert!(
             calls

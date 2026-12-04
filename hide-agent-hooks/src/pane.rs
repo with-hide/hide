@@ -70,6 +70,34 @@ pub fn caller() -> Option<String> {
     from_env().or_else(|| in_seat().then(|| SEAT.to_owned()))
 }
 
+/// The reference a Hide Bot seat's process was handed, when this process
+/// runs in one.
+pub fn seat_reference() -> Option<std::path::PathBuf> {
+    in_seat()
+        .then(|| std::env::var_os(HIDE_CAP_REF))
+        .flatten()
+        .map(std::path::PathBuf::from)
+}
+
+/// What the record of the caller's sessions is kept under: the pane it runs
+/// in, or in a Hide Bot seat that seat's process, by the reference it was
+/// handed ([`seat_record`]), so no seat's sessions push another live seat's
+/// out of a shared record (ADR 0068); none outside both.
+pub fn record_key() -> Option<String> {
+    from_env().or_else(|| seat_reference().map(|reference| seat_record(&reference)))
+}
+
+/// The record name of the seat whose reference is `reference`: [`SEAT`] and
+/// the reference's own name, which the daemon removes with the seat's
+/// capability (`counters::forget_ended_seats`).
+pub fn seat_record(reference: &std::path::Path) -> String {
+    let name = reference
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("{SEAT}-{name}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
