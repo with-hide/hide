@@ -91,8 +91,8 @@ describe("the bot that handed a session its task", () => {
 // project first even with no thread, the rest by how many, then the threads that worked in none.
 describe("a bot's projects, case by case", () => {
   const CREATOR = { id: "ws-creator", label: "creator" };
-  const HERDR = { id: "ws-herdr", label: "herdr-ide" };
-  const BOTH = new Map([[CREATOR.id, "creator"], [HERDR.id, "herdr-ide"]]);
+  const APP = { id: "ws-hide-app", label: "hide-app" };
+  const BOTH = new Map([[CREATOR.id, "creator"], [APP.id, "hide-app"]]);
   const names = (projects: { id: string; label: string }[], working: string | null, listed: ReadonlyMap<string, string> = BOTH) => {
     const named = rowProjectNames(row(0, "b1", projects), working, listed);
     return `${named.add ? "+ " : ""}${named.projects.map((one) => (one.gone ? `(${one.label})` : one.label)).join(", ")}`;
@@ -102,30 +102,30 @@ describe("a bot's projects, case by case", () => {
     return [...projects.map((one) => `${one.gone ? "(" : ""}${one.label}${one.working ? " 일하는 곳" : ""} ${one.count}${one.gone ? ")" : ""}`), ...(none > 0 ? [`없음 ${none}`] : [])];
   };
 
-  it("1: working in creator, a row names herdr-ide alone with +, and 개요 lists creator first", () => {
-    const rows = [row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR, HERDR]), row(4, "b1", [CREATOR])];
-    expect(rows.map((one) => names(one.projects!, CREATOR.id))).toEqual(["", "", "+ herdr-ide", ""]);
-    expect(overview(rows, { id: CREATOR.id, name: "creator" })).toEqual(["creator 일하는 곳 4", "herdr-ide 1"]);
+  it("1: working in creator, a row names hide-app alone with +, and 개요 lists creator first", () => {
+    const rows = [row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR, APP]), row(4, "b1", [CREATOR])];
+    expect(rows.map((one) => names(one.projects!, CREATOR.id))).toEqual(["", "", "+ hide-app", ""]);
+    expect(overview(rows, { id: CREATOR.id, name: "creator" })).toEqual(["creator 일하는 곳 4", "hide-app 1"]);
   });
 
   it("2: with no working project, a row names every project it worked in, none for one that worked nowhere", () => {
-    const rows = [row(1, "b1", [HERDR]), row(2, "b1", [CREATOR]), row(3, "b1"), row(4, "b1", [HERDR]), row(5, "b1", [HERDR]), row(6, "b1")];
-    expect(rows.slice(0, 3).map((one) => names(one.projects!, null))).toEqual(["herdr-ide", "creator", ""]);
-    expect(overview(rows, null)).toEqual(["herdr-ide 3", "creator 1", "없음 2"]);
+    const rows = [row(1, "b1", [APP]), row(2, "b1", [CREATOR]), row(3, "b1"), row(4, "b1", [APP]), row(5, "b1", [APP]), row(6, "b1")];
+    expect(rows.slice(0, 3).map((one) => names(one.projects!, null))).toEqual(["hide-app", "creator", ""]);
+    expect(overview(rows, null)).toEqual(["hide-app 3", "creator 1", "없음 2"]);
   });
 
-  it("3: moved from creator to herdr-ide, old threads keep creator and name it, + only where they also worked in herdr-ide", () => {
-    const rows = [row(5, "b1", [HERDR]), row(1, "b1", [CREATOR]), row(3, "b1", [CREATOR, HERDR]), row(2, "b1", [CREATOR])];
-    expect(rows.map((one) => names(one.projects!, HERDR.id))).toEqual(["", "creator", "+ creator", "creator"]);
-    expect(overview(rows, { id: HERDR.id, name: "herdr-ide" })).toEqual(["herdr-ide 일하는 곳 2", "creator 3"]);
-    expect(overview([], { id: HERDR.id, name: "herdr-ide" }), "even with no thread").toEqual(["herdr-ide 일하는 곳 0"]);
+  it("3: moved from creator to hide-app, old threads keep creator and name it, + only where they also worked in hide-app", () => {
+    const rows = [row(5, "b1", [APP]), row(1, "b1", [CREATOR]), row(3, "b1", [CREATOR, APP]), row(2, "b1", [CREATOR])];
+    expect(rows.map((one) => names(one.projects!, APP.id))).toEqual(["", "creator", "+ creator", "creator"]);
+    expect(overview(rows, { id: APP.id, name: "hide-app" })).toEqual(["hide-app 일하는 곳 2", "creator 3"]);
+    expect(overview([], { id: APP.id, name: "hide-app" }), "even with no thread").toEqual(["hide-app 일하는 곳 0"]);
   });
 
   it("4: creator removed from Hide stays recorded, dimmed in 개요 and on a row that names it", () => {
-    const gone = new Map([[HERDR.id, "herdr-ide"]]);
+    const gone = new Map([[APP.id, "hide-app"]]);
     const rows = [row(6, "b1"), row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR]), row(4, "b1", [CREATOR])];
     expect(names([CREATOR], CREATOR.id, gone), "its own working project, gone or not, is never named").toBe("");
-    expect(names([CREATOR], HERDR.id, gone)).toBe("(creator)");
+    expect(names([CREATOR], APP.id, gone)).toBe("(creator)");
     expect(overview(rows, { id: CREATOR.id, name: "creator" }, gone)).toEqual(["(creator 일하는 곳 4)", "없음 1"]);
   });
 });

@@ -37,11 +37,11 @@ export const HIDE_BOT_SCENES = [
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
   { state: "settings", label: "⑥ Settings › Labs › Hide Bot: the session cap and, beside it, the conversation cap (B27)" },
   { state: "bots", label: "⑥ Settings › Bots: the built-in Hide Bot row above the connected bots (B49)" },
-  { state: "projects-1", label: "⑫ 1: working in creator; only the thread that also touched herdr-ide names it with +, and 개요 lists creator first with 일하는 곳" },
+  { state: "projects-1", label: "⑫ 1: working in creator; only the thread that also touched hide-app names it with +, and 개요 lists creator first with 일하는 곳" },
   { state: "projects-2", label: "⑫ 2: Hide with no working project; each row names every project it worked in, 개요 ends with 프로젝트 없음" },
-  { state: "projects-3", label: "⑫ 3: moved from creator to herdr-ide; old threads keep creator, 일하는 곳 moves to herdr-ide even with fewer threads" },
+  { state: "projects-3", label: "⑫ 3: moved from creator to hide-app; old threads keep creator, 일하는 곳 moves to hide-app even with fewer threads" },
   { state: "projects-4", label: "⑫ 4: creator removed from Hide; it stays recorded, dimmed, its 📁 off, and new threads start with no project" },
-  { state: "projects-filter", label: "⑪ ①②: the room filtered to herdr-ide from 개요, the head's chip with ✕ and the row selected" },
+  { state: "projects-filter", label: "⑪ ①②: the room filtered to hide-app from 개요, the head's chip with ✕ and the row selected" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 일하는 프로젝트 with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose working project Hide no longer lists" },
 ] as const;
@@ -99,7 +99,7 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
     ...cards.map((card, index): DeskItem => ({ kind: "job", id: 3 + index, job_id: card.id })),
     { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), mentions: [] },
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null },
-    ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/herdr-ide/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
+    ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
@@ -120,11 +120,11 @@ function projectRow(project: (typeof PROJECTS)[number]) {
 
 /**
  * Drawing ⑫'s four cases, each a room of 크리에이터 (or Hide, with no working project), the projects each thread
- * recorded as the core keeps them, and what the catalog lists: creator at ~/creator, herdr-ide at ~/projects/herdr-ide.
+ * recorded as the core keeps them, and what the catalog lists: creator at ~/creator, hide-app at ~/projects/hide-app.
  */
-const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-herdr", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }];
+const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-hide-app", label: "hide-app", path: "/Users/me/projects/hide-app" }];
 const CREATOR = { id: "ws-creator", label: "creator" };
-const HERDR = { id: "ws-herdr", label: "herdr-ide" };
+const APP = { id: "ws-hide-app", label: "hide-app" };
 type ProjectCase = { bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS; filter?: string };
 
 function creatorBot(project: DeskBot["project"]): DeskBot {
@@ -139,18 +139,18 @@ function projectCase(state: SceneState): ProjectCase | null {
     case "projects-filter":
     case "bot-settings":
       return {
-        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, filter: state === "projects-filter" ? HERDR.id : undefined,
-        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, HERDR]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]],
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, filter: state === "projects-filter" ? APP.id : undefined,
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]],
       };
     case "projects-2":
       return {
         bot: HIDE, listed: CASE_PROJECTS,
-        rows: [["이번 주 릴리즈 노트 초안", [HERDR]], ["어제 회의 메모 정리", []], ["현재 이슈들 몇개 모아서 미션으로…", [HERDR]], ["링크드인 글 좀 다듬어볼래?", [CREATOR]], ["CI 빨간 거 원인만 봐 줘", [HERDR]], ["지금 돌고 있는 세션들 뭐뭐있어?", []]],
+        rows: [["이번 주 릴리즈 노트 초안", [APP]], ["어제 회의 메모 정리", []], ["현재 이슈들 몇개 모아서 미션으로…", [APP]], ["링크드인 글 좀 다듬어볼래?", [CREATOR]], ["CI 빨간 거 원인만 봐 줘", [APP]], ["지금 돌고 있는 세션들 뭐뭐있어?", []]],
       };
     case "projects-3":
       return {
-        bot: creatorBot({ id: HERDR.id, name: "herdr-ide", gone: false }), listed: CASE_PROJECTS,
-        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, HERDR]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [HERDR]]],
+        bot: creatorBot({ id: APP.id, name: "hide-app", gone: false }), listed: CASE_PROJECTS,
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]],
       };
     case "projects-4":
     case "bot-settings-gone":

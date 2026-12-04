@@ -1859,13 +1859,13 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
         "/work/creator",
         vec![checkout("ws-creator", "/work/creator")],
     );
-    let herdr = crate::runtime::tests::workspace(
-        "ws-herdr",
-        "herdr-ide",
-        "/work/herdr",
-        vec![checkout("ws-herdr", "/work/herdr")],
+    let app = crate::runtime::tests::workspace(
+        "ws-hide-app",
+        "hide-app",
+        "/work/hide-app",
+        vec![checkout("ws-hide-app", "/work/hide-app")],
     );
-    runtime.snapshot.navigator.workspaces = vec![creator.clone(), herdr];
+    runtime.snapshot.navigator.workspaces = vec![creator.clone(), app];
     make(
         &mut runtime,
         json!({"name": "Creator", "project": "ws-creator"}),
@@ -1876,7 +1876,7 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
 
     call(
         &mut runtime,
-        json!({"bot_edit": {"id": "b1", "project": "ws-herdr"}}),
+        json!({"bot_edit": {"id": "b1", "project": "ws-hide-app"}}),
     )
     .unwrap();
     post(&mut runtime, Some("b1"), "two").unwrap();
@@ -1885,7 +1885,7 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
         [
             (1, vec!["ws-creator".to_owned()]),
             (2, vec![]),
-            (3, vec!["ws-herdr".to_owned()]),
+            (3, vec!["ws-hide-app".to_owned()]),
         ],
         "the change leaves the thread before it"
     );

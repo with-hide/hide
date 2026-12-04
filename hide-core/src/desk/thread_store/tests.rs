@@ -758,7 +758,7 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
     let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
     line.number = 1;
     assert!(line.record_project(project("ws-creator", "creator")));
-    assert!(line.record_project(project("ws-herdr", "herdr-ide")));
+    assert!(line.record_project(project("ws-hide-app", "hide-app")));
     assert!(
         !line.record_project(project("ws-creator", "creator renamed")),
         "a project is recorded once"
@@ -782,7 +782,7 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
         read.lines[0].projects,
         [
             project("ws-creator", "creator"),
-            project("ws-herdr", "herdr-ide")
+            project("ws-hide-app", "hide-app")
         ]
     );
     assert!(read.lines[1].projects.is_empty());
@@ -795,10 +795,10 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
 const OLDER_SPAWNED_INDEX: &str = r#"{"schema_version":1,"next_number":2,"bots":true,"lines":[
 {"number":1,"opener":{"kind":"operator"},"at_ms":1000,"last_at_ms":1000,"agent":"claude","text":"Hide's","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false,
  "spawned":[
-  {"intent":"i-1","at_ms":1,"project":{"id":"ws-herdr","label":"herdr-ide"}},
+  {"intent":"i-1","at_ms":1,"project":{"id":"ws-hide-app","label":"hide-app"}},
   {"intent":"i-2","at_ms":2},
   {"intent":"i-3","at_ms":3,"project":{"id":"ws-creator","label":"creator"}},
-  {"intent":"i-4","at_ms":4,"project":{"id":"ws-herdr","label":"herdr-ide"}}
+  {"intent":"i-4","at_ms":4,"project":{"id":"ws-hide-app","label":"hide-app"}}
  ]}
 ]}"#;
 
@@ -819,7 +819,7 @@ fn an_older_index_s_session_projects_become_the_line_s_record_once() {
     assert_eq!(
         line.projects,
         [
-            project("ws-herdr", "herdr-ide"),
+            project("ws-hide-app", "hide-app"),
             project("ws-creator", "creator")
         ]
     );
