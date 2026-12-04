@@ -33,7 +33,7 @@ import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView } from "../conversation/tool-lines";
@@ -293,9 +293,9 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
     case "text":
       return { key: "agent", at: row.line.atMs, sender: AGENT };
     case "letter":
-      return row.letter.direction === "received" ? letterWriter(row.letter.peer, row.at, bots) : { key: "agent", at: null, sender: AGENT };
+      return row.letter.direction === "received" ? letterWriter(row.letter, row.at, bots) : { key: "agent", at: null, sender: AGENT };
     case "end":
-      return letterWriter(row.end.session, row.end.atMs, bots);
+      return peerWriter(row.end.session, row.end.atMs, bots);
     case "background":
       return null;
     case "run":
@@ -308,11 +308,14 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
   }
 }
 
-/** A received letter's writer: the bot whose thread sent it, else the session that did. */
-function letterWriter(peer: DeskSessionRef | null, at: number | null, bots: SessionBots): SessionWriter | null {
+/** A received letter's writer: Hide, the bot whose thread sent it, or the session that did. */
+function letterWriter({ from, peer }: Letter, at: number | null, bots: SessionBots): SessionWriter | null {
+  return letterFromHide(from) ? botWriter(HIDE_FACE, at) : peerWriter(peer, at, bots);
+}
+
+/** The writer another session's line stands under: the bot whose thread it is, else that session. */
+function peerWriter(peer: DeskSessionRef | null, at: number | null, bots: SessionBots): SessionWriter | null {
   if (peer === null) return null;
-  // Hide's own notices and letters are Hide's message, its face and name; `>_` stays for a sender nothing names.
-  if (letterFromHide(peer)) return botWriter(HIDE_FACE, at);
   const thread = letterThread(peer.name);
   if (thread === null) return { key: `session:${peer.pane_id ?? peer.name}`, at, sender: { kind: "session", session: peer } };
   const bot = bots.ofThread(thread);

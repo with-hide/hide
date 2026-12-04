@@ -178,34 +178,38 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   expect(band("agent")).toEqual(["리뷰어"]);
 });
 
-it("keeps placed sessions named Hide and hide as session writers", async () => {
-  const letter = (from: string, summary: string) => ({
+it.each(["one page", "two pages"])("distinguishes Hide's notices from a session also called Hide across %s", async (pages) => {
+  const letter = (from: string, kind: string, summary: string) => ({
     sessionUpdate: "user_message_chunk",
-    content: { type: "text", text: `🦉 ${from} request: ${summary}` },
-    _meta: { hide: { origin: "letter", from, kind: "request", summary } },
+    content: { type: "text", text: `🦉 ${from} ${kind}: ${summary}` },
+    _meta: { hide: { origin: "letter", from, kind, summary } },
   });
-  const updates = [
-    letter("Hide", "Review this"),
-    letter("hide", "Read this"),
-  ];
-  const sessions = { Hide: { pane_id: "w1:p5", machine: "mac" }, hide: { pane_id: "w1:p6", machine: "mac" } };
-  const { container } = await mount();
+  const notice = letter("Hide", "progress", "Child worker stopped on an API error");
+  const oldNotice = letter("hide", "progress", "A worker is ready");
+  const request = letter("agent-5", "request", "Please review");
+  const place = { pane_id: "w1:p5", machine: "mac" };
+  const sessions = { Hide: place, hide: place, "agent-5": place };
+  const onSession = vi.fn();
+  const { container } = await mount(job, null, { onSession });
+  const history = { record: "r1", start: 0, updates: [notice, oldNotice], parts: {}, sessions: {} };
+  const tail = { record: "r1", start: 2, updates: [request], parts: {}, sessions };
+  const split = pages === "two pages";
+  const page = split ? tail : { ...tail, start: 0, updates: [...history.updates, request] };
   await act(async () => useShellStore.setState({
-    sessionThread: section({ tail: { record: "r1", start: 0, updates, parts: {}, sessions } }),
-    sessionThreadHistory: { generation: 4, pages: [] },
-    agents: [
-      { ...claudeRow, pane_id: "w1:p5", identity_label: "Hide" },
-      { ...claudeRow, pane_id: "w1:p6", identity_label: "hide" },
-    ],
+    agents: [{ ...claudeRow, pane_id: "w1:p5", identity_label: "Hide" }],
+    sessionThread: section({ tail: page }),
+    sessionThreadHistory: { generation: 4, pages: split ? [history] : [] },
   }));
-  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"))
-    .filter((message) => message.querySelector('[data-conversation-letter="received"]'))
-    .map((message) => [
-      message.dataset.deskMessage,
-      message.querySelector("[data-desk-message-head] b")?.textContent,
-      message.querySelector("[data-agent-mark='claude']") !== null,
-    ]);
-  expect(messages).toEqual([["session", "Hide", true], ["session", "hide", true]]);
+  const messageFor = (text: string) => Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"))
+    .find((message) => message.textContent?.includes(text));
+  expect(messageFor("Child worker stopped on an API error")?.dataset.deskMessage).toBe("bot");
+  expect(messageFor("A worker is ready")?.dataset.deskMessage).toBe("bot");
+  expect(container.querySelector('[data-desk-message="bot"] [data-bot-face="hide"]')).not.toBeNull();
+  expect(messageFor("Please review")?.dataset.deskMessage).toBe("session");
+  const open = messageFor("Please review")?.querySelector<HTMLButtonElement>('[aria-label="Open Hide"]');
+  expect(open).not.toBeNull();
+  await act(async () => open?.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pane_id: "w1:p5" }));
 });
 
 it("opens the received letter's sender by the name in the message head", async () => {
