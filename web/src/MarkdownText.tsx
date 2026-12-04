@@ -10,16 +10,18 @@ import { syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, Prec, StateField, type Extension, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { CodeBlock } from "./components/code-block";
 import { CopyWords } from "./components/copy-words";
 import type { CopyText } from "./components/human-turn-copy";
 import { languageLoader } from "./editor/languages";
-import { markdownLive } from "./editor/markdownLivePlugin";
+import { markdownLive, type LiveFiles } from "./editor/markdownLivePlugin";
 import { fencedCode } from "./editor/markdownLive";
 import type { InlinePart } from "./mobile/markdown";
 import { baseTheme, liveTheme } from "./editor/theme";
+import { LinkOpenContext, type OpenLink } from "./linkOpen";
+import { useShellStore } from "./store";
 
 // The chrome sets the editor's monospace on `.cm-content` and the card's
 // background; prose outranks both, so the text sits on whatever surface holds
@@ -275,11 +277,27 @@ function changeBetween(from: string, to: string): { from: number; to: number; in
  * plan's marks on the letters it replaces (a file chip over inline code, its backticks included), then the Live plan (a
  * table's cells take the chips) and the code blocks.
  */
-function partsOf(chips: readonly MarkdownChip[], copyCode: CopyText | undefined): Extension {
-  return [chipDecorations(chips), markdownLive({ reveal: false, parts: cellParts(chips), copy: copyCode }), codeBlocks(copyCode)];
+function partsOf(chips: readonly MarkdownChip[], copyCode: CopyText | undefined, files: LiveFiles): Extension {
+  return [chipDecorations(chips), markdownLive({ reveal: false, files, parts: cellParts(chips), copy: copyCode }), codeBlocks(copyCode)];
 }
 
-type Drawn = { view: EditorView; parts: Compartment; marked: Compartment; text: string; chips: readonly MarkdownChip[]; copyCode: CopyText | undefined; mark: MarkdownMark | null };
+/**
+ * What a read-only text's links reach: a web address goes to the link opener
+ * the screen around it gives (`LinkOpenContext`), read when the link is
+ * pressed; a text names no file of its own, so a relative path stays words.
+ */
+function linkFiles(opener: { current: OpenLink | null }): LiveFiles {
+  return {
+    base: () => null,
+    openUrl: (url, external) => {
+      if (opener.current) opener.current(url, external);
+      else useShellStore.getState().noteDiagnostic("markdown text: a link was pressed with no link opener around the text");
+    },
+    openPath: () => {},
+  };
+}
+
+type Drawn = { view: EditorView; parts: Compartment; marked: Compartment; text: string; chips: readonly MarkdownChip[]; copyCode: CopyText | undefined; mark: MarkdownMark | null; files: LiveFiles };
 
 /**
  * `size="chat"` sets the text at Desk's conversation size; `chips` draws
@@ -296,6 +314,9 @@ export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode, 
   const drawn = useRef<Drawn | null>(null);
   const latest = useRef({ text, chips, copyCode, mark });
   latest.current = { text, chips, copyCode, mark };
+  // A pressed link opens where the screen around the text says (docs/ui-behavior/terminal.md, Terminal links).
+  const opener = useRef<OpenLink | null>(null);
+  opener.current = useContext(LinkOpenContext);
   // The editor lives as long as the text's size; the language pack lights it up once.
   useLayoutEffect(() => {
     const parent = host.current;
@@ -304,14 +325,15 @@ export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode, 
     const language = new Compartment();
     const parts = new Compartment();
     const marked = new Compartment();
+    const files = linkFiles(opener);
     const view = new EditorView({
       parent,
       state: EditorState.create({
         doc: now.text,
-        extensions: [baseTheme(), liveTheme, Prec.highest(size === "chat" ? [chat, prose] : prose), language.of([]), parts.of(partsOf(now.chips, now.copyCode)), marked.of(markDecorations(now.mark, now.text.length)), EditorView.lineWrapping, EditorState.readOnly.of(true), EditorView.editable.of(false)],
+        extensions: [baseTheme(), liveTheme, Prec.highest(size === "chat" ? [chat, prose] : prose), language.of([]), parts.of(partsOf(now.chips, now.copyCode, files)), marked.of(markDecorations(now.mark, now.text.length)), EditorView.lineWrapping, EditorState.readOnly.of(true), EditorView.editable.of(false)],
       }),
     });
-    drawn.current = { view, parts, marked, ...now };
+    drawn.current = { view, parts, marked, files, ...now };
     let live = true;
     void languageLoader("markdown", "issue.md")?.().then((extension) => {
       if (live) view.dispatch({ effects: language.reconfigure(extension) });
@@ -329,7 +351,7 @@ export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode, 
     const changes = now.text === text ? undefined : changeBetween(now.text, text);
     const kept = sameChips(now.chips, chips) ? now.chips : chips;
     const effects = [];
-    if (kept !== now.chips || now.copyCode !== copyCode) effects.push(now.parts.reconfigure(partsOf(kept, copyCode)));
+    if (kept !== now.chips || now.copyCode !== copyCode) effects.push(now.parts.reconfigure(partsOf(kept, copyCode, now.files)));
     if (now.mark !== mark) effects.push(now.marked.reconfigure(markDecorations(mark, text.length)));
     if (!changes && !effects.length) return;
     now.view.dispatch({ changes, effects });

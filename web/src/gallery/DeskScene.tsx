@@ -104,7 +104,7 @@ export const DESK_SCENES = [
   { state: "drop", label: "파일을 Desk 대화 칸 한가운데로 끌어온 순간: 입력칸 테두리만 (피드백 2, L 가)" },
   { state: "drop-session", label: "파일을 옆 세션 패널로 끌어온 순간: 그 입력칸 테두리만 (피드백 2, L 나)" },
   { state: "tiles", label: "종류별 미리보기 타일 · 못 만들 때의 타일 (피드백 2, M [1], 라)" },
-  { state: "file-chips", label: "답 속 파일 칩: 프로젝트 안 · 밖 ↗ · 없는 경로 · 코드 (피드백 2, M [2], 가)" },
+  { state: "file-chips", label: "답 속 파일 칩: 프로젝트 안 · 밖 · 없는 경로 · 코드 (피드백 2, M [2], 가)" },
   { state: "settings", label: "Settings › Labs › Desk (B4, B19, B21)" },
   { state: "settings-off", label: "Settings › Labs › Desk 꺼짐, 기본값 (D-76, B41)" },
 ] as const;
@@ -772,7 +772,7 @@ function FileChipStates() {
     project("agents/runs/rc9/rc9-검증-보고서.pdf", "/repo/agents/runs/rc9/rc9-검증-보고서.pdf"),
     project("release-notes.md", "/repo/release-notes.md"),
     project("`settings-devices.png`", "/repo/settings-devices.png"),
-    { token: "~/Downloads/crash.log", at: [text.indexOf("~/Downloads/crash.log")], node: <TooltipProvider><FilePathChip file={{ kind: "outside", path: "/Users/me/Downloads/crash.log" }} onOpen={noop} /></TooltipProvider> },
+    { token: "~/Downloads/crash.log", at: [text.indexOf("~/Downloads/crash.log")], node: <TooltipProvider><FilePathChip file={{ kind: "outside", path: "/Users/me/Downloads/crash.log", folder: false }} onOpen={noop} /></TooltipProvider> },
   ];
   return (
     <div className="flex max-w-(--size-editor-measure) flex-col gap-lg p-lg">

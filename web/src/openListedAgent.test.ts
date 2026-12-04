@@ -128,10 +128,10 @@ it("opens a conversation's page in its View while it is open, and its HTML file 
   expect(actions.openPageView("w1:p1", "v8", repo)).toBe(false);
   expect(actions.openPageView("w1:p1", "v9", repo)).toBe(false);
   expect(events).toEqual([]);
-  actions.openThreadFile({ kind: "project", path: "/repo/agents/runs/m/목업 1.html", device: "mac", root: "/repo" }, "w1:p1");
+  actions.openFileLink({ kind: "project", path: "/repo/agents/runs/m/목업 1.html", device: "mac", root: "/repo" }, false, "w1:p1");
   expect(events).toEqual([{ schema_version: 2, kind: "browser_open", payload: { url: "file:///repo/agents/runs/m/%EB%AA%A9%EC%97%85%201.html", workspace: { device_id: "mac", path: "/repo" }, reveal: true, request_id: expect.stringMatching(/^follow:/), opener_pane: "w1:p1" } }]);
-  // Any other file opens as the file it is.
+  // Any other file opens as the file it is, as a terminal's link to it: revealed with its checkout forward.
   events.length = 0;
-  actions.openThreadFile({ kind: "project", path: "/repo/notes.md", device: "mac", root: "/repo" }, "w1:p1");
-  expect(events.map((event) => event.kind)).toEqual(["file_open"]);
+  actions.openFileLink({ kind: "project", path: "/repo/notes.md", device: "mac", root: "/repo" }, false, "w1:p1");
+  expect(events.map((event) => event.kind)).toEqual(["reveal_path"]);
 });

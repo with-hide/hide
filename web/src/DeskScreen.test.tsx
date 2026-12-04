@@ -1388,22 +1388,28 @@ describe("Hide Bot's room", () => {
     expect(document.body.textContent).toContain("/work/repo-home/old/notes.md");
     expect(asked.map((read) => read.path).sort()).toEqual(["/work/repo-home/docs/report.md", "/work/repo-home/old/notes.md"]);
     stubTabStripTokens();
+    // The room is on screen with Hide Bot's desk, so the chip opens where a link pressed there opens (`linkWhere`).
+    const layout = { root: { area: { id: "a1", active: null, displays: [] } }, active_area: "a1", display_count: 0, limits: { areas: 6, depth: 3, displays: 32 } };
+    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk", layout, opened: 0 } } as unknown as SnapshotRest }));
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => chip.click());
     expect(sent("desk_view_open")).toEqual([expect.objectContaining({ kind: "file", device_id: "local", path: "/work/repo-home/docs/report.md" })]);
   });
 
-  it("reveals a path outside every project from its ↗ chip in the file manager, and never reads or opens it (feedback 2 frame M [2])", async () => {
+  // The one link rule (docs/ui-behavior/terminal.md, Terminal links; operator decision 2026-12-04): a press in a bot's room
+  // never leaves the room, and Hide Bot's desk cannot hold a file outside every project, so the system opens it.
+  it("hands a path outside every project from its chip to the system in a bot's room, and never reads it (feedback 2 frame M [2])", async () => {
     const outside = "/Users/me/Downloads/crash.log";
-    const revealPath = vi.fn();
+    const openPath = vi.fn();
     const probePaths = vi.fn(async (paths: string[]) => paths.map((path) => (path === outside ? { real: path, kind: "file" as const } : null)));
-    window.hideHost = { kind: "electron", platform: "darwin", probePaths, revealPath } as never;
+    window.hideHost = { kind: "electron", platform: "darwin", probePaths, openPath } as never;
     const asked: unknown[] = [];
     configureFileBytes((event) => asked.push(event.payload));
     try {
       await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: `크래시 로그는 ${outside} 에 있어요.`, agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null }]));
       await vi.waitFor(() => expect(document.body.querySelector("[data-desk-file-chip='outside']")).not.toBeNull());
       await act(async () => document.body.querySelector<HTMLElement>("[data-desk-file-chip='outside']")!.click());
-      expect(revealPath).toHaveBeenCalledWith(outside);
+      expect(openPath).toHaveBeenCalledWith(outside);
       expect(asked).toEqual([]);
       expect(sent("desk_view_open")).toEqual([]);
     } finally {

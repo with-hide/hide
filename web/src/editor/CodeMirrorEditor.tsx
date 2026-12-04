@@ -31,7 +31,7 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { viewComments } from "./comments";
 import { fileModel, useLineComments } from "./useLineComments";
 import type { PatchComments } from "./PatchView";
@@ -39,6 +39,7 @@ import type { CopyText } from "../components/human-turn-copy";
 import { useInterfaceTranslation } from "../i18n/client";
 import { explorerContext, localDeviceId, type EditorDocumentSnapshot } from "../snapshot";
 import { useShellStore } from "../store";
+import { LinkOpenContext } from "../linkOpen";
 import { splitFrontmatter } from "./frontmatter";
 import { lineOffset, onLineRequest, takeLine } from "./lineRequest";
 import { languageLoader } from "./languages";
@@ -154,6 +155,9 @@ export function CodeMirrorEditor({
   contentsRef.current = contents;
   const pathRef = useRef(document.path);
   pathRef.current = document.path;
+  // A web address goes to the app's one link opener (docs/ui-behavior/terminal.md, Terminal links).
+  const openLinkRef = useRef(useContext(LinkOpenContext));
+  openLinkRef.current = useContext(LinkOpenContext);
   const onOpenPathRef = useRef(onOpenPath);
   onOpenPathRef.current = onOpenPath;
   // Where this document's relative images and links start: its folder, the
@@ -168,8 +172,9 @@ export function CodeMirrorEditor({
         const source = device === localDeviceId(rest) ? null : { device, root: checkout.path };
         return { docPath: pathRef.current, root: checkout.path, source };
       },
-      openUrl: (url) => {
-        window.open(url, "_blank", "noopener,noreferrer");
+      openUrl: (url, external) => {
+        if (openLinkRef.current) openLinkRef.current(url, external);
+        else useShellStore.getState().noteDiagnostic("editor: a link was pressed with no link opener around the editor");
       },
       openPath: (path) => onOpenPathRef.current(path),
     }),

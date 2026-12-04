@@ -1,7 +1,7 @@
 import { InterfaceLanguageBoundary, translate, useInterfaceTranslation } from "./i18n/client";
 import { agentCapacityNotice } from "./agentLayout";
 import { storeAskNotice, storeAskNoticeChanges } from "./storeAskNotice";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { createActions, type Actions } from "./actions";
 import { identity, moveBuffer, tabBufferKey, type BufferKey } from "./buffers";
 import { BrowserHost } from "./BrowserDisplay";
@@ -66,6 +66,7 @@ import { configureAutomationCalls } from "./automationCall";
 import { configureDeskThreadCalls } from "./deskThreadCall";
 import { configureGuestCloseCalls } from "./guestCloseCall";
 import { OpeningStatus } from "./OpeningStatus";
+import { LinkOpenContext } from "./linkOpen";
 import { connectShell, type DispatchFn } from "./ws";
 
 const noop: DispatchFn = () => {};
@@ -74,6 +75,8 @@ export function App() {
   const dispatchRef = useRef<DispatchFn>(noop);
   const socketOpenRef = useRef<() => boolean>(() => false);
   const actions: Actions = useMemo(() => createActions((event) => dispatchRef.current(event)), []);
+  // Every link a text draws opens through the one link rule (`linkWhere`).
+  const openLink = useCallback((url: string, external: boolean) => actions.openLink(url, external), [actions]);
   useUsageWindowHint(actions);
   useAgentNotifications(actions);
   useGithubLook(actions);
@@ -391,38 +394,40 @@ export function App() {
     </RenderBoundary>
   );
   return (
-    <TooltipProvider>
-      <InterfaceLanguageBoundary />
-      <RenderBoundary region="shell" fallback={<ShellFailed />}>
-        <div className="relative flex h-full flex-col bg-background text-foreground">
-          <RenderBoundary region="title" fallback={<TitleRowFailed />}>
-            <TitleRow actions={actions} />
-          </RenderBoundary>
-          {leftOut(["connection", <ConnectionBadge actions={actions} />])}
-          <div className="flex min-h-0 flex-1">
-            {/* A paired machine's own screen takes the sidebar's and the center's place, beside the rail (PRD device-connect-iroh B17). */}
-            {remoteScreen !== null ? (
-              <RenderBoundary region="remote_screen" fallback={<RegionFailed />}>
-                <RemoteStage actions={actions} />
-              </RenderBoundary>
-            ) : (
-              <>
-                <RenderBoundary region="sidebar" fallback={<SidebarFailed />}>
-                  <Sidebar actions={actions} />
+    <LinkOpenContext.Provider value={openLink}>
+      <TooltipProvider>
+        <InterfaceLanguageBoundary />
+        <RenderBoundary region="shell" fallback={<ShellFailed />}>
+          <div className="relative flex h-full flex-col bg-background text-foreground">
+            <RenderBoundary region="title" fallback={<TitleRowFailed />}>
+              <TitleRow actions={actions} />
+            </RenderBoundary>
+            {leftOut(["connection", <ConnectionBadge actions={actions} />])}
+            <div className="flex min-h-0 flex-1">
+              {/* A paired machine's own screen takes the sidebar's and the center's place, beside the rail (PRD device-connect-iroh B17). */}
+              {remoteScreen !== null ? (
+                <RenderBoundary region="remote_screen" fallback={<RegionFailed />}>
+                  <RemoteStage actions={actions} />
                 </RenderBoundary>
-                <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <RenderBoundary region="screen" fallback={<RegionFailed />}>
-                    <CenterScreen actions={actions} />
+              ) : (
+                <>
+                  <RenderBoundary region="sidebar" fallback={<SidebarFailed />}>
+                    <Sidebar actions={actions} />
                   </RenderBoundary>
-                </main>
-              </>
-            )}
+                  <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <RenderBoundary region="screen" fallback={<RegionFailed />}>
+                      <CenterScreen actions={actions} />
+                    </RenderBoundary>
+                  </main>
+                </>
+              )}
+            </div>
+            <ToastStack floor={noticeFloor}>{notices.map(leftOut)}</ToastStack>
+            {overlays.map(leftOut)}
           </div>
-          <ToastStack floor={noticeFloor}>{notices.map(leftOut)}</ToastStack>
-          {overlays.map(leftOut)}
-        </div>
-      </RenderBoundary>
-    </TooltipProvider>
+        </RenderBoundary>
+      </TooltipProvider>
+    </LinkOpenContext.Provider>
   );
 }
 

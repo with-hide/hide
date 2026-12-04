@@ -44,10 +44,10 @@ export const CHECK_WAIT_MS = 10_000;
 /** A path as an answer wrote it: where it stands (`from` to `to`, a code span's backticks included) and its spelling. */
 export type WrittenPath = { from: number; to: number; written: string };
 
-/** What a written path names: a project's file, read and opened under its checkout; or a file or folder of this computer outside every project. */
+/** What a written path names: a project's file, read and opened under its checkout; or a file or folder (`folder`) of this computer outside every project, by its physical path. */
 export type FoundAnswerPath =
   | { kind: "project"; path: string; device: string; root: string }
-  | { kind: "outside"; path: string };
+  | { kind: "outside"; path: string; folder: boolean };
 
 /** Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project). */
 export type AnswerPlace = { device: string; cwd: string | null };
@@ -211,7 +211,7 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
     // The host reads the physical path: one a symlink leads into a project is that project's file.
     const owner = await terminalPathOwner(hit);
     if (owner === undefined) continue;
-    if (owner === null) found.set(one.written, { kind: "outside", path: hit.real });
+    if (owner === null) found.set(one.written, { kind: "outside", path: hit.real, folder: hit.kind === "directory" });
     else if (hit.kind === "file") found.set(one.written, { kind: "project", path: owner.path, device: owner.deviceId, root: owner.checkout.path });
   }
   return found;

@@ -70,7 +70,7 @@ describe("findAnswerPaths", () => {
   it("makes a file of this computer outside every project an outside chip, and one a symlink leads into a project that project's file", async () => {
     const found = await findAnswerPaths(["/Users/me/Downloads/crash.log", "/tmp/link.md", "/nowhere/x.log"], { device: "core", cwd: null }, rest, "core");
     expect(Object.fromEntries(found)).toEqual({
-      "/Users/me/Downloads/crash.log": { kind: "outside", path: "/Users/me/Downloads/crash.log" },
+      "/Users/me/Downloads/crash.log": { kind: "outside", path: "/Users/me/Downloads/crash.log", folder: false },
       "/tmp/link.md": { kind: "project", path: "/work/hide/docs/link.md", device: "core", root: "/work/hide" },
     });
   });

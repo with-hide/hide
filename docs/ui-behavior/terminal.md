@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -52,9 +52,11 @@ In an agent's pane a URL the agent marked as a link (OSC 8, as Claude Code and C
 A URL the agent did not mark (one inside a code block, say) still joins the next row's first token at the last column, because an agent's screen breaks its own long lines with line breaks and a URL cut there would open only its first row.
 A drag copy reads the same ends: a row the link or the pane says ended keeps its line break, and a URL the agent broke is copied whole.
 Under the pointer a link is underlined and the pointer becomes a hand; a click on it is the link's and never reaches the program, and a drag across it selects its text and opens nothing.
+Where a pressed link opens is this one rule for every link Hide draws, a terminal's, a conversation's, an issue's body's, a mission report's and a file chip's alike, decided in one place (`linkWhere` in `web/src/linkOpen.ts`), with each surface reporting only what was pressed and whether the modifier was held (operator decision 2026-12-04).
 A click opens it in the front Workspace: a URL or an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) as a browser display, another file in View at its line (an ordinary tab, not a preview), a folder revealed in the Explorer.
 A file in another registered checkout opens the same way in the front Workspace and moves no checkout: the pane that printed it stays on screen, the Explorer keeps its tree and selection, and the file stays that checkout's document, so its own Workspace shows the same text and closing one view leaves the other.
 A folder in another registered checkout brings that checkout forward to show it in its Explorer, as does any path while the Overview is on screen, on any machine: a checkout on a node or device comes forward once that machine's engine has moved there, and the file opens then; with no Workspace in front a URL goes to the default browser.
+In a bot's room a click never leaves the room: a URL, an HTML file and a checkout's file open on Hide Bot's desk as they open in a Workspace, and a folder or a file outside every checkout, which that desk cannot hold, goes to the system as ⌘-click sends it.
 Right-clicking a URL offers Open in Hide, Open in default browser and Copy link above the terminal's ordinary editing and pane actions.
 Right-clicking an existing path offers Open, Open in default application, the host's Reveal in Finder/File Explorer/file manager and Copy path; an HTML file in a registered checkout, or outside every checkout where the window opens outside files, offers Open in browser and Open source instead of Open.
 Open source opens that HTML file in View at the line its link names.
