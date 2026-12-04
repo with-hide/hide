@@ -343,6 +343,9 @@ pub(super) struct Send {
     /// The other threads a new session is told of (D-04).
     pub recent: hide_desk::Recent,
     pub resume: Option<String>,
+    /// `resume` was told older instructions than the current ones, which
+    /// its next ordinary message carries (`hide_desk::Guide::replacing`).
+    pub retell: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Where Settings › Labs › Desk puts each task's work (B19).
@@ -703,16 +706,20 @@ impl SeatWorker {
             self.end_process();
             return false;
         }
-        if send.resume.is_none() || resume_failed {
+        let fresh = send.resume.is_none() || resume_failed;
+        if fresh || send.retell {
             let mut brief = send.bot.brief.clone();
             brief.memory = send
                 .bot
                 .memory
                 .as_ref()
                 .and_then(|memory| memory.context(send.adapter, &running.session_id));
-            running.guide =
+            let guide = if fresh {
                 hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
-                    .with_bot(brief);
+            } else {
+                hide_desk::Guide::replacing(send.recent.clone())
+            };
+            running.guide = guide.with_bot(brief);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,

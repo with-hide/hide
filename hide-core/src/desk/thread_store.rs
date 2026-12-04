@@ -144,6 +144,12 @@ pub(crate) struct ThreadLine {
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The instructions `session` was told, by their digest
+    /// (`hide_desk::instructions_digest`): a session loaded again under
+    /// another is told the current ones once. None for a session kept before
+    /// the digest was, which was told older instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<String>,
     /// The first post, cut at [`LINE_TEXT_BYTES`] on a character.
     pub text: String,
     #[serde(default)]
@@ -371,6 +377,7 @@ impl ThreadLine {
             model: None,
             effort: None,
             session: None,
+            guide: None,
             text: text[..end].to_owned(),
             text_cut: end < text.len(),
             files: file_count(files),

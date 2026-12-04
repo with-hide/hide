@@ -24,6 +24,23 @@ pub use answer::Answer;
 /// D-92).
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
+/// What names the [`INSTRUCTIONS`] a session was told: a thread keeps it
+/// with its session, and a session loaded again under another one is told
+/// the current instructions once ([`Guide::replacing`]). FNV-1a over the
+/// text, so any change of the words is a new name.
+pub fn instructions_digest() -> String {
+    let hash = INSTRUCTIONS
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
+/// What heads the instructions a session loaded again is told when it was
+/// told older ones.
+pub const INSTRUCTIONS_REPLACED: &str = "Hide Bot's instructions changed since this conversation began. These replace every instruction of Hide Bot's you were given before:";
+
 /// Where the operator's Settings › Labs › Desk put each task's work (PRD Desk
 /// B19).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,6 +85,9 @@ pub struct Guide {
     pending: Option<(Option<String>, Recent, BotBrief)>,
     /// The setting the session was last told.
     placement: Option<Placement>,
+    /// The guide still to be told replaces older instructions the session
+    /// was told ([`Guide::replacing`]).
+    replaces: bool,
 }
 
 impl Guide {
@@ -77,6 +97,7 @@ impl Guide {
         Self {
             pending: Some((carried, recent, BotBrief::default())),
             placement: None,
+            replaces: false,
         }
     }
 
@@ -94,6 +115,18 @@ impl Guide {
         Self::default()
     }
 
+    /// A session loaded again that was told older instructions: its next
+    /// ordinary message carries the current ones, headed
+    /// [`INSTRUCTIONS_REPLACED`], with the threads it is told of, and no
+    /// conversation, which the session has.
+    pub fn replacing(recent: Recent) -> Self {
+        Self {
+            pending: Some((None, recent, BotBrief::default())),
+            placement: None,
+            replaces: true,
+        }
+    }
+
     /// The text the session gets for the operator's `message`.
     pub fn message(&mut self, placement: Placement, kind: commands::Kind, message: &str) -> String {
         if kind == commands::Kind::Command {
@@ -102,7 +135,12 @@ impl Guide {
         let told = self.placement.replace(placement);
         match self.pending.take() {
             Some((carried, recent, brief)) => {
-                first_message(placement, carried.as_deref(), &recent, &brief, message)
+                let text = first_message(placement, carried.as_deref(), &recent, &brief, message);
+                if self.replaces {
+                    format!("{INSTRUCTIONS_REPLACED}\n\n{text}")
+                } else {
+                    text
+                }
             }
             None if told != Some(placement) => {
                 format!("{}\n\nThe operator's message:\n{message}", placement.line())
@@ -431,6 +469,34 @@ mod tests {
             .message(Placement::PerTask, Kind::Message, "hi");
         assert_eq!(plain, default);
         assert!(!plain.contains("<bot-words>"));
+    }
+
+    /// A session loaded again that was told older instructions gets the
+    /// current ones once, headed as replacing them, with its bot's block and
+    /// no conversation, and then the operator's words alone.
+    #[test]
+    fn a_resumed_session_told_older_instructions_is_told_the_current_ones_once() {
+        let brief = BotBrief {
+            name: Some("Ops".into()),
+            ..BotBrief::default()
+        };
+        let mut guide = Guide::replacing(Recent::default()).with_bot(brief.clone());
+        let first = guide.message(Placement::PerTask, Kind::Message, "go");
+        assert!(
+            first.starts_with(&format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}")),
+            "{first}"
+        );
+        assert!(first.contains("Ops"), "{first}");
+        assert!(!first.contains("<conversation>"), "{first}");
+        assert!(first.ends_with("The operator's message:\ngo"), "{first}");
+        assert_eq!(guide.message(Placement::PerTask, Kind::Message, "on"), "on");
+        // A new session is told the instructions without the heading.
+        let mut new = Guide::new_session(None, Recent::default());
+        let told = new.message(Placement::PerTask, Kind::Message, "go");
+        assert!(told.starts_with(INSTRUCTIONS), "{told}");
+        // The digest names the text: the same text, the same name.
+        assert_eq!(instructions_digest(), instructions_digest());
+        assert_eq!(instructions_digest().len(), 16);
     }
 
     #[test]
