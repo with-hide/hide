@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, rightSide, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, openBot, rightSide, toggleThreadFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -237,6 +237,33 @@ describe("a thread at the right", () => {
     expect(openSession(asked, "p4", { thread: 12 }).reply).toBeNull();
     expect(closeSession(asked).reply).toBeNull();
     expect(leaveRoom(asked).reply).toBeNull();
+  });
+
+  // Operator decision 2026-12-04: another thread, or another bot's room, folds Hide Bot's desk with its tabs kept; the
+  // same thread's replies and session tabs leave it as it is.
+  it("folds the desk when another thread or bot opens, and keeps it between one thread's tabs", () => {
+    const shown = showDesk(openThread(DESK_ROOM_CLOSED, 12));
+    expect(openSession(shown, "p4", { thread: 12 }).desk, "its session tab").toBe(true);
+    expect(openThread(openSession(shown, "p4", { thread: 12 }), 12).desk, "back to its replies").toBe(true);
+    expect(openThread(shown, 3).desk, "another thread").toBe(false);
+    expect(openSession(shown, "p9", { thread: 3 }).desk, "another thread's session tab").toBe(false);
+    expect(openBot(shown, "creator").desk, "another bot's room").toBe(false);
+    expect(openThread(shown, 3, "creator").desk, "another bot's thread").toBe(false);
+  });
+
+  // Doop 12-04 ⑨, 3: the replies tab's 파일 lists a project's folder in the Explorer column, toggled, and only there.
+  it("lists a project's folder from the replies tab's 파일, and lets it go with every move that closes the column", () => {
+    const replies = openThread(DESK_ROOM_CLOSED, 12);
+    const open = toggleThreadFiles(replies, "ws-app", 0);
+    expect(open).toMatchObject({ desk: true, explorer: true, folder: "ws-app" });
+    expect(deskShown(open, 0)).toBe(true);
+    expect(toggleThreadFiles(open, "ws-docs", 0), "another project switches").toMatchObject({ explorer: true, folder: "ws-docs" });
+    expect(toggleThreadFiles(open, "ws-app", 0), "the same project closes it, a desk with no tab hiding").toMatchObject({ desk: false, explorer: false, folder: null });
+    expect(toggleThreadFiles(open, "ws-app", 2)).toMatchObject({ desk: true, explorer: false, folder: null });
+    expect(toggleThreadFiles(DESK_ROOM_CLOSED, "ws-app", 0), "no thread").toBe(DESK_ROOM_CLOSED);
+    const tab = openSession(replies, "p4", { thread: 12 });
+    expect(toggleThreadFiles(tab, "ws-app", 0), "a session tab has its own").toBe(tab);
+    for (const moved of [openSession(open, "p4", { thread: 12 }), openThread(open, 3), closeSession(open), hideDesk(open), leaveRoom(open), openBot(open, "creator")]) expect(moved.folder).toBeNull();
   });
 
   it("brings 한눈에 back when the thread closes, from either tab", () => {

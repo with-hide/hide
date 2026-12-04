@@ -56,7 +56,11 @@ const CHIP_TONE: Record<PaneChipState, string> = {
   cancelled: "text-mission-cancelled",
 };
 
-function PaneMissionChip({ paneId, mission, actions }: { paneId: string; mission: Mission; actions: Actions }) {
+/**
+ * The mission chip a pane head draws (`⚑ M39 · 1/6` over its node cells) with the pane's hover card; a Hide Bot
+ * thread's replies tab draws one for each mission its sessions lead, `paneId` its Conductor's.
+ */
+export function PaneMissionChip({ paneId, mission, actions }: { paneId: string; mission: Mission; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const words = paneChipWords(mission);
   const number = missionNumber(mission.id);

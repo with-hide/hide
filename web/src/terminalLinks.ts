@@ -467,17 +467,28 @@ export function absolutePathRoot(path: string): string | null {
 }
 
 /**
- * The root among `roots` that holds `path` and is longest, so a worktree
- * nested in another checkout wins; null when none does. A Windows drive
- * letter is the same drive in either case.
+ * The part of `path` under `root`, as the path writes it: `""` for the root
+ * itself, null when `root` does not hold it. A Windows drive's path is held
+ * in either case, so `c:/src/repo/a` is under `C:/src/repo`; every other path
+ * is compared as written.
+ */
+export function pathBelow(path: string, root: string): string | null {
+  const top = root.replace(/\/+$/u, "");
+  const windows = /^[A-Za-z]:\//u.test(top);
+  const [held, under] = windows ? [path.toLowerCase(), top.toLowerCase()] : [path, top];
+  if (held === under) return "";
+  return held.startsWith(`${under}/`) ? path.slice(top.length + 1) : null;
+}
+
+/**
+ * The root among `roots` that holds `path` (`pathBelow`) and is longest, so
+ * a worktree nested in another checkout wins; null when none does.
  */
 export function longestRoot<T>(path: string, roots: Iterable<{ root: string; owner: T }>): { root: string; owner: T } | null {
   let best: { root: string; owner: T } | null = null;
   for (const one of roots) {
     const root = one.root.replace(/\/+$/u, "");
-    const windows = /^[A-Za-z]:\//u.test(root);
-    const [held, under] = windows ? [path.toLowerCase(), root.toLowerCase()] : [path, root];
-    if (held !== under && !held.startsWith(`${under}/`)) continue;
+    if (pathBelow(path, root) === null) continue;
     if (!best || root.length > best.root.length) best = { root, owner: one.owner };
   }
   return best;
