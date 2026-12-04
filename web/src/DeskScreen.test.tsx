@@ -43,7 +43,7 @@ vi.mock("./terminals", async (load) => ({
   focusTerminal: () => undefined,
 }));
 
-const NO_GLANCE = { sessions: [], files: [], files_more: 0 };
+const NO_GLANCE = { sessions: [], files: [] };
 
 const browserCanvas = vi.hoisted(() => {
   const original = HTMLCanvasElement.prototype.getContext;
@@ -389,16 +389,26 @@ describe("Hide Bot's room", () => {
     selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: false, memory_problem: null, threads: 1, running: 0,
   });
   const withBots = (lane: Partial<DeskSection["lane"]> = {}): DeskSection => ({ ...desk(), bots: [roomBot("hide", "Hide"), roomBot("b-rev", "리뷰")], lane: { ...desk().lane, ...lane } });
+  // The core names a thread's projects and judges them gone: `api` is one Hide no longer lists.
   const ROOM_ROWS = [
-    threadRowOf(thread([], { row: { projects: [{ id: "w-repo", label: "repo" }, { id: "w-api", label: "api" }] } }), 1),
+    threadRowOf(thread([], { row: { projects: [{ id: "w-repo", label: "repo", gone: false }, { id: "w-api", label: "api", gone: true }] } }), 1),
     threadRowOf(thread([], { row: { number: 2, bot: "b-rev", title: "review it", text: "review it" } }), 1),
+  ];
+  // And each bot's 개요 parts, composed from every thread of it: Hide's thread 1 in api and repo, 리뷰's in none.
+  const recent = (number: number, title: string) => ({ number, title, replies: 0, last_at_unix_ms: Date.now() });
+  const ROOM_BOTS = [
+    { bot: "hide", unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, parts: [
+      { project: { id: "w-api", label: "api", gone: true }, start: false, threads: 1, recent: [recent(1, ROOM_ROWS[0]!.title)] },
+      { project: { id: "w-repo", label: "repo", gone: false }, start: false, threads: 1, recent: [recent(1, ROOM_ROWS[0]!.title)] },
+    ] },
+    { bot: "b-rev", unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, parts: [{ project: null, start: false, threads: 1, recent: [recent(2, "review it")] }] },
   ];
   const listedRows = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((one) => one.dataset.deskThreadRow);
 
   it("lists a bot's own threads with their project, filters the room by a project's press, and offers the way back from a filter that leaves none (B10, B11)", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots());
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS, bots: ROOM_BOTS } }));
     expect(listedRows()).toEqual(["1"]);
     // Hide Bot has no working project, so the row names every project the thread worked in; one Hide no longer lists is dimmed (⑫ 2, 4).
     const project = document.body.querySelector<HTMLElement>("[data-desk-thread-row='1'] [data-desk-thread-project]")!;
@@ -424,7 +434,7 @@ describe("Hide Bot's room", () => {
     // repo's home checkout is on disk, so its 📁 has a folder to list.
     const homes = structuredClone(rest);
     (homes.navigator!.workspaces![0]!.checkouts[1] as { exists: boolean }).exists = true;
-    await act(async () => useShellStore.setState({ rest: homes, deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    await act(async () => useShellStore.setState({ rest: homes, deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS, bots: ROOM_BOTS } }));
     const rows = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-project]")].map((row) => `${row.dataset.deskGlanceProject}${row.hasAttribute("data-desk-glance-project-gone") ? " gone" : ""}`);
     expect(rows(), "one thread each, by name").toEqual(["w-api gone", "w-repo"]);
     expect(document.body.querySelector("[data-desk-glance-project-files='w-api']")?.hasAttribute("disabled")).toBe(true);
@@ -447,6 +457,27 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-glance-back]");
     expect(useUiStore.getState().deskRoom.settings).toBeNull();
     expect(document.body.querySelector("[data-desk-glance-project='w-repo']")).not.toBeNull();
+  });
+
+  // #3553 review round 3, 3: a quiet bot whose threads all fell out of the section's newest rows still stands every
+  // project in its 개요, with the core's counts, and its start folder says nothing of starting there.
+  it("stands a quiet bot's projects in 개요 from the core's parts though none of its threads is among the rows", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const quiet = { ...roomBot("b-rev", "리뷰"), project: { id: "w-repo", name: "repo", gone: false } };
+    await render({ ...withBots(), bots: [roomBot("hide", "Hide"), quiet] });
+    const parts = [
+      { project: { id: "w-repo", label: "repo", gone: false }, start: true, threads: 12, recent: [recent(7, "옛 글"), recent(6, "더 옛 글")] },
+      { project: { id: "w-api", label: "api", gone: true }, start: false, threads: 3, recent: [recent(5, "api 글")] },
+    ];
+    const bots = [ROOM_BOTS[0]!, { ...ROOM_BOTS[1]!, more: true, parts }];
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [ROOM_ROWS[0]!], bots } }));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    expect(listedRows(), "none of its threads is a row").toEqual([]);
+    const heads = [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-project]")];
+    expect(heads.map((head) => `${head.dataset.deskGlanceProject}${head.hasAttribute("data-desk-glance-project-gone") ? " gone" : ""}`)).toEqual(["w-repo", "w-api gone"]);
+    expect(heads[0]!.textContent).toContain("12 threads");
+    expect(heads[0]!.querySelector("[data-desk-glance-start]")).toBeNull();
+    expect([...heads[0]!.querySelectorAll<HTMLElement>("[data-desk-glance-recent]")].map((row) => row.textContent)).toEqual([expect.stringContaining("옛 글"), expect.stringContaining("더 옛 글")]);
   });
 
   // Review round 1, S2: the settings' `‹ 개요` and a save the core took bring 개요 back unfolded, as `‹ 개요` above a

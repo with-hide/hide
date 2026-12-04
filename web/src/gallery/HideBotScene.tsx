@@ -18,7 +18,7 @@ import { openBot, openSession, openSettings, openThread, DESK_ROOM_CLOSED } from
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
-import type { AgentRow, DeskBot, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, DeskBot, DeskBotPart, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -175,6 +175,40 @@ function projectCase(state: SceneState): ProjectCase | null {
   }
 }
 
+/** A project as the core names it on the wire: the catalog's name while the case lists it, else gone under its own. */
+function caseProject(shown: ProjectCase, project: { id: string; label: string }): DeskThreadProject {
+  const listed = shown.listed.find((one) => one.id === project.id);
+  return { id: project.id, label: listed?.label ?? project.label, gone: listed === undefined };
+}
+
+/**
+ * The room's 개요 parts as the core sends them for the case's threads (`desk_threads.bots[].parts`, `overview.rs`): the
+ * start folder first even with no thread, then by threads, then by name, the filtered project among them, then
+ * `프로젝트 없음`; each with its newest ten threads.
+ */
+function caseParts(shown: ProjectCase, drawn: readonly DeskThreadRow[]): DeskBotPart[] {
+  const parts = new Map<string, DeskBotPart>();
+  const start = shown.bot.project;
+  if (start) parts.set(start.id, { project: caseProject(shown, { id: start.id, label: start.name }), start: true, threads: 0, recent: [] });
+  if (shown.filter && !parts.has(shown.filter)) parts.set(shown.filter, { project: caseProject(shown, { id: shown.filter, label: shown.filter }), start: false, threads: 0, recent: [] });
+  let none: DeskBotPart | null = null;
+  for (const row of [...drawn].sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms)) {
+    const recent = { number: row.number, title: row.title, replies: row.replies, last_at_unix_ms: row.last_at_unix_ms };
+    const went = row.projects ?? [];
+    const into = went.length === 0 ? [(none ??= { project: null, start: false, threads: 0, recent: [] })] : went.map((project) => {
+      const part = parts.get(project.id) ?? { project: caseProject(shown, project), start: false, threads: 0, recent: [] };
+      parts.set(project.id, part);
+      return part;
+    });
+    for (const part of into) {
+      part.threads += 1;
+      if (part.recent.length < 10) part.recent.push(recent);
+    }
+  }
+  const ordered = [...parts.values()].sort((a, b) => Number(b.start) - Number(a.start) || b.threads - a.threads || a.project!.label.localeCompare(b.project!.label));
+  return none ? [...ordered, none] : ordered;
+}
+
 /**
  * 개요 A's work: in creator a session that asks and one at work with the files they opened, in hide-app a session at
  * work and the mission a Conductor leads, each started by one of the room's threads.
@@ -266,13 +300,13 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   useLayoutEffect(() => {
     const shown = projectCase(state);
     if (shown) {
-      const drawn = shown.rows.map(([text, projects], index) => row(51 + index, now, text, { bot: shown.bot.id, replies: 1 + ((index * 3) % 7), summary: null, projects }));
+      const drawn = shown.rows.map(([text, projects], index) => row(51 + index, now, text, { bot: shown.bot.id, replies: 1 + ((index * 3) % 7), summary: null, projects: projects.map((project) => caseProject(shown, project)) }));
       const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
       const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
       useShellStore.setState({
         connection: "live", agents: [],
         desk: { ...DESK, bots, lane: { ...DESK.lane, bot_filters: shown.filter ? { [shown.bot.id]: { kind: "project", id: shown.filter } } : {} } },
-        deskThreads: section(drawn), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files, files_more: 0 } }, deskLive: null,
+        deskThreads: { ...section(drawn), bots: [{ bot: shown.bot.id, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, parts: caseParts(shown, drawn) }] }, deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
         access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
       } as never);
@@ -299,7 +333,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : list, asks);
     const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
-      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } }, deskLive: null,
+      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
       agents: sessions?.agents ?? [],
       rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },

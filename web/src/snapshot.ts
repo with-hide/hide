@@ -3893,8 +3893,28 @@ export type DeskBot = {
   running: number;
 };
 
-/** One bot's threads over all of them (B2, B7): its tile's dots and its room's head. */
-export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: { asking: number; active: number }; more: boolean };
+/**
+ * One bot's threads over all of them (B2, B7): its tile's dots, its room's head and its 개요's parts, which the core
+ * composes from every thread of the bot (absent from a core before them).
+ */
+export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: { asking: number; active: number }; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+
+/**
+ * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
+ * Hide lists it, else the name it was recorded under, and `gone` while it is one of this machine's Hide no longer lists,
+ * drawn dimmed; the core judges it (`GoneProjects`), a device's never, and a core before it sends none.
+ */
+export type DeskThreadProject = { id: string; label: string; gone?: boolean };
+
+/** A thread in a part of 개요, as its row there draws it. */
+export type DeskPartThread = { number: number; title: string; replies: number; last_at_unix_ms: number };
+
+/**
+ * One part of a bot room's 개요 as the core composes it from every thread of the bot (operator 2026-12-04, drawing
+ * `overview-by-project`): a project, null for `프로젝트 없음`, whether it is the bot's start folder, every thread that
+ * worked there, and the newest of them, at most ten, newest first.
+ */
+export type DeskBotPart = { project: DeskThreadProject | null; start: boolean; threads: number; recent: DeskPartThread[] };
 
 /** What a bot room's list shows (B11): one registered project's threads, or the threads that went to none. */
 export type DeskBotFilter = { kind: "project"; id: string } | { kind: "no_project" };
@@ -3932,9 +3952,7 @@ export type DeskGlance = {
   sessions: string[];
   /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32 of each bot's. */
   files: DeskGlanceFile[];
-  /** How many more Views there are than `files` holds, every bot's together: an older core's count, all Hide's. */
-  files_more: number;
-  /** How many more of each bot's Views there are than `files` holds, by bot id; a bot with none more is not named. Absent only from an older core, whose `files_more` is all Hide's. */
+  /** How many more of each bot's Views there are than `files` holds, by bot id; 개요 lists only `files`, so no screen reads it. Absent from an older core. */
   bot_files_more?: Record<string, number>;
 };
 /**
@@ -4022,7 +4040,7 @@ export type DeskThreadRow = {
   summary: string | null;
   replies: number;
   /** The projects the thread worked in, the core's record (operator 2026-12-04): its bot's start folder at the start, where its sessions started, where its bot opened files and pages; each once, in the order recorded, at most 64. */
-  projects?: { id: string; label: string }[];
+  projects?: DeskThreadProject[];
   /** `projects` lost one at the core's cap (64 a thread), so it is not every project the thread worked in; no screen shows it (design 13). Absent while whole. */
   projects_cut?: boolean;
   sessions: number;

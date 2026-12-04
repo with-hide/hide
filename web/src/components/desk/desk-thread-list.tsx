@@ -19,8 +19,8 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { mentionWords } from "../../desk";
 import { THREAD_STATE, groupsWith, sameDay, threadStateWord, writerOf } from "../../deskThreads";
-import type { DeskJob, DeskThreadRow } from "../../snapshot";
-import { rowProjectNames, type ListedProjects, type NamedProject } from "../../deskBots";
+import type { DeskJob, DeskThreadProject, DeskThreadRow } from "../../snapshot";
+import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
@@ -65,7 +65,6 @@ function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>
   }
 }
 
-const NO_LISTED: ListedProjects = new Map();
 
 /** The face a room with no bot named stands its replies under: the default bot's, Hide's. */
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
@@ -222,7 +221,7 @@ function RowPost({ thread, text, cut, unread }: { thread: number; text: string; 
 }
 
 /** What a thread row's bar names of its projects: those other than its bot's start folder (drawing ⑫). */
-type RowNames = { add: boolean; projects: readonly NamedProject[] };
+type RowNames = { add: boolean; projects: readonly DeskThreadProject[] };
 
 const NO_NAMES: RowNames = { add: false, projects: [] };
 
@@ -274,15 +273,13 @@ function DayCaption({ at }: { at: number }) {
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
-export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, listed = NO_LISTED, empty, filtered = null, onMore, onOpen, onCancel, onFilter, onAction }: {
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, onMore, onOpen, onCancel, onFilter, onAction }: {
   rows: readonly DeskThreadRow[];
   more: boolean;
   /** The room's bot (PRD Hide Bot 2 D-06). */
   bot?: DeskBotFaceOf | null;
   /** The bot's working project, by id, which its rows leave unnamed (drawing ⑫); null for a bot with none. */
   working?: string | null;
-  /** The projects Hide lists now, by id with their names: a project a row recorded that is not here is drawn dimmed. */
-  listed?: ListedProjects;
   /** The room's project filter left no row: the list says so with the way back to every project (B11). */
   filtered?: { onClear: () => void } | null;
   onFilter?: (project: string) => void;
@@ -325,7 +322,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         const fresh = index === firstUnread;
         // A post groups under the one before only when the same writer wrote both: the operator, or the same automation.
         const sameWriter = before !== null && writerOf(before) === writerOf(row);
-        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} places={rowProjectNames(row, working, listed)} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
+        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} places={rowProjectNames(row, working)} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
