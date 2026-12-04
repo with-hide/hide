@@ -3497,6 +3497,7 @@ pub(super) mod tests {
                 mark: None,
             }],
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
         runtime.refresh_desk_jobs();
