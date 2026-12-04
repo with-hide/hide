@@ -1349,7 +1349,7 @@ mod tests {
             }
             assert_eq!(
                 notices.handed_of(&all.key),
-                [sent.clone()],
+                std::slice::from_ref(&sent),
                 "acknowledged: {acknowledged}"
             );
             notices.withdraw_notices(std::slice::from_ref(&all.key));
@@ -1364,7 +1364,10 @@ mod tests {
         // Not connected: the close comes back, to be told later.
         let (notices, others) = with_others();
         others.unreachable.lock().unwrap().insert("macbook".into());
-        assert_eq!(notices.close_on(notices_closes(&sent)), [sent.clone()]);
+        assert_eq!(
+            notices.close_on(notices_closes(&sent)),
+            std::slice::from_ref(&sent)
+        );
         others.unreachable.lock().unwrap().clear();
         assert_eq!(notices.close_on(notices_closes(&sent)), []);
         assert_eq!(
@@ -1387,7 +1390,7 @@ mod tests {
             [],
             "the batch is no longer what it shows"
         );
-        assert_eq!(notices.handed_of(&lead.key), [sent.clone()]);
+        assert_eq!(notices.handed_of(&lead.key), std::slice::from_ref(&sent));
         drop(others);
     }
 
