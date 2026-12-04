@@ -472,9 +472,12 @@ const engaged = StateField.define<boolean>({
   },
 });
 
-/** A link's words; in a read-only text a plain click opens it, so the pointer over it is a hand. */
+/**
+ * A link's words; in a read-only text a plain click opens it, so the pointer over it is a hand, and it is a
+ * link to the keyboard and a screen reader too: a tab stop named by its words that Enter opens.
+ */
 const LINK = Decoration.mark({ class: "cm-md-link" });
-const OPENING_LINK = Decoration.mark({ class: "cm-md-link cm-md-link-opens" });
+const OPENING_LINK = Decoration.mark({ class: "cm-md-link cm-md-link-opens", attributes: { role: "link", tabindex: "0" } });
 /** Words in brackets that are no link, or a link a read-only text has nothing to open for: its line's colour. */
 const PLAIN = Decoration.mark({ class: "cm-md-plain" });
 
@@ -695,6 +698,15 @@ export function markdownLive({ reveal = true, files, parts = NO_PARTS, copy }: {
       if (!drawing.plainClick || !clickOpens(event, view)) return false;
       const words = event.target instanceof Element ? event.target.closest(".cm-md-link") : null;
       return words !== null && view.contentDOM.contains(words) && open(view, view.posAtDOM(words), false);
+    },
+    // Enter on a read-only text's focused link opens it as a click does, the
+    // modifier handing it to the system.
+    keydown(event, view) {
+      if (!drawing.plainClick || event.key !== "Enter") return false;
+      const words = event.target instanceof Element ? event.target.closest(".cm-md-link-opens") : null;
+      if (words === null || !view.contentDOM.contains(words) || !open(view, view.posAtDOM(words), holdsCommandKey(event))) return false;
+      event.preventDefault();
+      return true;
     },
   });
   return [engaged, field, owner, links];

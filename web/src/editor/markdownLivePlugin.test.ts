@@ -119,6 +119,20 @@ describe("markdown live links", () => {
     }
   });
 
+  it("makes a read-only text's link a tab stop named by its words that Enter opens, the editor's none", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = text(doc, true);
+      const link = view.contentDOM.querySelector(".cm-md-link")!;
+      expect([link.getAttribute("role"), link.getAttribute("tabindex"), link.textContent]).toEqual(["link", "0", address]);
+      const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      link.dispatchEvent(enter);
+      expect(enter.defaultPrevented).toBe(true);
+      expect(opened).toEqual([address]);
+    }
+    const editor = text(forms.words, false).view.contentDOM.querySelector(".cm-md-link");
+    expect(editor?.getAttribute("role") ?? null).toBeNull();
+  });
+
   it("opens the link's own target when its words hold another address, emphasized or between brackets", () => {
     for (const shown of ["https://mail.naver.com/a", "**https://mail.naver.com/a**", "<https://mail.naver.com/a>"]) {
       const { view, opened } = text(`[${shown}](https://example.com/b)`, true);
