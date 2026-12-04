@@ -175,9 +175,23 @@ export function appStore(storage: Storage): HostStore {
 }
 
 let store: HostStore | undefined;
+const changed = new Set<() => void>();
+
+/** Calls `listener` after each change to the saved computers (a save, a revoke, a forget) has landed; returns its removal. */
+export function onHostsChanged(listener: () => void): () => void {
+  changed.add(listener);
+  return () => { changed.delete(listener); };
+}
+
+/** `inner`, telling every `onHostsChanged` listener once a change has landed, so a list on screen reads the computers again. */
+function telling(inner: HostStore): HostStore {
+  const after = (work: Promise<void>) => work.then(() => { for (const listener of changed) listener(); });
+  return { list: () => inner.list(), save: (host) => after(inner.save(host)), forget: (room) => after(inner.forget(room)), revoke: (room) => after(inner.revoke(room)) };
+}
+
 /** The store of this page: the Keychain-backed one inside the app, the browser's storage everywhere else. */
 export function hostStore(): HostStore {
-  return store ??= appHost() ? appStore(localStorage) : browserStore(localStorage);
+  return store ??= telling(appHost() ? appStore(localStorage) : browserStore(localStorage));
 }
 
 /** One registration request per saved device, shared by words, notices and subscription. */
