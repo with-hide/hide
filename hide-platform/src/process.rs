@@ -1340,7 +1340,12 @@ pub fn is_alive(pid: u32) -> bool {
 
 /// The pid of the process that started `pid`. `NotFound` when `pid` does not
 /// exist; on Windows also when its parent has exited, because the system keeps
-/// only the parent's old pid and another process may hold it now.
+/// only the parent's old pid and another process may hold it now. macOS and
+/// Linux answer it for any account's process, from the public process table,
+/// as `ps` lists it: a caller's walk goes through the setuid root `login`
+/// Terminal starts every macOS shell under. Windows will not describe some
+/// other accounts' processes (`PermissionDenied`), which
+/// `started_by_other_account` tells apart there.
 pub fn parent_of(pid: u32) -> io::Result<u32> {
     sys::parent_of(pid)
 }
@@ -4010,6 +4015,9 @@ mod sys {
         pub(in super::super) struct Listed {
             head: Head,
             pub(in super::super) uids: [u32; 3],
+            /// `kp_eproc.e_ppid`: the process that started it, which the
+            /// table names for any account's process, as `ps` lists it.
+            pub(in super::super) parent: u32,
         }
 
         impl Listed {
@@ -4069,18 +4077,23 @@ mod sys {
             // with the `extern_proc` this head is a prefix of, and is aligned
             // for its words.
             let head = unsafe { buffer.as_ptr().cast::<Head>().read() };
-            // sys/sysctl.h's 64-bit kinfo_proc, as for KINFO_PROC above:
-            // kp_eproc.e_pcred.{p_ruid,p_svuid} and e_ucred.cr_uid.
-            // Unlike proc_pidinfo, this public process table can identify
-            // another account's sshd without access to its task or image.
-            let uid = |offset: usize| {
+            // sys/sysctl.h's 64-bit kinfo_proc, as for KINFO_PROC above
+            // (each its `offsetof`): kp_eproc.e_pcred.p_ruid at 392,
+            // e_pcred.p_svuid at 396, e_ucred.cr_uid at 420 and
+            // kp_eproc.e_ppid at 560. Unlike proc_pidinfo, which refuses a root
+            // process to another account, this public process table names
+            // another account's sshd, and the parent of the setuid root
+            // `login` Terminal starts every shell under, without access to
+            // its task or image.
+            let word = |offset: usize| {
                 let word = buffer[offset / 8].to_ne_bytes();
                 let at = offset % 8;
-                u32::from_ne_bytes(word[at..at + 4].try_into().expect("one UID"))
+                u32::from_ne_bytes(word[at..at + 4].try_into().expect("one 32-bit field"))
             };
             Ok(Some(Listed {
                 head,
-                uids: [uid(392), uid(420), uid(396)],
+                uids: [word(392), word(420), word(396)],
+                parent: word(560),
             }))
         }
 
@@ -4224,7 +4237,9 @@ mod sys {
 
     #[cfg(target_os = "macos")]
     pub(super) fn parent_of(pid: u32) -> io::Result<u32> {
-        mac::bsd_info(pid).map(|info| info.pbi_ppid)
+        mac::listed(pid)?
+            .map(|listed| listed.parent)
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     #[cfg(target_os = "macos")]
