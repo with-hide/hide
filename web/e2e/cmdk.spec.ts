@@ -210,7 +210,7 @@ test("⌘K groups the project and recent visits, finds PRs and issues by #number
     const recent = page.locator('[data-palette-group="recent"]');
     const project = page.locator('[data-palette-group="front-project"]');
     await expect(recent.locator(`[data-palette-row="agent:${agent}"]`)).toBeVisible();
-    await expect(project.locator('[cmdk-group-heading]')).toHaveText("repo");
+    await expect(project.locator('[cmdk-group-heading]')).toHaveText(/^repo\s*Branches \d+ · PRs 3$/);
     const pull = project.locator('[data-palette-row$=":180"]');
     await expect(pull).toContainText("⌘K를 이동 팔레트로", { timeout: 30_000 });
     await expect(pull.locator("[data-pr-mark]")).toHaveAttribute("data-pr-mark", "pending");
@@ -414,7 +414,7 @@ test("⌘K keeps branch visits under Continue across restart and opens a saved b
     await expect(page.locator("[data-settings]")).toBeVisible();
     await page.keyboard.press(chord("search"));
     await expect(input(page)).toBeFocused();
-    await expect(recent.locator("[cmdk-group-heading]")).toHaveText("Continue");
+    await expect(recent.locator("[cmdk-group-heading]")).toHaveText(/^Continue\s*Newest first$/);
     await expect(page.locator('[data-palette-group="front-project"]')).toHaveCount(0);
     const ghost = page.locator('[data-palette-row="checkout:remote:ghost:checkout:abc"]');
     await expect(ghost).toHaveAttribute("data-palette-dim", "true");
