@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BADGE_LIMIT, badgeRequest, ClickGate, KeptNotifications, launchedId, NOTIFY_KEPT, NOTIFY_LIMITS, notifyRequest, OVERLAY_SIZE, overlayDot, toastXml, WITHDRAW_LIMIT, withdrawRequest } from "./notify";
+import { BADGE_LIMIT, badgeRequest, ClickGate, KeptNotifications, launchedId, NOTIFY_KEPT, NOTIFY_LIMITS, notifyRequest, OVERLAY_SIZE, overlayDot, toastXml, WITHDRAW_LIMIT, withdrawBatches, withdrawRequest } from "./notify";
 
 describe("notifyRequest", () => {
   it("takes an id, a title and a body within their limits", () => {
@@ -25,7 +25,35 @@ describe("withdrawRequest", () => {
   });
 });
 
+describe("withdrawBatches", () => {
+  it("sends more notices than one request may name as requests the host takes, none left out", () => {
+    const ids = Array.from({ length: WITHDRAW_LIMIT * 2 + 1 }, (_, n) => `agent:hide:list|${n}`);
+    const batches = withdrawBatches(ids);
+    expect(batches.map((batch) => batch.length)).toEqual([WITHDRAW_LIMIT, WITHDRAW_LIMIT, 1]);
+    for (const batch of batches) expect(withdrawRequest(batch)).toEqual(batch);
+    expect(batches.flat()).toEqual(ids);
+    expect(withdrawBatches([])).toEqual([]);
+  });
+});
+
 describe("KeptNotifications", () => {
+  it("closes only gone notices of the peer that reconnected", () => {
+    const kept = new KeptNotifications<number>();
+    const peer = "a".repeat(64);
+    const left = `peer:${peer}|hide:list|earlier`;
+    const standing = `peer:${peer}|hide:list|later`;
+    const differentPeer = `peer:${"b".repeat(64)}|hide:list|earlier`;
+    for (const tag of [left, standing, differentPeer, `peer:${peer}|phone|Phone`, "node|local"]) {
+      kept.keep(`agent:${tag}`, 1);
+    }
+    expect(kept.endedByPeerState({ peer, kept: [differentPeer] })).toEqual({ refused: "length" });
+    const gone = kept.endedByPeerState({ peer, kept: [standing] });
+    expect(gone).toEqual([`agent:${left}`]);
+    for (const id of gone as string[]) kept.take(id);
+    expect(kept.endedByPeerState({ peer, kept: [standing] })).toEqual([]);
+    expect(kept.size).toBe(4);
+  });
+
   it("keeps the newest for their click and lets the oldest go", () => {
     const kept = new KeptNotifications<number>();
     for (let n = 0; n < NOTIFY_KEPT; n += 1) expect(kept.keep(`id-${n}`, n)).toBeNull();

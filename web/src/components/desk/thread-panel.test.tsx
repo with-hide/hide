@@ -1253,6 +1253,27 @@ it("opens a background end's line in place and folds it with one press", async (
   expect(line().getAttribute("data-conversation-background-line")).toBe("folded");
 });
 
+// Where the agent compacted stands between the messages as no one's divider, ending the agent's message before it,
+// and the messages before it stay (operator 2026-12-04).
+it("draws where the agent compacted as a divider between its messages, the ones before it kept", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("로그인 고쳐 줘"),
+      said("테스트가 실패해요."),
+      { sessionUpdate: "tool_call_update", toolCallId: "compaction:5000", _meta: { hide: { at_ms: 5_000, compaction: true } } },
+      said("고쳤어요."),
+    ],
+    parts: {}, sessions: {},
+  } as ThreadPage);
+  const lines = container.querySelectorAll<HTMLElement>("[data-conversation-compaction]");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]!.textContent).toBe("Conversation summarized");
+  expect(lines[0]!.closest("[data-desk-message]")).toBeNull();
+  const words = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-text]"), (node) => node.textContent);
+  expect(words).toEqual(["테스트가 실패해요.", "고쳤어요."]);
+});
+
 it("tells parts apart by what they lead to, not by how they are drawn or typed", async () => {
   const { container } = await mount({ ...job, activity: "done" });
   await shown({

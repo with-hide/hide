@@ -110,7 +110,7 @@ import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type Overvi
 import { visitSessionTerminal } from "./sessionDrafts";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
-import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
+import { isRemoteView, remoteBridge, remoteClipboard, type OwnLine, type RemoteWork, type ShownGuestPane } from "./remoteView";
 import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
@@ -1927,12 +1927,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     setRailCounts(shown: boolean) {
       dispatch({ schema_version: 2, kind: "rail_counts_set", payload: { shown } });
     },
-    setDesktopNotifications(enabled: boolean, doneEnabled?: boolean) {
-      dispatch({ schema_version: 2, kind: "desktop_notifications_set", payload: doneEnabled === undefined ? { enabled } : { enabled, done_enabled: doneEnabled } });
-    },
-
-    setDesktopNotificationsDone(enabled: boolean) {
-      dispatch({ schema_version: 2, kind: "desktop_notifications_done_set", payload: { enabled } });
+    setDesktopNotifications(enabled: boolean) {
+      dispatch({ schema_version: 2, kind: "desktop_notifications_set", payload: { enabled } });
     },
 
     /** A screen's one-line introduction was shown, so it is not shown again (B43). */
@@ -1940,9 +1936,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "screen_intro_seen", payload: { screen } });
     },
 
-    /** This desktop window shows agent notifications, or stops; hided judges agent changes only while one does. */
-    wantAgentNotices(wanted: boolean, needsYou = wanted) {
-      dispatch({ schema_version: 2, kind: "desktop_notices", payload: { wanted, needs_you: needsYou } });
+    /** This desktop window shows the notices of 내 차례, or stops; hided rings this computer only while one does. */
+    wantAgentNotices(wanted: boolean) {
+      dispatch({ schema_version: 2, kind: "desktop_notices", payload: { wanted } });
     },
 
     reportComputerUse(inUse: boolean) {
@@ -2153,6 +2149,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openComputerAgent(deviceId: string, pane: string) {
       if (this.openComputerWork(deviceId, { op: "show", pane }) !== "handed") this.focusDevice(deviceId);
+    },
+
+    /** A line of a paired computer's 내 차례 no agent row carries, opened on that computer's screen as its notice opens there; its tile where none can be drawn. */
+    openComputerLine(deviceId: string, line: OwnLine) {
+      if (this.openComputerWork(deviceId, { op: "open", line }) !== "handed") this.focusDevice(deviceId);
     },
 
     focusTool(connection: string) {

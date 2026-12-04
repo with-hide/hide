@@ -465,6 +465,14 @@ pub(crate) trait Engine: Send + Sync {
     /// The last `lines` of a pane's text from `source` (`recent`,
     /// `visible`, ...), unwrapped and without styling.
     fn read_pane(&self, wait: Wait, pane: &str, source: &str, lines: u32) -> Answer<PaneText>;
+    /// An ordinary recent read and the active styled screen from that same
+    /// terminal state, when its node and holder can supply it by `by`.
+    fn read_pane_with_screen(
+        &self,
+        by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)>;
     /// The visible screen of a pane with its styling kept.
     fn read_screen(&self, wait: Wait, pane: &str) -> Answer<PaneText>;
     /// The last `lines` rows of a pane with soft wraps joined, escape

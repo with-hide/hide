@@ -976,7 +976,8 @@ fn a_message_that_opens_with_a_summary_sentence_is_left_out_whole() {
 }
 
 /// Claude Code's own records are left out by their marks whatever their
-/// text, an image alone included, as the label reader reads them.
+/// text, an image alone included, as the label reader reads them; its
+/// compaction summary is the compaction's line, without its words.
 #[test]
 fn claude_records_marked_as_its_own_are_left_out_whatever_their_text() {
     let placed = Placed::new(&SAMPLES[0]);
@@ -994,8 +995,81 @@ fn claude_records_marked_as_its_own_are_left_out_whatever_their_text() {
         .collect::<String>();
     std::fs::write(&placed.path, contents).unwrap();
     let page = placed.read(None).unwrap();
-    assert_eq!(texts(&page), ["진짜 요청"]);
-    assert_eq!(page.skipped.get("injected"), Some(&5));
+    assert_eq!(user_texts(&page), ["진짜 요청"]);
+    assert_eq!(page.skipped.get("injected"), Some(&4));
+    let compactions = json_of(&page)
+        .into_iter()
+        .filter(|update| update["_meta"]["hide"]["compaction"] == true)
+        .collect::<Vec<_>>();
+    assert_eq!(compactions.len(), 1);
+    assert!(
+        !json_of(&page)
+            .iter()
+            .any(|update| update.to_string().contains("a plain summary"))
+    );
+}
+
+/// Operator request 2026-12-04: where an agent compacted its conversation,
+/// the thread says so once. Each record below is the agent's own shape: a
+/// Claude Code compaction writes its `compact_boundary` and then its summary
+/// (`isCompactSummary`), Codex its `compacted` record and a
+/// `context_compacted` event, Pi and omp a `compaction` record. Each
+/// compaction is one update with the record's time and no summary, and the
+/// updates before it stay exactly as they were.
+#[test]
+fn a_compaction_is_one_marked_update_after_the_conversation_it_kept() {
+    const AT: &str = "2026-10-30T13:00:00.000Z";
+    const AT_MS: u64 = 1_793_365_200_000;
+    const SUMMARY: &str = "요약한 예전 대화";
+    let cases = [
+        (
+            SessionFormat::Claude,
+            vec![
+                json!({"type":"system","subtype":"compact_boundary","content":"Conversation compacted","timestamp":AT,"compactMetadata":{"trigger":"auto","preTokens":458_478}}),
+                json!({"type":"user","uuid":"s1","isSidechain":false,"isCompactSummary":true,"isVisibleInTranscriptOnly":true,"userType":"external","promptId":"p9","timestamp":AT,"message":{"role":"user","content":format!("This session is being continued from a previous conversation that ran out of context.\n\n{SUMMARY}")}}),
+            ],
+        ),
+        (
+            SessionFormat::Codex,
+            vec![
+                json!({"type":"compacted","timestamp":AT,"payload":{"message":SUMMARY,"replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":SUMMARY}]}]}}),
+                json!({"type":"event_msg","timestamp":AT,"payload":{"type":"context_compacted"}}),
+            ],
+        ),
+        (
+            SessionFormat::Pi,
+            vec![
+                json!({"type":"compaction","id":"c1","parentId":"a1","timestamp":AT,"summary":SUMMARY,"firstKeptEntryId":"a1","tokensBefore":42}),
+            ],
+        ),
+        (
+            SessionFormat::Omp,
+            vec![
+                json!({"type":"compaction","id":"c1","parentId":"a1","timestamp":AT,"summary":SUMMARY,"firstKeptEntryId":"a1","tokensBefore":42}),
+            ],
+        ),
+    ];
+    for (format, records) in cases {
+        let placed = placed(format);
+        let before = placed.read_all();
+        append(&placed.path, &records);
+        let after = placed.read_all();
+        assert_eq!(after[..before.len()], before[..], "{format:?}");
+        assert_eq!(
+            after[before.len()..],
+            [
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": format!("compaction:{AT_MS}"),
+                "_meta": {"hide": {"at_ms": AT_MS, "compaction": true}}})
+            ],
+            "{format:?}"
+        );
+        assert!(
+            !after
+                .iter()
+                .any(|update| update.to_string().contains(SUMMARY)),
+            "{format:?}"
+        );
+    }
 }
 
 /// A command the operator ran reads as they typed it, `/name words`, one

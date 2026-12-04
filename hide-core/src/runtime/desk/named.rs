@@ -422,6 +422,7 @@ mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: panes
                 .iter()

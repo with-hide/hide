@@ -235,17 +235,26 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  it("shows the answering agent after the reply time and omits both while waiting for a seat", async () => {
+  it("badges the bot face and keeps the preview's reply time after a follow-up", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const followup: DeskItem = { kind: "user", id: 3, text: "check one more", at_ms: 5 * 60_000, mentions: [], attachments: [] };
+    const preview = { kind: "text", text: "done" } as const;
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const bar = () => row().querySelector("[data-desk-thread-bar]")!;
-    await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
-    expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    const logo = bar().querySelector("[data-agent-mark='claude']");
-    expect(logo?.previousElementSibling?.tagName).toBe("TIME");
-    expect(logo?.closest("[data-bot-face]")).toBeNull();
+    await render(desk(), undefined, thread([answered, followup], { state: "thinking", row: { replies: 2, last_at_unix_ms: followup.at_ms, last_reply_at_unix_ms: answered.at_ms, preview } }));
+    expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("2");
+    const face = bar().querySelector('[data-bot-face-with-dot="reply"]')!;
+    expect(face.querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
+    expect(bar().querySelector("time")?.getAttribute("datetime")).toBe(new Date(answered.at_ms).toISOString());
+    expect(bar().querySelector("time")?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
     expect(bar().textContent).toContain("Claude Code");
-    await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2 } }));
+    await show(desk(), thread([answered], { row: { preview } }));
+    expect(bar().querySelector("time")).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-preview]")?.textContent).toBe("done");
+    await show(desk(), thread([answered], { row: { agent: null, last_reply_at_unix_ms: answered.at_ms } }));
+    expect(bar().querySelector("[data-bot-reply-agent]")).toBeNull();
+    expect(bar().querySelector("time")).not.toBeNull();
+    await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2, last_reply_at_unix_ms: answered.at_ms } }));
     expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
     expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
@@ -263,7 +272,7 @@ describe("Hide Bot's room", () => {
     expect(line().getAttribute("data-desk-thread-preview")).toBe("line");
     expect(line().textContent).toBe("Tests pass in web");
     // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
-    await show(desk(), thread([answered], { row: { preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
+    await show(desk(), thread([answered], { row: { last_reply_at_unix_ms: answered.at_ms, preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
     expect(line().textContent).toBe("let x = 1;");
     // A thread at rest draws no dot; the sessions it started are not counted on the row.
     expect(row().querySelector("[data-desk-thread-state]")).toBeNull();
@@ -278,10 +287,10 @@ describe("Hide Bot's room", () => {
     expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
   });
 
-  // PRD D-30, B8, B10 (Doop RoomPost and ReplyBar): an unread reply puts the blue dot at the row's left edge with the
+  // PRD D-30, B8, B10 (Doop RoomPost and ReplyBar): an unread reply puts the green dot at the row's left edge with the
   // post's words bold, a question's too; the operator's turn is the bar's dot alone, dimmed once a read question left
   // Needs You; reading takes the left dot and bold away; no row has a fill of its own or dims, my post never does.
-  it("marks unread with the left blue dot and bold words alone, and the state with the core's status mark on the bar", async () => {
+  it("marks unread with the left green dot and bold words alone, and the state with the core's status mark on the bar", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const dot = () => row().querySelector("[data-desk-thread-dot]");
@@ -292,9 +301,9 @@ describe("Hide Bot's room", () => {
     await render(desk(), undefined, thread([answered], { state: "asking", row: { preview, unread: true, mark: "turn" } }));
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
     expect(row().getAttribute("data-desk-thread-unread")).toBe("true");
-    // The left edge carries unread alone, in blue, a question's too; the operator's turn is the bar's orange dot.
+    // The left edge carries unread alone, in green, a question's too; the operator's turn is the bar's orange dot.
     expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
-    expect(dot()?.className).toContain("bg-agent-working");
+    expect(dot()?.className).toContain("bg-success");
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     expect(row().querySelector("[data-desk-thread-preview]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", null]);
@@ -533,6 +542,23 @@ describe("Hide Bot's room", () => {
     const firstReply = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message='bot']`)[0]!;
     expect(firstReply.querySelector("[data-bot-face-agent='claude']")).not.toBeNull();
     expect(firstReply.querySelector("[data-desk-message-head]")?.textContent).not.toContain("Claude");
+  });
+
+  // Mission-124 compaction-line: where the bot's agent compacted is no one's line between its messages, so the reply's
+  // words after it stand under a new head.
+  it("draws where the bot's agent compacted as a line between messages that ends the bot's message", async () => {
+    const at = new Date(2026, 11, 3, 9, 0).getTime();
+    const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "앞 말. 뒷 말.", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], compactions: [{ at: 9, before: 0, at_ms: at }] }];
+    await render(desk(), undefined, thread(items, { row: { replies: 1 } }));
+    const line = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-conversation-compaction]`);
+    expect(line).toHaveLength(1);
+    expect(line[0]!.textContent).toBe("Conversation summarized");
+    expect(line[0]!.closest("[data-desk-message]")).toBeNull();
+    const rows = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message], ${OPEN} [data-conversation-compaction]`)];
+    expect(rows.map((one) => one.dataset.deskMessage ?? "divider")).toEqual(["me", "bot", "divider", "bot"]);
+    expect(rows[1]!.textContent).toContain("앞 말.");
+    expect(rows[3]!.textContent).toContain("뒷 말.");
+    expect(rows[3]!.hasAttribute("data-desk-message-grouped")).toBe(false);
   });
 
   // Operator 2026-12-03: a 내 차례 press opens its thread with the keyboard in the reply box, a waiting card above it.

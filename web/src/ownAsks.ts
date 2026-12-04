@@ -130,14 +130,6 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
   });
 }
 
-/**
- * Every device's Hide Bot asks from one snapshot, which the window's notices
- * read; only the machine that runs Hide Bot names any.
- */
-export function everyDeviceDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null): DeskAsk[] {
-  return devicesDeskAsks(rest?.navigator?.devices ?? [], section);
-}
-
 /** The Hide Bot asks `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
 export function frontDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string): DeskAsk[] {
   return devicesDeskAsks(tileDevices(rest, frontId), section);
@@ -154,7 +146,6 @@ const CARD_ASK: Record<DeskCardKind, MessageKey> = {
   other: "desk.ask.other",
 };
 
-/** What a Hide Bot thread asks, as its 내 차례 line's second line and its notice's body say it (D-29). */
 /** What a Hide Bot line asks, as far as its words go: a session's pane is not one of them, so a phone, which gets none, words it too. */
 export type DeskAskWords =
   | Extract<DeskThreadAsk["ask"], { kind: "approval" | "question" | "bot" }>
@@ -209,11 +200,6 @@ export function automationRests(section: AutomationsSection | null, deviceId: st
     const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true));
     return run ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms!, device_id: deviceId } }] : [];
   });
-}
-
-/** Every device's once lines from one snapshot, which the window's notices read. */
-export function everyDeviceLooks(rest: SnapshotRest | null, section: AutomationsSection | null): AutomationLook[] {
-  return devicesLooks(rest?.navigator?.devices ?? [], section);
 }
 
 /** The once lines `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
