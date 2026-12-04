@@ -46,14 +46,16 @@ export function railLinks(units: readonly { rail: boolean; joins: boolean }[]): 
 
 /**
  * Whether a conversation row stands on the rail: a run's line and an opened run's calls, a new session or a mission, a
- * letter, a session's end, and where background work ended. The operator's words, the agent's words, a question, the
- * Views it opened and the foot stand off it.
+ * letter, a session's end, and where background work ended. The operator's words, the agent's words, a question, a
+ * plan, the outputs and Views it opened and the foot stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
+    case "part":
+      // A new session and a mission are steps; a plan's steps and an opened output stand off the rail, as words do.
+      return row.line.part.kind === "spawn" || row.line.part.kind === "mission";
     case "run":
     case "work":
-    case "part":
     case "letter":
     case "end":
     case "background":
@@ -66,6 +68,8 @@ export function onRail(row: ConversationRow): boolean {
       return false;
   }
 }
+
+const plainWords = (text: string): ReactNode => text;
 
 /** A step's mark in its box, one line of the rail's text high. */
 function Mark({ mark }: { mark: RailMark }) {
@@ -143,9 +147,10 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }
  * the record wrote), after → when the session sent it (the envelope alone says a letter came), its kind, when it came (`at`) and a
  * screen's own word (`trail`, Desk's `읽음`), then its first line, two lines at most; pressed, the whole letter stands
  * there, selectable, and folds again on the next press. `name={false}` says the message it stands in is already its
- * sender's, so the name does not repeat it (operator 2026-12-04); a press on the name goes to that session.
+ * sender's, so the name does not repeat it (operator 2026-12-04); a press on the name goes to that session. `words` draws
+ * its text, the screen's own way of drawing the sessions and projects it names as their chips.
  */
-export function RailLetter({ letter, open, onToggle, link, name, at = null, trail }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode }) {
+export function RailLetter({ letter, open, onToggle, link, name, at = null, trail, words = plainWords }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode; words?: (text: string) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const peer = letter.peer?.name ?? t("conversation.letter.someone");
   const shown = name === false ? null : (name ?? letter.peer?.name ?? null);
@@ -162,7 +167,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
           {trail ? <span className="shrink-0 text-micro" data-letter-trail="true">{trail}</span> : null}
           <Chevron aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0 self-center", !open && "opacity-0 group-hover/letter:opacity-100")} />
         </p>
-        <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-subtle-foreground [overflow-wrap:anywhere]", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined}>{open ? letter.text : letter.first}</p>
+        <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-subtle-foreground [overflow-wrap:anywhere]", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined}>{words(open ? letter.text : letter.first)}</p>
       </div>
     </RailItem>
   );

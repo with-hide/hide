@@ -1,6 +1,6 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
-import type { AcpPlanEntry, DeskJob, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
+import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
 import { askPlace, letterFromHide, letterThread } from "../../desk";
 import { HIDE_FACE } from "../../deskBots";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
@@ -20,6 +20,7 @@ import { sentWords, type ComposerTray } from "../../deskComposer";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
 import { SessionChip } from "./session-chip";
+import { MarkedText, useMentionChips, type MentionPress } from "./desk-chat";
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
@@ -74,7 +75,8 @@ export type ThreadPartActions = {
 /** How the thread draws the agent's words: the clipboard its `복사` writes to, and its file paths as chips; kept stable between renders. */
 /** `place` is where the session's relative paths are read (null when its file paths stay words), `file` what a file chip's press does. */
 /** `machine` is where the session runs, from which a picture the operator sent it is read back (this one when null). */
-type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath) => void; machine: string | null };
+/** `mention` is what a press on a session or project its words name does (`@session(<id> <name>)`): a session goes to it, a project's chip opens nothing here. */
+type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath) => void; machine: string | null; mention: MentionPress };
 
 /**
  * A `hide` call drawn as the Hide part it made (D-72, D-75, B26), with no
@@ -133,16 +135,21 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
  * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가).
  */
 function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean }) {
-  // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]).
-  const chips = useFilePathChips(line.text, words.place, live, words.file);
+  // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]), and the sessions and
+  // projects it names in Desk's spelling their own chips (operator 2026-12-04).
+  const files = useFilePathChips(line.text, words.place, live, words.file);
+  const named = useMentionChips(line.text, NO_MENTIONS, words.mention);
+  const chips = useMemo(() => (named.chips.length === 0 ? files : [...named.chips, ...files]), [named.chips, files]);
   return (
     <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-thread-line="agent" data-desk-thread-message={line.id} data-desk-thread-lit={lit ? "true" : undefined}>
       <div className="-mx-xs min-w-0 rounded-md px-xs">
-        <MarkdownText text={line.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
+        <MarkdownText text={named.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
       </div>
     </div>
   );
 }
+
+const NO_MENTIONS: readonly DeskMention[] = [];
 
 /** `words` with the stretch `mark` covers lit, as a find lights the words it found (`foundMark`). */
 function LitWords({ words, mark }: { words: string; mark: MarkdownMark | null }) {
@@ -213,10 +220,11 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       // still name the other session.
       const name = row.letter.direction === "received" && (writer?.sender.kind === "bot" || writer?.sender.kind === "session") ? false
         : peer ? <SessionChip session={peer} look="plain" onPress={() => actions.onSession(peer)} /> : undefined;
-      return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} />;
+      return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
     }
     case "end":
-      // The end stands in its session's message, as a letter from it does, so the node does not name it again.
+      // The end stands in its session's message, as a letter from it does, so the node does not name it again; the
+      // message's head is that session's chip.
       return <RailEnd end={row.end} link={link} name={writer?.sender.kind === "session" ? false : <SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(row.line.text, found.term) : null} live={row.live} />;
@@ -331,7 +339,11 @@ function writerFace(sender: Sender, agent: string | null): ReactNode {
 }
 
 /** The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. */
-function writerName(sender: Sender, names: { me: string; agent: string }): string {
+/**
+ * A message head's name. Another session's is its chip, which goes to that session: its letters and its end stand in
+ * its message without naming it again, so the head is where the conversation reaches it (review round 1).
+ */
+function writerName(sender: Sender, names: { me: string; agent: string }, onSession: (session: DeskSessionRef) => void): ReactNode {
   switch (sender.kind) {
     case "me":
       return names.me;
@@ -340,7 +352,7 @@ function writerName(sender: Sender, names: { me: string; agent: string }): strin
     case "bot":
       return sender.bot.name;
     case "session":
-      return sender.session.name;
+      return <SessionChip session={sender.session} look="plain" onPress={() => onSession(sender.session)} />;
   }
 }
 
@@ -697,12 +709,13 @@ function bringToMiddle(box: RefObject<HTMLDivElement | null>, id: string): () =>
 const NO_ASKS: readonly AskLine[] = [];
 
 /** The thread's clipboard and file chips, kept stable, so a message's Markdown is drawn again only when its words change. */
-function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null): Words {
-  const latest = useRef({ onCopy, onFile });
-  latest.current = { onCopy, onFile };
+function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null, onSession: ThreadPartActions["onSession"]): Words {
+  const latest = useRef({ onCopy, onFile, onSession });
+  latest.current = { onCopy, onFile, onSession };
   const copy = useCallback<CopyText>((text, what) => latest.current.onCopy(text, what), []);
   const file = useCallback((found: FoundAnswerPath) => latest.current.onFile?.(found), []);
-  return useMemo(() => ({ copy, place: onFile ? place : null, file, machine }), [copy, place, onFile, file, machine]);
+  const mention = useCallback<MentionPress>((named) => (named.kind === "session" ? () => latest.current.onSession({ name: named.name, mark: named.mark ?? null, agent_kind: named.agent_kind ?? null, pane_id: named.id }) : undefined), []);
+  return useMemo(() => ({ copy, place: onFile ? place : null, file, machine, mention }), [copy, place, onFile, file, machine, mention]);
 }
 
 /**
@@ -769,7 +782,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   const selected = useSelectedRows(box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
-  const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine);
+  const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine, actions.onSession);
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
   // A run is open by any key it was known by (`runKeys`), so a fold takes them all away and an unfold adds its own.
@@ -899,7 +912,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                   {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
-                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
+                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName }, actions.onSession)}
                       at={at}
                       grouped={grouped}
                       ends={ends}

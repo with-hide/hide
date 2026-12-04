@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIc
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
-import { approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
+import { approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { splitQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
@@ -53,6 +53,34 @@ import { useOverflowing } from "./useOverflowing";
  */
 export function MentionText({ text, mentions, token = namedMention, onMention }: { text: string; mentions: readonly DeskMention[]; token?: (mention: DeskMention) => string; onMention?: (mention: DeskMention) => void }) {
   return <>{mentionParts(text, mentions, token).map((part, index) => (typeof part === "string" ? part : <DeskMentionChip key={index} mention={part} onPress={onMention ? () => onMention(part) : undefined} />))}</>;
+}
+
+const NO_MENTIONS: readonly DeskMention[] = [];
+
+/** What a press on a mention's chip does, or none for a chip that opens nothing here. */
+export type MentionPress = (mention: DeskMention) => (() => void) | undefined;
+
+/**
+ * Words that may name sessions and projects the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
+ * drawn as its chip whether or not the line came with its list of mentions (`textMentions`), and one an agent quoted as
+ * code too (`unquotedMentions`): a letter's body, the operator's post.
+ */
+export function MarkedText({ text, mentions = NO_MENTIONS, pressOf }: { text: string; mentions?: readonly DeskMention[]; pressOf?: MentionPress }) {
+  const shown = unquotedMentions(text);
+  return <>{mentionParts(shown, textMentions(shown, mentions), markedMention).map((part, index) => (typeof part === "string" ? part : <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />))}</>;
+}
+
+/**
+ * The same for Markdown words: the text to draw, a quoted mention unquoted, and each mention's chip, bridged into the
+ * Markdown's own roots; an agent's text, a bot's answer.
+ */
+export function useMentionChips(text: string, mentions: readonly DeskMention[], pressOf?: MentionPress): { text: string; chips: MarkdownChip[] } {
+  const bridge = useSessionChipBridge();
+  return useMemo(() => {
+    const shown = unquotedMentions(text);
+    const chips = textMentions(shown, mentions).map((mention) => ({ token: markedMention(mention), node: bridge(<DeskMentionChip mention={mention} onPress={pressOf?.(mention)} />) }));
+    return { text: shown, chips };
+  }, [text, mentions, pressOf, bridge]);
 }
 
 /**
@@ -146,7 +174,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   const body = text ? (
     <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]" data-desk-user-words="true">
       {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote.item) : undefined} /> : null}
-      {words ? <MentionText text={words} mentions={mentions} token={markedMention} onMention={onMention} /> : null}
+      {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} /> : null}
     </div>
   ) : null;
   return (
@@ -217,18 +245,17 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
   // A mission the app does not hold keeps the answer's title with no chip. The selector returns the ids of this answer's held
   // missions as one string, so a mission changing, or one this answer does not name, never redraws the answer (its text selection stays).
   const heldIds = useShellStore((s) => missions.filter((mission) => s.rest?.missions?.items.some((one) => one.id === mission.id)).map((mission) => mission.id).join(" "));
+  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => () => onMention(mention) : undefined), [onMention]);
+  const named = useMentionChips(text, mentions, pressOf);
   const chips = useMemo<MarkdownChip[]>(() => [
-    ...mentions.map((mention) => ({
-      token: markedMention(mention),
-      node: bridge(<SessionChip session={{ name: mention.name, mark: mention.mark ?? null, agent_kind: mention.agent_kind ?? null, pane_id: mention.id }} onPress={onMention ? () => onMention(mention) : undefined} />),
-    })),
+    ...named.chips,
     ...missions.map((mission) => ({
       token: markedMission(mission),
       node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? <MissionChipOf id={mission.id} lines={1} onOpen={onMission} /> : <DeskMissionMention mention={mission} />),
     })),
     ...files,
-  ], [mentions, missions, heldIds, onMention, onMission, bridge, files]);
-  const words = <MarkdownText text={text} size="chat" chips={chips} copyCode={copy} />;
+  ], [named.chips, missions, heldIds, onMission, bridge, files]);
+  const words = <MarkdownText text={named.text} size="chat" chips={chips} copyCode={copy} />;
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
       {text === "" ? null : words}
@@ -516,17 +543,22 @@ function DeskAnswered({ item, onOpen, link }: { item: Extract<DeskItem, { kind: 
   );
 }
 
+/** A letter's words as Desk draws them: each session or project it names its chip, pressed as `onMention` presses one. */
+function markedWords(onMention: (mention: DeskMention) => void): (text: string) => ReactNode {
+  return (text) => <MarkedText text={text} pressOf={(mention) => () => onMention(mention)} />;
+}
+
 /**
  * A letter Desk sent a running session (D-24, B16), as every conversation draws a letter (the activity rail's option
  * B): its envelope on the answer's rail, → the session's chip (pressed, it opens that session beside Desk), the kind,
  * whether the session took it in (`읽음`, `안 읽음`) and its first line; pressed, it opens to the whole letter.
  */
-function DeskLetter({ item, letter, open, onToggle, onOpen, link }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen: (paneId: string) => void; link: RailLink }) {
+function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen: (paneId: string) => void; onMention: (mention: DeskMention) => void; link: RailLink }) {
   const { t } = useInterfaceTranslation();
   const peer = letter.peer ?? handedSession(item);
   return (
     <div data-desk-item="handed" data-desk-handed={item.letter_kind === "request" ? "request" : "letter"} data-desk-handed-read={item.read ? "true" : "false"}>
-      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} name={<SessionChip session={peer} look="plain" onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} />
+      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} name={<SessionChip session={peer} look="plain" onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
     </div>
   );
 }
@@ -624,7 +656,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "letter": {
       const item = row.letter.peer ? context.items.get(row.letter.peer) : undefined;
-      return item?.kind === "handed" ? <DeskLetter item={item} letter={row.letter} open={row.open} onToggle={() => context.onToggle(row.letter.key)} onOpen={actions.onHanded} link={link} /> : null;
+      return item?.kind === "handed" ? <DeskLetter item={item} letter={row.letter} open={row.open} onToggle={() => context.onToggle(row.letter.key)} onOpen={actions.onHanded} onMention={actions.onMention} link={link} /> : null;
     }
     case "background":
       return (
@@ -793,13 +825,13 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={(queued.length > 0 && item.notice === "turn_failed") || items.slice(index + 1).some((later) => later.kind === "user")} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
       case "handed": {
         const letter = sentLetter(item);
-        return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} link={link} />;
+        return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} onMention={actions.onMention} link={link} />;
       }
       case "letter": {
         const letter = receivedLetter(item);
         return (
           <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
-            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" onPress={() => actions.onHanded(item.pane_id)} />} />
+            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" onPress={() => actions.onHanded(item.pane_id)} />} words={markedWords(actions.onMention)} />
           </div>
         );
       }

@@ -820,6 +820,33 @@ function markedName(kind: string, inside: string): string {
   return space < 0 ? inside : inside.slice(space + 1);
 }
 
+/** A code span holding one session's or project's mention and nothing else, as an agent quotes the token it was taught. */
+const QUOTED_MENTION = /`(@(?:session|project)\([^)`\n]*\))`/g;
+
+/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``) unquoted, so it is drawn as its chip. */
+export function unquotedMentions(text: string): string {
+  return text.replace(QUOTED_MENTION, "$1");
+}
+
+/**
+ * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
+ * session or project token its words hold, read from the token alone (`markedName`), so words that came with no list
+ * of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a session
+ * Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04).
+ */
+export function textMentions(text: string, own: readonly DeskMention[]): DeskMention[] {
+  const seen = new Set(own.map(markedMention));
+  const found = [...own];
+  for (const match of text.matchAll(MARKED)) {
+    const [token, kind, inside] = [match[0], match[1]!, match[2]!];
+    if (kind === "thread" || seen.has(token)) continue;
+    seen.add(token);
+    const name = markedName(kind, inside);
+    found.push({ kind: kind as "session" | "project", id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+  }
+  return found;
+}
+
 /**
  * A Desk message's words with each mention token as the name its chip shows, for a line that draws words alone (a
  * thread row's last reply, drawing ①), where a chip has no place and the token's id or path would read as noise.
