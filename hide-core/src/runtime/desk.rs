@@ -1546,7 +1546,6 @@ impl Runtime {
             line.stopped = None;
         }
         let resume = line.session.clone();
-        let folder = line.folder.clone();
         let (model, effort) = (line.model.clone(), line.effort.clone());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
@@ -1585,7 +1584,6 @@ impl Runtime {
                 carried,
                 recent,
                 resume,
-                folder,
                 model,
                 effort,
                 kind,
@@ -1811,11 +1809,10 @@ impl Runtime {
         if !held.host.open {
             return;
         }
-        if let Some((_, session, folder)) = held.untold.take_if(|(untold, ..)| *untold == agent)
+        if let Some((_, session)) = held.untold.take_if(|(untold, _)| *untold == agent)
             && let Some(line) = self.desk.threads.line_mut(thread)
         {
             line.session = Some(session);
-            line.folder = Some(folder);
             self.desk.threads.line_changed(thread);
         }
     }
@@ -2542,7 +2539,6 @@ impl Runtime {
                 resume_failed,
                 choices,
                 grant,
-                folder,
             } => {
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
@@ -2573,11 +2569,10 @@ impl Runtime {
                     if new && command {
                         line.session = None;
                         if let Some(held) = self.desk.seats.get_mut(seat) {
-                            held.untold = Some((adapter, session_id, folder));
+                            held.untold = Some((adapter, session_id));
                         }
                     } else {
                         line.session = Some(session_id);
-                        line.folder = Some(folder);
                     }
                     self.forget_stopped(thread);
                     if resume_failed {
@@ -3631,17 +3626,6 @@ mod tests {
     /// A session of `adapter` opened in `seat` for the turn under way
     /// there; its process's grant.
     pub(super) fn opened_in(runtime: &mut Runtime, seat: usize, adapter: AdapterId) -> u64 {
-        opened_at(runtime, seat, adapter, "/desk/work")
-    }
-
-    /// A session of `adapter` opened in `seat` in folder `folder`; its
-    /// process's grant.
-    pub(super) fn opened_at(
-        runtime: &mut Runtime,
-        seat: usize,
-        adapter: AdapterId,
-        folder: &str,
-    ) -> u64 {
         let grant = GRANTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let tag = runtime
             .desk_turn_tag(seat)
@@ -3655,7 +3639,6 @@ mod tests {
                 resume_failed: false,
                 choices: Choices::default(),
                 grant,
-                folder: folder.into(),
             },
         ));
         grant
@@ -6643,7 +6626,6 @@ mod tests {
             resume_failed: false,
             choices: Choices::default(),
             grant: 9_000,
-            folder: "/desk/work".into(),
         });
         finished(&mut runtime, next.tag);
         ended(&mut runtime);

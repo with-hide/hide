@@ -144,12 +144,6 @@ pub(crate) struct ThreadLine {
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
-    /// The folder [`Self::session`] runs in, as the wire spells it: a
-    /// session loads again there, since an agent keeps its sessions by
-    /// folder (ADR 0068). None for a session from before it was kept,
-    /// which ran in its bot's own folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub folder: Option<String>,
     /// The first post, cut at [`LINE_TEXT_BYTES`] on a character.
     pub text: String,
     #[serde(default)]
@@ -377,7 +371,6 @@ impl ThreadLine {
             model: None,
             effort: None,
             session: None,
-            folder: None,
             text: text[..end].to_owned(),
             text_cut: end < text.len(),
             files: file_count(files),

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::super::parent::tests::Bot as Fixture;
-use super::super::tests::{event, opened, opened_at, say, sent};
+use super::super::tests::{event, opened, opened_in, sent};
 use super::super::thread_call::tests::{call, rows, started};
 use crate::desk::AdapterId;
 use crate::model::DeskSelection;
@@ -1824,12 +1824,11 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
     );
 }
 
-/// ADR 0068: a seat's hooks are answered for its bot's working project, a
-/// registered project of this machine, and its new session opens in that
-/// project's folder; the thread keeps the folder its session opened in and
-/// loads the session there again. A bot with no project there has neither.
+/// ADR 0068: a seat's hooks are answered for its bot's default project, a
+/// registered project of this machine, while its process holds the grant;
+/// the default bot with no project, and a grant no seat holds, get none.
 #[test]
-fn a_seat_works_in_its_bot_s_project_and_its_thread_loads_its_session_where_it_was_made() {
+fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
     let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = started(root.path());
@@ -1843,10 +1842,8 @@ fn a_seat_works_in_its_bot_s_project_and_its_thread_loads_its_session_where_it_w
     make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
 
     post(&mut runtime, Some("b1"), "deploy").unwrap();
-    let first = sent(&received);
-    assert_eq!(first.bot.project.as_deref(), Some("/work/app"));
-    assert_eq!((first.resume, first.folder), (None, None));
-    let grant = opened_at(&mut runtime, 0, AdapterId::CLAUDE, "/work/app");
+    sent(&received);
+    let grant = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
     let context = runtime.desk_seat_context(grant).expect("its bot's project");
     assert_eq!(
         (
@@ -1855,39 +1852,10 @@ fn a_seat_works_in_its_bot_s_project_and_its_thread_loads_its_session_where_it_w
         ),
         ("ws-app", "/work/app")
     );
-    super::super::parent::tests::ended(&mut runtime, 0, first.tag);
-    assert_eq!(
-        runtime
-            .desk
-            .threads
-            .line(1)
-            .and_then(|line| line.folder.clone()),
-        Some("/work/app".into())
-    );
 
-    // The thread's next message loads its session in that folder.
-    say(&mut runtime, json!({"text": "and the docs"}));
-    let next = sent(&received);
-    assert_eq!(next.resume.as_deref(), Some("claude-session"));
-    assert_eq!(next.folder.as_deref(), Some("/work/app"));
-
-    // A session kept from before the folder was kept loads where it was
-    // made, the bot's own folder, which the seat picks when none is named.
-    runtime.desk.threads.line_mut(1).unwrap().folder = None;
-    super::super::parent::tests::ended(&mut runtime, 0, next.tag);
-    say(&mut runtime, json!({"text": "again"}));
-    let old = sent(&received);
-    assert_eq!(
-        (old.resume.as_deref(), old.folder),
-        (Some("claude-session"), None)
-    );
-
-    // The default bot has no project: no context and no project folder;
-    // a grant no seat holds has none either.
     post(&mut runtime, None, "hi").unwrap();
-    let default = sent(&received);
-    assert_eq!(default.bot.project, None);
-    let grant = opened_at(&mut runtime, 1, AdapterId::CLAUDE, "/desk/work");
+    sent(&received);
+    let grant = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
     assert_eq!(runtime.desk_seat_context(grant), None);
     assert_eq!(runtime.desk_seat_context(u64::MAX), None);
 }

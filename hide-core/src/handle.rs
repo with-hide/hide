@@ -1698,7 +1698,7 @@ impl Core {
     }
 
     /// The checkout the hooks of the Hide Bot seat holding `grant` are
-    /// answered for (ADR 0068), none when its bot has no working project
+    /// answered for (ADR 0068), none when its bot has no default project
     /// on this machine or no seat holds the grant.
     pub fn desk_seat_context(&self, grant: u64) -> Option<crate::workspace_control::Context> {
         if !check_owner_thread(self, "desk_seat_context") {

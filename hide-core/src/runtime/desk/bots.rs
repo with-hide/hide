@@ -381,8 +381,6 @@ impl Runtime {
             words: bot.words.clone(),
             project,
             memory: None,
-            // Told by the seat, which knows the folder it opened in.
-            in_project: false,
         };
         let memory = bot
             .memory_project
@@ -395,19 +393,15 @@ impl Runtime {
             });
         super::seat::SeatBot {
             made: (!bot.is_default()).then(|| bot.id.clone()),
-            project: self
-                .desk_thread_project(thread)
-                .map(|workspace| workspace.path.clone()),
             brief,
             memory,
         }
     }
 
-    /// The working project of thread `thread`'s bot, while it is a
-    /// registered project of this machine, where a seat runs (ADR 0068):
-    /// where the thread's new sessions open and what its seat's hooks are
-    /// answered for. None for a bot with no project, or one whose project
-    /// is gone or on another machine.
+    /// The default project of thread `thread`'s bot, while it is a
+    /// registered project of this machine, where a seat runs: what its
+    /// seat's hooks are answered for (ADR 0068). None for a bot with no
+    /// project, or one whose project is gone or on another machine.
     fn desk_thread_project(&self, thread: u64) -> Option<&crate::model::WorkspaceSnapshot> {
         let named = self
             .desk
@@ -476,7 +470,7 @@ impl Runtime {
     }
 
     /// The checkout the hooks of the seat holding `grant` are answered for
-    /// (ADR 0068): the project folder of its thread's bot's working project,
+    /// (ADR 0068): the project folder of its thread's bot's default project,
     /// while that is a registered project of this machine, where a seat
     /// runs. None for a bot with no project, one whose project is gone or on
     /// another machine, and a grant no seat holds: its hooks then get what an

@@ -98,9 +98,6 @@ pub(super) enum SeatReport {
         resume_failed: bool,
         choices: Choices,
         grant: u64,
-        /// The folder the session runs in, as the wire spells it, which the
-        /// thread keeps to load it again there (ADR 0068).
-        folder: String,
     },
     /// The session did not open, or the agent refused it for its sign-in.
     /// `turn` is the turn whose message the agent never took, which ends
@@ -339,9 +336,6 @@ pub(super) struct Send {
     /// The other threads a new session is told of (D-04).
     pub recent: hide_desk::Recent,
     pub resume: Option<String>,
-    /// The folder `resume` was opened in, as the thread kept it; none for a
-    /// session from before it was kept (ADR 0068).
-    pub folder: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Where Settings › Labs › Desk puts each task's work (B19).
@@ -371,10 +365,6 @@ pub(super) struct SeatBot {
     /// (`desk::bots::bot_folder`); none for the default bot, whose sessions
     /// open in Desk's own working folder.
     pub made: Option<String>,
-    /// The folder of the bot's working project, a registered project of
-    /// this machine, where a new session opens (ADR 0068); none for a bot
-    /// with no project there, whose sessions open where `made` says.
-    pub project: Option<String>,
     /// What the bot adds to a new session's first message.
     pub brief: hide_desk::BotBrief,
     /// Where the bot's Memory is read for a new session, while it is on.
@@ -390,19 +380,6 @@ pub(super) struct SeatMemory {
     /// The project the bot's Memory was turned on as, read as it is, never
     /// by the folder's path again (review round 1).
     pub memory: crate::desk::bots::BotMemory,
-}
-
-/// The folder a seat's session opens in when one is named (ADR 0068): a
-/// session that loads again (`resumes`), the folder it was made in
-/// (`kept`), since an agent keeps its sessions by folder; a new one, its
-/// bot's working project (`project`). None when none is named, or the one
-/// named is no folder here, so the session opens in the bot's own folder,
-/// as one made before the folder was kept did.
-fn session_folder(resumes: bool, kept: Option<&str>, project: Option<&str>) -> Option<PathBuf> {
-    let named = if resumes { kept } else { project };
-    named
-        .and_then(|folder| hide_platform::path::from_wire(folder).ok())
-        .filter(|folder| folder.is_dir())
 }
 
 /// The longest a new session waits for its bot's Memory, as an agent's own
@@ -726,8 +703,6 @@ impl SeatWorker {
                 .memory
                 .as_ref()
                 .and_then(|memory| memory.context(send.adapter, &running.session_id));
-            let folder = hide_platform::path::to_wire_lossy(&running.work);
-            brief.in_project = send.bot.project.as_deref() == Some(folder.as_str());
             running.guide =
                 hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
                     .with_bot(brief);
@@ -739,7 +714,6 @@ impl SeatWorker {
             resume_failed,
             choices,
             grant: running.grant,
-            folder: hide_platform::path::to_wire_lossy(&running.work),
         });
         self.open
             .lock()
@@ -790,14 +764,8 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
-        let named = session_folder(
-            send.resume.is_some(),
-            send.folder.as_deref(),
-            send.bot.project.as_deref(),
-        );
-        let work = match (named, &send.bot.made) {
-            (Some(folder), _) => folder,
-            (None, Some(bot)) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+        let work = match &send.bot.made {
+            Some(bot) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
                 Ok(Some(work)) => work,
                 refused => {
                     return Err(close(
@@ -807,7 +775,7 @@ impl SeatWorker {
                     ));
                 }
             },
-            (None, None) => adapter::work_dir(&places.desk),
+            None => adapter::work_dir(&places.desk),
         };
         let opened = match session::open(host.connection(), &work, send.resume.as_deref()) {
             Ok(opened) => opened,
@@ -1377,29 +1345,6 @@ pub(super) mod tests {
     use crate::model::{DeskItem, DeskNotice};
     use crate::runtime::Runtime;
     use crate::runtime::desk::tests::{event, items, opened, runtime, say, sends, sent};
-
-    /// ADR 0068: a session loads again in the folder it was made in, a new
-    /// one opens in its bot's working project, and a folder that is gone,
-    /// or none named, leaves the bot's own folder to take it.
-    #[test]
-    fn a_session_loads_where_it_was_made_and_a_new_one_opens_in_the_project() {
-        let made = tempfile::tempdir().unwrap();
-        let project = tempfile::tempdir().unwrap();
-        let wire = |path: &std::path::Path| hide_platform::path::to_wire_lossy(path);
-        let (made_at, project_at) = (wire(made.path()), wire(project.path()));
-        assert_eq!(
-            session_folder(true, Some(&made_at), Some(&project_at)),
-            Some(made.path().to_path_buf())
-        );
-        assert_eq!(
-            session_folder(false, Some(&made_at), Some(&project_at)),
-            Some(project.path().to_path_buf())
-        );
-        assert_eq!(session_folder(true, None, Some(&project_at)), None);
-        assert_eq!(session_folder(false, None, None), None);
-        let gone = wire(&made.path().join("gone"));
-        assert_eq!(session_folder(true, Some(&gone), None), None);
-    }
 
     /// The variable that puts this test binary in a waiting process's role.
     const IDLE: &str = "HIDE_CORE_DESK_IDLE_PROCESS";

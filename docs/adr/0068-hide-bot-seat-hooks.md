@@ -18,8 +18,8 @@ The operator decided on 2026-12-04 that a bot is an agent like a pane's: it gets
 The helper reads a process with no pane variable (`HIDE_PANE_ID`, `HERDR_PANE_ID`) but a capability (`HIDE_CAP_REF`, which Desk sets and nothing else in its environment does) as a Hide Bot seat (`hide_agent_hooks::pane::in_seat`); Pi's and omp's extension reads the same rule.
 hided proves it from the capability the core already handed the seat: a hook request with no pane whose token names a live Desk capability, bound to a process the caller descends from, is that seat's (`Registry::seat_caller`), and is answered with the seat's own token, so a seat has no second credential and no new grant.
 The same token from a process outside the seat's tree is no seat and falls to the checkout proof every hook has.
-The core answers the seat for its thread's bot's working project, when that project is registered on this machine (`desk_seat_context`): the global instruction, the guide table, the Memory index and cards, and the project's open sessions, as a pane of that project gets them.
-A bot with no working project gets the global instruction and the guide table, and no Memory.
+The core answers the seat for its thread's bot's default project, when that project is registered on this machine (`desk_seat_context`): the global instruction, the guide table, the Memory index and cards, and the project's open sessions, as a pane of that project gets them.
+A bot with no default project gets the global instruction and the guide table, and no project's Memory.
 A seat gets no Workspace note: its capability binds no checkout, and Desk's instructions say `hide checkout show` and `--beside` are a pane's.
 The opener guard holds in a seat as in a pane, in every agent's hook, plugin and extension.
 
@@ -32,10 +32,12 @@ A seat reports no turn, subagent count or session to a pane row: its thread's st
 
 ### The folder a seat works in
 
-A bot whose working project is a registered project of this machine opens a new session in that project's folder, the default bot included when its project is set, and its brief says so (`BotBrief::in_project`).
-A bot without one opens a new session in its own folder, and the default bot in Desk's working folder, as before.
-The folder a session opened in is kept on its thread's line (`ThreadLine::folder`), and the session loads again in it, so a later change of the bot's project never moves a conversation its agent keeps by folder.
-A thread from before the folder was kept loads in its bot's own folder, or Desk's working folder for the default bot, where its session was made.
+A bot's default project is where it starts work, not a boundary: the bot works across the operator's projects as an agent in a pane can, and hands work to a session or asks about a mission by the pane's rule, a bot with no default project too (operator decision, 2026-12-04).
+Its seat's agent still runs in the bot's own folder, Desk's working folder for the default bot, as before.
+Every reader of an agent's sessions finds them by the folder the agent kept them under, on this machine and on a device (Sessions, Memory, labels), so a seat started in a project's folder would be read as that project's session, learned into that project's Memory and not into the bot's.
+In its own folder a seat's conversations are learned into the bot's own Memory wherever it works, and every thread loads its session where it was made.
+The hooks answer the seat for its bot's default project, as a pane of that project (the project's Memory cards and sessions), and the bot's own Memory comes in its brief at a session start ([ADR 0066](0066-hide-bot-threads.md)).
+The default project's own agent files (its `CLAUDE.md` or `AGENTS.md`, its agent settings and project hooks) do not load into the seat, as they would for an agent started in that folder; Hide's project guardrails still hold, since they judge a call by its path.
 
 ### Every agent
 
@@ -46,6 +48,6 @@ Grok's session start adds no context in a pane either ([INSTALL.md](../INSTALL.m
 ## Consequences
 
 A bot follows the operator's global instruction and Project Memory, and asks about a mission for complex work, as an agent in a pane does.
-A bot with a working project edits that project's files with the approval mode its agent runs with in a terminal, beside the operator and the project's panes; Desk's instructions send work that changes code another session is changing, or that ends in a pull request, to a session on its own branch.
+A bot edits a project's files with the approval mode its agent runs with in a terminal, beside the operator and the project's panes; Desk's instructions send work that changes code another session is changing, or that ends in a pull request, to a session on its own branch.
 Desk's instructions keep only what differs in a thread: no pane, the thread commands, the work across projects, the parent role and the chip formats.
 A seat keeps no record of what its session start owed, so a start whose answer missed its deadline is not asked again at the next prompt, as it is in a pane.
