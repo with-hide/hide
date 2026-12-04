@@ -1,4 +1,5 @@
 import { useSidebarAsks } from "./useSidebarAsks";
+import { botTiles } from "./deskBots";
 import { useCenterReconnect } from "./centerReconnect";
 import { computerName, shownComputer } from "./computers";
 import { hostLook, hostRepository, projectHost, pullHost, pullLabel } from "./codeHost";
@@ -309,13 +310,10 @@ export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMen
  */
 function SidebarBotSection({ actions, selected, off }: { actions: Actions; selected: boolean; off: readonly string[] | null | undefined }) {
   const bots = useShellStore((s) => s.desk?.bots);
-  const totals = useShellStore((s) => s.deskThreads?.bots);
+  const threads = useShellStore((s) => s.deskThreads);
   const folded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
   const room = useUiStore((s) => s.deskRoom.bot);
-  const tiles = useMemo(() => (bots ?? []).map((bot) => {
-    const own = totals?.find((one) => one.bot === bot.id);
-    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false };
-  }), [bots, totals]);
+  const tiles = useMemo(() => botTiles(bots ?? [], threads), [bots, threads]);
   const { t } = useInterfaceTranslation();
   if (!bots) return null;
   const ui = () => useUiStore.getState();
