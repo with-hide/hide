@@ -83,6 +83,8 @@ function manifest(change = (m) => m) {
       node('receiver', { 'android:exported': 'true', 'android:name': 'com.google.firebase.iid.FirebaseInstanceIdReceiver', 'android:permission': 'com.google.android.c2dm.permission.SEND' }, [
         node('intent-filter', {}, [node('action', { 'android:name': 'com.google.android.c2dm.intent.RECEIVE' })]),
       ]),
+      // The code scanner's module, which Play fetches with an install from the store.
+      node('meta-data', { 'android:name': 'com.google.mlkit.vision.DEPENDENCIES', 'android:value': 'barcode_ui' }),
     ],
   };
   change(m);
@@ -160,6 +162,8 @@ describe('the release gate on the signed bundle', () => {
     'backup on': [putManifest((m) => { m.application['android:allowBackup'] = 'true'; }), 'backup is off'],
     'backup left to its default': [putManifest((m) => { delete m.application['android:allowBackup']; }), 'backup is off'],
     'no data extraction rules': [putManifest((m) => { delete m.application['android:dataExtractionRules']; }), 'dataExtractionRules'],
+    'no code scanner module asked for ahead': [putManifest((m) => { m.components = m.components.filter((c) => c.name !== 'meta-data'); }), 'code scanner module'],
+    'the code scanner module missing from the modules asked for': [putManifest((m) => { m.components.find((c) => c.name === 'meta-data').attributes['android:value'] = 'ocr,face'; }), 'code scanner module'],
     'a domain left in the cloud backup': [() => write(join(aab, 'base/res/xml/data_extraction_rules.xml'), extractionRules(domains.filter((d) => d !== 'sharedpref'))), 'cloud-backup excludes every domain (missing: sharedpref)'],
     'an include in the device transfer': [() => write(join(aab, 'base/res/xml/data_extraction_rules.xml'), extractionRules(domains, domains, [node('include', { domain: 'file', path: 'pairing' })])), 'device-transfer includes nothing'],
     'an extra permission': [putManifest((m) => { m.permissions.push(node('uses-permission', { 'android:name': 'android.permission.CAMERA' })); }), 'asks for exactly the permissions'],
