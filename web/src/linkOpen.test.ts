@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
+import { DESK_ROOM_CLOSED } from "./deskRoom";
 import type { LinkOpen } from "./generated/hided-ws";
 import { clickAsksSystem, linkWhere, type LinkPlace, type LinkPressed } from "./linkOpen";
 import type { SnapshotRest } from "./snapshot";
@@ -95,19 +96,23 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
     useShellStore.setState({ rest: null, desk: null });
   });
 
-  it("opens a web address as a page of the Workspace in front, or of Hide Bot's desk in a bot's room, and in the default browser on the modifier", () => {
+  it("opens a web address as a page of the Workspace in front, or of Hide Bot's desk in a bot's room, that thread's own in a thread, and in the default browser on the modifier", () => {
     const browser = vi.spyOn(window, "open").mockReturnValue(null);
     useUiStore.setState({ screen: { kind: "workspace" } });
     actions.openLink("https://example.com/a", false, "w1:p1");
-    useUiStore.setState({ screen: { kind: "desk" } });
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED });
     actions.openLink("https://example.com/b", false);
+    // Operator decision 2026-12-04: each thread has its own desk, so a link pressed in thread 12 opens on 12's.
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 12 } });
+    actions.openLink("https://example.com/t", false);
     expect(sent.map((event) => [event.kind, (event.payload as { url: string; workspace: unknown }).url, (event.payload as { workspace: unknown }).workspace])).toEqual([
       ["browser_open", "https://example.com/a", front],
       ["browser_open", "https://example.com/b", desk],
+      ["browser_open", "https://example.com/t", { device_id: "core", path: "hide:desk/thread/12" }],
     ]);
     actions.openLink("https://example.com/c", true);
     expect(browser).toHaveBeenCalledWith("https://example.com/c", "_blank", "noopener,noreferrer");
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(3);
   });
 
   it("follows the operator's choice of the default browser for a clicked web address, the modifier opening it in Hide, and leaves a named choice as named", () => {

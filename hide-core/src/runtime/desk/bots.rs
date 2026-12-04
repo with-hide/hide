@@ -845,7 +845,7 @@ impl Runtime {
             self.desk.cleared.remove(number);
         }
         let waits = self.desk.threads.remove_all_written(numbers)?;
-        self.desk_sides_drop_gone_threads();
+        self.drop_left_thread_desks();
         if !self.hide_started.bot_work.is_empty() {
             self.refresh_agent_lineage();
         }
@@ -858,7 +858,8 @@ impl Runtime {
     }
 
     /// A thread that left (deleted, cancelled or swept) leaves every bot
-    /// room's right side with it.
+    /// room's right side with it, as it takes its desk
+    /// (`drop_left_thread_desks`, which runs this).
     pub(super) fn desk_sides_drop_gone_threads(&mut self) {
         if self.desk.threads.unreadable() {
             return;

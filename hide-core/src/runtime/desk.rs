@@ -106,9 +106,20 @@ pub(super) struct Desk {
     /// The files of Desk's desk read back since Desk was last switched on,
     /// so each is read once (`views.rs`); never stored.
     views_read: std::collections::HashSet<(super::workspace_view::WorkspaceKey, String)>,
-    /// How many files Desk's agent placed on Desk's desk (`opens.rs`), which
-    /// the window showing Desk follows; never stored.
+    /// How many files Desk's agent placed on Desk's desks (`opens.rs`), the
+    /// number each open answers by; never stored.
     views_opened: u64,
+    /// The number of the last open Desk's agent placed on each desk, which
+    /// the window showing that desk follows; never stored.
+    opened_on: BTreeMap<crate::desk::DeskSlot, u64>,
+    /// The desk in front: the one the window shows (`desk_front`) or the
+    /// operator last opened on, as the front Workspace is the core's
+    /// (`views.rs`); the room's at launch, never stored.
+    front: crate::desk::DeskSlot,
+    /// The open number (`views_opened`) when a window last named the desk
+    /// in front: an open numbered above it was made while that desk was in
+    /// front, so the window that just came to it shows it; never stored.
+    front_since: u64,
     /// The answers to Desk's agent's recent `hide file open` requests, so
     /// the same request asked again answers the same open (`opens.rs`).
     opens: opens::DeskOpens,
@@ -291,9 +302,12 @@ pub(super) enum DeskEvent {
     /// A panel width the operator dragged and let go (PRD desk-2-ui B22):
     /// one event per drag.
     Lane(LanePayload),
-    /// A press in Desk's room opens something on Desk's desk (PRD
-    /// desk-own-desk B10, B11, B37-B39).
-    ViewOpen(views::OpenPayload),
+    /// A press in Desk's room opens something on the desk of the thread it
+    /// was pressed in (PRD desk-own-desk B10, B11, B37-B39).
+    ViewOpen(views::ViewOpen),
+    /// The window's room shows another thread's desk, or the room's own
+    /// (operator decision 2026-12-04).
+    Front(views::FrontPayload),
     /// ✕ on a message waiting for the turn before it: it never goes.
     QueuedRemove(QueuedPayload),
     /// `보내기` on a message of a stopped line, while no reply is being
@@ -484,7 +498,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 19] = [
+    pub(super) const KINDS: [&'static str; 20] = [
         "desk_stop",
         "desk_approval",
         "desk_restart",
@@ -497,6 +511,7 @@ impl DeskEvent {
         "desk_output_seen",
         "desk_lane",
         "desk_view_open",
+        "desk_front",
         "desk_queued_remove",
         "desk_queued_send",
         "desk_queued_resume",
@@ -530,6 +545,7 @@ impl DeskEvent {
             "desk_output_seen" => Self::OutputSeen(parse(payload)?),
             "desk_lane" => Self::Lane(parse(payload)?),
             "desk_view_open" => Self::ViewOpen(parse(payload)?),
+            "desk_front" => Self::Front(parse(payload)?),
             "desk_queued_remove" => Self::QueuedRemove(parse(payload)?),
             "desk_queued_send" => Self::QueuedSend(parse(payload)?),
             "desk_queued_resume" => Self::QueuedResume(thread(payload)?),
@@ -560,6 +576,23 @@ impl Runtime {
         self.desk
             .threads
             .install(desk.threads, desk.threads_restored);
+        // A desk of a thread that left while Hide was stopped goes with it;
+        // no document of it was read yet.
+        if !self.desk.threads.unreadable() {
+            let threads = &self.desk.threads;
+            let before = self.desk.stored.thread_views.len();
+            self.desk
+                .stored
+                .thread_views
+                .retain(|desk| threads.line(desk.thread).is_some());
+            if self.desk.stored.thread_views.len() < before {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk_views.thread_desks_left",
+                    "dropped": before - self.desk.stored.thread_views.len(),
+                }));
+                self.save_desk();
+            }
+        }
         let mut bots_changed = self.desk.bots.install(
             desk.folder,
             desk.folder_canonical,
@@ -663,18 +696,25 @@ impl Runtime {
                 | DeskEvent::JobRead(_)
                 | DeskEvent::OutputSeen(_)
                 | DeskEvent::ViewOpen(_)
+                | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
         );
         // A width moves only the `desk` section's lane; an open on Desk's
         // desk moves the desk, saved on its own, and an output it took as
-        // seen moves the cards.
-        let jobs = !matches!(event, DeskEvent::Lane(_) | DeskEvent::ThreadSeen(_));
+        // seen moves the cards; the desk in front moves only the desk.
+        let jobs = !matches!(
+            event,
+            DeskEvent::Lane(_) | DeskEvent::ThreadSeen(_) | DeskEvent::Front(_)
+        );
         // An output seen moves the View's seen state, which the core keeps
         // with the View, not in Desk's store.
         // A thread's `seen` is the thread folder's, saved on its own.
         let stored = !matches!(
             event,
-            DeskEvent::OutputSeen(_) | DeskEvent::ViewOpen(_) | DeskEvent::ThreadSeen(_)
+            DeskEvent::OutputSeen(_)
+                | DeskEvent::ViewOpen(_)
+                | DeskEvent::Front(_)
+                | DeskEvent::ThreadSeen(_)
         );
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
@@ -714,6 +754,7 @@ impl Runtime {
             }
             DeskEvent::Lane(payload) => self.desk_lane(payload),
             DeskEvent::ViewOpen(payload) => self.desk_view_open(payload),
+            DeskEvent::Front(payload) => self.desk_front(payload),
             DeskEvent::QueuedRemove(payload) => self
                 .desk_event_thread(payload.thread)
                 .is_some_and(|thread| self.desk_queued_remove(thread, payload.id)),
@@ -1163,6 +1204,7 @@ impl Runtime {
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
+        self.drop_left_thread_desks();
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
         self.desk_selection_reset(&bot);

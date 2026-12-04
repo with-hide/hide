@@ -1561,7 +1561,6 @@ impl Runtime {
         self.desk
             .threads
             .sweep(|line| has_work(line, facts.get(&line.number).unwrap_or(&none)));
-        self.desk_sides_drop_gone_threads();
     }
 
     /// The `@` menu's threads (D-14): each bot's newest

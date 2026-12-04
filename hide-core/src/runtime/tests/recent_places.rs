@@ -144,12 +144,12 @@ fn the_order_survives_a_restart_and_a_shared_ui_state_save() {
     assert!(runtime.dispatch_json(&save));
     assert!(runtime.snapshot().status.last_error.is_none());
     assert_eq!(runtime.snapshot().ui_state.accent_hex, "#7DD3FC");
-    assert_eq!(recent(&runtime), ["beta", "desk", "alpha"]);
+    assert_eq!(recent(&runtime), ["beta", "desk hide", "alpha"]);
 
     drop(runtime);
     let restarted = restart(&path.to_string_lossy());
     assert!(restarted.snapshot().navigator.workspaces.is_empty());
-    assert_eq!(recent(&restarted), ["beta", "desk", "alpha"]);
+    assert_eq!(recent(&restarted), ["beta", "desk hide", "alpha"]);
     drop(restarted);
 
     // A build before places saved the panes alone; they load as pane places

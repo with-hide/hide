@@ -685,10 +685,10 @@ impl Runtime {
             return Err("desk_thread_taken".into());
         }
         let body = self.desk.threads.remove(thread).ok_or("thread_not_found")?;
-        self.desk_sides_drop_gone_threads();
         let head = body.head;
         self.desk_hold_files(head.attachments.clone());
         self.desk.cleared.remove(&thread);
+        self.drop_left_thread_desks();
         self.compose_desk();
         Ok(DeskThreadCancelled {
             text: head.text,
@@ -819,6 +819,105 @@ pub(super) mod tests {
             call(runtime, json!({"delete": {"thread": 1}})),
             Ok(json!({"thread": 1}))
         );
+    }
+
+    /// Operator decision 2026-12-04: a thread's desk is that thread's, so a
+    /// deleted thread takes it along, and the room's desk is in front where
+    /// it was; another thread's desk stays.
+    #[test]
+    fn a_deleted_thread_takes_its_desk_along() {
+        use crate::desk::{DeskSlot, ThreadDesk};
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "지울 글"}})).unwrap();
+        call(&mut runtime, json!({"send": {"text": "남을 글"}})).unwrap();
+        let desk = |thread: u64| {
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut file = views.new_display("/p/a.md", DisplayKind::File, None, false);
+            file.origin = Some(ViewOrigin {
+                device_id: "d".into(),
+                path: "/p".into(),
+            });
+            views.append(&area, file).unwrap();
+            ThreadDesk {
+                thread,
+                used_ms: 1,
+                views,
+            }
+        };
+        runtime.desk.stored.thread_views = vec![desk(1), desk(2)];
+        runtime.desk.front = DeskSlot::Thread(1);
+
+        assert_eq!(
+            call(&mut runtime, json!({"delete": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
+
+        let kept: Vec<u64> = runtime
+            .desk
+            .stored
+            .thread_views
+            .iter()
+            .map(|desk| desk.thread)
+            .collect();
+        assert_eq!(kept, [2]);
+        assert_eq!(runtime.desk.front, DeskSlot::Room);
+    }
+
+    /// Each thread's desk is saved in `desk.json` beside the room's, and a
+    /// start installs it with the thread index (operator decision
+    /// 2026-12-04): the desk of a thread that is still there comes back, and
+    /// one whose thread left while Hide was stopped does not.
+    #[test]
+    fn a_threads_desk_comes_back_on_the_next_start_and_one_whose_thread_left_does_not() {
+        use crate::desk::{DeskSlot, ThreadDesk};
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "남을 글"}})).unwrap();
+        let desk = |thread: u64| {
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut file = views.new_display("/p/a.md", DisplayKind::File, None, false);
+            file.origin = Some(ViewOrigin {
+                device_id: "d".into(),
+                path: "/p".into(),
+            });
+            views.append(&area, file).unwrap();
+            ThreadDesk {
+                thread,
+                used_ms: 1,
+                views,
+            }
+        };
+        // No thread 7 was ever made here: its desk is one whose thread left.
+        runtime.desk.stored.thread_views = vec![desk(1), desk(7)];
+        runtime
+            .save_desk_written()
+            .expect("a store")
+            .wait(std::time::Duration::from_secs(5))
+            .expect("written");
+        drop((runtime, received));
+
+        let (mut runtime, _received) = started(root.path());
+        let kept: Vec<u64> = runtime
+            .desk
+            .stored
+            .thread_views
+            .iter()
+            .map(|desk| desk.thread)
+            .collect();
+        assert_eq!(kept, [1]);
+        assert!(event(&mut runtime, "desk_front", json!({"thread": 1})));
+        assert_eq!(runtime.desk.front, DeskSlot::Thread(1));
+        let paths: Vec<String> = runtime.desk.stored.thread_views[0]
+            .views
+            .displays()
+            .map(|display| display.path.clone())
+            .collect();
+        assert_eq!(paths, ["/p/a.md"]);
     }
 
     /// Review round 1, C1: a thread delete answers once its file is gone
