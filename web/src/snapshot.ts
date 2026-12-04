@@ -165,6 +165,8 @@ export type AgentRow = {
   resolved_recent?: boolean;
   /** The operator's ★ or a read, unanswered ask, and since when it waits (PRD revisit-group). */
   revisit?: { starred: boolean; read_ask: boolean; since_unix_ms: number } | null;
+  /** When the operator pinned the session to the top of its project (with-hide/hide#3587); absent while not pinned. */
+  pinned_at_unix_ms?: number | null;
   escalation?: { cause: "parent_blocked" | "draft" | "child_blocked" | "observer_unconfirmed" | "input_unconfirmed" | "human_turn"; letter_id: string | null; since_unix_ms: number | null; human_notice: boolean } | null;
   /** How many letters wait on this pane for a possible draft or a composer no read finds, once it has rested; absent while none waits (docs/delivery.md). */
   letters_waiting?: number;

@@ -1189,6 +1189,10 @@ async fn run(
     // offers to attach files to a reply (`uploads.rs`) only on a computer
     // that says it takes them; an older bundle ignores the field.
     hello["attachments"] = json!(true);
+    // An addition (with-hide/hide#3587): a bundle offers Pin and Unpin on a
+    // session only on a computer that says it takes `session_pin`; an older
+    // bundle ignores the field.
+    hello["pin"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -1464,6 +1468,7 @@ async fn handle(
         }
         "wake_agent" => Some(wake_agent(mobile, phone_id, message, projection).await),
         "human_turn_done" => Some(human_turn_done(mobile, phone_id, message, projection).await),
+        "session_pin" => Some(session_pin(mobile, phone_id, message, projection).await),
         "answer_mission" => Some(answer_mission(mobile, phone_id, message).await),
         "ask_mission_material" => Some(ask_mission_material(mobile, phone_id, message).await),
         "reopen_mission_view" => Some(reopen_mission_view(mobile, phone_id, message).await),
@@ -1692,6 +1697,7 @@ fn operator_action(kind: &str) -> bool {
         "input"
             | "wake_agent"
             | "human_turn_done"
+            | "session_pin"
             | "answer_mission"
             | "ask_mission_material"
             | "reopen_mission_view"
@@ -2399,6 +2405,65 @@ async fn human_turn_done(
         Ok(()) => answer(true, None),
         Err(reason) => answer(false, Some(reason)),
     }
+}
+
+/// The phone's Pin or Unpin on a session (with-hide/hide#3587): admitted
+/// only for a root row the phone lists, then the same core event the
+/// desktop's row sends.
+async fn session_pin(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    projection: &Projection,
+) -> Value {
+    let answer = |ok: bool, reason: Option<&str>| {
+        json!({
+            "type": "session_pin_result", "request_id": message.get("request_id"),
+            "ok": ok, "reason": reason,
+        })
+    };
+    let Some(bytes) = session_pin_action(message, projection) else {
+        refusal_logged("scope.refused", Some(phone_id), "session_pin");
+        return answer(false, Some("unavailable"));
+    };
+    if mobile.still_admitted(phone_id).is_err() {
+        return answer(false, Some("unavailable"));
+    }
+    match dispatch_action(
+        mobile,
+        phone_id,
+        request_id_of(message).expect("validated above"),
+        bytes,
+    )
+    .await
+    {
+        Ok(()) => answer(true, None),
+        Err(reason) => answer(false, Some(reason)),
+    }
+}
+
+/// The `session_pin_set` event for a root row the phone lists, or none for
+/// anything else.
+fn session_pin_action(message: &Value, projection: &Projection) -> Option<Vec<u8>> {
+    if !message.as_object()?.keys().all(|name| {
+        matches!(
+            name.as_str(),
+            "type" | "request_id" | "device_id" | "pane_id" | "pinned"
+        )
+    }) {
+        return None;
+    }
+    request_id_of(message)?;
+    let pinned = message.get("pinned")?.as_bool()?;
+    let listed = projection.find(&key_of(message)?)?;
+    if listed.root_pane_id != listed.pane_id {
+        return None;
+    }
+    let event = json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "session_pin_set",
+        "payload": {"pane_id": listed.pane_id, "pinned": pinned},
+    });
+    Some(event.to_string().into_bytes())
 }
 
 /// The `human_turn_done` event for the declaration the listed row leads with,
@@ -3110,6 +3175,49 @@ mod tests {
         assert!(sleep_action(&message, &projection(&row), "local").is_some());
         row["checking"] = json!(true);
         assert!(sleep_action(&message, &projection(&row), "local").is_none());
+    }
+
+    /// with-hide/hide#3587: the phone pins only a root row it lists, with
+    /// nothing but the row and the pin, as the core's own event.
+    #[test]
+    fn a_phone_pins_only_a_root_row_it_lists() {
+        let projection = super::super::projection::project(
+            &json!({"navigator": {"agents": [
+                {"pane_id": "w1:p1", "group": "seen", "mark": "quiet", "identity_label": "Lead",
+                 "agent_kind": "claude", "status_code": "idle", "demand": "none",
+                 "child_pane_ids": ["w1:p2"]},
+                {"pane_id": "w1:p2", "group": "working", "mark": "going", "identity_label": "Worker",
+                 "agent_kind": "claude", "status_code": "working", "demand": "none",
+                 "lineage_parent_pane_id": "w1:p1"},
+            ]}}),
+            "test-node",
+        );
+        let mut message = json!({
+            "type": "session_pin", "request_id": "pin-1", "device_id": "test-node",
+            "pane_id": "w1:p1", "pinned": true,
+        });
+        let event: Value =
+            serde_json::from_slice(&session_pin_action(&message, &projection).unwrap()).unwrap();
+        assert_eq!(event["kind"], "session_pin_set");
+        assert_eq!(
+            event["payload"],
+            json!({"pane_id": "w1:p1", "pinned": true})
+        );
+        message["pinned"] = json!(false);
+        assert!(session_pin_action(&message, &projection).is_some());
+        for (field, value) in [
+            ("pane_id", json!("w1:p2")),
+            ("pane_id", json!("w1:p9")),
+            ("pinned", json!("yes")),
+            ("extra", json!(1)),
+        ] {
+            let mut refused = message.clone();
+            refused[field] = value;
+            assert!(
+                session_pin_action(&refused, &projection).is_none(),
+                "{field}"
+            );
+        }
     }
 
     fn sleeping_projection(state: Option<&str>) -> Projection {

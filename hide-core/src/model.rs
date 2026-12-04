@@ -2384,6 +2384,11 @@ pub struct SidebarAgentSnapshot {
     /// The operator's ★ or a read, unanswered ask (PRD revisit-group).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revisit: Option<crate::agent_state::sessions::Revisit>,
+    /// When the operator pinned this session to the top of its project
+    /// (with-hide/hide#3587); pinned rows stand first, in the order they
+    /// were pinned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_at_unix_ms: Option<u64>,
     pub escalation: Option<crate::agent_state::escalation::Escalation>,
     /// A working mission node's worker that stands as its own root, its
     /// Conductor gone: its row's claim on Needs You is withheld as a
@@ -5598,6 +5603,11 @@ pub struct UiStateSnapshot {
     /// The operator's 다시 볼 것 marks, by root pane (PRD revisit-group D-11).
     #[serde(default)]
     pub revisit_sessions: BTreeMap<String, crate::agent_state::sessions::RevisitMark>,
+    /// The sessions the operator pinned to the top of their project, by
+    /// root pane, with when (with-hide/hide#3587). A pane keeps its pin
+    /// through sleep and wake and loses it when it closes.
+    #[serde(default)]
+    pub pinned_sessions: BTreeMap<String, u64>,
     /// The operator's 놔두기 on the Project tool's 흘린 것, by checkout
     /// (PRD project-panel-results D-17). Core only.
     #[serde(default, skip_serializing)]
@@ -6742,6 +6752,7 @@ impl Default for UiStateSnapshot {
         Self {
             resolved_sessions: BTreeMap::new(),
             revisit_sessions: BTreeMap::new(),
+            pinned_sessions: BTreeMap::new(),
             stray_dismissals: BTreeMap::new(),
             session_resolution_inputs: BTreeMap::new(),
             session_collapsed_checkout_ids: Vec::new(),

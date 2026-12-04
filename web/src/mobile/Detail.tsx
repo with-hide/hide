@@ -11,7 +11,7 @@ import { OfflineText } from "./OfflineText";
 
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
-import { CircleAlertIcon, ImageIcon, MoonIcon } from "lucide-react";
+import { CircleAlertIcon, ImageIcon, MoonIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -24,7 +24,7 @@ import { DetailChildrenChip } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setSessionPinned, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
@@ -135,7 +135,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
           lead={agent ? <AgentLead agent={agent} /> : null}
           title={agent?.title ?? ""}
           line={agent ? <PlaceParts agent={agent} alone /> : null}
-          titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
+          titleEnd={detail ? <>{agent ? <PinToggle agent={agent} /> : null}<DetailLinks agentKey={detail.key} /></> : null}
           lineEnd={(hasConversation || hasLooks) && detail ? (
             // Compact segments on the place's line, each pressable a touch target tall past its drawn edge, so the head keeps two lines.
             <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="shrink-0">
@@ -216,6 +216,32 @@ export function Detail({ onBack }: { onBack: () => void }) {
  * mark and `#number`; the chip's name says the mission's title and a worker's step. A chip closes the detail and opens that page
  * on its tab, whose back goes to that tab's list. Nothing at all, not even its room, when the agent belongs to nothing.
  */
+/**
+ * 고정 or 고정 해제 on a root session (with-hide/hide#3587), only for a
+ * computer that takes it: a pinned session stands first in the list, in pin
+ * order, as it does under its project on the desktop.
+ */
+function PinToggle({ agent }: { agent: PhoneAgent }) {
+  const { t } = useInterfaceTranslation();
+  const pins = usePhone((s) => s.pins);
+  if (!pins || agent.root_pane_id !== agent.pane_id) return null;
+  const pinned = agent.pinned_at_unix_ms != null;
+  const Icon = pinned ? PinOffIcon : PinIcon;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="-my-sm shrink-0"
+      aria-label={t(pinned ? "workspace.menu.unpin" : "workspace.menu.pin")}
+      aria-pressed={pinned}
+      data-phone-pin={pinned ? "pinned" : "unpinned"}
+      onClick={() => setSessionPinned(agent, !pinned)}
+    >
+      <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
+    </Button>
+  );
+}
+
 function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);

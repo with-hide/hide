@@ -29,7 +29,7 @@ import { asksOperator, badgeWords, sumMarks } from "./agentRow";
 import { Badge } from "./components/ui/badge";
 import { cn } from "./lib/utils";
 import { agentNumber, sidebarAgentNumbers } from "./numbering";
-import { checkoutAgentRows, type BoardRow } from "./projectBoard";
+import { checkoutAgentRows, pinnedSessions, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
 import { SidebarMissionRow, useFrontMissionAsks } from "./components/sidebar-mission-row";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
@@ -45,6 +45,7 @@ import { SleepingSessionRow } from "./components/sleeping-session-row";
 import { StatusBadge } from "./components/status-badge";
 import { Usage } from "./components/usage";
 import { agentGroupTitle, agentPlaces, allAgents, elsewhereNeedsYou, type ListedAgent } from "./navigation";
+import { deviceLabel } from "./linkPanel";
 import { allAgents as everyPaneAgent } from "./paneAgents";
 import {
   activeCheckouts,
@@ -830,6 +831,16 @@ function openRowPullRequest(actions: Actions, pane: string, pull: SessionPull, e
   else actions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane });
 }
 
+/**
+ * A pinned session under its project's row (with-hide/hide#3587), drawn as the raised sections draw theirs: a device's row
+ * finds its place under the device's name, as `agentPlaces` keys it.
+ */
+function PinnedSessionRow({ agent, workspace, context }: { agent: AgentRow; workspace: Workspace; context: ListContext }) {
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const device = workspace.remote_target_id ? deviceLabel(devices, workspace.remote_target_id) : null;
+  return <RaisedAgentRow listed={{ agent: { ...agent, lineage_collapsed: true }, device }} context={context} />;
+}
+
 function RaisedAgentRow({ listed: { agent, device, chip }, context }: { listed: ListedAgent; context: ListContext }) {
   return (
     <SidebarAgentRow
@@ -1042,6 +1053,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
   const active = activeCheckouts(workspace);
   const inactive = inactiveCheckouts(workspace);
   const rowsByCheckout = useMemo(() => checkoutAgentRows(workspace, treeAgents, "sidebar"), [workspace, treeAgents]);
+  const pinned = useMemo(() => pinnedSessions(workspace, treeAgents), [workspace, treeAgents]);
   const hideAiListed = useShellStore((s) => s.rest?.navigator?.hide_ai_checkouts);
   const issueSource = useShellStore((s) => projectIssueSource(s.rest, workspace));
   const expanded = !disclosure || projectExpanded(workspace);
@@ -1161,6 +1173,12 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
           </RowEnd>
         </div>
       </EntryContextMenu>
+      {/* The sessions the operator pinned stand right under the project, in pin order, open or folded (with-hide/hide#3587); each also keeps its place in its checkout's tree. */}
+      {pinned.length > 0 ? (
+        <ul data-pinned-sessions={workspace.id} className="pl-sm">
+          {pinned.map((agent) => <PinnedSessionRow key={agent.pane_id} agent={agent} workspace={workspace} context={context} />)}
+        </ul>
+      ) : null}
       {expanded ? (
         <ul className="pl-sm">
           {main.map(checkoutRow)}

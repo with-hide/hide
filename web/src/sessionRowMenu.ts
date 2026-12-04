@@ -15,7 +15,7 @@ import type { MenuEntry } from "./components/entry-menu";
 import { sessionOfAgent } from "./sessionWork";
 import type { AgentRow, SnapshotRest } from "./snapshot";
 
-export type SessionRowMenuId = "record" | "pane" | "revisit" | "put_away" | "resolve" | "rename_session" | "copy_reference" | "copy_session_id" | "archive" | "close";
+export type SessionRowMenuId = "record" | "pane" | "pin" | "revisit" | "put_away" | "resolve" | "rename_session" | "copy_reference" | "copy_session_id" | "archive" | "close";
 
 /** What a list knows that its row does not: the keys it binds to the record and the terminal ("" draws none), and whether the row's device answers. */
 export type SessionRowPlace = { recordKey: string; paneKey: string; disabled: boolean };
@@ -45,7 +45,7 @@ function resolvable(agent: AgentRow): boolean {
 
 /**
  * The row's menu, in four sections: 기록 보기 and 터미널로 이동; on a root,
- * 다시 볼 것 (PRD revisit-group D-08, B9), 치우기 on a read ask, which puts it
+ * 고정 or 고정 해제 (with-hide/hide#3587), 다시 볼 것 (PRD revisit-group D-08, B9), 치우기 on a read ask, which puts it
  * away until the agent asks something new (needs-you-cleanup B15), and 해결
  * when the core would take it;
  * `Rename…` and the two copies; on a root 세션 보관, offered and disabled as
@@ -65,6 +65,7 @@ export function sessionRowItems(agent: AgentRow, rest: SnapshotRest | null, plac
       { id: "pane", icon: "terminal", label: t("taskLens.menu.pane"), unavailable: off, shortcut: place.paneKey },
     ],
     [
+      ...(root ? [{ id: "pin" as const, icon: "pin" as const, label: t(agent.pinned_at_unix_ms != null ? "workspace.menu.unpin" : "workspace.menu.pin"), unavailable: off }] : []),
       ...(root ? [{ id: "revisit" as const, icon: revisit === "done" ? "unstar" as const : "star" as const, label: t(revisit === "done" ? "taskLens.menu.revisitDone" : "taskLens.menu.revisit"), unavailable: off }] : []),
       ...(root && readAsk(agent) ? [{ id: "put_away" as const, icon: "put_away" as const, label: t("taskLens.menu.putAway"), unavailable: off }] : []),
       ...(root && resolvable(agent) ? [{ id: "resolve" as const, icon: "check" as const, label: t("agentSessions.resolve"), unavailable: off }] : []),
@@ -92,6 +93,9 @@ export function runSessionRowItem(actions: Actions, agent: AgentRow, id: Exclude
       break;
     case "pane":
       actions.openAgent(pane);
+      break;
+    case "pin":
+      actions.setSessionPinned(pane, agent.pinned_at_unix_ms == null);
       break;
     case "revisit":
       if (revisitOffer(agent) === "done") actions.finishRevisit(pane);

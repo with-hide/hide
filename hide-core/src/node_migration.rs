@@ -504,6 +504,12 @@ pub const KEYS: &[(&str, &str, Mechanism, Moves)] = &[
     ),
     (
         CORE_STATE,
+        "/pinned_sessions/{key}",
+        Mechanism::Owned,
+        Moves::Pane,
+    ),
+    (
+        CORE_STATE,
         "/session_resolution_inputs/{key}",
         Mechanism::Owned,
         Moves::Pane,
@@ -2241,6 +2247,7 @@ mod tests {
                 "home_retire",
                 json!([{"device_id": "local", "registration_id": "workspace:a"}]),
             )
+            .tap_insert("pinned_sessions", json!({"w1:p1": 1}))
             .tap_insert("add_project_folder", json!("/Users/me/work"))
             .tap_insert(
                 "recent_places",

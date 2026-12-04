@@ -372,6 +372,8 @@ function connect(): void {
       onAttachAck(frame);
       return;
     }
+    // The pin's own answer changes nothing here: the next list carries the row where it now stands.
+    if (frame.type === "session_pin_result") return;
     if (frame.type === "human_turn_result") {
       onHumanTurnResult(frame.request_id, frame.ok);
       return;
@@ -934,6 +936,14 @@ export function finishHumanTurn(agent: Pick<PhoneAgent, "device_id" | "pane_id" 
   const requestId = newRequestId();
   const sent = send({ type: "human_turn_done", request_id: requestId, device_id: agent.device_id, pane_id: agent.pane_id, declaration });
   patch({ humanTurn: { declaration, requestId: sent ? requestId : null, failed: !sent } });
+}
+
+/**
+ * Pin or Unpin `agent`, a root session (with-hide/hide#3587): the list moves
+ * it once the Mac's next list says so, as the desktop's row does.
+ */
+export function setSessionPinned(agent: Pick<PhoneAgent, "device_id" | "pane_id">, pinned: boolean): boolean {
+  return send({ type: "session_pin", request_id: newRequestId(), device_id: agent.device_id, pane_id: agent.pane_id, pinned });
 }
 
 function onHumanTurnResult(requestId: string | undefined, ok: boolean): void {

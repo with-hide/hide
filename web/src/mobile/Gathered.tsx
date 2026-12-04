@@ -22,7 +22,7 @@ import { automationLink, dropHostPush, hostLink, hostStore, missionLink, onHosts
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, ownMark, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
+import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, ownMark, pinnedFirst, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
 import { setListScope, useOwnLines, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
@@ -167,8 +167,8 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
   const listed = others.filter((host) => presence[host.room]?.gathered);
   const gathered = gatherGroups([
-    ...(here && groups ? [{ host: here, here: true, groups }] : []),
-    ...listed.map((host) => ({ host, here: false, groups: presence[host.room]!.gathered! })),
+    ...(here && groups ? [{ host: here, here: true, groups: pinnedFirst(groups) }] : []),
+    ...listed.map((host) => ({ host, here: false, groups: pinnedFirst(presence[host.room]!.gathered!) })),
   ]);
   const otherAsks: OtherAsk[] = listed.flatMap((host) => (presence[host.room]?.asks ?? []).map((ask) => ({ host, ask })));
   const otherLooks: OtherLook[] = listed.flatMap((host) => (presence[host.room]?.looks ?? []).map((look) => ({ host, look })));

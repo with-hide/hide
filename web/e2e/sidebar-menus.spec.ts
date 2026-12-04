@@ -319,7 +319,7 @@ test("the agent row's menu is the 태스크 list's menu for the same session, an
     let menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
     const tree = await menuLines(menu);
     // The agent's turn decides only Resolve; every other line is fixed.
-    expect(tree.filter((line) => line !== "Resolve")).toEqual(["View record", "Go to terminal", "─", "Revisit later", "─", "Rename…", "Copy name and ID", "Copy session id", "─", "Archive session", "Close session"]);
+    expect(tree.filter((line) => line !== "Resolve")).toEqual(["View record", "Go to terminal", "─", "Pin", "Revisit later", "─", "Rename…", "Copy name and ID", "Copy session id", "─", "Archive session", "Close session"]);
     await screenshot(page, "sidebar-menus-agent-dark");
     await page.locator('[data-menu-item="copy_session_id"]').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(SESSION);
@@ -335,6 +335,33 @@ test("the agent row's menu is the 태스크 list's menu for the same session, an
     await menu.locator('[data-menu-item="rename_session"]').click();
     await expect(page.locator(`[data-task-row="${worktreePane}"] [data-session-renaming]`)).toBeFocused();
     await screenshot(page, "sidebar-menus-task-rename-dark");
+  } finally { stop(); }
+});
+
+test("the agent row's Pin keeps its session under the project row, in pin order, until Unpin (with-hide/hide#3587)", async ({ page }) => {
+  const { project, agentRow, worktreePane, stop } = await startMenus(page, { pinned: true });
+  try {
+    const pinned = project.locator(`[data-pinned-sessions] li[data-pane="${worktreePane}"]`);
+    await expect(pinned).toHaveCount(0);
+    let menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
+    await menu.locator('[data-menu-item="pin"]').click();
+    await expect(menu).toHaveCount(0);
+    // It stands right under the project row, ahead of the checkouts, and keeps its own place in the tree.
+    await expect(pinned).toBeVisible();
+    await expect(pinned).toContainText("사이드바 메뉴 구현");
+    // The pinned row comes first in the list, the tree's own row after it.
+    await expect(agentRow).toHaveCount(2);
+    await expect(agentRow.last()).toBeVisible();
+    await screenshot(page, "sidebar-pinned-session-dark");
+    // The project folded still shows its pinned session.
+    await project.locator("[data-project-toggle]").click();
+    await expect(pinned).toBeVisible();
+    await screenshot(page, "sidebar-pinned-session-folded-dark");
+    await project.locator("[data-project-toggle]").click();
+    menu = await openMenu(page, pinned, "사이드바 메뉴 구현 actions");
+    await expect(menu.locator('[data-menu-item="pin"]')).toHaveText(/Unpin/);
+    await menu.locator('[data-menu-item="pin"]').click();
+    await expect(pinned).toHaveCount(0);
   } finally { stop(); }
 });
 
