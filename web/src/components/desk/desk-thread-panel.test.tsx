@@ -30,14 +30,19 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("keeps 답글 n outside the sliding row, lists every session tab in it, and marks a Conductor's tab with its mission (B39, B48)", async () => {
-  const tabs: ThreadSessionTab[] = Array.from({ length: 9 }, (_, at) => ({ job: `j${at}`, pane: `p${at}`, card: card(`p${at}`, `세션 ${at}`) }));
-  tabs[0] = { job: "conductor", pane: "c1", card: card("c1", "Conductor", { mission: MISSION, mark: "turn" }) };
+async function strip(tabs: ThreadSessionTab[], onClose: () => void = () => undefined) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadTabStrip replies={3} tabs={tabs} active="j8" onReplies={() => undefined} onSession={() => undefined} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><ThreadTabStrip thread={7} replies={3} tabs={tabs} active="j8" onReplies={() => undefined} onSession={() => undefined} onClose={onClose} /></TooltipProvider>));
+  return host;
+}
+
+it("keeps 답글 n outside the sliding row, lists every session tab in it, and marks a Conductor's tab with its mission (B39, B48)", async () => {
+  const tabs: ThreadSessionTab[] = Array.from({ length: 9 }, (_, at) => ({ job: `j${at}`, pane: `p${at}`, card: card(`p${at}`, `세션 ${at}`) }));
+  tabs[0] = { job: "conductor", pane: "c1", card: card("c1", "Conductor", { mission: MISSION, mark: "turn" }) };
+  await strip(tabs);
 
   const slide = document.querySelector<HTMLElement>("[data-desk-thread-slide]")!;
   expect(slide.querySelector("[data-desk-thread-tab='replies']")).toBeNull();
@@ -49,4 +54,18 @@ it("keeps 답글 n outside the sliding row, lists every session tab in it, and m
   const other = slide.querySelector<HTMLElement>("[data-desk-thread-tab='j1']")!;
   expect(other.querySelector("[data-desk-thread-tab-mission]")).toBeNull();
   expect(other.querySelector("[data-agent-mark]")).not.toBeNull();
+});
+
+// Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦: the strip is the thread's whole top, its ✕ at the strip's right end.
+it("is the thread's top with its ✕ after the sliding tabs, and no line above it naming the bot, its agent or its model", async () => {
+  const closed: string[] = [];
+  const host = await strip([{ job: "j8", pane: "p8", card: card("p8", "세션") }], () => closed.push("closed"));
+  const top = host.querySelector<HTMLElement>("[data-desk-thread-top='7']")!;
+  expect(top.firstElementChild).toBe(top.querySelector("[role=tablist]"));
+  const close = top.lastElementChild as HTMLElement;
+  expect(close.dataset.deskThreadClose).toBe("true");
+  expect(top.querySelector("[data-desk-thread-slide]")!.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(host.querySelector("[data-desk-thread-head], [data-desk-thread-agent], [data-desk-thread-model]")).toBeNull();
+  await act(async () => close.click());
+  expect(closed).toEqual(["closed"]);
 });

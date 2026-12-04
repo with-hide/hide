@@ -163,8 +163,10 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     await expect(row.locator("[data-desk-thread-dot]")).toHaveCount(0);
     await expect(row.locator('[data-desk-thread-state="asking"]')).toBeVisible();
 
-    // The thread's head names its agent once; the first post stands whole with its files at the head of the replies.
-    await expect(page.locator("[data-desk-thread-head] [data-desk-thread-agent='claude']")).toBeVisible();
+    // No line over the tabs names the agent (Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦): the reply box's agent bar
+    // does; the first post stands whole with its files at the head of the replies.
+    await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-top]')).not.toContainText("Claude");
+    await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-agent-bar] [data-desk-bar="agent"]')).toContainText("Claude");
     await expect(page.locator('[data-desk-thread-first] [data-desk-attachment]')).toHaveCount(2);
   } finally {
     daemon.stop();

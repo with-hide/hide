@@ -1,12 +1,12 @@
 import { ArrowUpRightIcon, EllipsisIcon, FolderIcon, MoonIcon, SquareTerminalIcon, WaypointsIcon } from "lucide-react";
 import { useMemo, useRef, type ReactNode } from "react";
 import type { Actions } from "../../actions";
-import type { DeskJob, DeskPullRequest } from "../../desk";
+import type { DeskJob, DeskOutput, DeskPullRequest } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionNumber, missionWorkedIn } from "../../missions";
 import { PaneHeadChildren } from "../../PaneHeaderBand";
-import { PaneMissionCard, usePaneMission } from "../../PaneMissionChip";
+import { PaneMissionCard, PaneWorkChip, usePaneMission } from "../../PaneMissionChip";
 import { PanePlanChip } from "../../PanePlanChip";
 import { planOfPane } from "../../plans";
 import { useShellStore } from "../../store";
@@ -14,7 +14,9 @@ import { DeviceChip } from "../device-chip";
 import { Elapsed } from "../elapsed";
 import { AncestorPath, usePaneMenu } from "../../PaneRelations";
 import { useNoticeFloor } from "../../noticeFloor";
-import type { AgentRow, PaneRow } from "../../snapshot";
+import type { AgentRow, PaneRow, SessionPull } from "../../snapshot";
+import { rowPulls } from "../../prMark";
+import { ShelfChips } from "./output-shelf";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PrMark } from "../pr-mark";
@@ -24,14 +26,32 @@ import { JobLead } from "./desk-job-card";
 import { AgentMark } from "../../AgentMark";
 import { StatusMark } from "../status-mark";
 
+/** What both heads of a Desk session hold to work on it: its pane and the panel's tools. */
+type SessionTools = {
+  paneId: string;
+  /** The session's work name, kept by the panel when its row and card are gone. */
+  title: string;
+  pane: PaneRow | null;
+  sleeping: boolean;
+  explorerOpen: boolean;
+  /** The panel shows the session's terminal in place of its conversation (`터미널 ⌘J`). */
+  terminalOpen?: boolean;
+  filesChord: string | null;
+  terminalChord: string | null;
+  /** The app's actions with Desk's own opens: a mission, a PR or a session opens beside Desk. */
+  deskActions: Actions;
+  onFiles: () => void;
+  onTerminal: () => void;
+  /** ↗, `원래 화면에서 보기` in its hint (feedback 1 D2): the session's own tab, its terminal with the sidebar and files, as a sidebar row's ⌘-click (Ctrl on Windows and Linux) opens it; Desk leaves the front. */
+  onOwnTab: () => void;
+};
+
 /**
  * The session panel's head (PRD desk-2-ui D-09, D-10, D-21, B6, B9, B43,
  * B47; Doop H 다 and H2 1, operator decision 2026-11-25). One line is the
  * session as the pane head draws it: its status, its agent, its ancestors
  * (each opening that session beside Desk), its work name as the sidebar row
- * names it, the children chip on a parent, then ↗ to its own tab, `파일` and `터미널` as icons
- * (the terminal hidden while it sleeps, and drawn pressed while the panel shows it in place of the
- * conversation) and the pane's menu; `‹ 한눈에` above
+ * names it, then its tools (`SessionHeadTools`); `‹ 한눈에` above
  * it closes it (`GlanceCrumb`), so it has no `✕` of its own. A quiet
  * second line stands only when there is something to know: the machine when
  * it is another device (this machine is never named), a device that is not
@@ -44,35 +64,18 @@ import { StatusMark } from "../status-mark";
  * terminal, files or menu; its second line names its machine and its pull
  * requests, which no shelf lists for it.
  */
-export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, variant = "panel", explorerOpen, terminalOpen = false, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: {
-  paneId: string;
-  /** The session's work name, kept by the panel when its row and card are gone. */
-  title: string;
+export function SessionHead({ job, row, machine, disconnected, ended = null, ...tools }: SessionTools & {
   /** The core's card of the session, absent before it arrives and once its row is gone (PRD desk-2-ui B6, B43). */
   job: DeskJob | null;
   row: AgentRow | null;
-  pane: PaneRow | null;
   /** The machine's name when the session runs on another device; null on this machine. */
   machine: string | null;
   disconnected: boolean;
-  sleeping: boolean;
   /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
   ended?: { pulls: readonly DeskPullRequest[] } | null;
-  /** `tab`: the session is a Hide Bot thread's session tab (PRD hide-bot-threads B13, Doop ②), whose tab already shows its mark, agent and name, so the head leaves them out. */
-  variant?: "panel" | "tab";
-  explorerOpen: boolean;
-  /** The panel shows the session's terminal in place of its conversation (`터미널 ⌘J`). */
-  terminalOpen?: boolean;
-  filesChord: string | null;
-  terminalChord: string | null;
-  /** The app's actions with Desk's own opens: a mission, a PR or a session opens beside Desk. */
-  deskActions: Actions;
-  onFiles: () => void;
-  onTerminal: () => void;
-  /** ↗, `원래 화면에서 보기` in its hint (feedback 1 D2): the session's own tab, its terminal with the sidebar and files, as a sidebar row's ⌘-click (Ctrl on Windows and Linux) opens it; Desk leaves the front. */
-  onOwnTab: () => void;
 }) {
   const { t } = useInterfaceTranslation();
+  const { paneId, title, pane, sleeping, deskActions } = tools;
   const conducts = usePaneMission(paneId);
   // The record is picked from the store and the pair made from it here: a selector making a new pair on each read
   // would never settle.
@@ -83,43 +86,21 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
   const lead = job ? <JobLead job={job} /> : row ? <><StatusMark mark={row.mark} /><AgentMark kind={row.agent_kind} /></> : null;
   const pulls = ended?.pulls ?? [];
   const known = machine !== null || disconnected || conducts !== null || works !== null || plan !== null || pulls.length > 0;
-  const tool = "text-muted-foreground";
-  // A session with no pane has nothing but its record to show.
-  const live = ended === null;
   return (
     <header className="flex shrink-0 flex-col gap-xxs border-b border-border px-md py-xs text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")}>
       <div className="flex h-(--size-control-sm) min-w-0 items-center gap-xs">
-        {variant === "tab" ? null : sleeping ? <MoonIcon aria-label={t("desk.job.sleeping")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-desk-session-asleep="true" /> : lead}
+        {sleeping ? <MoonIcon aria-label={t("desk.job.sleeping")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-desk-session-asleep="true" /> : lead}
         <nav className="flex min-w-0 flex-1 items-center gap-xxs text-subtle-foreground" aria-label={t("desk.thread.path")}>
           {pane ? <AncestorPath pane={pane} actions={deskActions} names="always" /> : null}
-          {variant === "tab" ? null : (
-            <Hint label={title} reveals>
-              <span className="min-w-0 truncate text-body font-semibold text-foreground" aria-current="page" data-desk-session-title="true">{title}</span>
-            </Hint>
-          )}
+          <Hint label={title} reveals>
+            <span className="min-w-0 truncate text-body font-semibold text-foreground" aria-current="page" data-desk-session-title="true">{title}</span>
+          </Hint>
           {ended ? <span className="ml-xs shrink-0 text-muted-foreground" data-desk-session-ended="true">{t("desk.job.done")}</span> : null}
         </nav>
-        {sleeping || !live ? null : <PaneHeadChildren paneId={paneId} actions={deskActions} />}
-        {sleeping || !live ? null : (
-          // Its words live in its hint: at the panel's first width the head keeps its room for the session's path and name.
-          <Hint label={`${t("desk.room.openOwn")} · ${t("desk.room.openOwnHint")}`}>
-            <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("desk.room.openOwn")} data-desk-session-own-tab="true" onClick={onOwnTab}><ArrowUpRightIcon /></Button>
-          </Hint>
-        )}
-        {live ? (
-          <Hint label={t("desk.room.files")} shortcut={filesChord ?? undefined}>
-            <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={explorerOpen} className={cn(tool, explorerOpen && "bg-secondary text-foreground")} data-desk-session-files="true" onClick={onFiles}><FolderIcon /></Button>
-          </Hint>
-        ) : null}
-        {sleeping || !live ? null : (
-          <Hint label={t("desk.room.terminal")} shortcut={terminalChord ?? undefined}>
-            <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.terminal")} aria-pressed={terminalOpen} className={cn(tool, terminalOpen && "bg-secondary text-foreground")} data-desk-session-terminal="true" onClick={onTerminal}><SquareTerminalIcon /></Button>
-          </Hint>
-        )}
-        {pane && !sleeping ? <SessionPaneMenu pane={pane} title={title} actions={deskActions} /> : null}
+        {ended ? null : <SessionHeadTools {...tools} />}
       </div>
       {known ? (
-        <div className={cn("flex min-w-0 items-center gap-xs text-caption text-muted-foreground", variant === "panel" && "pl-(--size-control-sm)")} data-desk-session-meta="true">
+        <div className="flex min-w-0 items-center gap-xs pl-(--size-control-sm) text-caption text-muted-foreground" data-desk-session-meta="true">
           {machine ? <DeviceChip label={machine} variant="inline" className="shrink-0" /> : null}
           {disconnected ? <span className="shrink-0 text-warning" data-desk-session-disconnected="true">{t("desk.room.disconnected")}</span> : null}
           {conducts ? (
@@ -135,14 +116,96 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
             </Button>
           ) : null}
           {plan && !conducts ? <PanePlanChip paneId={paneId} actions={deskActions} /> : null}
-          {pulls.map((pull) => (
-            <Badge key={pull.number} variant="secondary" className="gap-xxs" data-desk-session-pr={pull.number}>
-              <PrMark state={pull.state} compact />#{pull.number}
-            </Badge>
-          ))}
+          {pulls.map((pull) => <EndedPull key={pull.number} pull={pull} />)}
         </div>
       ) : null}
     </header>
+  );
+}
+
+/**
+ * The head of a Hide Bot thread's session tab (PRD hide-bot-threads B13; Doop page `봇 스레드 위쪽 정리 (12-04)`,
+ * frame ⑦): one row of the pane head's own parts in the pane head's order, leaving out what the tab already shows (its
+ * status, its agent, its name) and what only a pane has (zoom, close, the conversation toggle, ◧). At its left what the
+ * session made, `뷰 N`, the work chip (`PaneWorkChip`: the mission it conducts by its number, cells and count, or its
+ * plan) and its pull requests (`ShelfChips`); at its right the machine when it is another device, said in the warning
+ * colour while that device is not connected, then its tools (`SessionHeadTools`). The row stands with its tools alone
+ * when the session made nothing yet, as a pane head does. A session whose pane is gone, opened from its record (`ended`),
+ * keeps its pull requests and `끝남`, with no tools.
+ */
+export function SessionTabHead({ job, row, machine, disconnected, ended = null, onOutput, onPull, ...tools }: SessionTools & {
+  /** The core's card of the session, whose outputs `뷰 N` lists; absent before it arrives and once its row is gone. */
+  job: DeskJob | null;
+  row: AgentRow | null;
+  /** The machine's name when the session runs on another device; null on this machine. */
+  machine: string | null;
+  disconnected: boolean;
+  /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
+  ended?: { pulls: readonly DeskPullRequest[] } | null;
+  onOutput: (output: DeskOutput) => void;
+  /** Opens one of the session's pull requests; `external` (⌘-press) on its host. */
+  onPull: (pull: SessionPull, external: boolean) => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  const { paneId, sleeping, deskActions } = tools;
+  const pulls = useMemo(() => (row ? rowPulls(row) : []), [row]);
+  return (
+    <header className="flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")} data-desk-session-tab-head="true">
+      <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-session-made="true">
+        {ended ? (
+          <>
+            {ended.pulls.map((pull) => <EndedPull key={pull.number} pull={pull} />)}
+            <span className="shrink-0 text-muted-foreground" data-desk-session-ended="true">{t("desk.job.done")}</span>
+          </>
+        ) : (
+          <ShelfChips outputs={job?.outputs ?? NO_OUTPUTS} more={job?.outputs_more ?? false} pulls={pulls} row={row} size="head" work={<PaneWorkChip paneId={paneId} actions={deskActions} />} onOpen={onOutput} onPull={onPull} />
+        )}
+      </div>
+      {machine ? <DeviceChip label={disconnected ? `${machine} · ${t("desk.room.disconnected")}` : machine} className={cn("shrink-0", disconnected && "border-warning/60 text-warning")} /> : null}
+      {!machine && disconnected ? <span className="shrink-0 text-warning" data-desk-session-disconnected="true">{t("desk.room.disconnected")}</span> : null}
+      {ended ? null : <SessionHeadTools {...tools} />}
+    </header>
+  );
+}
+
+const NO_OUTPUTS: readonly DeskOutput[] = [];
+
+/** A pull request of a session opened from its record, as its record keeps it: its number and state. */
+function EndedPull({ pull }: { pull: DeskPullRequest }) {
+  return (
+    <Badge variant="secondary" className="gap-xxs" data-desk-session-pr={pull.number}>
+      <PrMark state={pull.state} compact />#{pull.number}
+    </Badge>
+  );
+}
+
+/**
+ * The tools at a Desk session head's right: the children chip on a parent, ↗ to its own tab, `파일` and `터미널` as
+ * icons (the terminal hidden while it sleeps, and drawn pressed while the panel shows it in place of the conversation)
+ * and the pane's menu. Desk's head has no turn row under it, so it holds the children chip in every turn row mode.
+ */
+function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, terminalOpen = false, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: SessionTools) {
+  const { t } = useInterfaceTranslation();
+  const tool = "text-muted-foreground";
+  return (
+    <div className="flex shrink-0 items-center gap-xs" data-desk-session-tools="true">
+      {sleeping ? null : <PaneHeadChildren paneId={paneId} actions={deskActions} turnRow={false} />}
+      {sleeping ? null : (
+        // Its words live in its hint: at the panel's first width the head keeps its room for the session's path and name.
+        <Hint label={`${t("desk.room.openOwn")} · ${t("desk.room.openOwnHint")}`}>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("desk.room.openOwn")} data-desk-session-own-tab="true" onClick={onOwnTab}><ArrowUpRightIcon /></Button>
+        </Hint>
+      )}
+      <Hint label={t("desk.room.files")} shortcut={filesChord ?? undefined}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={explorerOpen} className={cn(tool, explorerOpen && "bg-secondary text-foreground")} data-desk-session-files="true" onClick={onFiles}><FolderIcon /></Button>
+      </Hint>
+      {sleeping ? null : (
+        <Hint label={t("desk.room.terminal")} shortcut={terminalChord ?? undefined}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.terminal")} aria-pressed={terminalOpen} className={cn(tool, terminalOpen && "bg-secondary text-foreground")} data-desk-session-terminal="true" onClick={onTerminal}><SquareTerminalIcon /></Button>
+        </Hint>
+      )}
+      {pane && !sleeping ? <SessionPaneMenu pane={pane} title={title} actions={deskActions} /> : null}
+    </div>
   );
 }
 

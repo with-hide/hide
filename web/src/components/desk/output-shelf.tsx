@@ -16,7 +16,17 @@ import { UnseenMark } from "./desk-job-card";
 import { PreviewPicture, PreviewTile, tileOf } from "./preview-tile";
 
 const ICON = "size-(--size-icon-sm) shrink-0 text-muted-foreground";
-const CHIP = "h-(--size-control-lg) min-w-0 gap-xs px-sm text-body font-normal text-foreground data-[state=open]:bg-secondary";
+
+/**
+ * Where the chips stand: `shelf`, the line under the head of the session beside Desk; `head`, a Hide Bot thread's
+ * session tab and replies tab, in one row with the pane head's own chips (`PaneWorkChip`, the children button), at
+ * their size (operator decision 2026-12-04).
+ */
+export type ShelfChipSize = "shelf" | "head";
+const CHIP: Record<ShelfChipSize, string> = {
+  shelf: "h-(--size-control-lg) min-w-0 gap-xs px-sm text-body font-normal text-foreground data-[state=open]:bg-secondary",
+  head: "h-(--size-sidebar-line-detail) min-w-0 gap-xxs rounded-xs px-xs text-micro font-normal text-subtle-foreground data-[state=open]:bg-secondary",
+};
 
 /** A pull request the shelf names: one of the session's own list, or one a View showed that the list does not hold. */
 export type ShelfPull = { id: string; label: string; title: string; state: PrState; url: string; pull: SessionPull | null };
@@ -67,19 +77,11 @@ export function ViewMark({ output }: { output: DeskOutput }) {
 
 /**
  * The session's outputs under its head (PRD desk-own-desk D-08, D-17, D-18,
- * B21-B27; shelf 안 1): one `뷰 N` chip, with the 볼 것 mark while any View is
- * not looked at yet, and the session's pull request mark, or `PR n` when it
- * has several. Each chip opens its list floating over the conversation, which
- * neither the conversation nor the input box moves for; a press on a row
- * opens it on Desk's desk and closes the list, as Escape and a press outside
- * do. A View row shows its preview tile beside it under the pointer. A
- * session that opened nothing has no `뷰` chip, and one with neither has no
- * shelf. A thread's replies tab draws the same line over all its sessions,
- * its missions' chips leading (PRD Hide Bot 2 B47).
+ * B21-B27; shelf 안 1): its `뷰 N` chip and its pull requests (`ShelfChips`).
+ * A session that opened nothing has no `뷰` chip, and one with neither has no
+ * shelf.
  */
-export function OutputShelf({ lead = null, outputs, more = false, pulls, onOpen, onPull, row = null }: {
-  /** Chips before the `뷰 N` chip: a thread's missions (B47). */
-  lead?: ReactNode;
+export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row = null }: {
   /** Newest first, at most 32 (`DeskJob.outputs`). */
   outputs: readonly DeskOutput[];
   /** Older Views were left out of `outputs` (B27). */
@@ -91,26 +93,62 @@ export function OutputShelf({ lead = null, outputs, more = false, pulls, onOpen,
   /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
   row?: AgentRow | null;
 }) {
+  const count = shelfCount(outputs, pulls);
+  if (count === 0) return null;
+  return (
+    <section className="flex shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md py-xs" data-desk-shelf={count}>
+      <ShelfChips outputs={outputs} more={more} pulls={pulls} row={row} size="shelf" onOpen={onOpen} onPull={onPull} />
+    </section>
+  );
+}
+
+/** How many chips' worth of Views and pull requests the outputs and the pull list make: the Views, plus each pull request once. */
+export function shelfCount(outputs: readonly DeskOutput[], pulls: readonly SessionPull[]): number {
+  const views = shelfViews(outputs);
+  return views.toLook.length + views.seen.length + shelfPulls(outputs, pulls).length;
+}
+
+/**
+ * What a session made, as chips, in the pane head's order (operator decision 2026-12-04): one `뷰 N` chip, with the
+ * 볼 것 mark while any View is not looked at yet, then `work` (the work chip, or a thread's missions), then the pull
+ * request mark, or `PR n` when there are several. Each chip opens its list floating over the conversation, which
+ * neither the conversation nor the input box moves for; a press on a row opens it on Desk's desk and closes the list,
+ * as Escape and a press outside do. A View row shows its preview tile beside it under the pointer.
+ */
+export function ShelfChips({ outputs, more = false, pulls, row = null, work = null, size, onOpen, onPull }: {
+  /** Newest first, at most 32 (`DeskJob.outputs`). */
+  outputs: readonly DeskOutput[];
+  /** Older Views were left out of `outputs` (B27). */
+  more?: boolean;
+  pulls: readonly SessionPull[];
+  /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
+  row?: AgentRow | null;
+  /** Between the Views and the pull requests, as the pane head draws its work chip there. */
+  work?: ReactNode;
+  size: ShelfChipSize;
+  onOpen: (output: DeskOutput) => void;
+  /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
+  onPull: (pull: SessionPull, external: boolean) => void;
+}) {
   const views = shelfViews(outputs);
   const prs = shelfPulls(outputs, pulls);
   const count = views.toLook.length + views.seen.length;
-  if (count === 0 && prs.length === 0 && lead === null) return null;
   const openPull = (item: ShelfPull, event: MouseEvent) => {
     if (item.pull) return onPull(item.pull, event.metaKey || event.ctrlKey);
     const output = outputs.find((one) => one.id === item.id);
     if (output) onOpen(output);
   };
   return (
-    <section className="flex shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md py-xs" data-desk-shelf={count + prs.length}>
-      {lead}
-      {count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} onOpen={onOpen} /> : null}
-      {prs.length === 1 ? <OnePull item={prs[0]!} row={row} onPress={openPull} onPull={onPull} /> : prs.length > 1 ? <PullsChip items={prs} onPress={openPull} /> : null}
-    </section>
+    <>
+      {count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} size={size} onOpen={onOpen} /> : null}
+      {work}
+      {prs.length === 1 ? <OnePull item={prs[0]!} row={row} size={size} onPress={openPull} onPull={onPull} /> : prs.length > 1 ? <PullsChip items={prs} size={size} onPress={openPull} /> : null}
+    </>
   );
 }
 
 /** `뷰 N` and its floating list (B21-B25, B27). */
-function ViewsChip({ toLook, seen, more, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; onOpen: (output: DeskOutput) => void }) {
+function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; size: ShelfChipSize; onOpen: (output: DeskOutput) => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
@@ -118,7 +156,7 @@ function ViewsChip({ toLook, seen, more, onOpen }: { toLook: DeskOutput[]; seen:
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={cn(CHIP, "shrink-0")} aria-label={toLook.length > 0 ? `${t("desk.views.chip", { count })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count })} data-desk-views={count} data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}>
+        <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink-0")} aria-label={toLook.length > 0 ? `${t("desk.views.chip", { count })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count })} data-desk-views={count} data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}>
           <FilesIcon aria-hidden="true" className={ICON} />
           <span>{t("desk.views.chip", { count })}</span>
           {toLook.length > 0 ? <UnseenMark /> : null}
@@ -157,9 +195,9 @@ function ViewRow({ output, unseen, onOpen }: { output: DeskOutput; unseen: boole
 }
 
 /** The session's one pull request, as the pane head's PR mark draws it, with its card under the pointer (B26). */
-function OnePull({ item, row, onPress, onPull }: { item: ShelfPull; row: AgentRow | null; onPress: (item: ShelfPull, event: MouseEvent) => void; onPull: (pull: SessionPull, external: boolean) => void }) {
+function OnePull({ item, row, size, onPress, onPull }: { item: ShelfPull; row: AgentRow | null; size: ShelfChipSize; onPress: (item: ShelfPull, event: MouseEvent) => void; onPull: (pull: SessionPull, external: boolean) => void }) {
   const chip = (
-    <Button variant="outline" size="sm" className={cn(CHIP, "shrink")} data-desk-pulls={1} onClick={(event) => onPress(item, event)}>
+    <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink")} data-desk-pulls={1} onClick={(event) => onPress(item, event)}>
       <PrMark state={item.state} label={item.label} stale={item.pull?.stale} className={cn("min-w-0", item.state === "closed" && CLOSED_DIM)} />
     </Button>
   );
@@ -171,14 +209,14 @@ function OnePull({ item, row, onPress, onPull }: { item: ShelfPull; row: AgentRo
 }
 
 /** `PR n` and its floating list, each row a pull request as the PR list draws it (B26). */
-function PullsChip({ items, onPress }: { items: ShelfPull[]; onPress: (item: ShelfPull, event: MouseEvent) => void }) {
+function PullsChip({ items, size, onPress }: { items: ShelfPull[]; size: ShelfChipSize; onPress: (item: ShelfPull, event: MouseEvent) => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={cn(CHIP, "shrink-0")} data-desk-pulls={items.length}>
+        <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink-0")} data-desk-pulls={items.length}>
           <span>{t("desk.pulls.chip", { count: items.length })}</span>
           <Chevron aria-hidden="true" className={ICON} />
         </Button>

@@ -156,9 +156,9 @@ test("a thread's session that leads a mission wears the mission mark on its tab,
     await expect(page.locator("[data-mission-map]")).toBeVisible();
     await screenshot(page, "hide-bot-rooms-mission-map");
 
-    // The replies tab's line leads with the mission's chip.
+    // The replies tab's row draws the mission as its Conductor's pane head does, its chip named by the mission.
     await thread.locator('[data-desk-thread-tab="replies"]').click();
-    await expect(thread.locator("[data-desk-shelf] [data-mission-chip]")).toContainText("1.3.1 릴리스");
+    await expect(thread.locator("[data-desk-shelf] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
   } finally {
     daemon.stop();
     engine.stop();

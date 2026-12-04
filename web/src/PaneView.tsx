@@ -471,15 +471,18 @@ export const PaneView = memo(function PaneView({
         {agentKind && recordAgent?.tool?.owns ? <ToolMark tool={recordAgent.tool} /> : null}
         {/* The fork mark stays at every width: an icon alone, and a side fork is what makes a narrow pane. */}
         {agentKind ? <PaneForkMark pane={pane} actions={actions} /> : null}
-        {/* The PR mark gives way below the tight breakpoint, since the session record also holds it; the work chip stays, its mark and count alone, since a Conductor's pane opens its map from it. */}
-        {agentKind ? <span className="contents pane-head-tight:hidden"><PanePrChip paneId={paneId} actions={actions} /></span> : null}
-        {agentKind ? <PaneWorkChip paneId={paneId} actions={actions} /> : null}
-        {/* The views chip gives way below the tight breakpoint too: the View area already shows what it lists. The ask and the letters after it stay, since the operator acts on them here. */}
+        {/* What the session made reads in one order wherever it is drawn, here and in a Hide Bot thread's session tab
+            (operator decision 2026-12-04): views, then the work chip, then the PR mark. */}
         {/* The views chip and ◧ are one two-cell button (D-43): the left cell lists what the pane's agent opened and what the
             operator opened from its terminal's links, a shell's included (D-54), the right puts the pane beside its desk, filled
             with the pair view accent while pressed. A pane with nothing to show draws neither. Below the tight breakpoint the
-            views cell gives way, below the narrow one ◧ too, which the pane menu then holds; its hint carries ⌘. */}
+            views cell gives way, since the View area already shows what it lists, below the narrow one ◧ too, which the pane
+            menu then holds; its hint carries ⌘. */}
         <PaneSplit paneId={paneId} name={title} actions={actions} />
+        {/* The work chip stays at every width, its mark and count alone, since a Conductor's pane opens its map from it. */}
+        {agentKind ? <PaneWorkChip paneId={paneId} actions={actions} /> : null}
+        {/* The PR mark gives way below the tight breakpoint, since the session record also holds it. The ask and the letters after it stay, since the operator acts on them here. */}
+        {agentKind ? <span className="contents pane-head-tight:hidden"><PanePrChip paneId={paneId} actions={actions} /></span> : null}
         {agentKind ? <PaneAskMark paneId={paneId} header={header} actions={actions} /> : null}
         {agentKind ? <PaneOpenAsksMark paneId={paneId} header={header} actions={actions} /> : null}
         {agentKind && lettersWaiting + noticesWaiting > 0 ? <PaneLetterButton paneId={paneId} letters={lettersWaiting} notices={noticesWaiting} unreadable={lettersUnreadable} onDeliver={actions.deliverLettersNow} /> : null}

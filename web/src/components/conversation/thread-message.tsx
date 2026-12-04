@@ -58,7 +58,8 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
  * no face or head and no room of its own above, its rows' own gaps spacing it (an opened run's rail runs on unbroken),
- * its time in the face column on hover. `tools` stand over its top right on hover; a hovered message lights.
+ * its time in the face column on hover. `tools` stand over its top right on hover; a hovered message lights, at half a
+ * row's hover (`--message-hover`), since it lights many lines at once.
  */
 export function ThreadMessage({ face, name, at, grouped, tools = null, children, ...data }: {
   face: ReactNode;
@@ -69,7 +70,7 @@ export function ThreadMessage({ face, name, at, grouped, tools = null, children,
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   return (
-    <div className={cn("group/message relative hover:bg-accent", MESSAGE_GRID, !grouped && "pt-sm")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
+    <div className={cn("group/message relative hover:bg-message-hover", MESSAGE_GRID, !grouped && "pt-sm")} data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{at !== null ? <ThreadClock at={at} className="tracking-tight" /> : null}</span>
       ) : <span className="flex items-start">{face}</span>}
