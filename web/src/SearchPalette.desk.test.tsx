@@ -7,7 +7,7 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
-import { configureDeskThreadCalls, receiveDeskThreadResult } from "./deskThreadCall";
+import { configureDeskThreadCalls } from "./deskThreadCall";
 import { observePaletteVisit, resetRecent } from "./recent";
 import { clientI18n } from "./i18n/translator";
 import { Palette } from "./Palette";
@@ -54,9 +54,7 @@ describe("⌘K on Desk", () => {
   let sent: Parameters<DispatchFn>[0][];
   let previousCalls: DispatchFn | null;
   const send: DispatchFn = (event) => { sent.push(event); return true; };
-  const posts = () => sent.filter((event) => event.kind === "desk_thread_call").map((event) => event.payload as {
-    request_id: string; call: { send: { text: string; bot: string; intent: string } };
-  });
+  const threadCalls = () => sent.filter((event) => event.kind === "desk_thread_call");
   /** The cards Desk's desk was asked to open, in order. */
   const cards = () => sent.filter((event) => event.kind === "desk_view_open").map((event) => (event.payload as { card: unknown }).card);
 
@@ -119,6 +117,17 @@ describe("⌘K on Desk", () => {
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
   });
 
+  it("gives bot chips the same accessible names as their tile status", async () => {
+    useShellStore.setState({ deskThreads: {
+      rows: [thread], live_rows: [], asks: [],
+      bots: [{ bot: "b-deploy", turn: true, unread: true }, { bot: "hide", turn: false, unread: true }],
+    } as never });
+    await open("");
+    const bots = document.querySelector('[data-palette-group="bots"]')!;
+    expect(bots.querySelector('[role="option"][aria-label="Deploy · your turn"]')).not.toBeNull();
+    expect(bots.querySelector('[role="option"][aria-label="Hide · new reply"]')).not.toBeNull();
+  });
+
   // Letter 55650, review round 1 (C6): a bot's ask leads ⌘K as the sidebar's 내 차례 line does, and ↵ opens its
   // thread with the keyboard in its reply box.
   it("leads with a bot's ask, which opens its thread with the keyboard in its reply box", async () => {
@@ -134,6 +143,23 @@ describe("⌘K on Desk", () => {
     expect(useUiStore.getState().deskRoom.reply, "the keyboard goes to its reply box").toBe(3);
   });
 
+  it.each([
+    { query: "Make a new key", rows: [thread] },
+    { query: "Sign the build", rows: [thread] },
+    { query: "Make a new key", rows: [] },
+  ])("finds the asking thread once and focuses its reply for $query", async ({ query, rows }) => {
+    useShellStore.setState({ deskThreads: {
+      rows, live_rows: [],
+      asks: [{ id: "desk:3:9", thread: 3, bot: "b-deploy", title: "Sign the build", since_unix_ms: 0, ask: { kind: "question", line: "Make a new key?" } }],
+    } as never });
+    await open(query);
+    expect(groups()).toEqual(["threads"]);
+    expect(document.querySelectorAll('[data-palette-row="thread:3"]')).toHaveLength(1);
+    await press({});
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", reply: 3 });
+    expect(threadCalls()).toHaveLength(0);
+  });
+
   it("opens a matching session beside Desk on Enter", async () => {
     await open("login");
     expect(groups()).toEqual(expect.arrayContaining(["agents", "pull-requests", "missions"]));
@@ -141,59 +167,39 @@ describe("⌘K on Desk", () => {
     await press({});
     expect(useUiStore.getState().deskRoom.session).toBe("p1");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(posts()).toHaveLength(0);
+    expect(threadCalls()).toHaveLength(0);
   });
 
   it("opens a matching thread with Enter without posting", async () => {
     useShellStore.setState({ deskThreads: { rows: [thread], live_rows: [], asks: [] } as never });
     await open("signing key");
-    expect(groups()).toEqual(["threads", "ask-hide"]);
+    expect(groups()).toEqual(["threads"]);
     await press({});
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", reply: null });
-    expect(posts()).toHaveLength(0);
+    expect(threadCalls()).toHaveLength(0);
   });
 
   it("finds a bot by name and opens its room with Enter", async () => {
     await open("Deploy");
-    expect(groups()).toEqual(["bots", "ask-hide"]);
+    expect(groups()).toEqual(["bots"]);
     await press({});
     expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b-deploy", thread: null, session: null });
-    expect(posts()).toHaveLength(0);
+    expect(threadCalls()).toHaveLength(0);
   });
 
   it.each([["MacIntel", { metaKey: true }], ["Win32", { ctrlKey: true }], ["Linux x86_64", { ctrlKey: true }]] as const)(
-    "asks the default bot from a selected session on %s and opens the posted thread", async (platform, held) => {
+    "opens the selected session in its tab with the platform shortcut on %s", async (platform, held) => {
       system(platform);
       await open("login");
       await highlight("agents");
-      expect(posts()).toHaveLength(0);
-      expect(groups().at(-1)).toBe("ask-hide");
       await press({ ...held, isComposing: true });
-      expect(posts()).toHaveLength(0);
+      expect(useUiStore.getState().deskReturn).toBeNull();
       await press(held);
-      await press(held);
-      expect(posts()).toHaveLength(1);
-      const { request_id, call } = posts()[0]!;
-      expect(call.send).toMatchObject({ text: "login", bot: "hide", intent: expect.any(String) });
-      await act(async () => receiveDeskThreadResult({ request_id, ok: true, value: { thread: 81 } }));
-      expect(useUiStore.getState().overlay).toBe("none");
-      expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 81, session: null });
+      expect(useUiStore.getState().deskReturn).toBe("p1");
+      expect(useUiStore.getState().deskRoom.session).toBeNull();
+      expect(threadCalls()).toHaveLength(0);
     },
   );
-
-  it("keeps the words after a refused ask and reuses the same intent", async () => {
-    await open("an unrelated query");
-    expect(groups().at(-1)).toBe("ask-hide");
-    await highlight("ask-hide");
-    await press({});
-    expect(posts()).toHaveLength(1);
-    await act(async () => receiveDeskThreadResult({ request_id: posts()[0]!.request_id, ok: false, code: "desk_posts_full" }));
-    expect(document.querySelector<HTMLInputElement>("[data-palette-input]")?.value).toBe("an unrelated query");
-    expect(document.querySelector('[data-palette="Search"] [role="status"]')?.textContent).toBeTruthy();
-    await press({});
-    expect(posts()[1]!.call.send).toEqual(posts()[0]!.call.send);
-    await act(async () => receiveDeskThreadResult({ request_id: posts()[1]!.request_id, ok: true, value: { thread: 82 } }));
-  });
 
   it("opens a PR and a mission as cards on Desk's desk without opening a session", async () => {
     system("MacIntel");
@@ -205,12 +211,22 @@ describe("⌘K on Desk", () => {
     expect(room.session).toBeNull();
     expect(cards().at(-1)).toEqual({ kind: "mission", mission: "mission-a" });
 
-    useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED });
+    await act(async () => useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED }));
     await open("12345");
     await press({});
     room = useUiStore.getState().deskRoom;
     expect(room.session).toBeNull();
     expect(cards().at(-1)).toMatchObject({ kind: "pull_request", number: 12345 });
+  });
+
+  it("keeps an unmatched query open without a posting row or shortcut over Workspace", async () => {
+    system("MacIntel");
+    useUiStore.setState({ screen: { kind: "workspace" } });
+    await open("an unrelated query");
+    expect(groups()).toEqual([]);
+    await press({ metaKey: true });
+    expect(useUiStore.getState().overlay).toBe("search");
+    expect(threadCalls()).toHaveLength(0);
   });
 
   it("lists no mission on any other screen", async () => {

@@ -186,7 +186,7 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
     case "device":
       return { ...base, kind: t("search.kind.device"), title: entry.title, facts: present([[t("search.fact.type"), entry.subtitle]]), action: t("search.goToDevice") };
     case "command": {
-      const action = { open_url: t("search.openUrl"), start_agent: t("search.openStartPanel"), ask_hide: t("search.ask"), more_project: entry.title };
+      const action = { open_url: t("search.openUrl"), start_agent: t("search.openStartPanel"), more_project: entry.title };
       return { ...base, kind: t("search.kind.command"), title: entry.title, facts: [], action: entry.dimmed || !entry.command ? "" : action[entry.command] };
     }
   }

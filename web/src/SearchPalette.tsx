@@ -1,6 +1,6 @@
-import { CircleDotIcon, FlagIcon, PlusIcon, SparklesIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
+import { CircleDotIcon, FlagIcon, PlusIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { Actions } from "./actions";
 import { agentProductName } from "./agentAdapters";
 import { markTone, markWords } from "./agentRow";
@@ -13,10 +13,11 @@ import { deskTabOf } from "./deskPalette";
 import { fieldLabel } from "./shortcutLabels";
 import { composingKey } from "./keys";
 import { type Relations } from "./relations";
-import { askHideEntry, botEntries, filterEntries, githubEntries, groupEntries, openUrlEntry, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, threadEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
+import { botEntries, filterEntries, githubEntries, groupEntries, openUrlEntry, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, threadEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
 import { summariesEnabled } from "./hideAi";
 import { workKey, recordTitle } from "./sessionWork";
 import { Button } from "./components/ui/button";
+import { cn } from "./lib/utils";
 import type { LinkSummaries, WorkSession } from "./snapshot";
 
 import { detailOf, type Detail } from "./searchDetail";
@@ -35,13 +36,9 @@ import { usePeerRows } from "./GuestWorkRows";
 
 import { BotDot, BotFace } from "./components/bot-mark";
 import { deskOn } from "./desk";
-import { DEFAULT_BOT } from "./deskRoom";
-import { callDeskThreads } from "./deskThreadCall";
-import { sendRefusal } from "./attachments";
 import { frontDeviceId } from "./devices";
 import { relativeActivity } from "./projects";
 import { recentPaletteVisits } from "./recent";
-import { resendKey } from "./resendKey";
 import { emptySearchSections, paletteNeedsYou } from "./searchStart";
 import { useSidebarAsks } from "./useSidebarAsks";
 
@@ -81,7 +78,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const threads = useShellStore((s) => s.deskThreads);
   const desk = useShellStore((s) => s.desk);
   const jobs = useShellStore((s) => s.deskJobs?.jobs);
-  const askEnabled = deskOn(desk);
+  const botsEnabled = deskOn(desk);
   const agents = useShellStore((s) => s.agents);
   const asks = useSidebarAsks(frontDeviceId(rest));
   const linkSummaries = useShellStore((s) => s.linkSummaries);
@@ -91,14 +88,6 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState("");
   const [projectExpanded, setProjectExpanded] = useState(false);
-  const [postKey] = useState(resendKey);
-  const [post, setPost] = useState<{ words: string; failure?: string } | null>(null);
-  const pendingPost = useRef(false);
-  const alive = useRef(false);
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
   const [asked, setAsked] = useState<{ requestId: string; query: string } | null>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -137,9 +126,9 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 
   const entries = useMemo(() => [
     ...searchEntries(rest, t),
-    ...(askEnabled && desk ? [...threadEntries(threads, desk), ...botEntries(desk, threads)] : []),
+    ...(botsEnabled && desk ? [...threadEntries(threads, desk, t), ...botEntries(desk, threads)] : []),
     ...(front.desk ? missionEntries(rest) : []),
-  ], [rest, t, front.desk, askEnabled, threads, desk]);
+  ], [rest, t, front.desk, botsEnabled, threads, desk]);
   const needsYou = useMemo(() => paletteNeedsYou(rest, agents, asks, [...entries, ...peerNeedsYou.map((peer) => peerAgentEntry(peer, t))], desk, threads, t), [rest, agents, asks, entries, peerNeedsYou, desk, threads, t]);
   const trimmed = query.trim();
   useEffect(() => { actions.searchSessionWork(trimmed); }, [actions, trimmed, summaries]);
@@ -149,7 +138,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const showGithub = trimmed.length > 0 && hasGithubProject(rest);
 
   const sections: SearchSection[] = useMemo(() => {
-    if (!trimmed) return emptySearchSections({ rest, entries, visits, needsYou, project: front.project, expanded: projectExpanded, ask: askEnabled, jobs, t });
+    if (!trimmed) return emptySearchSections({ rest, entries, visits, needsYou, project: front.project, expanded: projectExpanded, jobs, t });
     const searchable = front.desk ? entries : [...entries, ...[...peerNeedsYou, ...peerDone].map((peer) => peerAgentEntry(peer, t))];
     // A page opens in the desktop app's View area, so a browser tab or a screen without a Workspace in front lists the row with the reason.
     const unavailable = !browserBridge() ? t("search.openUrlDesktopOnly") : !front.checkout ? t("search.openUrlNoWorkspace") : null;
@@ -160,45 +149,20 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     const sessionGroups = records.length > 0 || pending ? [{ group: SESSIONS_GROUP, entries: records }] : [];
     const searched = answer?.phase === "ready" ? githubEntries(answer.results, entries, t) : [];
     return [...found, ...sessionGroups, ...(searched.length > 0 ? [{ group: GITHUB_GROUP, entries: searched }] : [])];
-  }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, projectExpanded, askEnabled, jobs, peerNeedsYou, peerDone]);
+  }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, projectExpanded, jobs, peerNeedsYou, peerDone]);
 
-  const ask = trimmed && askEnabled ? askHideEntry(trimmed, t) : null;
   const listed = sections.flatMap((section) => section.entries);
-  const ids = [...listed.map((entry) => entry.id), ...(showGithub ? [GITHUB_ROW_ID] : []), ...(ask ? [ask.id] : [])];
+  const ids = [...listed.map((entry) => entry.id), ...(showGithub ? [GITHUB_ROW_ID] : [])];
   // A surviving highlight stays; a retired one moves to the first row (B25).
   const selected = ids.includes(highlighted) ? highlighted : (ids[0] ?? "");
-  const selectedEntry = listed.find((entry) => entry.id === selected) ?? (ask?.id === selected ? ask : null);
+  const selectedEntry = listed.find((entry) => entry.id === selected) ?? null;
 
   const detailVisible = showsDetail(width);
   const now = Date.now();
 
-  const askHide = async () => {
-    if (!desk || !askEnabled || pendingPost.current) return;
-    const bot = desk.bots?.find((one) => one.default);
-    if (!trimmed) {
-      close();
-      actions.openDeskBot(bot?.id ?? DEFAULT_BOT);
-      return;
-    }
-    pendingPost.current = true;
-    setPost({ words: trimmed });
-    const call = { text: trimmed, mentions: [] };
-    const answer = await callDeskThreads({ send: bot ? { ...call, bot: bot.id, intent: postKey.of(JSON.stringify([bot.id, trimmed])) } : call });
-    pendingPost.current = false;
-    if (!answer.ok) {
-      if (alive.current) setPost({ words: trimmed, failure: sendRefusal(answer.code, bot?.agent ?? desk.selection.agent, t) });
-      return;
-    }
-    postKey.taken();
-    if (!alive.current) return;
-    close();
-    actions.openDeskThread(answer.value.thread, bot?.id ?? DEFAULT_BOT);
-  };
-
   const activate = (entry: SearchEntry, tab = false) => {
     if (entry.dimmed) return;
     if (entry.command === "more_project") return setProjectExpanded((expanded) => !expanded);
-    if (entry.command === "ask_hide") return void askHide();
     close();
     if (front.desk) {
       // A session opens beside Desk, while PRs and missions open as Desk cards.
@@ -250,7 +214,6 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 
   const onSelect = (id: string, tab = false) => {
     if (id === GITHUB_ROW_ID) return search();
-    if (ask?.id === id) return void askHide();
     const entry = listed.find((candidate) => candidate.id === id);
     if (entry) activate(entry, tab);
   };
@@ -278,15 +241,13 @@ export function SearchPalette({ actions }: { actions: Actions }) {
           data-palette="Search"
           value={selected}
           onValueChange={setHighlighted}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || !holdsCommandKey(event) || composingKey(event)) return;
-            if (!askEnabled && !front.desk) return;
+          onKeyDown={front.desk ? (event) => {
+            // A session opens in its tab with the platform command key.
+            if (event.key !== "Enter" || !holdsCommandKey(event) || composingKey(event) || !selectedEntry) return;
             event.preventDefault();
             event.stopPropagation();
-            if (event.repeat) return;
-            if (ask || (!trimmed && askEnabled)) void askHide();
-            else if (selectedEntry) onSelect(selectedEntry.id, true);
-          }}
+            onSelect(selectedEntry.id, true);
+          } : undefined}
         >
           <CommandInput
             value={query}
@@ -296,14 +257,20 @@ export function SearchPalette({ actions }: { actions: Actions }) {
             onValueChange={(value) => setQuery(value)}
             trailing={<Kbd data-palette-esc="true">Esc</Kbd>}
           />
-          <div className={`flex min-h-0 ${detailVisible ? "h-(--size-search-sheet-h)" : ""}`}>
+          <div className={cn(
+            "flex min-h-0",
+            detailVisible && (trimmed ? "h-(--size-search-sheet-h)" : "min-h-[min(var(--size-search-sheet-h),70dvh)] max-h-[70dvh]"),
+          )}>
             <CommandList className={detailVisible ? "max-h-[none] w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1"} data-palette-list="true">
               {sections.length === 0 ? <div className="px-md py-sm text-caption text-muted-foreground" data-palette-state="no-match">{t("search.noMatch")}</div> : null}
               {sections.map((section) => {
                 const chips = !trimmed && section.group.id === "bots";
                 return (
                   <CommandGroup key={section.group.id} heading={section.heading ?? t(section.group.label)} data-palette-group={section.group.id}
-                    className={`${!trimmed ? "[&_[cmdk-group-heading]]:py-xxs" : ""} ${chips ? "[&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-wrap [&_[cmdk-group-items]]:gap-xs [&_[cmdk-group-items]]:px-sm" : ""}`}>
+                    className={cn(
+                      !trimmed && "[&_[cmdk-group-heading]]:pt-sm [&_[cmdk-group-heading]]:pb-xs",
+                      chips && "[&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-wrap [&_[cmdk-group-items]]:gap-xs [&_[cmdk-group-items]]:px-sm",
+                    )}>
                     {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.loading ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("common.loading")}</p> : null}
                     {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.failure ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("sessionWork.failed")}</p> : null}
                     {section.entries.map((entry) => (
@@ -313,20 +280,15 @@ export function SearchPalette({ actions }: { actions: Actions }) {
                 );
               })}
               {showGithub ? <GithubSearchRow row={row} onSelect={() => onSelect(GITHUB_ROW_ID)} /> : null}
-              {ask ? <CommandGroup data-palette-group="ask-hide" className="mt-xs border-t border-border pt-xs">
-                <SearchRow entry={ask} read={null} now={now} compact onSelect={() => onSelect(ask.id)} />
-              </CommandGroup> : null}
             </CommandList>
             {detailVisible ? <DetailPane detail={detail} entry={selectedEntry} githubRow={selected === GITHUB_ROW_ID ? row : null} query={trimmed} links={linkSummaries} summaries={summaries} onRecord={(session) => { close(); actions.openSessionRecord(session); }} /> : null}
           </div>
-          {post?.words === trimmed ? <p role="status" className={`border-t border-border px-md py-xs text-caption ${post.failure ? "text-warning" : "text-muted-foreground"}`}>{post.failure ?? t("common.loading")}</p> : null}
-            <div className="flex items-center gap-md border-t border-border px-md py-xxs text-caption text-muted-foreground" data-palette-footer="true">
-              <span className="flex items-center gap-xxs"><Kbd>↑</Kbd><Kbd>↓</Kbd> {t("search.navigate")}</span>
-              <span className="flex items-center gap-xxs"><Kbd>↵</Kbd> {sessionOnDesk ? t("search.openBesideDesk") : t("common.open")}</span>
-              {sessionOnDesk && !askEnabled ? <span className="flex items-center gap-xxs" data-palette-hint="tab"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.openSessionTab")}</span> : null}
-              {askEnabled ? <span className="flex items-center gap-xxs"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.ask")}</span> : null}
-              <span className="flex items-center gap-xxs"><Kbd>Esc</Kbd> {t("common.close")}</span>
-            </div>
+          <div className="flex items-center gap-md border-t border-border px-md py-xxs text-caption text-muted-foreground" data-palette-footer="true">
+            <span className="flex items-center gap-xxs"><Kbd>↑</Kbd><Kbd>↓</Kbd> {t("search.navigate")}</span>
+            <span className="flex items-center gap-xxs"><Kbd>↵</Kbd> {sessionOnDesk ? t("search.openBesideDesk") : t("common.open")}</span>
+            {sessionOnDesk ? <span className="flex items-center gap-xxs" data-palette-hint="tab"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.openSessionTab")}</span> : null}
+            <span className="flex items-center gap-xxs"><Kbd>Esc</Kbd> {t("common.close")}</span>
+          </div>
         </Command>
       </div>
     </CommandDialog>
@@ -358,7 +320,7 @@ function EntryIcon({ entry }: { entry: SearchEntry }) {
     );
   }
   const Icon =
-    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.command === "ask_hide" ? SparklesIcon : entry.command === "start_agent" ? PlusIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
+    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.command === "start_agent" ? PlusIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
   const tone = entry.kind === "issue" ? TONE_CLASS[entry.status?.tone ?? "muted"] : "";
   return (
     <span className={`flex w-(--size-agent-badge-compact) shrink-0 justify-center ${tone}`} aria-hidden="true">
@@ -376,12 +338,13 @@ function SearchRow({ entry, read, now, compact, chip, onSelect }: { entry: Searc
   const { t } = useInterfaceTranslation();
   const depth = entry.depth ?? 0;
   const time = relativeActivity(entry.visitedAt ?? entry.thread?.row?.last_at_unix_ms, now, t);
+  const botLabel = entry.kind === "bot" && entry.botDot ? t(`deskBots.${entry.botDot}`, { name: entry.title }) : undefined;
   return (
-    <CommandItem asChild value={entry.id} onSelect={onSelect} className={compact ? "py-xxs" : undefined}>
-      <button type="button" data-palette-row={entry.id} data-palette-depth={depth} data-palette-dim={entry.dimmed ? "true" : undefined} title={[entry.agentKind ? agentProductName(entry.agentKind) : null, entry.agent ? markWords(t, entry.agent) : null].filter(Boolean).join("\n") || undefined} className={`group/palette-row text-left ${chip ? "max-w-full rounded-full border border-border" : "w-full"} ${entry.dimmed ? "opacity-(--opacity-dimmed)" : ""}`} style={depth > 0 ? { paddingLeft: `calc(var(--spacing-sm) + ${depth} * var(--spacing-lg))` } : undefined}>
+    <CommandItem asChild value={entry.id} onSelect={onSelect} className={compact ? "min-h-[calc(var(--size-control)+var(--spacing-xxs))] py-xs" : undefined}>
+      <button type="button" aria-label={botLabel} data-palette-row={entry.id} data-palette-depth={depth} data-palette-dim={entry.dimmed ? "true" : undefined} title={[entry.agentKind ? agentProductName(entry.agentKind) : null, entry.agent ? markWords(t, entry.agent) : null].filter(Boolean).join("\n") || undefined} className={`group/palette-row text-left ${chip ? "max-w-full rounded-md border border-border" : "w-full"} ${entry.dimmed ? "opacity-(--opacity-dimmed)" : ""}`} style={depth > 0 ? { paddingLeft: `calc(var(--spacing-sm) + ${depth} * var(--spacing-lg))` } : undefined}>
         <EntryIcon entry={entry} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-xs">
+          <span className={`flex min-w-0 items-center ${compact ? "gap-sm" : "gap-xs"}`}>
             {entry.tag === "parent" ? <span className="shrink-0 text-caption text-muted-foreground">{t("search.parent")}</span> : null}
             <span className="min-w-0 truncate font-medium">{entry.title}</span>
             {entry.agentKind ? <span className="sr-only">, {agentProductName(entry.agentKind)}</span> : null}
@@ -401,8 +364,7 @@ function SearchRow({ entry, read, now, compact, chip, onSelect }: { entry: Searc
         ) : null}
         {entry.status ? <StatusText status={entry.status} /> : null}
         {time ? <span className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">{time}</span> : null}
-        {entry.command === "ask_hide" ? <Kbd className="shrink-0">{fieldLabel("Enter")}</Kbd> : null}
-        {entry.dimmed || chip || entry.command === "ask_hide" ? null : (
+        {entry.dimmed || chip ? null : (
           <span aria-hidden="true" data-palette-enter="true" className="invisible shrink-0 text-caption text-muted-foreground group-data-[selected=true]/palette-row:visible">
             ↵
           </span>

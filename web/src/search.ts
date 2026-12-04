@@ -14,7 +14,8 @@ import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import { PR_LOOK } from "./prMark";
 import { machineName, ownMachineName, windowDeviceId, windowFirst, wslPlace } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type DeskThreadRow, type DeskThreadsSection, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
+import { listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type DeskThreadAsk, type DeskThreadRow, type DeskThreadsSection, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
+import { deskAskLine } from "./ownAsks";
 import { workKey } from "./sessionWork";
 import { missionCounts } from "./missions";
 import { askSubjectText } from "./askSubject";
@@ -105,7 +106,7 @@ export type SearchEntry = {
   depth?: number;
   tag?: "parent";
   /** The commands ⌘K keeps. */
-  command?: "start_agent" | "open_url" | "ask_hide" | "more_project";
+  command?: "start_agent" | "open_url" | "more_project";
   /** A GitHub search result: its row is opened on GitHub, never in Hide. */
   external?: boolean;
   /** A Recent row of a device that is not connected: drawn dimmed, found by arrows, and ↵ does nothing (PRD cmdk-recent D-11). */
@@ -482,34 +483,28 @@ export function botEntries(desk: DeskSection, threads: DeskThreadsSection | null
   }));
 }
 
-export function threadEntries(threads: DeskThreadsSection | null, desk: DeskSection): SearchEntry[] {
+export function threadEntries(threads: DeskThreadsSection | null, desk: DeskSection, t: TFunction<"translation">): SearchEntry[] {
   if (!threads) return [];
-  return [...threads.rows, ...threads.live_rows].map((row) => {
-    const bot = rowBotFace(row, desk);
+  const asks = new Map(threads.asks.map((ask) => [ask.thread, ask]));
+  const rows = new Map<number, DeskThreadAsk | DeskThreadRow>(asks);
+  for (const row of [...threads.rows, ...threads.live_rows]) rows.set(row.number, row);
+  return [...rows].map(([number, source]) => {
+    const row = "number" in source ? source : undefined;
+    const ask = asks.get(number);
+    const bot = rowBotFace(source, desk);
     return {
-      id: `thread:${row.number}`,
+      id: `thread:${number}`,
       kind: "thread",
       group: THREADS_GROUP,
-      title: `#${row.number} ${row.title}`,
+      title: `#${number} ${source.title}`,
       subtitle: bot.name,
-      number: row.number,
+      number,
       bot,
-      botDot: botThreadDot(threads, rowBot(row)),
-      thread: { number: row.number, bot: rowBot(row), row },
-      searchText: row.text,
+      botDot: botThreadDot(threads, rowBot(source)),
+      thread: { number, bot: rowBot(source), reply: ask !== undefined, row },
+      searchText: [row?.text, ask ? deskAskLine(ask, t) : undefined].filter(Boolean).join("\n"),
     };
   });
-}
-
-export function askHideEntry(words: string, t: TFunction<"translation">): SearchEntry {
-  return {
-    id: "command:ask-hide",
-    kind: "command",
-    group: COMMANDS_GROUP,
-    title: words ? t("search.askWords", { words }) : t("search.ask"),
-    subtitle: "",
-    command: "ask_hide",
-  };
 }
 
 /** The digits of `273` or a hash-prefixed `273`, which name an issue or a pull request, else null. */

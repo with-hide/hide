@@ -70,7 +70,7 @@ A browser tab has no default chord for either, because Chrome keeps both pairs f
 
 Web owner: `web/src/SearchPalette.tsx` (⌘K), `web/src/search.ts`, `web/src/searchStart.ts`, `web/src/recent.ts`, `web/src/relations.ts`, `web/src/searchDetail.ts`, `web/src/searchGithub.ts`, `web/src/Palette.tsx` (⌘P and the diff palette), `web/src/components/sidebar-header.tsx`; core owner for the GitHub search: `hide-core/src/runtime/issues.rs`.
 
-⌘K finds things to open and offers commands to start a session, open a URL and ask Hide.
+⌘K finds things to open and offers commands to start a session and open a URL.
 On the web, the Search half of the sidebar's top line, which shows `Search` and the bound chord, opens the same palette Command+K opens, and the query row carries an `Esc` keycap.
 Its own wide layout is a list on the left and the highlighted row's detail on the right, one and a half times the width ⌘P, the shortcut sheet and the start panel share; a dialog under 800 px, too narrow for both, draws the list alone.
 
@@ -88,7 +88,7 @@ After them come the agents the core links to a pull request of that number (its 
 An agent is found by its title, by the name the engine knows it by (`hide agent spawn --name`), by its place and by its state sentence; the core carries that name on the agent row (`given_name` on the wire), on this machine and on a device alike, and leaves it out when the engine has none or has only a name Hide made up from a pane id (a task's `hide-claude-w9j-p52`, a wake's or a fork's), which would print the id the rule below keeps off every row.
 A query holding `:`, as every pane's id does (`w9J:p52`, as Copy name and ID carries it or `$HERDR_PANE_ID` gives it), lists first the agents whose id holds it in its case, on every device, the whole id before longer ones (`:p5` lists `w9J:p5`, then `w9J:p52`); without a `:` no id matches, and no row prints the id.
 Only digits in the query match a number by substring on other rows.
-The rows are `Issues`, `Pull requests`, `Agents`, `Projects`, `Checkouts` and `Devices` (while another device is registered), then `Commands` holding `에이전트 시작…` and `GitHub`; a group stands where its best result ranked and keeps its results in rank order, so grouping never moves the best match off the first row.
+The rows are `Issues`, `Pull requests`, `Agents`, `Projects`, `Checkouts`, `Devices` (while another device is registered), `Threads` and `Bots` (while Hide Bot is on), then `Commands` holding `에이전트 시작…` and `GitHub`; a group stands where its best result ranked and keeps its results in rank order, so grouping never moves the best match off the first row.
 Search covers every connected device; a result not on the device in front carries that device's chip after its title, and choosing it brings that device forward with it.
 On this computer's own window `Agents` also lists the Needs You and Done rows a connected computer that runs its own Hide told of its own agents (`peerAgentEntry` in `web/src/search.ts`), found by title, place and why it waits as any agent is, and by the pane id that computer knows it by, with that computer's mark and chip, except in Desk's ⌘K, which lists none; choosing one opens it as its row in the sidebar lists does, on that computer's screen with the agent's pane chosen, or that computer's tile in a window that draws no screen of it (`openComputerAgent`, D-78). The other agents that computer runs are not listed, since it tells this one only those rows (`docs/INSTALL.md`, What each system supports).
 An agent row is the agent's status mark, its title, and under it its name, place and state (`observer-instant-pane-topology · hide › main · Working`); a name the title already reads as, ignoring case, or no name at all draws nothing for it; an issue or pull request row carries its number, state and, for a pull request, its CI.
@@ -97,12 +97,10 @@ An agent row is the agent's status mark, its title, and under it its name, place
 Enter opens the address as a browser display in the Workspace in front, in its active View area, as New tab does.
 Pages are drawn by the desktop app, so in a browser tab, and on a screen with no Workspace in front, the row stays listed, dimmed, with the reason under its title, and Enter does nothing.
 
-`스레드` matches the title, exact number or first-post excerpt of a thread already in the window's snapshot.
+`스레드` matches a thread by title, exact number, first-post excerpt or the words of its open question, using the window's snapshot.
 A thread result shows its bot's face and tile dot, number and title, bot name and last activity, and Return opens the thread.
+When the thread has an open question, Return focuses its reply box.
 `봇` matches bot names, and Return opens the room.
-`Hide에게 묻기: "…"` is the last row while Hide Bot is on.
-Choosing it, or pressing ⌘↵ (Ctrl+Enter off macOS) from any row, sends the query as a new thread to the default bot.
-The query stays in place if sending is refused.
 Typing filters in-memory bot and thread rows without reading thread bodies or asking for more rows.
 
 ### What an empty query shows
@@ -115,14 +113,16 @@ The group is absent when there is no line.
 `이어서` shows three recently visited sessions, bot threads and branches, newest first.
 The window combines visits as they happen, using the existing saved session and checkout orders to fill out its first list.
 Visited delegated sessions fold into their visible ancestor or parent thread's line as `↳ n`.
+A branch assigned to a mission change is left out of recent visits.
 A saved disconnected checkout keeps its branch, project and device names on a dimmed line that cannot open, and returns to its live row when the device reconnects.
 
 `봇` shows the bots as chips with their sidebar tile dots.
 Return on a chip opens its room.
 The heading uses the front project's name, followed by its PRs and branches, up to three with a row to expand the rest in place.
-Mission and delegation worktrees whose ownership the snapshot establishes are omitted from this group.
+The project group leaves out checkouts and associated PRs for branches a mission assigned to its own change nodes on that device.
+It keeps checkouts with no creation owner in the window's snapshot, including existing branches used for a delegated session.
 The project group is absent when there is no front project or no eligible row.
-`명령` offers `새 세션` and, while Hide Bot is on, `Hide에게 묻기` to go to the default bot's room.
+`명령` offers `새 세션`.
 There is one list and a typed query replaces its empty groups.
 
 ### The detail
