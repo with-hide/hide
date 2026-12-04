@@ -7,6 +7,7 @@ import { LetterBand } from "./letter-band";
 import { LetterTag } from "../letter-mark";
 import { QuestionLineView } from "./question-line";
 import { SessionEndLine } from "./session-end-line";
+import { CompactionLine } from "./compaction-line";
 import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
@@ -173,4 +174,12 @@ it("puts ← before a letter's sender and → before its addressee on the sessio
   expect(await tag("received")).toBe("←release-check");
   expect(await tag("sent")).toBe("→release-check");
   expect(await tag()).toBe("release-check");
+});
+
+// Where the agent compacted: the words alone between two rules, no count, no summary and nothing to press.
+it("draws where the agent compacted as one divider that says so and nothing more", async () => {
+  const host = await render(<CompactionLine />);
+  const line = host.querySelector<HTMLElement>("[data-conversation-compaction]")!;
+  expect(line.textContent).toBe("Conversation summarized");
+  expect(line.querySelector("button")).toBeNull();
 });

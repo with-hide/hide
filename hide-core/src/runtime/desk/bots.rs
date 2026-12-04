@@ -867,6 +867,7 @@ impl Runtime {
             self.desk.cleared.remove(number);
         }
         let waits = self.desk.threads.remove_all_written(numbers)?;
+        self.drop_left_thread_desks();
         if !self.hide_started.bot_work.is_empty() {
             self.refresh_agent_lineage();
         }

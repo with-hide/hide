@@ -41,6 +41,7 @@ export const DESK_THREAD_SCENES = [
   { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
   { state: "background", label: "Thread from the store: where background work ended, each its own gray line above the words after it, a failed command in red with its exit code, a subagent with its length and tool calls, a monitor, a stopped command (operator decision 2026-12-01, option A)" },
   { state: "background-open", label: "Thread from the store: a background command's line and a subagent's line opened, its command and exit code, what it handed back (operator decision 2026-12-01, option A)" },
+  { state: "compaction", label: "Thread from the store: where the agent compacted its conversation, one gray divider between its messages, the ones before it kept (operator 2026-12-04)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -233,6 +234,21 @@ function backgroundPage(now: number): ThreadPage {
   };
 }
 
+/** A session that compacted its conversation while it worked: the messages before it stay, one divider says where. */
+function compactionPage(now: number): ThreadPage {
+  return {
+    record: "r1", start: 0, updates: [
+      asked("로그인 화면 다크 모드 깨지는 거 고쳐 줘."),
+      said("헤더 색이 토큰을 안 쓰고 있었어요. 고치고 테스트를 돌릴게요."),
+      shell("c1", "pnpm --dir web test login", "completed"),
+      { sessionUpdate: "tool_call_update", toolCallId: `compaction:${now - 3 * 60_000}`, _meta: { hide: { at_ms: now - 3 * 60_000, compaction: true } } },
+      said("테스트가 통과했어요. 라이트 모드도 같이 확인했어요."),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
 function thread(pane: string, page: ThreadPage | null, extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
   return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, ...extra };
 }
@@ -285,6 +301,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       find: thread(job.pane_id!, null, { has_older: true, detached: true, newer: "idle" }),
       background: thread(job.pane_id!, backgroundPage(now)),
       "background-open": thread(job.pane_id!, backgroundPage(now)),
+      compaction: thread(job.pane_id!, compactionPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };

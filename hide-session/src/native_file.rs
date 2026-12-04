@@ -617,6 +617,12 @@ pub(crate) fn title_snapshot(item: &Value) -> Option<(String, String)> {
     })
 }
 
+/// Whether a Pi or omp session record is its compaction (`compaction`), one
+/// per compaction. The label reader and the thread converter both ask.
+pub(crate) fn pi_compaction(item: &Value) -> bool {
+    item["type"] == "compaction"
+}
+
 pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
     if agent == Agent::Omp
         && let Some((title, custom_title)) = title_snapshot(item)
@@ -633,7 +639,7 @@ pub(crate) fn parse_line(agent: Agent, item: &Value) -> LineResult {
                 LineResult::Title(name.to_owned())
             });
         }
-        Some("compaction") => {
+        _ if pi_compaction(item) => {
             return match crate::timestamp_ms(item.get("timestamp")) {
                 Ok(at) => LineResult::Event(
                     ConversationEvent::new("system", EventKind::Injected, at, "")

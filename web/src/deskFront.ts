@@ -5,9 +5,11 @@
 
 import { createContext } from "react";
 import { deskViewOf } from "./deskDesk";
+import { deskThread } from "./deskRoom";
 import { deskOnScreen } from "./pairView";
 import { sameDetailItem, type DetailItem, type MissionNode, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 import { frontCard, workspaceViewOf } from "./workspace";
 
 /** Whether `item` is the card the core reads now; a folded desk's card is not, since its read would open the desk again. */
@@ -22,7 +24,8 @@ export function isDeskFront(rest: SnapshotRest | null, item: DetailItem): boolea
  * (PRD desk-own-desk B4); elsewhere the lane's.
  */
 export function useDeskFront(item: DetailItem, place: CardPlace | null = null): boolean {
-  return useShellStore((state) => (place ? sameDetailItem(frontCard(deskViewOf(state.rest)), item) : isDeskFront(state.rest, item)));
+  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  return useShellStore((state) => (place ? sameDetailItem(frontCard(deskViewOf(state.rest, thread)), item) : isDeskFront(state.rest, item)));
 }
 
 /** A card drawn on Desk's own desk: what a press inside it opens there (PRD desk-own-desk B36). */

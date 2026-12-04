@@ -382,7 +382,7 @@ fn desk_tab_seen(way: Way) -> bool {
     let file = other.join("plan.md");
     std::fs::write(&file, "plan\n").expect("fixture");
     agent_open(&mut runtime, "r-1", &file).expect("Desk opens a file of a project");
-    let desk = runtime.desk_key();
+    let desk = runtime.front_desk_key();
     let opened = runtime
         .desk_views()
         .and_then(|layout| layout.active_area().active.clone())

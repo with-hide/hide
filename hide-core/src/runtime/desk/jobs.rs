@@ -1721,7 +1721,7 @@ fn output_kind(display: &crate::view_layout::Display) -> crate::model::DeskOutpu
         .to_ascii_lowercase();
     if ["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&extension.as_str()) {
         DeskOutputKind::Image
-    } else if crate::view_layout::is_html_file(path) {
+    } else if hide_platform::path::is_html_file(path) {
         DeskOutputKind::Page
     } else {
         DeskOutputKind::Doc
@@ -2900,6 +2900,7 @@ pub(super) mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
@@ -2980,6 +2981,7 @@ pub(super) mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
@@ -3487,6 +3489,7 @@ pub(super) mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p0".into(),

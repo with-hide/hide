@@ -19,6 +19,8 @@ import { useFileSource } from "./viewers/useFileBytes";
 import { commandLabel } from "./shortcutLabels";
 import { absolutePathRoot } from "./terminalLinks";
 import { RegionCommentButton } from "./ViewComments";
+import { DocumentFormSwitch } from "./components/DocumentFormSwitch";
+import { isHtmlFile } from "./address";
 import { diffNoticeText } from "./diffNotice";
 import { isVideoPath } from "./viewers/video";
 import { displayName, type ViewWorkspace } from "./viewLayout";
@@ -252,7 +254,7 @@ export function DisplayEditor({ display, workspace, placeKey, actions, place }: 
   if (!tab) return <><PendingDocumentHeader display={display} actions={actions} place={place} /><Notice text={t("common.loading")} state="loading" /></>;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-editor={tab.id} data-editor-kind={display.kind} data-editor-display={display.id}>
-      <EditorHeader display={display} tab={tab} document={document} actions={actions} place={place} />
+      <EditorHeader display={display} workspace={workspace} tab={tab} document={document} actions={actions} place={place} />
       {display.kind === "diff" ? (
         <DiffBody display={display} workspace={workspace} wrap={tab.wrap} scale={scale} actions={actions} />
       ) : (
@@ -318,12 +320,15 @@ export function PendingDocumentHeader({ display, actions, place }: { display: Vi
 
 function EditorHeader({
   display,
+  workspace,
   tab,
   document,
   actions,
   place,
 }: {
   display: ViewDisplaySnapshot;
+  /** The Workspace or desk the View is in, which its HTML switch names. */
+  workspace?: ViewWorkspace;
   tab: EditorTabSnapshot;
   document: EditorDocumentSnapshot | null;
   actions: Actions;
@@ -352,17 +357,10 @@ function EditorHeader({
         </span>
       ) : null}
       {isMarkdown && editable ? (
-        <Hint label={tab.markdown_live ? t("documents.liveHint") : t("documents.sourceHint")}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={tab.markdown_live ? "text-foreground" : "text-muted-foreground"}
-            data-markdown-mode={tab.markdown_live ? "live" : "source"}
-            onClick={() => actions.setFileView(tab.id, !tab.markdown_live, tab.wrap)}
-          >
-            {tab.markdown_live ? t("documents.live") : t("documents.source")}
-          </Button>
-        </Hint>
+        <DocumentFormSwitch formatted={tab.markdown_live} hint={tab.markdown_live ? t("documents.liveHint") : t("documents.sourceHint")} onChange={(live) => actions.setFileView(tab.id, live, tab.wrap)} />
+      ) : null}
+      {file && workspace && isHtmlFile(display.path) ? (
+        <DocumentFormSwitch formatted={false} hint={t("documents.pageHint")} unavailable={document?.dirty ? t("documents.pageUnsaved") : null} onChange={() => actions.showViewAs(workspace, display.id, "page")} />
       ) : null}
       {display.kind === "diff" || (file && editable) ? (
         <Hint label={t("documents.wrapLines")}>

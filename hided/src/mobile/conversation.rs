@@ -1042,6 +1042,11 @@ fn call_meta(update: &Value, part: bool) -> Option<Value> {
     if part {
         return (!kept.is_empty()).then(|| json!({"hide": kept}));
     }
+    // Where the agent compacted: a phone that knows the mark draws its line,
+    // and one that does not draws nothing for an update of a call it never saw.
+    if hide["compaction"] == true {
+        kept.insert("compaction".to_owned(), json!(true));
+    }
     if let Some(questions) = hide["question"].as_array() {
         let questions = questions
             .iter()
@@ -3007,6 +3012,21 @@ mod tests {
             .unwrap()
             .remove("kind");
         assert_eq!(redact(&kindless, &parts, true), None);
+    }
+
+    /// Where the agent compacted reaches every phone that reads the thread as
+    /// the reader wrote it: its id, its time and the mark, nothing more.
+    #[test]
+    fn a_compaction_reaches_a_phone_as_its_mark_alone() {
+        let compaction = json!({"sessionUpdate": "tool_call_update", "toolCallId": "compaction:7",
+            "_meta": {"hide": {"at_ms": 7, "compaction": true}}});
+        let parts = BTreeMap::new();
+        for ends in [true, false] {
+            assert_eq!(
+                redact(&compaction, &parts, ends).as_ref(),
+                Some(&compaction)
+            );
+        }
     }
 
     /// Where background work started stays on the Mac: no phone, whatever it

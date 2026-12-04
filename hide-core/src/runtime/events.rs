@@ -636,6 +636,9 @@ pub(super) struct FileOpenPayload {
     /// is that agent's (PRD view-opener-feedback D-02).
     #[serde(default)]
     pub(super) opener_pane: Option<String>,
+    /// An HTML file's text in place of its page (`view_layout::page_of_file`).
+    #[serde(default)]
+    pub(super) source: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -667,6 +670,9 @@ pub(super) struct RevealPathPayload {
     /// The agent pane whose terminal link named the path (D-02).
     #[serde(default)]
     pub(super) opener_pane: Option<String>,
+    /// An HTML file's text in place of its page (`view_layout::page_of_file`).
+    #[serde(default)]
+    pub(super) source: bool,
     /// The agent a decision's closed View was opened by, which the file
     /// opened again is stamped with (`mission_view_reopen`); never on the
     /// wire.
@@ -1760,6 +1766,11 @@ pub(super) struct ColorThemeSetPayload {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct LinkOpenSetPayload {
+    pub(super) link_open: crate::model::LinkOpen,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct TerminalScrollPayload {
     pub(super) pane_id: String,
     pub(super) direction: String,
@@ -1901,6 +1912,7 @@ pub(super) enum Event {
     RemoteControl(RemoteControlPayload),
     RemoteFileList(RemoteFileListPayload),
     FileOpen(FileOpenPayload),
+    ViewShowAs(super::html_views::ViewShowAsPayload),
     RevealPath(RevealPathPayload),
     ViewComment(super::view_feedback::ViewCommentPayload),
     ViewFeedbackSend(super::view_feedback::ViewFeedbackSendPayload),
@@ -1991,6 +2003,7 @@ pub(super) enum Event {
     AgentLogoModeSet(AgentLogoModeSetPayload),
     PaneTurnRowModeSet(PaneTurnRowModeSetPayload),
     ColorThemeSet(ColorThemeSetPayload),
+    LinkOpenSet(LinkOpenSetPayload),
     InterfaceLanguageSet(InterfaceLanguageSetPayload),
     UsagePinSet(UsagePinSetPayload),
     UsageHiddenSet(UsageHiddenSetPayload),
@@ -2243,6 +2256,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "remote_control" => decode!(RemoteControlPayload, RemoteControl),
         "remote_file_list" => decode!(RemoteFileListPayload, RemoteFileList),
         "file_open" => decode!(FileOpenPayload, FileOpen),
+        "view_show_as" => decode!(super::html_views::ViewShowAsPayload, ViewShowAs),
         "reveal_path" => decode!(RevealPathPayload, RevealPath),
         "file_focus" => decode!(FileTabPayload, FileFocus),
         "file_keep_open" => decode!(FileTabPayload, FileKeepOpen),
@@ -2416,6 +2430,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "agent_logo_mode_set" => decode!(AgentLogoModeSetPayload, AgentLogoModeSet),
         "pane_turn_row_mode_set" => decode!(PaneTurnRowModeSetPayload, PaneTurnRowModeSet),
         "color_theme_set" => decode!(ColorThemeSetPayload, ColorThemeSet),
+        "link_open_set" => decode!(LinkOpenSetPayload, LinkOpenSet),
         "usage_pin_set" => decode!(UsagePinSetPayload, UsagePinSet),
         "usage_hidden_set" => decode!(UsageHiddenSetPayload, UsageHiddenSet),
         "interface_language_set" => decode!(InterfaceLanguageSetPayload, InterfaceLanguageSet),
@@ -3947,6 +3962,38 @@ impl Runtime {
             }
             Event::RemoteControl(payload) => self.request_remote_control(payload),
             Event::RemoteFileList(payload) => self.request_remote_file_list(payload),
+            Event::FileOpen(payload)
+                if self.separate_view_areas()
+                    && crate::view_layout::page_of_file(&payload.path, payload.source)
+                        .is_some() =>
+            {
+                // An HTML file opens as its page, where the file would have
+                // opened: the Workspace in front, else its own checkout.
+                let key = match &payload.view {
+                    Some(view) => Some((view.device_id.clone(), view.path.clone())),
+                    None => self.workspace_key(&payload.workspace_id, &payload.checkout_id),
+                };
+                let Some(key) = key else {
+                    self.set_error(
+                        "file.invalid_context",
+                        "The file's project or checkout is no longer available",
+                        false,
+                    );
+                    return true;
+                };
+                let opener = payload
+                    .opener_pane
+                    .as_deref()
+                    .map_or(crate::view_feedback::OpenedBy::Operator, |pane| {
+                        self.link_owner(pane)
+                    });
+                if let Err(refused) = self.open_file_page(key, &payload.path, false, opener, None) {
+                    self.set_error(refused.kind, refused.message, false);
+                }
+                self.persist_current_ui_state();
+                true
+            }
+            Event::ViewShowAs(payload) => self.view_show_as(payload),
             Event::FileOpen(payload) if payload.view.is_some() && self.separate_view_areas() => {
                 let view = payload.view.as_ref().expect("matched above");
                 self.expect_view_opener(
@@ -4780,6 +4827,14 @@ impl Runtime {
                 color_theme: Some(payload.color_theme),
                 ..AppearanceSet::default()
             }),
+            Event::LinkOpenSet(payload) => {
+                if self.snapshot.ui_state.link_open == payload.link_open {
+                    return false;
+                }
+                self.snapshot.ui_state.link_open = payload.link_open;
+                self.persist_ui_state();
+                true
+            }
             Event::ChangesSelect(payload) => {
                 let Some(path) = payload.path else {
                     if self.snapshot.changes.selected_path.is_none() {
@@ -5008,6 +5063,8 @@ impl Runtime {
                     pane_turn_row_mode: current.pane_turn_row_mode,
                     // `color_theme_set` owns the color theme the same way.
                     color_theme: current.color_theme,
+                    // `link_open_set` owns where a web link opens the same way.
+                    link_open: current.link_open,
                     interface_language: current.interface_language,
                     usage: current.usage,
                     // `agent_onboarding_*` events own the first-run choice.

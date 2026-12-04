@@ -27,6 +27,8 @@ function shape(rows: readonly DeskRow[]): string[] {
         return ["end"];
       case "cut":
         return [`cut:${row.source.cut}`];
+      case "compaction":
+        return ["compaction"];
     }
   });
 }
@@ -55,7 +57,7 @@ describe("deskRows", () => {
   });
 
   it("draws where background work ended as its own line, joined to the call that started it in an earlier turn, and draws its start nowhere", () => {
-    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_background`), in the reader's shape.
+    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_mark`), in the reader's shape.
     const started: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "toolu_1", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "make candidate" }, _meta: { hide: { at_ms: 1_000 } } } };
     const mark: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call_update", toolCallId: "bg:b1", _meta: { hide: { at_ms: 1_100, background_start: { kind: "command", call: "toolu_1" } } } } };
     const ended: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "bg:b1", title: "", kind: "execute", status: "failed", _meta: { hide: { at_ms: 16_000, background_end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } } } } };
@@ -67,6 +69,22 @@ describe("deskRows", () => {
     expect({ command: line.line.command, durationMs: line.line.durationMs, end: line.line.end }).toEqual({ command: "make candidate", durationMs: 15_000, end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } });
   });
 
+  // Mission-124 compaction-line: the core keeps where the agent compacted beside the reply's lines, with the place
+  // among them it decided (`before`), so a call or a card at the same place in the words keeps its side of the line.
+  it("draws where the bot's agent compacted as a line between the answer's lines, before the one the core placed it before", () => {
+    const at = bytes("앞 말. ");
+    const items = [approval(5), reply(1, "앞 말. 뒷 말.", [call(0, "a"), call(at, "b"), { kind: "item", at, id: 5 }, call(at, "c")], { compactions: [{ at, before: 2, at_ms: 2_000 }] })];
+    const { rows } = deskRows(items, null, closed);
+    expect(shape(rows)).toEqual(["run:1", "text:앞 말.", "run:1", "compaction", "item:approval", "run:1", "text:뒷 말."]);
+    expect(rows.filter((row) => row.kind === "compaction")).toHaveLength(1);
+    // A reply from before the field, or with none, draws as it did.
+    expect(shape(deskRows([reply(2, "앞 말. 뒷 말.", [call(0, "a"), call(at, "b")])], null, closed).rows)).toEqual(["run:1", "text:앞 말.", "run:1", "text:뒷 말."]);
+  });
+
+  it("keeps a wordless answer's end row beside where its agent compacted", () => {
+    expect(shape(deskRows([reply(1, "", [], { compactions: [{ at: 0, before: 0, at_ms: 1 }] })], null, closed).rows)).toEqual(["compaction", "end"]);
+  });
+
   it("opens a run the operator unfolded under its gray line", () => {
     const items = [reply(1, "끝.", [call(0, "a"), call(0, "b")])];
     const first = deskRows(items, null, closed).rows[0];
@@ -76,7 +94,7 @@ describe("deskRows", () => {
   });
 
   it("puts the call running now under the owl while the turn works, out of its gray line", () => {
-    const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
     expect(shape(deskRows([user(1)], live, { open: new Set(), working: true }).rows)).toEqual(["item:user", "run:1", "text:찾았어요.", "foot:live~b"]);
     // With nothing written or run yet, the owl stands alone.
     expect(shape(deskRows([user(1)], { ...live, text: "", lines: [] }, { open: new Set(), working: true }).rows)).toEqual(["item:user", "foot:"]);

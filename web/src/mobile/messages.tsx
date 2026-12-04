@@ -8,6 +8,7 @@ import { hidePart } from "../threadView";
 import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
 import { SessionEndLine } from "../components/conversation/session-end-line";
+import { CompactionLine } from "../components/conversation/compaction-line";
 import { QuestionLineView } from "../components/conversation/question-line";
 import { BackgroundEndLine, ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
@@ -140,7 +141,7 @@ const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string
 /**
  * One row of the phone's conversation, drawn with the desktop's parts: the operator's bubble with its files (`files`), a
  * letter's band that opens in place and whose name opens that session's detail, the agent's words, a run's gray line (it does
- * not open: what ran stays on the computer), background work that failed, the agent's own question line, or the foot
+ * not open: what ran stays on the computer), background work that failed, where the agent compacted, the agent's own question line, or the foot
  * (`foot`). A new session, a mission and
  * an opened View are drawn on the head and on 볼 것, not here.
  */
@@ -179,6 +180,8 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       // A background failure, by its kind and result alone: the Mac sends no other end, and nothing of what ran.
       case "background":
         return <BackgroundEndLine line={row.line} open={false} />;
+      case "compaction":
+        return <CompactionLine />;
       case "foot":
         return foot;
       default:
