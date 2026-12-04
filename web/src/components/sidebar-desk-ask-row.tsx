@@ -105,8 +105,8 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           {task ? null : <FoldLane />}
         </>}
       >
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline leading-(--size-sidebar-line-detail)">
-          <span className={cn("min-w-0 truncate", task ? "text-micro" : "text-caption", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{line}</span>
+        <span aria-hidden="true" className={cn("pointer-events-none flex min-w-0 items-baseline", task ? "mt-xs text-micro" : "leading-(--size-sidebar-line-detail)")}>
+          <span className={cn("min-w-0 truncate", !task && "text-caption", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{line}</span>
         </span>
       </SessionRowBody>
     </li>

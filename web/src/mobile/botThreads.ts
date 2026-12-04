@@ -121,7 +121,7 @@ function readRoomChanges(refresh: RoomRefresh, before: number): boolean {
   return call(requestId(), { list: { bot, before, ...(since === null ? {} : { since }) } }, refresh);
 }
 
-/** The room owns its cached rows even when the thread page is closed. */
+/** Only list replies update the room's cached rows, independently of the thread page. */
 export function refreshRoomRows(bot: string, rev: number): void {
   const older = usePhone.getState().botRoomOlder;
   if (older?.bot !== bot || older.cursor === null || older.reading || older.rowsRev === rev) return;
@@ -193,12 +193,7 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
         if (page?.thread === pending.thread) patch({ botPage: olderPage(page, frame) });
         return;
       }
-      const row = frame.ok ? (frame.value as PhoneThreadPage).row : null;
-      const room = state.botRoomOlder;
-      patch({
-        ...(page?.thread === pending.thread ? { botPage: newestPage(page, frame) } : {}),
-        ...(room && row?.bot === room.bot ? { botRoomOlder: { ...room, rows: room.rows.map((old) => old.number === row.number ? row : old) } } : {}),
-      });
+      if (page?.thread === pending.thread) patch({ botPage: newestPage(page, frame) });
       if (pending.refresh && state.threadOpen === pending.thread) readThread(pending.thread);
       return;
     }
