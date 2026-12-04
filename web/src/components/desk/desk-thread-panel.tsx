@@ -11,7 +11,7 @@ import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
 import { FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { TabMark } from "../../TabBar";
+import { TabMark } from "../../TabMark";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
