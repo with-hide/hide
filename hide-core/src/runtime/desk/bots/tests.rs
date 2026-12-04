@@ -1292,7 +1292,9 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
     // answer applied; the core is taken once it is the last holder.
     let mut runtime = runtime;
     let guard = loop {
-        wait_for("the core's last holder", || Arc::strong_count(&runtime) == 1);
+        wait_for("the core's last holder", || {
+            Arc::strong_count(&runtime) == 1
+        });
         match Arc::try_unwrap(runtime) {
             Ok(guard) => break guard,
             Err(shared) => runtime = shared,
