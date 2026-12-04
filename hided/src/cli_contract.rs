@@ -791,6 +791,14 @@ const PATH: &[Arg] = &[Arg {
 /// Where `file open` and `diff open` open, and the retry key.
 const VIEW_OPEN: &[Opt] = &[optional("--repo", Text), optional("--request-id", Key)];
 
+/// `file open`'s options: an HTML file's text in place of its page
+/// (`--source`), and where it opens.
+const FILE_OPEN: &[Opt] = &[
+    switch("--source"),
+    optional("--repo", Text),
+    optional("--request-id", Key),
+];
+
 const VIEW_ID: &[Arg] = &[Arg {
     name: "view",
     value: Key,
@@ -3220,7 +3228,7 @@ pub const COMMANDS: &[Spec] = &[
         &[],
         &[KEPT_VERIFY, switch("--json")],
     ),
-    spec(&["file", "open"], PATH, VIEW_OPEN, &[]),
+    spec(&["file", "open"], PATH, FILE_OPEN, &[]),
     spec(&["diff", "open"], PATH, VIEW_OPEN, &[]),
     spec(
         &["view", "list"],
@@ -5140,6 +5148,10 @@ mod tests {
         (
             "--request",
             "by design: the asking machine's request id (key) on device accept-ssh, which another Hide sends; a request's number (unsigned32) on session read",
+        ),
+        (
+            "--source",
+            "by design: which screen pane read takes (visible), and on file open a switch asking for an HTML file's text in place of its page, the View's Source",
         ),
         (
             "--verify",

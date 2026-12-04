@@ -236,7 +236,7 @@ function useSameList<T>(list: readonly T[], key: (one: T) => string): readonly T
  * without a word, which the core keeps only for one, and it says the command
  * finished.
  */
-export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention, onMission, onAutomation, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; automations?: readonly DeskAutomationMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; onAutomation?: (id: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
+export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention, onMission, onAutomation, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; automations?: readonly DeskAutomationMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; onAutomation?: (id: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath, external: boolean) => void; copy?: CopyText }) {
   const { t } = useInterfaceTranslation();
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
@@ -506,7 +506,7 @@ export type DeskChatActions = DeskJobCardActions & {
   /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
   onAutomation?: (id: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
-  onFile?: (file: FoundAnswerPath) => void;
+  onFile?: (file: FoundAnswerPath, external: boolean) => void;
 };
 
 const noFile = () => undefined;

@@ -85,21 +85,6 @@ impl DisplayKind {
     }
 }
 
-/// Whether `path` names an HTML file (`.html`, `.htm` or `.xhtml`, in any
-/// case), which a View shows as the page it is; the window's copy of this
-/// rule is `isHtmlFile` in `web/src/address.ts`.
-pub(crate) fn is_html_file(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "html" | "htm" | "xhtml"
-            )
-        })
-}
-
 /// What a View shows, which is all that makes two Views the same one: a
 /// file by its path, a diff by its path and Changes group, a page by its
 /// address and an outside file by its grant, since it carries no path. A
@@ -158,6 +143,23 @@ pub fn browser_address(url: &str) -> bool {
         "http" | "https" | "file"
     ) && rest.starts_with("//")
         && rest.len() > 2
+}
+
+/// How a checkout's file opens, the one answer every open reads (operator
+/// decision 2026-12-04): an HTML file as its page, at its `file:` address,
+/// wherever it is opened, unless the open asks for its source; any other
+/// file as its document (`None`).
+pub fn page_of_file(path: &str, source: bool) -> Option<String> {
+    (!source && hide_platform::path::is_html_file(path))
+        .then(|| hide_platform::path::to_file_url(path, ""))
+}
+
+/// The HTML file a page shows, read from its `file:` address; `None` for a
+/// web page and for a file that is not HTML.
+pub fn file_of_page(url: &str) -> Option<String> {
+    hide_platform::path::from_file_url(url)
+        .map(|(path, _)| path)
+        .filter(|path| hide_platform::path::is_html_file(path))
 }
 
 /// A page title as a browser display keeps it: one line, cut at the cap.

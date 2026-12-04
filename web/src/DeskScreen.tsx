@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
+import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -682,11 +682,9 @@ function useDeskPartActions(actions: Actions, room: RoomActions, scope: Explorer
       openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => openPullRequest(actions, pull.url, `#${pull.number}`),
       followRelation: (_source: string, target: string) => actions.openDeskSession(target),
       openAgent: (pane: string) => actions.openDeskSession(pane),
-      // The Explorer chooses an HTML file's page or its source as the Workspace's does: a row or Open in browser is
-      // the page, Open source or a file it just made the source.
-      openFile: (path: string, preview: boolean) => openExplorerFile(actions, scope, path, { preview, source: true }),
+      // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
+      openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
       openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
-      openInBrowser: (path: string) => openExplorerFile(actions, scope, path, {}),
     };
     return desk;
   }, [actions, room, scope]);
@@ -697,19 +695,6 @@ function openPullRequest(actions: Actions, url: string, label: string) {
   const job = everyCard().find((one) => one.outputs.some((output) => output.kind === "pr" && output.url === url));
   const listed = job?.outputs.find((output) => output.kind === "pr" && output.url === url);
   actions.deskOpen({ kind: "output", output: listed ?? { id: `pr:${url}`, kind: "pr", label, thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url }, project: job?.project.workspace_id ?? null });
-}
-
-/**
- * A file chip an answer drew, pressed (feedback 2 frame M [2]): a project's
- * file opens on Desk's desk; a path outside every
- * project never reaches the core, and this computer's file manager only
- * shows it, selected in its folder.
- */
-function openAnswerFile(actions: Actions, file: FoundAnswerPath) {
-  if (file.kind === "project") return actions.deskOpen({ kind: "file", device_id: file.device, root: file.root, path: file.path });
-  const bridge = hostBridge();
-  if (!bridge) return useShellStore.getState().noteDiagnostic("desk file chip: no desktop host to reveal an outside path");
-  bridge.revealPath(file.path);
 }
 
 /** A file Desk's Explorer opened: on Desk's desk, under the session's checkout it lists (B37, B38). */
@@ -1014,7 +999,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: (mention) => threadMention(actions, thread, tabs, mention),
     onHanded: (paneId) => room.session({ name: "", mark: null, agent_kind: null, pane_id: paneId }),
-    onFile: (file) => openAnswerFile(actions, file),
+    onFile: (file, external) => actions.openFileLink(file, external),
   };
   const queued = page?.queued ?? NO_QUEUED;
   const paused = page?.queued_paused ?? false;
@@ -1363,7 +1348,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
       onMission={room.mission}
       onSession={room.session}
       onCopy={(text, what) => actions.copyText(text, what)}
-      onFile={(file) => openAnswerFile(actions, file)}
+      onFile={(file, external) => actions.openFileLink(file, external)}
       place={place}
     />
     </>
@@ -1455,7 +1440,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
       onMission={room.mission}
       onSession={room.session}
       onCopy={(text, what) => actions.copyText(text, what)}
-      onFile={(file) => openAnswerFile(actions, file)}
+      onFile={(file, external) => actions.openFileLink(file, external)}
       place={place}
     />
     )}

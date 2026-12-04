@@ -1,6 +1,8 @@
-// A link in a session's conversation opens in the system's browser on a plain click, by the window's one way out
-// (`window.open`, which the host hands to the system's browser), and a drag that selects it opens nothing.
-// Only the native shell proves the press reaches the host through the conversation's own handling of a press.
+// A link in a session's conversation opens as a link in its terminal does (docs/ui-behavior/terminal.md, Terminal
+// links): a plain click as a browser display of the Workspace in front, ⌘-click (Ctrl off macOS) in the system's
+// browser by the window's one way out (`window.open`, which the host hands to the system's browser), and a drag that
+// selects it opens nothing. Only the native shell proves the press reaches the host through the conversation's own
+// handling of a press.
 import { expect, type ElectronApplication } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,6 +15,10 @@ import { fitWindow, launchShell, startStack, test } from "./fixture";
 import { finishNative } from "./native-teardown";
 
 const ADDRESS = "https://mail.naver.com/v2/read/0/108577";
+/** An address a plain click opens inside Hide: loopback, where nothing listens, so the page loads nothing from outside. */
+const INSIDE = "http://127.0.0.1:9/plain";
+/** A second such address, which the modifier opens inside Hide once the default browser is chosen. */
+const SWAPPED = "http://127.0.0.1:9/swapped";
 
 /** One more finished turn of the fixture's Claude session: the operator's words and the agent's answer in Markdown. */
 function appendTurn(fixture: FixtureRoot, sessionId: string, ask: string, answer: string): void {
@@ -25,14 +31,14 @@ function appendTurn(fixture: FixtureRoot, sessionId: string, ask: string, answer
 }
 
 // @platform: how a press meets the page's selection, and how the host lets a link out, are each system's own.
-test("a conversation's links open in the browser on a plain click, and a drag-select opens none", { tag: "@platform" }, async () => {
+test("a conversation's links open in Hide on a plain click and in the browser on the modifier, and a drag-select opens none", { tag: "@platform" }, async () => {
   const stack = await startStack("conversation-links");
   let app: ElectronApplication | undefined;
   const failures: unknown[] = [];
   try {
     const { fixture, run, daemon } = stack;
     const paneId = fixture.panes[0]!;
-    appendTurn(fixture, "fixture-one", "메일 링크 보여줘", ["메일 세 통을 찾았습니다.", "", `- 주소만: ${ADDRESS}?bare`, `- 꺾쇠: <${ADDRESS}?angle>`, `- 글: [${ADDRESS}?words](${ADDRESS}?words)`, `- 굵게: [**${ADDRESS}?shown**](${ADDRESS}?target)`, "- 참조: [보낸 메일][sent]", "- www: www.example.com/w", "- 메일: mail.naver@example.com", "", `[sent]: ${ADDRESS}?reference`].join("\n"));
+    appendTurn(fixture, "fixture-one", "메일 링크 보여줘", ["메일 세 통을 찾았습니다.", "", `- 주소만: ${ADDRESS}?bare`, `- 꺾쇠: <${ADDRESS}?angle>`, `- 글: [${ADDRESS}?words](${ADDRESS}?words)`, `- 굵게: [**${ADDRESS}?shown**](${ADDRESS}?target)`, "- 참조: [보낸 메일][sent]", "- www: www.example.com/w", "- 메일: mail.naver@example.com", `- 로컬: ${INSIDE}`, `- 바꿈: ${SWAPPED}`, "", `[sent]: ${ADDRESS}?reference`].join("\n"));
     await withControl(daemon, (control) => control.until((rest) => agentIn(rest, paneId)?.session_id === "fixture-one" || undefined, "a ready thread reader"));
     const shell = await launchShell(run.env);
     app = shell.app;
@@ -72,7 +78,8 @@ test("a conversation's links open in the browser on a plain click, and a drag-se
       await page.mouse.click(x, y);
     }
 
-    // A plain click on each form opens what it names once, in order: an open from the drag or a press beside would stand first.
+    // ⌘-click (Ctrl off macOS) on each form hands what it names to the system once, in order: an open from the drag or
+    // a press beside would stand first.
     const forms: [string, string][] = [
       [`${ADDRESS}?bare`, `${ADDRESS}?bare`],
       [`${ADDRESS}?angle`, `${ADDRESS}?angle`],
@@ -85,11 +92,39 @@ test("a conversation's links open in the browser on a plain click, and a drag-se
     const want: string[] = [];
     for (const [shown, address] of forms) {
       const words = cover.locator(".cm-md-link", { hasText: shown }).first();
-      expect(await words.evaluate((element) => getComputedStyle(element).cursor)).toBe("pointer");
-      await words.click();
+      expect(await words.evaluate((element) => [getComputedStyle(element).cursor, getComputedStyle(element).textDecorationLine])).toEqual(["pointer", "underline"]);
+      await words.click({ modifiers: ["ControlOrMeta"] });
       want.push(address);
       await expect.poll(opened).toEqual(want);
     }
+    await expect(page.locator("[data-browser-display]")).toHaveCount(0);
+
+    // A plain click opens the address inside Hide, as a browser display of the Workspace in front, and nothing more
+    // reaches the system.
+    await cover.locator(".cm-md-link", { hasText: INSIDE }).click();
+    await expect(page.locator("[data-browser-address]")).toHaveValue(INSIDE.replace(/^https?:\/\//, ""));
+    await expect(page.locator("[data-browser-display]")).toHaveCount(1);
+    expect(await opened()).toEqual(want);
+
+    // A mail address goes to the system's mail app on a plain click too: no View shows it.
+    await cover.locator(".cm-md-link", { hasText: "mail.naver@example.com" }).click();
+    want.push("mailto:mail.naver@example.com");
+    await expect.poll(opened).toEqual(want);
+
+    // Settings > General > Opening on the default browser swaps the two for a web address: a plain click goes to the
+    // system's browser, and the modifier opens it in Hide; a mail address still goes to the mail app.
+    await sendEvent(page, daemon, "link_open_set", { link_open: "browser" });
+    await link("words").click();
+    want.push(`${ADDRESS}?words`);
+    await expect.poll(opened).toEqual(want);
+    await cover.locator(".cm-md-link", { hasText: "mail.naver@example.com" }).click({ modifiers: ["ControlOrMeta"] });
+    want.push("mailto:mail.naver@example.com");
+    await expect.poll(opened).toEqual(want);
+    await cover.locator(".cm-md-link", { hasText: SWAPPED }).click({ modifiers: ["ControlOrMeta"] });
+    await expect(page.locator("[data-browser-address]")).toHaveValue(SWAPPED.replace(/^https?:\/\//, ""));
+    await expect(page.locator("[data-browser-display]")).toHaveCount(1);
+    expect(await opened()).toEqual(want);
+    await sendEvent(page, daemon, "link_open_set", { link_open: "hide" });
 
     const facts = { paneId, home: run.env.HOME, state: run.env.HIDE_STATE_DIR, opened: want, provider: "synthetic Claude record" };
     for (const theme of ["light", "dark"] as const) {

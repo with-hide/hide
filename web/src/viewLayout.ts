@@ -6,6 +6,7 @@
 // menu offers, and what a narrow window shows. They take values and return
 // values, so every rule is testable without a page; nothing here dispatches.
 
+import { filePageOf } from "./address";
 import { outsidePageRouted, useExternalStore } from "./externalFiles";
 import type { TFunction } from "i18next";
 import { sameDetailItem, type DetailItem, type ViewDisplaySnapshot, type ViewLayoutSnapshot, type ViewNode } from "./snapshot";
@@ -349,6 +350,8 @@ export function focusRequestArrived(request: ViewFocusRequest, workspace: string
   if ("opened" in request) {
     const shown = activeDisplay(layout)?.display;
     const { path, kind, committed } = request.opened;
+    // An HTML file the core opened as its page is the file the operator opened.
+    if (kind === "file" && shown?.kind === "browser" && shown.url && filePageOf(shown.url) === path) return true;
     return shown?.kind === kind && shown.path === path && shown.committed === committed && shown.state !== "opening";
   }
   const located = locateDisplay(layout.root, request.displayId);

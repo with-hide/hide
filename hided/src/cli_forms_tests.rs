@@ -41,27 +41,31 @@ fn words(line: &str) -> Vec<String> {
 const FORMS: &[(&str, &str)] = &[
     (
         "file open a.md",
-        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\" }, request_id: None, repo: None })",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\", source: false }, request_id: None, repo: None })",
     ),
     (
         "file open \"./보고서 1.md\"",
-        "Ok(WorkspaceAction { action: OpenFile { path: \"./보고서 1.md\" }, request_id: None, repo: None })",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"./보고서 1.md\", source: false }, request_id: None, repo: None })",
     ),
     (
         "file open a.md --repo /r",
-        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\" }, request_id: None, repo: Some(\"/r\") })",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\", source: false }, request_id: None, repo: Some(\"/r\") })",
     ),
     (
         "file open a.md --request-id r1",
-        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\" }, request_id: Some(\"r1\"), repo: None })",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\", source: false }, request_id: Some(\"r1\"), repo: None })",
     ),
     (
         "file open a.md --repo /r --request-id r1",
-        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\" }, request_id: Some(\"r1\"), repo: Some(\"/r\") })",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\", source: false }, request_id: Some(\"r1\"), repo: Some(\"/r\") })",
     ),
     (
         "file open a.md --request-id r1 --repo /r",
-        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\" }, request_id: Some(\"r1\"), repo: Some(\"/r\") })",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"a.md\", source: false }, request_id: Some(\"r1\"), repo: Some(\"/r\") })",
+    ),
+    (
+        "file open a.html --source --repo /r",
+        "Ok(WorkspaceAction { action: OpenFile { path: \"a.html\", source: true }, request_id: None, repo: Some(\"/r\") })",
     ),
     (
         "file open a.md --beside",
