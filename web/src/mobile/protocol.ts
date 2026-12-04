@@ -1222,13 +1222,16 @@ export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]
   for (const agent of listedAgents(groups)) {
     if (agent.holds_notification) live.add(keyTag({ device_id: agent.device_id, pane_id: agent.root_pane_id }));
   }
+  const nothingWaits = live.size === 0 && !groups.some((group) => group.group === "needs_you" && group.count > 0)
+    && [own.bot, own.mission, own.automation].every((listed) => listed !== null && listed.length === 0);
   return tags.filter((tag) => {
     if (live.has(tag)) return false;
     const key = openKey(tag);
     const target = key ? ownTarget(key) : null;
     if (!target) return true;
-    // Several lines at once stand until the computer closes them, which it does when none of them stands.
-    if (target.kind === "list") return false;
+    // Several lines at once stand while any line of this computer's 내 차례 stands, which the computer's next notice also
+    // closes; once its list and every own frame came and nothing waits, none of them stands (mission-126).
+    if (target.kind === "list") return nothingWaits;
     // A line that is no agent's is stale once its own frame no longer lists it; before that frame came, it stands.
     const listed = own[target.kind];
     return listed !== null && !listed.includes(target.id);

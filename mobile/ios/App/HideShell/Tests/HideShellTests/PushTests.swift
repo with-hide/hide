@@ -109,4 +109,17 @@ final class PushTests: XCTestCase {
             XCTAssertTrue(category.actions.isEmpty, "a notification opens its conversation; it offers no Reply action")
         }
     }
+
+    /// The app asks for the icon number with the banner, and an app that was allowed notifications before it asked for the
+    /// number asks again for it; a person's own choice of the number is left as it is (mission-126).
+    func testTheAppAsksForTheIconNumberAndAgainWhenItWasAllowedWithoutIt() {
+        XCTAssertTrue(HidePushPlugin.options.contains(.badge))
+        XCTAssertTrue(HidePushPlugin.options.contains(.alert))
+        XCTAssertTrue(HidePushPlugin.asksForTheNumber(status: .authorized, number: .notSupported))
+        XCTAssertTrue(HidePushPlugin.asksForTheNumber(status: .provisional, number: .notSupported))
+        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .authorized, number: .enabled))
+        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .authorized, number: .disabled), "the person turned it off")
+        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .denied, number: .notSupported))
+        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .notDetermined, number: .notSupported), "the first question asks for it")
+    }
 }

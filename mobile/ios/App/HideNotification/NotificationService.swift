@@ -5,9 +5,14 @@ import HidePushCore
 /// sent it. It has no network and no web view: it reads the Keychain items of the shared group, decrypts and sets the
 /// title, the body, the category and what a tap needs. In every other case, and when the time it was given ends, the
 /// fixed text stays as Apple delivered it and the notification opens nothing.
+/// An opened notice also closes that computer's delivered notices whose lines left its 내 차례 (`clear`), and keeps the
+/// computer's 내 차례 count for the icon number, which it sets to every computer's count added (mission-126): Hide's relay
+/// sends alert pushes only, so this is the first moment the phone hears of a line that left.
 final class NotificationService: UNNotificationServiceExtension {
     private var handler: ((UNNotificationContent) -> Void)?
     private var delivered = false
+    /// `finish` is reached from the delivered-notification query's queue and from the time running out.
+    private let finishing = NSLock()
     /// What Apple delivered, which stays the notification whenever it is not opened.
     private var fixed: UNNotificationContent?
 
@@ -22,12 +27,32 @@ final class NotificationService: UNNotificationServiceExtension {
             finish(fixed, forgetCiphertext: true)
             return
         }
-        content.title = notice.title
-        content.body = notice.body(words: .current)
+        let words = NoticeWords.current
+        content.title = notice.headline(words: words)
+        content.body = notice.body(words: words)
         content.categoryIdentifier = NoticeCategory.open
         content.threadIdentifier = notice.tag
         content.userInfo = NoticeInfo.of(notice)
-        finish(content, forgetCiphertext: false)
+        if let badge = Self.badge(after: notice, rooms: keys.map(\.room)) { content.badge = NSNumber(value: badge) }
+        Self.close(notice, center: .current()) { [weak self] in self?.finish(content, forgetCiphertext: false) }
+    }
+
+    /// The icon number once this notice's computer says how many lines its 내 차례 has: nil (the number stays) from a
+    /// computer that does not say, or when the counts cannot be kept.
+    static func badge(after notice: Notice, rooms: [String], counts: NoticeCounts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup())) -> Int? {
+        guard let lines = notice.needsYouLines, (try? counts.set(room: notice.room, count: lines)) != nil,
+              let all = try? counts.all() else { return nil }
+        return NoticeCounts.total(all, rooms: rooms)
+    }
+
+    /// Removes the delivered notices `notice` closes, then calls `done`; with nothing to close, at once.
+    static func close(_ notice: Notice, center: UNUserNotificationCenter, done: @escaping () -> Void) {
+        guard !notice.clear.isEmpty else { done(); return }
+        center.getDeliveredNotifications { shown in
+            let ids = NoticeCleanup.identifiers(of: shown.map(DeliveredNotice.init), room: notice.room, closing: notice.clear)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+            done()
+        }
     }
 
     override func serviceExtensionTimeWillExpire() {
@@ -35,8 +60,11 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     private func finish(_ content: UNNotificationContent, forgetCiphertext: Bool) {
-        guard !delivered else { return }
+        finishing.lock()
+        let first = !delivered
         delivered = true
+        finishing.unlock()
+        guard first else { return }
         if forgetCiphertext, let mutable = content.mutableCopy() as? UNMutableNotificationContent {
             // The ciphertext is of no use to anything past this point, and a tap on the fixed text opens no agent.
             mutable.userInfo = [:]

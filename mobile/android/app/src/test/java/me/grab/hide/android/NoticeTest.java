@@ -120,4 +120,42 @@ public class NoticeTest {
         PushOpenInbox.Target computer = inbox.take();
         assertEquals(List.of(ROOM, "", ""), List.of(computer.room, computer.deviceId, computer.paneId));
     }
+
+    @Test
+    public void severalLinesAtOnceAreWordedAsTheDesktopWordsThem() throws Exception {
+        Notice batch = read(NoticeSealer.notice(ROOM).put("kind", "list").put("count", 4).put("tag", "hide:list|x").put("device_id", "hide:list").put("pane_id", "x"));
+        assertEquals("내 차례 4건", batch.headline(NoticeWords.forLanguages(List.of("ko"))));
+        assertEquals("Fix the build 외 3건", batch.body(NoticeWords.forLanguages(List.of("ko"))));
+        assertEquals("Needs You: 4", batch.headline(NoticeWords.forLanguages(List.of("en"))));
+        assertEquals("Fix the build and 3 more", batch.body(NoticeWords.forLanguages(List.of("en"))));
+        assertEquals("Fix the build ほか3件", batch.body(NoticeWords.forLanguages(List.of("ja"))));
+        assertEquals("Fix the build 等 3 项", batch.body(NoticeWords.forLanguages(List.of("zh-Hans-CN"))));
+        Notice one = read(NoticeSealer.notice(ROOM).put("kind", "agent").put("count", 1));
+        assertEquals("Fix the build", one.headline(NoticeWords.forLanguages(List.of("ko"))));
+        assertEquals("a count is a batch's only with its kind", "Fix the build", read(NoticeSealer.notice(ROOM).put("count", 4)).headline(NoticeWords.forLanguages(List.of("ko"))));
+    }
+
+    @Test
+    public void theCountOfNeedsYouIsReadAndAnOlderComputersNoticeHasNone() throws Exception {
+        assertEquals(Integer.valueOf(3), read(NoticeSealer.notice(ROOM).put("needs_you_lines", 3)).needsYouLines);
+        assertNull("an older computer says nothing", read(NoticeSealer.notice(ROOM)).needsYouLines);
+        assertNull(read(NoticeSealer.notice(ROOM).put("needs_you_lines", -1)).needsYouLines);
+        assertNull(read(NoticeSealer.notice(ROOM).put("needs_you_lines", "3")).needsYouLines);
+    }
+
+    @Test
+    public void aComputerClosesOnlyItsOwnNotificationsItNames() {
+        List<NoticeCleanup.Shown> shown = List.of(
+            new NoticeCleanup.Shown("mini|w1:p1", ROOM),
+            new NoticeCleanup.Shown("hide:mission|mission-3", OTHER),
+            new NoticeCleanup.Shown("hide:mission|mission-3", ROOM),
+            new NoticeCleanup.Shown("mini|w9:p9", ROOM),
+            new NoticeCleanup.Shown(Notices.FIXED_TAG, null),
+            new NoticeCleanup.Shown("mini|w2:p2", null));
+        List<String> closing = List.of("mini|w1:p1", "hide:mission|mission-3", Notices.FIXED_TAG, "mini|w2:p2");
+        assertEquals(List.of("mini|w1:p1", "hide:mission|mission-3"), NoticeCleanup.tags(shown, ROOM, closing));
+        assertEquals(List.of("hide:mission|mission-3"), NoticeCleanup.tags(shown, OTHER, closing));
+        assertEquals(List.of(), NoticeCleanup.tags(shown, ROOM, List.of()));
+        assertEquals(List.of(), NoticeCleanup.tags(shown, null, closing));
+    }
 }

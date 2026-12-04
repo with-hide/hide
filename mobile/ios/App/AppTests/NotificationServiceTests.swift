@@ -22,6 +22,9 @@ final class NotificationServiceTests: XCTestCase {
     override func tearDownWithError() throws {
         try keychain.remove(room: room)
         try keychain.remove(room: other)
+        let counts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup())
+        try counts.remove(room: room)
+        try counts.remove(room: other)
     }
 
     private func deliver(userInfo: [AnyHashable: Any]) throws -> UNNotificationContent {
@@ -103,5 +106,36 @@ final class NotificationServiceTests: XCTestCase {
         let out = try deliver(userInfo: [:])
         XCTAssertEqual(out.body, "Hide has news")
         XCTAssertTrue(out.userInfo.isEmpty)
+    }
+
+    /// The icon number is 내 차례's count of every computer whose notices this phone opens, added: a notice replaces its
+    /// own computer's count, keeps another's, and from a computer that does not say leaves the number as it was.
+    func testANoticeSetsTheIconNumberToEveryComputersCountAdded() throws {
+        let key = try keychain.create(room: room)
+        _ = try keychain.create(room: other)
+        let counts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup())
+        try counts.set(room: other, count: 2)
+        var notice = NoticeSealer.notice(room: room)
+        notice["needs_you_lines"] = 3
+        XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 5)
+        notice["needs_you_lines"] = 1
+        XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 3, "its own count is replaced, never added to")
+        notice.removeValue(forKey: "needs_you_lines")
+        XCTAssertNil(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, "an older computer leaves the number as it was")
+        try keychain.remove(room: other)
+        notice["needs_you_lines"] = 1
+        XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 1, "a removed computer adds nothing")
+    }
+
+    /// Several lines at once are one notice worded as the desktop words it, and a tap opens 내 차례.
+    func testSeveralLinesAtOnceAreOneNoticeThatOpensNeedsYou() throws {
+        let key = try keychain.create(room: room)
+        var notice = NoticeSealer.notice(room: room)
+        notice.merge(["kind": "list", "count": 3, "tag": "hide:list|dev|w1:p2", "device_id": "hide:list", "pane_id": "dev|w1:p2"]) { $1 }
+        let out = try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)])
+        let words = NoticeWords.current
+        XCTAssertEqual(out.title, words.table["notice_batch_title"]!.replacingOccurrences(of: "{{count}}", with: "3"))
+        XCTAssertTrue(out.body.hasPrefix("Fix the build"))
+        XCTAssertEqual(out.userInfo[NoticeInfo.deviceId] as? String, "hide:list")
     }
 }

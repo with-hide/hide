@@ -35,6 +35,7 @@ import {
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
+import { useAppNotices } from "./appNotices";
 import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
@@ -48,6 +49,7 @@ import { ComputerChoice, GatheredList, useConnectableHosts, type Watch } from ".
 
 export function App() {
   const demo = usePhone((s) => s.demo);
+  useAppNotices(!demo);
   if (!demo) return <Screens />;
   // The bar sits over the screen the sample host draws, which scrolls beneath it as it does alone.
   return (

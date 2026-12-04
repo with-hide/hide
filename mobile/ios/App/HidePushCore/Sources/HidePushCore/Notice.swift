@@ -1,8 +1,10 @@
 import Foundation
 
-/// What hided sends the phone about one agent, as `push::payload` builds it (`hided/src/mobile/push.rs`), read for the
-/// parts a notification uses. The rest of the JSON (the tags to close, the subject) is not kept. A notice about the
-/// computer itself, such as a new phone paired with it, names no agent: its device and pane are both empty, never one.
+/// What hided sends the phone about one line of 내 차례, as `push::payload` builds it (`hided/src/mobile/push.rs`), read for
+/// the parts a notification uses: what it shows, what a tap opens, the tags of the notices it closes (`clear`) and how
+/// many lines 내 차례 has (`needs_you_lines`, for the icon number). The rest of the JSON (the subject) is not kept. A notice
+/// about the computer itself, such as a new phone paired with it, names no agent: its device and pane are both empty,
+/// never one. Several lines that came at once are one notice (`kind` `list`, `count` lines), which opens 내 차례.
 public struct Notice: Equatable {
     public let title: String
     public let state: String
@@ -13,6 +15,12 @@ public struct Notice: Equatable {
     public let deviceId: String
     public let paneId: String
     public let room: String
+    /// The tags of this computer's notices whose lines left 내 차례 since its last notice: closed when this one arrives.
+    public let clear: [String]
+    /// How many lines this notice stands for: one, or the count of a batch (`kind` `list`).
+    public let count: Int
+    /// How many lines 내 차례 has on this computer as the notice left it; nil from a computer that does not say.
+    public let needsYouLines: Int?
     /// The largest notice the app reads: hided's own plaintext bound is 2,897 bytes (`push::MAX_APP_PLAINTEXT`).
     static let maxBytes = 4096
 
@@ -28,6 +36,9 @@ public struct Notice: Equatable {
         self.deviceId = "demo"
         self.paneId = "demo"
         self.room = ""
+        self.clear = []
+        self.count = 1
+        self.needsYouLines = nil
     }
 
     public init?(json: Data) {
@@ -48,6 +59,10 @@ public struct Notice: Equatable {
         self.deviceId = deviceId
         self.paneId = paneId
         self.room = room
+        self.clear = ((object["clear"] as? [Any]) ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty && $0.count <= 768 }
+        let count = (object["kind"] as? String) == "list" ? object["count"] as? Int : nil
+        self.count = count.map { max(1, $0) } ?? 1
+        self.needsYouLines = (object["needs_you_lines"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
     }
 }
 
@@ -70,9 +85,19 @@ public enum NoticeInfo {
 }
 
 public extension Notice {
-    /// The body: the lead word, then the computer's sentence, then the project, as the web app's worker joins them.
+    /// The title: the line's, or for several lines at once `내 차례 N건`, as the web app's worker and the desktop word it.
+    func headline(words: NoticeWords) -> String {
+        guard count > 1, let batch = words.table["notice_batch_title"] else { return title }
+        return batch.replacingOccurrences(of: "{{count}}", with: String(count))
+    }
+
+    /// The body: the lead word, then the computer's sentence, then the project, as the web app's worker joins them; for
+    /// several lines at once, `<first line> 외 N-1건`.
     func body(words: NoticeWords) -> String {
-        [words.lead(statusCode: statusCode, state: state), detail, place.isEmpty ? nil : place]
+        if count > 1, let batch = words.table["notice_batch_body"] {
+            return batch.replacingOccurrences(of: "{{first}}", with: title).replacingOccurrences(of: "{{rest}}", with: String(count - 1))
+        }
+        return [words.lead(statusCode: statusCode, state: state), detail, place.isEmpty ? nil : place]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

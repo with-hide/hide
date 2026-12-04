@@ -6,7 +6,9 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.LocaleList;
+import android.service.notification.StatusBarNotification;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import java.util.ArrayList;
@@ -14,9 +16,11 @@ import java.util.List;
 
 /**
  * The app's notifications on the phone: a decrypted notice, the fixed text of one the phone could not open, and the demo's
- * sample. One notification per agent: a newer notice replaces the one with the same tag, and the tags a notice names to
- * close ({@code clear}) are closed when it arrives, as the web app's service worker does. A tap goes to
- * {@link NoticeOpenActivity} with the agent the notice named, or with none.
+ * sample. One notification per line of 내 차례: a newer notice replaces the one with the same tag, and the tags a notice
+ * names to close ({@code clear}) are closed when it arrives, as the web app's service worker does, but only that computer's
+ * ({@link NoticeCleanup}): each notification keeps the computer it came from ({@link #ROOM}). A tap goes to
+ * {@link NoticeOpenActivity} with the line the notice named, or with none. Android has no number of its own for the app's
+ * icon: a launcher draws a dot or the count of these notifications.
  */
 final class Notices {
 
@@ -26,6 +30,8 @@ final class Notices {
     /** The fixed text of notices the phone could not open: one notification, however many arrive. */
     static final String FIXED_TAG = "hide.fixed";
     static final String DEMO_TAG = "hide.demo";
+    /** The computer a notification came from, kept in its extras for the cleanup: a pending intent's extras cannot be read. */
+    static final String ROOM = "me.grab.hide.room";
 
     private Notices() {}
 
@@ -44,14 +50,44 @@ final class Notices {
 
     static void show(Context context, Notice notice) {
         NotificationManager manager = manager(context);
-        for (String tag : notice.clear) manager.cancel(tag, ID);
+        close(manager, notice.room, notice.clear);
         Intent open = new Intent(context, NoticeOpenActivity.class)
             // One pending intent per agent: extras alone do not tell two pending intents apart.
             .setData(Uri.fromParts("hide-notice", notice.tag, null))
             .putExtra(NoticeOpenActivity.ROOM, notice.room)
             .putExtra(NoticeOpenActivity.DEVICE_ID, notice.deviceId)
             .putExtra(NoticeOpenActivity.PANE_ID, notice.paneId);
-        manager.notify(notice.tag, ID, build(context, notice.title, notice.body(words()), open));
+        NoticeWords words = words();
+        android.app.Notification shown = build(context, notice.headline(words), notice.body(words), open);
+        shown.extras.putString(ROOM, notice.room);
+        manager.notify(notice.tag, ID, shown);
+    }
+
+    /** The notifications the app shows now, each with its tag and the computer it came from. */
+    static List<NoticeCleanup.Shown> shown(Context context) {
+        return shown(manager(context));
+    }
+
+    private static List<NoticeCleanup.Shown> shown(NotificationManager manager) {
+        List<NoticeCleanup.Shown> shown = new ArrayList<>();
+        for (StatusBarNotification one : manager.getActiveNotifications()) {
+            if (one.getId() != ID) continue;
+            Bundle extras = one.getNotification().extras;
+            shown.add(new NoticeCleanup.Shown(one.getTag(), extras == null ? null : extras.getString(ROOM)));
+        }
+        return shown;
+    }
+
+    /** Closes the notifications of {@code room} whose tags {@code tags} names; another computer's stay. Returns how many. */
+    static int close(Context context, String room, List<String> tags) {
+        return close(manager(context), room, tags);
+    }
+
+    private static int close(NotificationManager manager, String room, List<String> tags) {
+        if (tags.isEmpty()) return 0;
+        List<String> closing = NoticeCleanup.tags(shown(manager), room, tags);
+        for (String tag : closing) manager.cancel(tag, ID);
+        return closing.size();
     }
 
     static void showFixed(Context context) {
