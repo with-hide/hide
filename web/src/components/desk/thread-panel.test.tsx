@@ -145,6 +145,7 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
     letter("hide:thread:2", "고마워, 이제 끝내도 돼"), said("끝낼게요"),
     letter("리뷰어", "테스트도 봐 줘"), { sessionUpdate: "tool_call", toolCallId: "sent", title: "", kind: "execute", status: "completed" }, said("볼게요"),
     letter("hide:thread:9", "이 스레드는 이 창이 몰라요"), said("네"),
+    letter("Hide", "🦉 Hide 진행: Node activity-rail can start"), said("시작할게요"),
     typed("다크도 찍어줘"), said("찍을게요"),
   ];
   const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { handedBy: { bot: "b2" } });
@@ -159,17 +160,19 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
     ["session", "리뷰어"], ["agent", "Claude Code"],
     // A thread this window cannot place is no one's band, as a letter with no sender is.
     ["agent", "Claude Code"],
+    // Hide's own notice is Hide's message (operator 2026-12-04), its face Hide's mark.
+    ["bot", "Hide"], ["agent", "Claude Code"],
     ["me", "Me"], ["agent", "Claude Code"],
   ]);
   // The bot's own face stands beside what it wrote, and the thread's identity is never drawn.
-  expect(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]')).toHaveLength(2);
+  expect(Array.from(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]'), (face) => face.getAttribute("data-bot-face"))).toEqual([expect.not.stringMatching(/^hide$/), expect.not.stringMatching(/^hide$/), "hide"]);
   expect(container.textContent).not.toContain("hide:thread:2");
   expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
   // Operator 2026-12-04: a received letter's band, in its sender's message, says its kind and line without the sender's
   // name again; the letter the session sent still names whom it went to.
   const band = (message: string) => Array.from(container.querySelectorAll(`[data-desk-message="${message}"] [data-conversation-letter]`))
     .map((one) => one.querySelector("[data-letter-peer]")?.textContent ?? null);
-  expect(band("bot")).toEqual([null]);
+  expect(band("bot")).toEqual([null, null]);
   expect(band("session")).toEqual([null]);
   expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
   expect(band("agent")).toEqual(["리뷰어"]);

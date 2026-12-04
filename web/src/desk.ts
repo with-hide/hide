@@ -74,6 +74,15 @@ export function letterThread(sender: string): number | null {
   return number === undefined ? null : Number(number);
 }
 
+/**
+ * Whether a letter is Hide's own (operator 2026-12-04, "Hide는 Hide로"): its notices and progress letters ring as
+ * `Hide` (`🦉 Hide 진행: …`), and a line a bot thread or a tool rang before the doorbell named them
+ * (`bell_sender`, `hide-core/src/delivery/doorbell.rs`) still reads `hide`; Hide wrote both, so both are Hide's.
+ */
+export function letterFromHide(sender: string): boolean {
+  return sender === "Hide" || sender === "hide";
+}
+
 /** Every card Desk has (D-86): its jobs, their missions' workers, and the other sessions its conversation names or opened beside it. */
 export function laneCards(section: DeskJobsSection | null | undefined): DeskJob[] {
   if (!section) return [];
