@@ -1238,8 +1238,6 @@ pub(super) enum SessionCallOf {
     Letter(String),
 }
 
-/// Whether the row's own agent shows a prompt that waits for an answer:
-/// a question, an approval or a block of its own, not one raised to it.
 /// Thread `number`'s end is no longer under way, so the next install may
 /// try it again.
 fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
@@ -1249,13 +1247,19 @@ fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
         .remove(&number);
 }
 
+/// Whether the row's own agent shows a prompt that waits for an answer:
+/// a question, an approval or a block of its own, not one raised to it.
+/// A question Hide read from the words of a turn that ended
+/// (`turn::asked_in_words`) is no prompt: the thread hears that turn once,
+/// by the session's letter in it or else by its end line
+/// (`runtime::child_ends`), as a pane parent does.
 fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
         || matches!(
             demand,
             crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval
-        )
+        ) && !crate::agent_state::turn::asked_in_words(row)
 }
 
 /// The threads whose entry differs between `before` and `after`.
@@ -3480,5 +3484,153 @@ pub(super) mod tests {
                 (cut.clone(), Some(DeskAnswered::Typed), Some(cut)),
             ]
         );
+    }
+
+    /// The questions Hide AI read from the session's last words, as its
+    /// record keeps them (`나를 기다리는 것`) and the core lays the first on its
+    /// resting row (`Runtime::lay_plan_reviews`); then the rows are read.
+    fn record_asks(bot: &mut Bot, asks: &[&str]) {
+        use crate::links::ledger::{
+            MissedKind, MissedStatus, MissedWork, SessionIdentity, SessionWorkSummary,
+        };
+        bot.runtime.ai_settings = Some(hide_ai::settings::AiSettings {
+            enabled: true,
+            chosen: true,
+            agent_summary: true,
+            ..Default::default()
+        });
+        let work = SessionWorkSummary {
+            session: SessionIdentity {
+                device_id: NODE.into(),
+                agent: "claude".into(),
+                session_id: "session".into(),
+            },
+            title: "issue-desk-priority".into(),
+            fallback_title: "Claude".into(),
+            native_title: None,
+            manual_title: None,
+            cwd: None,
+            ended_at_unix_ms: None,
+            open_missed: 0,
+            subtree_open_missed: 0,
+            missed: Vec::new(),
+            asks: asks
+                .iter()
+                .enumerate()
+                .map(|(at, text)| MissedWork {
+                    id: format!("m{at}"),
+                    kind: MissedKind::Ask,
+                    text: (*text).into(),
+                    status: MissedStatus::Open,
+                    at_unix_ms: 30 + at as u64,
+                    turn_offset: 0,
+                    turn_witness: None,
+                    issue_repository: None,
+                    issue_number: None,
+                    backlog_key: None,
+                    creating: false,
+                    reason: None,
+                    reopened: false,
+                    given: false,
+                    quote: None,
+                })
+                .collect(),
+            last_line: None,
+            committed_at_unix_ms: None,
+            parent: None,
+        };
+        bot.runtime.snapshot.link_summaries = Some(crate::links::LinkSummariesSnapshot {
+            projects: [(
+                "w1".to_owned(),
+                crate::links::ProjectLinkSummary {
+                    work: vec![work],
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            filling: false,
+        });
+        let mut rows = std::mem::take(&mut bot.runtime.snapshot.navigator.agents);
+        for row in &mut rows {
+            row.session_id = Some("session".into());
+        }
+        bot.runtime.lay_plan_reviews(NODE, &mut rows);
+        bot.runtime.snapshot.navigator.agents = rows;
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
+    }
+
+    /// Hide AI judged the end of the session's resting turn a question; then
+    /// the rows are read.
+    fn judged_question(bot: &mut Bot) {
+        bot.runtime.snapshot.navigator.agents[0].demand = "question".into();
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
+    }
+
+    /// mission-130 child-rewake (operator report 2026-12-04, thread 13): a
+    /// session that reports to its thread and ends its turn wakes the thread
+    /// once, by its letter. What Hide reads from that turn's words after it
+    /// ended, Hide AI's end judged a question or the questions its record
+    /// keeps laid on the row, is the turn the thread already read, so it
+    /// wakes the thread no more and calls it to no prompt, as a pane parent
+    /// gets no cell for it (`tests::child_ends`).
+    #[test]
+    fn a_session_that_reported_its_turn_wakes_its_thread_once_whatever_hide_reads_in_its_words() {
+        use crate::model::TurnEnd;
+        const DECISIONS: [&str; 2] = [
+            "CI 플레이크 이슈를 비공개 저장소로 옮길지 결정",
+            "#3443을 이번 주에 고칠지 결정",
+        ];
+        let reads: [fn(&mut Bot); 2] = [judged_question, |bot| record_asks(bot, &DECISIONS)];
+        for read in reads {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let child = bot.child.clone();
+            bot.letter("report", "조사 끝, 결정할 것 2건");
+            let sends = bot.sends();
+            assert_eq!(sends.len(), 1, "the report wakes the thread: {sends:?}");
+            ended(&mut bot.runtime, 0, sends[0].0);
+
+            bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+            read(&mut bot);
+            assert_eq!(
+                bot.runtime.snapshot.navigator.agents[0].demand, "question",
+                "the row asks the operator what the words asked"
+            );
+            assert!(bot.sends().is_empty(), "no second wake");
+            assert!(bot.end_lines().is_empty(), "no line for a turn it reported");
+            assert!(
+                bot.runtime.desk.parent.asks.is_empty(),
+                "no prompt of the session's"
+            );
+        }
+    }
+
+    /// The same rule for a session that ends its turn without a letter: its
+    /// end line tells the thread once, never a prompt, whether Hide's reading
+    /// of its words came before the end was seen or after.
+    #[test]
+    fn a_session_whose_words_ask_without_a_letter_is_told_once_by_its_end_line() {
+        use crate::model::TurnEnd;
+        for before in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            let child = bot.child.clone();
+            bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+            if !before {
+                bot.settle();
+            }
+            judged_question(&mut bot);
+            let sends = bot.sends();
+            assert_eq!(sends.len(), 1, "before {before}: {sends:?}");
+            assert!(
+                sends[0].1.contains("ended its turn without a report")
+                    && !sends[0].1.contains("blocked at a prompt"),
+                "before {before}: {}",
+                sends[0].1
+            );
+            assert_eq!(bot.end_lines().len(), 1, "before {before}");
+        }
     }
 }

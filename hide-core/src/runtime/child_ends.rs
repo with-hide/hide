@@ -263,7 +263,7 @@ impl Runtime {
             !record.actor.code_owned() && record.actor.desk_thread_number().is_none()
         }) {
             let at_work = match row_of(record) {
-                Some(row) => !crate::agent_state::turn::rests_on_nothing(row),
+                Some(row) => !crate::agent_state::turn::turn_over(row),
                 None => self.may_work_unseen(record),
             };
             if !at_work {
@@ -378,7 +378,7 @@ impl Runtime {
                 let stands = match row {
                     Some(row) => {
                         row.turn.number == end.turn
-                            && crate::agent_state::turn::rests_on_nothing(row)
+                            && crate::agent_state::turn::turn_over(row)
                     }
                     None => end.end == SessionEnd::Exited,
                 };
