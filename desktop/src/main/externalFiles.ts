@@ -24,6 +24,7 @@ import { constants, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { executableHeader } from "./localPath";
+import { HTML_EXTENSIONS } from "../../../web/src/address";
 import type { ExternalGrant, ExternalKind, ExternalRead } from "../../../web/src/host";
 import type { LogFields } from "./log";
 
@@ -49,7 +50,7 @@ const HEAD_BYTES = 8192;
 const IMAGES = new Set(["png", "jpg", "jpeg", "gif", "webp", "tiff", "heic", "avif"]);
 /** The videos the View plays (`web/src/viewers/video.ts`). */
 const VIDEOS = new Set(["mp4", "m4v", "webm", "mov"]);
-const HTML = new Set(["html", "htm", "xhtml"]);
+const HTML = new Set(HTML_EXTENSIONS);
 /** Audio has no player in the View (D-10). */
 const AUDIO = new Set(["mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "caf", "ogg", "oga", "opus", "wma"]);
 /** Installers and packages a handler would install or run; revealed on every system. */

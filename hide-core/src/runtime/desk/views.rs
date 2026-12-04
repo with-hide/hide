@@ -41,35 +41,26 @@ pub(in crate::runtime) const DESK_VIEWS_PATH: &str = crate::workspace_control::D
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::runtime) enum OpenPayload {
     /// A file of a registered checkout: `preview` takes the area's italic
-    /// tab, `beside` opens it in the area to the right (⌘↵). `device_id`
-    /// routes it in hided, which checks the path against the checkout.
+    /// tab, `beside` opens it in the area to the right (⌘↵). An HTML file
+    /// opens as its page, as a terminal's click on it does, unless `source`
+    /// asks for its text (`view_layout::page_of_file`): a page of Desk's at
+    /// the file's `file:` address, loading from that checkout on its
+    /// machine. `device_id` routes it in hided, which checks the path against
+    /// the checkout when it names this machine and hands a device's on, so
+    /// the core refuses a page whose `device_id` is not the checkout's
+    /// machine.
     File {
         workspace_id: String,
         checkout_id: String,
         path: String,
         #[serde(default)]
-        #[allow(dead_code)]
         device_id: Option<String>,
         #[serde(default)]
         preview: bool,
         #[serde(default)]
         beside: bool,
-    },
-    /// An HTML file of a registered checkout as its page, as a terminal's
-    /// click on it opens one: a page of Desk's at the file's `file:` address,
-    /// loading from that checkout on its machine. hided checks `path`
-    /// against the checkout as it checks a file's when `device_id` names this
-    /// machine, and hands a device's on, so the core refuses a `device_id`
-    /// that is not the checkout's machine. `request_id` names the open as an
-    /// output's does.
-    Page {
-        workspace_id: String,
-        checkout_id: String,
-        path: String,
         #[serde(default)]
-        device_id: Option<String>,
-        #[serde(default)]
-        request_id: Option<String>,
+        source: bool,
     },
     /// One of Hide's cards: a mission's map, a pull request.
     Card { card: DetailItem },
@@ -214,29 +205,30 @@ impl Runtime {
                 workspace_id,
                 checkout_id,
                 path,
-                preview,
-                beside,
-                ..
-            } => {
-                // A refused open sets the error the window shows, a change too.
-                self.desk_open_file(&workspace_id, &checkout_id, &path, preview, beside);
-                true
-            }
-            OpenPayload::Page {
-                workspace_id,
-                checkout_id,
-                path,
                 device_id,
-                request_id,
-            } => {
+                source,
+                ..
+            } if crate::view_layout::page_of_file(&path, source).is_some() => {
                 // A refusal sets the error the window shows, a change too.
                 let _ = self.desk_open_file_page(
                     &workspace_id,
                     &checkout_id,
                     device_id.as_deref(),
                     &path,
-                    request_id,
+                    None,
                 );
+                true
+            }
+            OpenPayload::File {
+                workspace_id,
+                checkout_id,
+                path,
+                preview,
+                beside,
+                ..
+            } => {
+                // A refused open sets the error the window shows, a change too.
+                self.desk_open_file(&workspace_id, &checkout_id, &path, preview, beside);
                 true
             }
             OpenPayload::Card { card } => self.open_card_on(&self.desk_key(), &Place::Desk, card),
@@ -413,6 +405,7 @@ impl Runtime {
                     &path,
                     false,
                     false,
+                    None,
                 ),
                 Err(refusal) => super::refused(refusal.reason),
             };
@@ -461,7 +454,7 @@ impl Runtime {
         // file its last read could not read, opens as any file's View does,
         // its tab saying why.
         if display.kind == DisplayKind::File
-            && crate::view_layout::is_html_file(&display.path)
+            && hide_platform::path::is_html_file(&display.path)
             && !self.document_unavailable(&display)
             && let Some((workspace_id, checkout_id)) = self.display_source_of(&key, &display)
         {
@@ -632,14 +625,21 @@ impl Runtime {
 
     /// A new page of Desk's at `url` from the checkout `origin`, or from the
     /// core's machine with none, or the page Desk's desk holds at it from
-    /// there brought in front and loaded again. Its display, or why it was
-    /// refused, logged here and left to its caller as `desk_place_file_page`'s.
+    /// there brought in front and loaded again; an HTML file whose source
+    /// Desk's desk shows turns that tab into its page, one tab per file
+    /// (`html_views.rs`). Its display, or why it was refused, logged here and
+    /// left to its caller as `desk_place_file_page`'s.
     pub(in crate::runtime) fn desk_place_page(
         &mut self,
         url: &str,
         origin: Option<ViewOrigin>,
     ) -> Result<String, PageRefused> {
-        self.open_browser_at(url, self.desk_key(), origin)
+        let key = self.desk_key();
+        let turned = hide_platform::path::from_file_url(url).and_then(|(path, suffix)| {
+            self.turn_source_to_page(&key, origin.as_ref(), &path, suffix)
+        });
+        turned
+            .unwrap_or_else(|| self.open_browser_at(url, key, origin))
             .map_err(|shown| {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk",

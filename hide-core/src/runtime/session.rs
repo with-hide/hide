@@ -6084,6 +6084,33 @@ impl Runtime {
     /// checkout switch, then the panel appear, then the tree move, and a
     /// refusal partway would leave the screen in a state nobody asked for.
     pub(super) fn reveal_path(&mut self, payload: RevealPathPayload) -> bool {
+        // An HTML file opens as its page in its checkout, brought forward.
+        if !payload.is_directory
+            && self.separate_view_areas()
+            && crate::view_layout::page_of_file(&payload.path, payload.source).is_some()
+        {
+            let Some(key) = self.workspace_key(&payload.workspace_id, &payload.checkout_id) else {
+                self.set_error(
+                    "file.invalid_context",
+                    "The file's project or checkout is no longer available",
+                    false,
+                );
+                return true;
+            };
+            let opener = match payload.kept_opener {
+                Some(opener) => Some(opener).into(),
+                None => payload
+                    .opener_pane
+                    .as_deref()
+                    .map_or(crate::view_feedback::OpenedBy::Operator, |pane| {
+                        self.link_owner(pane)
+                    }),
+            };
+            if let Err(refused) = self.open_file_page(key, &payload.path, true, opener, None) {
+                self.set_error(refused.kind, refused.message, false);
+            }
+            return true;
+        }
         self.reveal_in_checkout(FrontReveal::Path(payload))
     }
 
@@ -6321,6 +6348,8 @@ impl Runtime {
             checkout_id: checkout_id.to_owned(),
             is_directory: false,
             opener_pane: None,
+            // The document is read already; this settles its reveal.
+            source: true,
             kept_opener: None,
         };
         self.settle_reveal_path(&payload, prepared);

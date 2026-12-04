@@ -505,10 +505,11 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-thread-delete='1']"), "its own answer closes it").toBeNull();
   });
 
-  // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the head names the bot, its agent and model once;
-  // the first post stands whole with `답글 N` under it; every message stands at the left with its face, a writer's
-  // messages under five minutes apart grouped, and a model change is a line between messages that ends a group.
-  it("names the agent once in the head, and draws the replies as grouped messages under the first post", async () => {
+  // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the first post stands whole with `답글 N` under it;
+  // every message stands at the left with its face, a writer's messages under five minutes apart grouped, and a model
+  // change is a line between messages that ends a group. Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦: no line over the
+  // tabs names the bot, its agent or its model; the reply box's agent bar names the agent.
+  it("names the agent in the reply box's bar, not over the tabs, and draws the replies as grouped messages under the first post", async () => {
     const at = new Date(2026, 11, 3, 9, 0).getTime();
     const minute = 60_000;
     const reply = (id: number, ms: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: `reply ${id}`, at_ms: ms, state: "done", thought_ms: null, mentions: [], missions: [] });
@@ -520,8 +521,10 @@ describe("Hide Bot's room", () => {
       reply(6, at + 21 * minute),
     ];
     await render(desk(), undefined, thread(items, { row: { replies: 3 } }));
-    const head = document.body.querySelector(`${OPEN} [data-desk-thread-head]`)!;
-    expect(head.querySelector("[data-desk-thread-agent='claude']")?.textContent).toContain("Claude Code");
+    const top = document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-top]`)!;
+    expect(top.previousElementSibling, "the tab strip is the thread's top").toBeNull();
+    expect(top.textContent).not.toContain("Claude");
+    expect(document.body.querySelector(`${OPEN} [data-desk-agent-bar] [data-desk-bar='agent']`)?.textContent).toContain("Claude Code");
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-count]`)?.textContent).toBe("3 replies");
     const messages = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message]`)].map((one) => `${one.dataset.deskMessage}${one.dataset.deskMessageGrouped ? "+" : ""}`);
     expect(messages, "first post, two replies a minute apart, my reply, then a reply past the model line").toEqual(["me", "bot", "bot+", "me", "bot"]);
@@ -1440,22 +1443,28 @@ describe("Hide Bot's room", () => {
     expect(document.body.textContent).toContain("/work/repo-home/old/notes.md");
     expect(asked.map((read) => read.path).sort()).toEqual(["/work/repo-home/docs/report.md", "/work/repo-home/old/notes.md"]);
     stubTabStripTokens();
+    // The room is on screen with Hide Bot's desk, so the chip opens where a link pressed there opens (`linkWhere`).
+    const layout = { root: { area: { id: "a1", active: null, displays: [] } }, active_area: "a1", display_count: 0, limits: { areas: 6, depth: 3, displays: 32 } };
+    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk", layout, opened: 0 } } as unknown as SnapshotRest }));
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => chip.click());
     expect(sent("desk_view_open")).toEqual([expect.objectContaining({ kind: "file", device_id: "local", path: "/work/repo-home/docs/report.md" })]);
   });
 
-  it("reveals a path outside every project from its ↗ chip in the file manager, and never reads or opens it (feedback 2 frame M [2])", async () => {
+  // The one link rule (docs/ui-behavior/terminal.md, Terminal links; operator decision 2026-12-04): a press in a bot's room
+  // never leaves the room, and Hide Bot's desk cannot hold a file outside every project, so the system opens it.
+  it("hands a path outside every project from its chip to the system in a bot's room, and never reads it (feedback 2 frame M [2])", async () => {
     const outside = "/Users/me/Downloads/crash.log";
-    const revealPath = vi.fn();
+    const openPath = vi.fn();
     const probePaths = vi.fn(async (paths: string[]) => paths.map((path) => (path === outside ? { real: path, kind: "file" as const } : null)));
-    window.hideHost = { kind: "electron", platform: "darwin", probePaths, revealPath } as never;
+    window.hideHost = { kind: "electron", platform: "darwin", probePaths, openPath } as never;
     const asked: unknown[] = [];
     configureFileBytes((event) => asked.push(event.payload));
     try {
       await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: `크래시 로그는 ${outside} 에 있어요.`, agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null }]));
       await vi.waitFor(() => expect(document.body.querySelector("[data-desk-file-chip='outside']")).not.toBeNull());
       await act(async () => document.body.querySelector<HTMLElement>("[data-desk-file-chip='outside']")!.click());
-      expect(revealPath).toHaveBeenCalledWith(outside);
+      expect(openPath).toHaveBeenCalledWith(outside);
       expect(asked).toEqual([]);
       expect(sent("desk_view_open")).toEqual([]);
     } finally {
