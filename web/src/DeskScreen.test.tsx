@@ -611,6 +611,51 @@ describe("Hide Bot's room", () => {
     expect(replyDraft()).toEqual({ text: "봐 줘 @session(w1:p5 asker) ", mentions: [{ kind: "session", id: "w1:p5", name: "asker" }] });
   });
 
+  // The activity lines, option B (operator 2026-12-04): a session the bot started, its letter and its end stand as one
+  // rail in the bot's message, the end a check in place of the line between two rules it was, the letter naming its
+  // session since the message is the bot's.
+  it("draws a started session, its letter and its end as one rail in the bot's message, broken by the bot's words", async () => {
+    const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "release-check", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
+      state: "open", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
+      mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
+    const minute = 60_000;
+    await render(desk(), undefined, thread([
+      { kind: "user", id: 1, text: "1.3.1 서명 확인해 줘", at_ms: 0, mentions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: "세션 하나를 띄웠어요", at_ms: minute, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "job", id: 3, job_id: "intent-1" },
+      { kind: "letter", id: 4, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", letter_kind: "report", line: "다시 빌드해 서명했어요", letter_id: "letter-1", at_ms: 2 * minute, agent_kind: "claude", mark: null },
+      // What the bot answered in the session's prompts: the choice's words, what its keys did, and lines kept before
+      // 2026-12-04 by their keys' names, of which keys that only moved the highlight are no line.
+      { kind: "answered", id: 7, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down]", at_ms: 2 * minute },
+      { kind: "answered", id: 8, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down] [enter]", answer: "chose", at_ms: 2 * minute },
+      { kind: "answered", id: 9, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down] [enter]", at_ms: 2 * minute },
+      { kind: "answered", id: 10, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[esc]", answer: "refused", at_ms: 2 * minute },
+      { kind: "answered", id: 11, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "다시 해 줘 [enter]", answer: "typed", words: "다시 해 줘", at_ms: 2 * minute },
+      { kind: "session_end", id: 5, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", end: "done", turn: 1, at_ms: 3 * minute },
+      { kind: "reply", id: 6, agent: "claude", text: "서명이 깨져 있었어요", at_ms: 4 * minute, state: "done", thought_ms: null, mentions: [], missions: [] },
+    ]));
+    await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
+    const bot = Array.from(document.body.querySelectorAll<HTMLElement>('[data-desk-message="bot"]'));
+    expect(bot.flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink]))).toEqual([
+      ["agent", "down"], ["letter", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["done", "up"],
+    ]);
+    // An answered line says the typed words or what the send did, never a key's name or a choice.
+    const answered = Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-answered]"));
+    expect(answered.map((line) => line.dataset.deskAnswered)).toEqual(["chose", "chose", "refused", "words"]);
+    expect(answered[3]!.textContent).toBe("다시 해 줘");
+    expect(answered.map((line) => line.closest("[data-desk-item]")?.textContent ?? "").join(" ")).not.toMatch(/\[|down|enter/);
+    // The end stands in the bot's message now, and no line between two rules is left.
+    expect(document.body.querySelector('[data-desk-message="bot"] [data-desk-item="session_end"] [data-end-session]')?.textContent).toBe("release-check");
+    expect(document.body.querySelector('[data-desk-item="session_end"] [data-conversation-end]')?.getAttribute("data-rail-mark")).toBe("done");
+    // In the bot's message a session's letter names the session, and still opens on a press.
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-peer]')?.textContent).toBe("release-check");
+    const press = document.body.querySelector<HTMLButtonElement>('[data-desk-item="letter"] button[aria-expanded]')!;
+    await act(async () => press.click());
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent).toBe("다시 빌드해 서명했어요");
+  });
+
   it("lands at the list's foot when Hide Bot opens again, though the browser nudges the view as the rows fill in", async () => {
     const resized: (() => void)[] = [];
     vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized.push(callback); } observe() {} unobserve() {} disconnect() {} });
