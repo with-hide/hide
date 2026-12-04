@@ -327,15 +327,15 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
       off={off}
       onOpen={(bot) => pressBotTile(actions, bot)}
       onFold={(next) => actions.deskBotsFold(next)}
-      onAdd={() => ui().setBotSettings({ kind: "create" })}
+      onAdd={() => actions.openBotSettings({ kind: "create" })}
       onAction={(bot, action) => {
         switch (action) {
           case "open":
             return actions.openDeskBot(bot);
           case "settings":
-            return ui().setBotSettings({ kind: "edit", id: bot });
+            return actions.openBotSettings({ kind: "edit", id: bot });
           case "rename":
-            return ui().setBotSettings({ kind: "edit", id: bot, rename: true });
+            return actions.openBotSettings({ kind: "edit", id: bot, rename: true });
           case "read_all":
             return actions.deskBotSeen(bot);
           case "delete":

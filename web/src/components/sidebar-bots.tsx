@@ -15,7 +15,7 @@ export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delet
 
 /**
  * The sidebar's bot section (PRD Hide Bot 2 D-07, B1-B6, B12): under the tool rows and over the 프로젝트 | 태스크 |
- * PR switch, a head that folds it to the head alone and a `+` that opens the bot settings window to make one, then a
+ * PR switch, a head that folds it to the head alone and a `+` that opens a new bot's settings at the room's right, then a
  * tile per bot, its face and its name in up to two lines, as many columns as the width holds. A tile carries no
  * state words, only its dot; the one in front is selected, and pressing it again leaves Hide Bot. `off` is why the device in front has no bots here (an
  * SSH device's sidebar), drawn dimmed with that reason. Drawn from props, so a test renders it without the stores.

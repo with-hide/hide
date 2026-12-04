@@ -1852,12 +1852,20 @@ pub struct DeskThreadRow {
     pub summary: Option<String>,
     /// The operator's messages after the first and Hide Bot's replies.
     pub replies: u32,
-    /// The registered projects its sessions went to, each once, in the
-    /// order they started (PRD Hide Bot 2 D-14, B10, B11): the row names
-    /// the first and counts the rest, and the room's filter reads them;
-    /// none from a core before them.
+    /// The projects the thread worked in, the core's record, each once, in
+    /// the order it recorded them (operator decision 2026-12-04): its bot's
+    /// start folder at the start, the projects its sessions started in and
+    /// those whose files and pages its bot opened, at most
+    /// `MAX_THREAD_PROJECTS`; the row names those other than its bot's start
+    /// folder (drawing ⑫), and the room's filter and 개요 read them; none
+    /// from a core before them.
     #[serde(default)]
     pub projects: Vec<DeskThreadProject>,
+    /// `projects` is not every project the thread worked in: its record lost
+    /// one at its cap (`MAX_THREAD_PROJECTS`, review round 1 O1). No screen
+    /// shows it, as the operator cannot act on it; absent while whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projects_cut: bool,
     /// The sessions it started, the cancelled left out.
     pub sessions: u32,
     /// Its sessions that still run (a mission's Conductor one of them

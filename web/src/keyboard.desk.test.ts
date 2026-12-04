@@ -19,7 +19,11 @@ const pending = new Map<number, { callback: () => void; delay: number }>();
 let now: number;
 let sequence: number;
 let remove: (() => void) | undefined;
-const actions = createActions(() => true);
+const sentEvents: { kind: string; payload: unknown }[] = [];
+const actions = createActions((event) => {
+  sentEvents.push(event as { kind: string; payload: unknown });
+  return true;
+});
 
 function emit(type: string, key: string, modifiers: { metaKey?: boolean; altKey?: boolean; ctrlKey?: boolean } = {}, target: unknown = null) {
   const event = { key, code: key === "Alt" ? "AltLeft" : key, metaKey: modifiers.metaKey ?? false, altKey: modifiers.altKey ?? false, ctrlKey: modifiers.ctrlKey ?? false, shiftKey: false, isComposing: false, keyCode: 0, target, preventDefault() {}, stopPropagation() {} } as unknown as KeyboardEvent;
@@ -103,6 +107,19 @@ describe("Desk with a session open beside it", () => {
     emit("keydown", "Escape", {}, field("[data-desk-composer]"));
     expect(answered).toEqual(["layer", "stop", "stop"]);
     expect(room().session).toBe("w1:p2");
+  });
+
+  // Operator 2026-12-04: on Hide Bot's screen Escape never closes or steps back, the ⚙ bot settings at the room's right
+  // included; `‹ 개요` and a save are their ways out.
+  it("leaves the bot settings open on Escape, from a field holding words or from none", () => {
+    sentEvents.length = 0;
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: { glance_folded: true } } as unknown as DeskSection });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, settings: { kind: "edit", id: "hide" } } });
+    const field = Object.assign(new HTMLInputElement(), { value: "크리에이터", closest: (selector: string) => (selector === "[data-bot-settings]" ? {} : null) });
+    emit("keydown", "Escape", {}, field);
+    emit("keydown", "Escape");
+    expect(useUiStore.getState().deskRoom.settings).toEqual({ kind: "edit", id: "hide" });
+    expect(sentEvents).toEqual([]);
   });
 
   it("keeps an earlier ■ reachable once a later one is gone", () => {

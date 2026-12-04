@@ -3994,8 +3994,10 @@ export type DeskThreadRow = {
   /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
   summary: string | null;
   replies: number;
-  /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
+  /** The projects the thread worked in, the core's record (operator 2026-12-04): its bot's start folder at the start, where its sessions started, where its bot opened files and pages; each once, in the order recorded, at most 64. */
   projects?: { id: string; label: string }[];
+  /** `projects` lost one at the core's cap (64 a thread), so it is not every project the thread worked in; no screen shows it (design 13). Absent while whole. */
+  projects_cut?: boolean;
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;

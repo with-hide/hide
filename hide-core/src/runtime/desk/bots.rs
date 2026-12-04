@@ -486,13 +486,25 @@ impl Runtime {
             }
         }
         let line = self.desk.threads.line(thread)?;
-        let bot = self
-            .desk
-            .bots
-            .list
-            .get(self.desk.bots.owner(line.bot.as_deref()))?;
+        self.desk_bot_working(line.bot.as_deref())
+            .map(|workspace| workspace.path.clone())
+    }
+
+    /// The project bot `bot` (none for the default bot) works in: its
+    /// default project while that is a registered project of this machine,
+    /// where a bot runs (B9). A thread posted to it starts in this project
+    /// and records it; one gone from the catalog is none, so a new thread
+    /// starts in no project (operator decision 2026-12-04).
+    pub(super) fn desk_bot_working(
+        &self,
+        bot: Option<&str>,
+    ) -> Option<&crate::model::WorkspaceSnapshot> {
+        let bot = self.desk.bots.list.get(self.desk.bots.owner(bot))?;
         let project = &bot.project.as_ref()?.id;
-        registered(&|workspace| workspace.id == *project)
+        let node = self.node.as_str();
+        self.catalog_workspaces().find(|workspace| {
+            workspace.registered && workspace.device_id == node && workspace.id == *project
+        })
     }
 
     /// The checkout the hooks of the seat holding `grant` are answered for

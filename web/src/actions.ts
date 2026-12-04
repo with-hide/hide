@@ -103,7 +103,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, type BotSettingsOpen } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -3126,15 +3126,36 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The replies tab's `파일` (Doop 12-04 ⑨, 3): the Explorer of `project`'s own folder, one the thread's sessions went
-     * to, in the desk's tool column, or that column closed. A project the catalog no longer lists opens nothing.
+     * A project's `파일`, on a thread's replies tab (Doop 12-04 ⑨, 3) or its row of 개요's `프로젝트` (drawing ⑪ ②): the
+     * Explorer of `project`'s own folder in the tool column of the desk in front, the thread's or the room's own, or
+     * that column closed. A project the catalog no longer lists opens nothing.
      */
-    deskToggleThreadFiles(project: string) {
+    deskToggleProjectFiles(project: string) {
       const room = ui().deskRoom;
-      if (ui().screen?.kind !== "desk" || room.session || room.thread === null) return diagnostic("desk files: no thread's replies open beside Desk");
-      if (room.folder !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the thread's project is not listed");
+      if (ui().screen?.kind !== "desk" || room.session || room.settings) return diagnostic("desk files: a session or the bot settings stand at the right");
+      if (room.folder !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
       const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
-      ui().setDeskRoom((now) => toggleThreadFiles(now, project, tabs));
+      ui().setDeskRoom((now) => toggleProjectFiles(now, project, tabs));
+    },
+
+    /**
+     * The bot settings at the room's right (drawing ⑪): `⚙` in the room's head, a tile's `봇 설정` or `이름 바꾸기`, the
+     * sidebar's `+`, from any screen; the room of the bot they edit comes forward, the room in front for a new bot.
+     */
+    openBotSettings(open: BotSettingsOpen) {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
+      ui().setDeskRoom((room) => openDeskSettings(room, open));
+    },
+
+    /**
+     * The bot settings' `‹ 개요`, Escape in them, or a save the core took (drawing ⑪; review round 1, S2): only while
+     * `open` still stands at the room's right, they go and 개요 stands there again, unfolded, as `‹ 개요` above a
+     * session brings it; settings the operator already left move nothing.
+     */
+    closeBotSettings(open: BotSettingsOpen) {
+      if (ui().deskRoom.settings !== open) return;
+      this.deskGlanceBack();
     },
 
     /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */
