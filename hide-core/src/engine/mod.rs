@@ -151,6 +151,18 @@ pub(crate) fn same_engine(left: &SharedEngine, right: &SharedEngine) -> bool {
 pub(crate) use answers::*;
 pub use answers::{PaneProof, PaneRows, PaneSession, PaneSessionKind, PaneText, ServerPong};
 
+/// A wait for an engine's save ([`Engine::saved_wait`]), taken on the core's
+/// owner thread and waited on off it.
+pub struct SavedWait(Box<dyn FnOnce(Duration) -> bool + Send>);
+
+impl SavedWait {
+    /// Returns once the write has finished, failed or not: false when
+    /// `within` passed first.
+    pub fn wait(self, within: Duration) -> bool {
+        (self.0)(within)
+    }
+}
+
 /// What `hide agent exec` reported of a profile's start
 /// (`HookCommand::AgentExec`), with the process that sent it as the pane's
 /// machine says it is that attempt's executor.
@@ -503,6 +515,11 @@ pub(crate) trait Engine: Send + Sync {
     /// disk, or `within` has passed: the core's stop, which the process may
     /// not outlive. An engine that saves nothing answers at once.
     fn save_now(&self, _within: Duration) {}
+    /// What waits, on any thread, for the write that holds every change
+    /// made so far; none for an engine that saves nothing.
+    fn saved_wait(&self) -> Option<SavedWait> {
+        None
+    }
     /// The pane's shell and its foreground processes.
     fn pane_processes(&self, wait: Wait, pane: &str) -> Answer<PaneProcessGroup>;
     /// The session a foreground `agent` was explicitly resumed with, as its

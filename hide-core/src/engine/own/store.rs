@@ -321,7 +321,8 @@ struct Saving {
     pending: Mutex<Pending>,
     /// Wakes the thread.
     wake: Condvar,
-    /// Wakes a stop waiting for the last write ([`SaveSignal::flush`]).
+    /// Wakes whoever waits for a write ([`SaveSignal::flush`],
+    /// [`SaveTicket::wait`]).
     written: Condvar,
 }
 
@@ -394,6 +395,21 @@ impl SaveSignal {
         self.0.wake.notify_one();
     }
 
+    /// What waits for the write that holds every change marked so far, or
+    /// for the one under way when none is marked.
+    pub(super) fn ticket(&self) -> SaveTicket {
+        let held = self.0.pending();
+        let read = if held.changed {
+            held.reads + 1
+        } else {
+            held.reads
+        };
+        SaveTicket {
+            saving: Arc::clone(&self.0),
+            read,
+        }
+    }
+
     /// Writes what is marked changed now and returns once that write, or one
     /// already under way, has finished, at most `within` later: a stop's last
     /// write, which the process may not outlive.
@@ -423,6 +439,27 @@ impl SaveSignal {
                 "waited_ms": within.as_millis() as u64,
             }));
         }
+    }
+}
+
+/// A write to wait for ([`SaveSignal::ticket`]).
+pub(super) struct SaveTicket {
+    saving: Arc<Saving>,
+    read: u64,
+}
+
+impl SaveTicket {
+    /// Returns once that write has finished, failed or not, or the saver
+    /// has ended: false when `within` passed first.
+    pub(super) fn wait(self, within: Duration) -> bool {
+        let held = self.saving.pending();
+        let (held, waited) = self
+            .saving
+            .written
+            .wait_timeout_while(held, within, |held| held.written < self.read && !held.ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(held);
+        !waited.timed_out()
     }
 }
 
@@ -635,6 +672,20 @@ mod tests {
         assert!(!path.exists());
         drop(saver);
         assert_eq!(told.try_iter().count(), 1, "the stop's write is told once");
+    }
+
+    #[test]
+    fn a_ticket_waits_for_the_write_of_the_changes_marked_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        let (saver, _told) = telling_saver(&path);
+        let signal = saver.signal();
+        // Nothing marked: nothing to wait for.
+        assert!(signal.ticket().wait(Duration::ZERO));
+        signal.changed();
+        assert!(signal.ticket().wait(Duration::from_secs(10)));
+        assert!(parse(&std::fs::read_to_string(&path).unwrap()).is_ok());
+        drop(saver);
     }
 
     #[test]

@@ -2571,6 +2571,13 @@ impl<'g> Engine for OwnEngine<'g> {
         }
     }
 
+    fn saved_wait(&self) -> Option<super::SavedWait> {
+        let ticket = self.shared.saving.get()?.ticket();
+        Some(super::SavedWait(Box::new(move |within| {
+            ticket.wait(within)
+        })))
+    }
+
     fn pane_processes(&self, _wait: Wait, pane: &str) -> Answer<PaneProcessGroup> {
         self.check()?;
         self.processes(pane)

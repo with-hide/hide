@@ -127,7 +127,7 @@ enum Command {
         pane_id: String,
         report: hide_node_link::panes::HookStatusReport,
         lineage: Option<Vec<hide_agent_hooks::hook_request::ExecProcess>>,
-        reply: Sender<Result<(), &'static str>>,
+        reply: Sender<Result<Option<hide_core::engine::SavedWait>, &'static str>>,
     },
     AgentExec {
         device_id: String,
@@ -826,14 +826,16 @@ impl CoreHandle {
         result.recv().ok()?
     }
 
-    /// What a pane's agent hook reported, recorded on the owner thread.
+    /// What a pane's agent hook reported, recorded on the owner thread, and
+    /// the wait for the engine's write of a session it named, which the
+    /// caller waits on (`hide_core::Core::hook_status`).
     pub fn hook_status(
         &self,
         device: &str,
         pane: &str,
         report: hide_node_link::panes::HookStatusReport,
         lineage: Option<Vec<hide_agent_hooks::hook_request::ExecProcess>>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<hide_core::engine::SavedWait>, &'static str> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::HookStatus {
