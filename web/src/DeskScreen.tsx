@@ -18,6 +18,8 @@ import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
+import { threadTabPlace } from "./threadTabs";
+import { tabSurface } from "./recent";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -762,6 +764,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const section = useShellStore((s) => s.deskThreads);
   const listed = useMemo(() => threadRow(thread, section, older), [thread, section, older]);
   const read = useDeskThreadPage(thread, listed?.rev ?? null, section?.sweep_rev ?? null);
+  const tabbed = useShellStore((s) => threadTabPlace(s.rest, thread) !== null);
   const row = listed ?? read.page?.row ?? null;
   const session = useUiStore((s) => s.deskRoom.session);
   // The thread's posts' right-click, its first post's in the head too; a quote lands in the replies' box (B12, B14).
@@ -803,7 +806,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     <AnswerFolders.Provider value={places.folders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} />
+      <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} onWorkspace={tabbed ? () => openThreadTab(actions, thread) : undefined} />
       {session !== null ? (
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
@@ -881,7 +884,26 @@ function sessionTabAction(actions: Actions, thread: number, tab: ThreadSessionTa
   }
 }
 
-/** A chip pressed in a thread (B14, B19): a session the thread started opens as its tab, a thread at the right, the rest as anywhere in the room. */
+/**
+ * `작업공간 ↗` on a thread's strip (Doop `Bot group tab 12-04` ④): the thread's tab in front, the keyboard on the
+ * pane the operator was last in there; its crumb `<bot> › #n` leads back.
+ */
+function openThreadTab(actions: Actions, thread: number) {
+  const place = threadTabPlace(useShellStore.getState().rest, thread);
+  if (place) actions.openSurface(tabSurface(place.checkout, place.tabId, place.deviceId));
+}
+
+/**
+ * A session the thread started, pressed by its chip or its line in the replies: while its pane stands in a tab (its
+ * thread's, or its own on a device), it opens on that pane there, with no new tab and ⌘J back to Hide Bot (Doop
+ * `Bot group tab 12-04` ④); a pane gone opens its record as the thread's session tab.
+ */
+function openStartedSession(actions: Actions, thread: number, pane: string) {
+  if (checkoutOfPane(useShellStore.getState().rest, pane)) return actions.openDeskSessionTab(pane);
+  actions.openDeskSession(pane, { thread });
+}
+
+/** A chip pressed in a thread (B14, B19): a session the thread started as `openStartedSession` opens it, a thread at the right, the rest as anywhere in the room. */
 function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSessionTab[], mention: DeskMention) {
   if (mention.kind === "thread") {
     const number = Number(mention.id);
@@ -891,9 +913,9 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
   if (mention.kind === "session") {
     // A session that moved panes is opened where it runs now, as the room's own session follows it.
     const pane = livePane(useShellStore.getState().deskJobs?.moved, mention.id);
-    // One the thread started is its tab; any other opens as a quick view that `‹` brings back from (PRD Hide Bot 2 B23).
     const tab = tabs.find((one) => one.pane === pane);
-    return actions.openDeskSession(pane, tab ? { thread } : { from: thread });
+    // One the thread started opens as `openStartedSession` says; any other opens as a quick view that `‹` brings back from (PRD Hide Bot 2 B23).
+    return tab ? openStartedSession(actions, thread, pane) : actions.openDeskSession(pane, { from: thread });
   }
   const rest = useShellStore.getState().rest;
   const project = catalogWorkspaces(rest).find((row) => row.checkouts.some((checkout) => checkout.path === mention.id));
@@ -985,7 +1007,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     }
   };
   const chatActions: DeskChatActions = {
-    onOpen: (job) => (job.pane_id ? actions.openDeskSession(job.pane_id, { thread }) : undefined),
+    onOpen: (job) => (job.pane_id ? openStartedSession(actions, thread, job.pane_id) : undefined),
     onAnswer: (job) => (job.pane_id ? actions.openDeskSession(job.pane_id, { thread, answer: true }) : undefined),
     onCancel: (job) => actions.deskJobCancel(job.id),
     onRequeue: (job) => actions.deskJobRequeue(job.id),

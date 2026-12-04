@@ -9,7 +9,7 @@
 
 import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
-import { FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TabMark } from "../../TabMark";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
@@ -298,13 +298,14 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
 
 /**
  * The thread's top (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html; Doop page `봇 스레드 위쪽 정리 (12-04)`,
- * frame ⑦): one tab strip, `답글 n` at the left and a tab per session the thread started after it, and the thread's `✕`,
- * which goes back to 개요, at its right end. No line above it names the bot, its agent or its model: the reply box's agent
+ * frame ⑦): one tab strip, `답글 n` at the left and a tab per session the thread started after it, then, while the
+ * thread has a tab in the Workspace, `작업공간 ↗` (Doop `Bot group tab 12-04` ④), and the thread's `✕`, which goes
+ * back to 개요, at its right end. No line above it names the bot, its agent or its model: the reply box's agent
  * bar and a session's own name them. Past the strip's width the session tabs slide under `답글 n`, by two fingers or
  * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
  * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
  */
-export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose }: {
+export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose, onWorkspace }: {
   /** The thread's number. */
   thread: number;
   replies: number;
@@ -312,6 +313,8 @@ export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSes
   active: string | null;
   onReplies: () => void;
   onSession: (tab: ThreadSessionTab) => void;
+  /** `작업공간 ↗` at the strip's right end, which opens the thread's tab (Doop `Bot group tab 12-04` ④); absent while the thread has none. */
+  onWorkspace?: () => void;
   /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
   onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
   onClose: () => void;
@@ -372,6 +375,12 @@ export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSes
           })}
         </div>
       </TabsList>
+      {onWorkspace ? (
+        <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={onWorkspace}>
+          {t("desk.panel.workspace")}
+          <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+        </Button>
+      ) : null}
       <Hint label={t("desk.panel.close")}>
         <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
       </Hint>

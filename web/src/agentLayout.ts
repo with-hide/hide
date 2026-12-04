@@ -4,7 +4,13 @@ import type { MenuEntry } from "./components/entry-menu";
 
 export type AgentItem = { id: string };
 /** A tab group; `role` marks a group Hide keeps for one of its surfaces (`desk`), found by it and never by its name. */
-export type AgentGroup = { id: string | null; name: string | null; tabs: string[]; role?: "desk" | null };
+/**
+ * One of a checkout's tab collections. A `desk` group is a bot's (`bot`, its id; absent from a core before one group per bot,
+ * whose one such group every bot shared), named after the bot, with each of its threads' tab (`threads`).
+ */
+export type AgentGroup = { id: string | null; name: string | null; tabs: string[]; role?: "desk" | null; bot?: string | null; threads?: AgentGroupThread[] };
+/** A thread's tab in its bot's group: every session the thread starts in the checkout is split into it. */
+export type AgentGroupThread = { thread: number; tab_id: string };
 export type AgentStartReceipt = { request_id: string; group_id: string | null; area_id: string; draft_tab_id: string | null; live_tab_id: string | null; pane_id: string | null; add_pane: boolean; state: "pending" | "failed" | "ready"; agent_kind: string | null; agent_phase: string | null };
 export type CheckoutAgentGroups = { selected: string | null; groups: AgentGroup[]; drafts: string[]; start_receipts?: AgentStartReceipt[] };
 export type AgentStartTarget = { group_id: string | null; area_id: string; tab_id: string | null; add_pane: boolean };

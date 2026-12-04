@@ -713,6 +713,15 @@ pub(crate) const ATTACHED_TAB_LIMIT: usize = 5;
 /// shows the child in its own tab; its events arrive after the answer.
 const RELOCATION_RETRY_INTERVAL_MS: u64 = 5_000;
 
+/// A pane move Hide asked of the engine on its own: when it asked, and for a
+/// bot thread's session the thread's tab it joins, which takes one such move
+/// at a time.
+#[derive(Clone, Debug)]
+pub(crate) struct Relocation {
+    asked_at: u64,
+    into: Option<String>,
+}
+
 /// What the engine says about its tabs, kept per engine workspace.
 ///
 /// A checkout is keyed by path, so several engine workspaces can share one
@@ -1536,7 +1545,7 @@ pub struct Runtime {
     /// on a later ingest; it never reaches the pane header, because the
     /// operator did not ask for the move and cannot act on its failure
     /// (PRD B2, D-45).
-    pane_relocations_in_flight: BTreeMap<String, u64>,
+    pane_relocations_in_flight: BTreeMap<String, Relocation>,
     /// What Hide's hook last reported for each pane, read out of the pane
     /// tokens the session snapshot already carries. Kept between ingests so
     /// the projection does not have to hold the whole payload alive.

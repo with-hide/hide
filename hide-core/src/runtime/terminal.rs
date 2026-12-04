@@ -975,7 +975,11 @@ impl Runtime {
                 self.apply_pane_layout(layout, false);
                 true
             }
-            (PaneControlAction::MoveToNewTab { pane_id, .. }, outcome) => {
+            (
+                PaneControlAction::MoveToNewTab { pane_id, .. }
+                | PaneControlAction::MoveBeside { pane_id, .. },
+                outcome,
+            ) => {
                 match outcome {
                     Ok(_) => {
                         // The stamp stays until the layout shows the move
@@ -983,7 +987,7 @@ impl Runtime {
                         self.push_diagnostic(
                             "lineage.relocated",
                             format!(
-                                "The engine acknowledged moving delegated pane {pane_id} to its own tab in {elapsed_ms} ms"
+                                "The engine acknowledged moving pane {pane_id} where it goes in {elapsed_ms} ms"
                             ),
                         );
                     }
@@ -998,7 +1002,7 @@ impl Runtime {
                         self.push_diagnostic(
                             "lineage.relocate_failed",
                             format!(
-                                "Could not move delegated pane {pane_id}: {}",
+                                "Could not move pane {pane_id} where it goes: {}",
                                 error.message()
                             ),
                         );

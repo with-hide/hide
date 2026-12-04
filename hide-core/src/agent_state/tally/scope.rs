@@ -575,8 +575,11 @@ fn sections(agents: &[&SidebarAgentSnapshot]) -> Vec<Section> {
 /// lists read. `family` indexes every device's rows once per refresh, and a
 /// tree opens its children there: a delegation crosses machines
 /// (`spawn --device`), so a parent's child is not always on its device.
+/// `threads` is a checkout's thread tab sessions, which only its sidebar tree
+/// draws (`tree_rows`); none for a project, a device or the whole.
 pub(super) fn scope(
     physical: &[&SidebarAgentSnapshot],
+    threads: &[&SidebarAgentSnapshot],
     members: Vec<Member>,
     all: &[&SidebarAgentSnapshot],
     family: &super::lineage::Family<'_>,
@@ -590,7 +593,7 @@ pub(super) fn scope(
     let mut value = Scope {
         marks,
         sections: sections(physical),
-        sidebar_tree: super::lineage::sidebar_tree(&tree_rows(physical), family),
+        sidebar_tree: super::lineage::sidebar_tree(&tree_rows(physical, threads), family),
         ..Scope::default()
     };
     let references = row_references(physical);
@@ -765,6 +768,8 @@ struct CheckoutInput {
     id: String,
     summary: crate::model::CheckoutAgentSummary,
     tabs: Vec<(Option<String>, Vec<super::close::PaneInput>)>,
+    /// Its thread tabs, whose sessions its sidebar tree draws (`thread_tab_rows`).
+    thread_tabs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -898,15 +903,57 @@ struct DeviceRows<'a> {
     listed: Vec<&'a SidebarAgentSnapshot>,
 }
 
-/// The rows a checkout's tree draws: `listed` without the rows a home or an
-/// external tool keeps, which the raised Needs You and Sessions lists draw
-/// and no checkout's tree does (PRD hide-ai-work-home D-17, PRD
-/// hide-external-control B29).
-fn tree_rows<'a>(listed: &[&'a SidebarAgentSnapshot]) -> Vec<&'a SidebarAgentSnapshot> {
+/// The rows a checkout's tree draws: `listed` without the rows a home, an
+/// external tool or a bot thread keeps, which the raised Needs You and
+/// Sessions lists draw and no checkout's tree does (PRD hide-ai-work-home
+/// D-17, PRD hide-external-control B29, PRD Hide Bot 2 B20), then the
+/// sessions in the checkout's bot thread tabs (`threads`, from
+/// `thread_tab_rows`), which the tree draws under their tab while every other
+/// list still leaves them out (operator 2026-12-04).
+fn tree_rows<'a>(
+    listed: &[&'a SidebarAgentSnapshot],
+    threads: &[&'a SidebarAgentSnapshot],
+) -> Vec<&'a SidebarAgentSnapshot> {
     listed
         .iter()
         .copied()
         .filter(|row| !crate::agent_state::kept_elsewhere(row))
+        .chain(threads.iter().copied())
+        .collect()
+}
+
+/// A checkout's bot thread sessions: the rows a bot thread keeps whose pane
+/// is in one of the checkout's thread tabs (`AgentGroupSnapshot::threads`).
+fn thread_tab_rows<'a>(
+    checkout: &crate::model::CheckoutSnapshot,
+    agents: &[&'a SidebarAgentSnapshot],
+) -> Vec<&'a SidebarAgentSnapshot> {
+    let tabs = thread_tabs(checkout);
+    if tabs.is_empty() {
+        return Vec::new();
+    }
+    let panes: HashSet<_> = checkout
+        .tabs
+        .iter()
+        .filter(|tab| tab.id.as_deref().is_some_and(|id| tabs.contains(&id)))
+        .flat_map(|tab| &tab.panes)
+        .map(|pane| pane.id.as_str())
+        .collect();
+    agents
+        .iter()
+        .copied()
+        .filter(|row| row.bot_thread.is_some() && panes.contains(row.pane_id.as_str()))
+        .collect()
+}
+
+/// The checkout's thread tabs, every bot group's.
+fn thread_tabs(checkout: &crate::model::CheckoutSnapshot) -> Vec<&str> {
+    checkout
+        .agent_groups
+        .iter()
+        .flat_map(|groups| &groups.groups)
+        .flat_map(|group| &group.threads)
+        .map(|thread| thread.tab_id.as_str())
         .collect()
 }
 
@@ -1088,6 +1135,7 @@ impl Cache {
                                     )
                                 })
                                 .collect(),
+                            thread_tabs: thread_tabs(c).into_iter().map(str::to_owned).collect(),
                         })
                         .collect(),
                 })
@@ -1161,9 +1209,9 @@ impl Cache {
         let mut overall_listed = Vec::new();
         let mut overall_members = Vec::new();
         let mut overall_projects = Vec::new();
-        let live_tree = tree_rows(&live_listed);
+        let live_tree = tree_rows(&live_listed, &[]);
         for (device_index, device) in devices.iter().enumerate() {
-            let device_tree = tree_rows(&device.listed);
+            let device_tree = tree_rows(&device.listed, &[]);
             for project in &device.projects {
                 let mut trees = super::lineage::checkout_trees(project, &device_tree);
                 let mut global_trees = super::lineage::checkout_trees(project, &live_tree);
@@ -1184,6 +1232,7 @@ impl Cache {
                     (project.device_id.clone(), project.id.clone()),
                     scope(
                         &physical,
+                        &[],
                         members(&[project], &device.listed),
                         &device.agents,
                         &family,
@@ -1262,6 +1311,7 @@ impl Cache {
                         (project.device_id.clone(), checkout.id.clone()),
                         scope(
                             &physical,
+                            &thread_tab_rows(checkout, &device.agents),
                             members,
                             &device.agents,
                             &family,
@@ -1296,6 +1346,7 @@ impl Cache {
                 device.id.to_owned(),
                 scope(
                     physical,
+                    &[],
                     scoped_members,
                     &device.agents,
                     &family,
@@ -1399,6 +1450,7 @@ impl Cache {
         }
         let mut overall = scope(
             &live_listed,
+            &[],
             overall_members,
             &all,
             &family,

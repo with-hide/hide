@@ -141,9 +141,13 @@ fn local_tab_creation_acknowledgement_preserves_the_created_pane_focus() {
 fn a_refused_relocation_keeps_its_stamp() {
     let mut runtime = runtime();
     let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), asked_at);
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            into: None,
+        },
+    );
 
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
@@ -155,8 +159,11 @@ fn a_refused_relocation_keeps_its_stamp() {
         3,
     );
     assert_eq!(
-        runtime.pane_relocations_in_flight.get("w1:p2"),
-        Some(&asked_at),
+        runtime
+            .pane_relocations_in_flight
+            .get("w1:p2")
+            .map(|relocation| relocation.asked_at),
+        Some(asked_at),
         "a refusal waits out the retry interval"
     );
 }
@@ -173,9 +180,13 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), asked_at);
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            into: None,
+        },
+    );
 
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
@@ -193,8 +204,11 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     assert_eq!(
-        runtime.pane_relocations_in_flight.get("w1:p2"),
-        Some(&asked_at),
+        runtime
+            .pane_relocations_in_flight
+            .get("w1:p2")
+            .map(|relocation| relocation.asked_at),
+        Some(asked_at),
         "a layout that still shares the parent's tab is the move not yet shown"
     );
 

@@ -1234,31 +1234,23 @@ impl Runtime {
             .and_then(|s| s.views.get(&key.0, &key.1));
         let groups = view
             .map(|view| {
-                std::iter::once(crate::model::AgentGroupSnapshot {
-                    id: None,
-                    name: None,
-                    role: None,
-                    tabs: view
-                        .agent_layout
+                std::iter::once(crate::agent_groups::ungrouped_snapshot(
+                    view.agent_layout
                         .tree
                         .displays()
                         .map(|t| t.id.clone())
                         .filter(listed)
                         .collect(),
-                })
+                ))
                 .chain(view.agent_groups.items.iter().map(|g| {
-                    crate::model::AgentGroupSnapshot {
-                        id: Some(g.id.clone()),
-                        name: Some(g.name.clone()),
-                        role: g.role,
-                        tabs: g
-                            .layout
+                    g.snapshot(
+                        g.layout
                             .tree
                             .displays()
                             .map(|t| t.id.clone())
                             .filter(listed)
                             .collect(),
-                    }
+                    )
                 }))
                 .collect()
             })

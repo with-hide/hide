@@ -1356,8 +1356,9 @@ pub(crate) struct JobMark {
     /// (`DESK_MACHINE_FIELDS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
-    /// Its pane's tab was put in the reserved Desk group once; leaving it
-    /// after that is the operator's move (B37).
+    /// Its pane was placed in its bot's group once (an older Hide's: the
+    /// group every bot shared); leaving it after that is the operator's
+    /// move (B37).
     pub grouped: bool,
     pub moved_out: bool,
     pub closed: bool,

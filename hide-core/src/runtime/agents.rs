@@ -2221,7 +2221,10 @@ impl Runtime {
     }
 
     /// Marks the tabs that exist only to hold delegated children, and asks
-    /// the engine to move any child still sharing its parent's tab into one.
+    /// the engine to move any child still sharing its parent's tab into one,
+    /// and any session a bot thread started into that thread's tab
+    /// (`desk::thread_tab`): the one step that places a pane Hide did not
+    /// open where it goes.
     ///
     /// Detection is the same on every pass, so a child that arrives while
     /// Hide is running and a child already split when Hide started are the
@@ -2249,11 +2252,27 @@ impl Runtime {
             })
             .collect::<BTreeMap<_, _>>();
         let now = unix_milliseconds();
+        let waiting = |relocations: &BTreeMap<String, Relocation>, pane: &str| {
+            relocations.get(pane).is_some_and(|asked| {
+                now.saturating_sub(asked.asked_at) < RELOCATION_RETRY_INTERVAL_MS
+            })
+        };
         let mut requests = Vec::new();
         let mut settled = Vec::new();
         // Read from the ledger only once a delegated child reaches the check.
         let mut beside = None;
+        // A bot thread's own sessions, the roots of its work on this machine.
+        let mut bot_sessions = Vec::new();
         for agent in &self.snapshot.navigator.agents {
+            if let Some(thread) = agent.bot_thread
+                && agent.lineage_depth == 0
+                && !crate::address::is_device_scoped(&agent.pane_id)
+                && placement.contains_key(&agent.pane_id)
+                && !self.manually_placed_pane(&agent.pane_id)
+            {
+                bot_sessions.push((agent.pane_id.clone(), thread));
+                continue;
+            }
             if !agent.delegated
                 || crate::address::is_device_scoped(&agent.pane_id)
                 || self.manually_placed_pane(&agent.pane_id)
@@ -2275,46 +2294,102 @@ impl Runtime {
                 settled.push(agent.pane_id.clone());
                 continue;
             }
-            if self
-                .pane_relocations_in_flight
-                .get(&agent.pane_id)
-                .is_some_and(|asked| now.saturating_sub(*asked) < RELOCATION_RETRY_INTERVAL_MS)
-            {
+            if waiting(&self.pane_relocations_in_flight, &agent.pane_id) {
                 continue;
             }
-            requests.push((
-                agent.pane_id.clone(),
-                workspace_id.clone(),
-                agent.id.clone(),
-            ));
+            requests.push(PaneControlAction::MoveToNewTab {
+                pane_id: agent.pane_id.clone(),
+                workspace_id: workspace_id.clone(),
+                label: agent.id.clone(),
+            });
         }
-        // A move is done when the engine's layout shows the child in its own tab,
-        // not when the engine acknowledges the request: the acknowledgement can
-        // arrive before that layout, and a pass in between would move the
-        // child a second time. A pane the engine no longer reports can never
-        // answer, so its record is dropped rather than held forever.
+        // A thread's first session makes its tab, so sessions found on one
+        // pass (an update, a restart) are placed in the order they started:
+        // the ledger's, which the threads' work keeps.
+        let node = self.node.as_str();
+        let started = |pane: &str| {
+            self.hide_started
+                .bot_work
+                .iter()
+                .position(|work| work.pane(node) == pane)
+        };
+        bot_sessions.sort_by_key(|(pane, _)| started(pane).unwrap_or(usize::MAX));
+        let mut joins = Vec::new();
+        let mut retry = Vec::new();
+        for (pane_id, thread) in bot_sessions {
+            // A session already in its thread's tab is settled even while its
+            // move waits for an answer; only a new request waits. One whose
+            // thread tab's layout is unread records nothing: the frame that
+            // brings the layout runs this step again, and nothing else would.
+            match self.desk_thread_place(&pane_id, thread) {
+                super::desk::thread_tab::ThreadPlace::Settled => settled.push(pane_id),
+                super::desk::thread_tab::ThreadPlace::Unread => {}
+                _ if waiting(&self.pane_relocations_in_flight, &pane_id) => {}
+                super::desk::thread_tab::ThreadPlace::Retry => retry.push(pane_id),
+                super::desk::thread_tab::ThreadPlace::Join(join) => joins.push((pane_id, join)),
+            }
+        }
+        // A thread's tab takes one session at a time: the engine runs one
+        // geometry operation per tab, and the next session halves the
+        // layout the last one left. A move that landed in this pass frees
+        // its tab for the next.
+        let mut joining: std::collections::HashSet<String> = self
+            .pane_relocations_in_flight
+            .iter()
+            .filter(|(pane, _)| placement.contains_key(*pane) && !settled.contains(*pane))
+            .filter_map(|(_, asked)| asked.into.clone())
+            .collect();
+        for (pane_id, join) in joins {
+            if joining.insert(join.tab.clone()) {
+                requests.push(PaneControlAction::MoveBeside {
+                    pane_id,
+                    tab_id: join.tab,
+                    target_pane_id: join.target,
+                    down: join.down,
+                });
+            }
+        }
+        // A move is done when the engine's layout shows the pane where it
+        // goes, not when the engine acknowledges the request: the
+        // acknowledgement can arrive before that layout, and a pass in
+        // between would move it a second time. A pane the engine no longer
+        // reports can never answer, so its record is dropped rather than
+        // held forever.
         self.pane_relocations_in_flight
             .retain(|pane_id, _| placement.contains_key(pane_id) && !settled.contains(pane_id));
+        for pane_id in retry {
+            self.pane_relocations_in_flight.insert(
+                pane_id,
+                Relocation {
+                    asked_at: now,
+                    into: None,
+                },
+            );
+        }
         if requests.is_empty() {
             return false;
         }
         let Some(context) = self.live.as_ref().cloned() else {
             return false;
         };
-        for (pane_id, workspace_id, label) in requests {
-            self.pane_relocations_in_flight.insert(pane_id.clone(), now);
-            if let Err(message) = live::spawn_pane_control(
-                context.clone(),
-                PaneControlAction::MoveToNewTab {
-                    pane_id: pane_id.clone(),
-                    workspace_id,
-                    label,
+        for action in requests {
+            let pane_id = action.pane_id().to_owned();
+            let into = match &action {
+                PaneControlAction::MoveBeside { tab_id, .. } => Some(tab_id.clone()),
+                _ => None,
+            };
+            self.pane_relocations_in_flight.insert(
+                pane_id.clone(),
+                Relocation {
+                    asked_at: now,
+                    into,
                 },
-            ) {
+            );
+            if let Err(message) = live::spawn_pane_control(context.clone(), action) {
                 self.pane_relocations_in_flight.remove(&pane_id);
                 self.push_diagnostic(
                     "lineage.relocate_failed",
-                    format!("Could not move delegated pane {pane_id}: {message}"),
+                    format!("Could not move pane {pane_id}: {message}"),
                 );
             }
         }

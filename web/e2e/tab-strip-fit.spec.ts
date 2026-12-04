@@ -34,12 +34,17 @@ function expected(room: number, count: number): { selected: [number, Fit]; other
 /**
  * The View strip's curve: the same stages, and the selected tab growing to
  * `need`, its whole name's width, up to `--size-tab-selected-max` and what
- * the others' marks leave, the others splitting the rest (PRD
+ * the others' marks leave (a lone tab to the room), the others splitting the rest (PRD
  * lane-desk-pair-view D-30).
  */
 function expectedView(room: number, count: number, need: number | null): { selected: [number, Fit]; others: [number, Fit] } {
   const base = expected(room, count);
-  if (need === null || count < 2 || base.selected[0] >= need) return base;
+  if (need === null || base.selected[0] >= need) return base;
+  if (count < 2) {
+    // A lone tab reads its whole name too, up to the selected maximum and the room.
+    const width = Math.min(need, SELECTED_MAX, room);
+    return width > base.selected[0] ? { selected: [width, "titled"], others: base.others } : base;
+  }
   const width = Math.max(base.selected[0], Math.min(need, SELECTED_MAX, room - (count - 1) * ICON));
   if (width < TITLE_MIN) return base;
   const rest = (room - width) / (count - 1);
