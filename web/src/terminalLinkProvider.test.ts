@@ -294,11 +294,11 @@ describe("original spelling and bounded hover work", () => {
 
 it("a retained terminal link opens under its current address after a native move", () => {
   let pane = "w1:p1";
-  const actions = { openLink: vi.fn(), openTerminalPath: vi.fn() };
+  const actions = { openClickedLink: vi.fn(), openTerminalPath: vi.fn() };
   const handler = osc8Handler(() => pane, { hovered: false }, () => actions, () => false);
   pane = "w2:p2";
   handler.activate({ button: 0, metaKey: false, ctrlKey: false } as MouseEvent, "https://example.test/moved", { start: { x: 1, y: 1 }, end: { x: 27, y: 1 } });
-  expect(actions.openLink).toHaveBeenCalledWith("https://example.test/moved", false, "w2:p2");
+  expect(actions.openClickedLink).toHaveBeenCalledWith("https://example.test/moved", false, "w2:p2");
 });
 
 /** A one-row terminal showing `text`, with the link provider it was given. */
@@ -322,19 +322,19 @@ function terminalShowing(text: string): { term: Terminal; links: () => Promise<I
 // right-click menu opens after that release, so a right-click on a link
 // opened it beside the menu (with-hide/hide-private#252).
 it("a right-click's release opens no link, and the primary and middle buttons' still open it", async () => {
-  const actions = { openLink: vi.fn(), openTerminalPath: vi.fn() };
+  const actions = { openClickedLink: vi.fn(), openTerminalPath: vi.fn() };
   const { term, links } = terminalShowing("see https://example.test/a");
   registerTerminalLinks(term, "w1:p1", { hovered: false }, () => actions);
   const [link] = await links();
   const osc8 = osc8Handler("w1:p1", { hovered: false }, () => actions, () => false);
   link!.activate({ button: 2, metaKey: false, ctrlKey: false } as MouseEvent, link!.text);
   osc8.activate({ button: 2, metaKey: false, ctrlKey: false } as MouseEvent, "https://example.test/b", link!.range);
-  expect(actions.openLink).not.toHaveBeenCalled();
+  expect(actions.openClickedLink).not.toHaveBeenCalled();
   for (const button of [0, 1]) {
     link!.activate({ button, metaKey: false, ctrlKey: false } as MouseEvent, link!.text);
     osc8.activate({ button, metaKey: false, ctrlKey: false } as MouseEvent, "https://example.test/b", link!.range);
   }
-  expect(actions.openLink.mock.calls).toEqual([
+  expect(actions.openClickedLink.mock.calls).toEqual([
     ["https://example.test/a", false, "w1:p1"], ["https://example.test/b", false, "w1:p1"],
     ["https://example.test/a", false, "w1:p1"], ["https://example.test/b", false, "w1:p1"],
   ]);
@@ -342,7 +342,7 @@ it("a right-click's release opens no link, and the primary and middle buttons' s
 
 it("a ⌘-click on macOS and a Ctrl-click elsewhere still hand a link to the operating system, and a modified right-click opens nothing", async () => {
   const { term, links } = terminalShowing("see https://example.test/a");
-  const actions = { openLink: vi.fn(), openTerminalPath: vi.fn() };
+  const actions = { openClickedLink: vi.fn(), openTerminalPath: vi.fn() };
   registerTerminalLinks(term, "w1:p1", { hovered: false }, () => actions);
   const [link] = await links();
   const platform = vi.spyOn(navigator, "platform", "get");
@@ -355,7 +355,7 @@ it("a ⌘-click on macOS and a Ctrl-click elsewhere still hand a link to the ope
   } finally {
     platform.mockRestore();
   }
-  expect(actions.openLink.mock.calls).toEqual([["https://example.test/a", true, "w1:p1"], ["https://example.test/a", true, "w1:p1"], ["https://example.test/a", true, "w1:p1"]]);
+  expect(actions.openClickedLink.mock.calls).toEqual([["https://example.test/a", true, "w1:p1"], ["https://example.test/a", true, "w1:p1"], ["https://example.test/a", true, "w1:p1"]]);
 });
 
 /** A terminal of `cols` columns showing `rows`, following the row bits its stream says; `say` feeds soft wraps, `sayLinkEnds` link ends. */
@@ -396,7 +396,7 @@ describe("a URL that fills its row", () => {
 
   it("stays one link in a pane whose holder says the row ended with a line break", async () => {
     const screen = screenShowing(rows, 29);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
     screen.say("29;2;");
     expect(await screen.texts(1)).toEqual([url]);
     screen.say("29;2;1");
@@ -405,7 +405,7 @@ describe("a URL that fills its row", () => {
 
   it("joins the next row at the last column when the wraps are unknown or the pane runs an agent", async () => {
     const screen = screenShowing(rows, 29);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
     expect(await screen.texts(1)).toEqual([`${url}osc8`]);
     // Said for another grid: a local resize before the holder's next full frame.
     screen.say("30;2;");
@@ -452,7 +452,7 @@ describe("a URL in an agent's pane", () => {
 
   it("ends where the agent's link ended, and stays one link where the agent broke it", async () => {
     const screen = screenShowing(rows, 60);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
     await inAgentPane(async () => {
       screen.say("60;30;");
       // No link end said: the last-column rule joins the word on.
@@ -467,7 +467,7 @@ describe("a URL in an agent's pane", () => {
 
   it("reads the link ends in a pane whose holder says no soft wraps", async () => {
     const screen = screenShowing(rows, 60);
-    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openLink: vi.fn(), openTerminalPath: vi.fn() }));
+    registerTerminalLinks(screen.term, "w1:p1", { hovered: false }, () => ({ openClickedLink: vi.fn(), openTerminalPath: vi.fn() }));
     screen.sayLinkEnds("60;30;01");
     expect(await screen.texts(6)).toEqual([]);
     expect(await screen.texts(2)).toEqual([broken]);

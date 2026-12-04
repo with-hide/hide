@@ -196,7 +196,7 @@ pub(crate) const BESIDE_REMOVED: &str = "open no longer takes --beside: run the 
 /// own `hide workspace …` commands are not listed.
 const CHECKOUT_USAGE: &str = "hide checkout show\nhide checkout purpose <text>\nhide checkout remove <path> [--delete-branch] [--force]";
 
-const FILE_USAGE: &str = "hide file open <path> [--repo <path>] [--request-id <id>]";
+const FILE_USAGE: &str = "hide file open <path> [--source] [--repo <path>] [--request-id <id>]";
 
 const DIFF_USAGE: &str = "hide diff open <path> [--repo <path>] [--request-id <id>]";
 
@@ -1150,9 +1150,10 @@ fn parse_open<'a>(
         .next()
         .filter(|path| !path.is_empty() && !path.starts_with('-'))
         .ok_or(usage)?;
-    let (mut request_id, mut repo) = (None, None);
+    let (mut request_id, mut repo, mut source) = (None, None, false);
     while let Some(option) = iter.next() {
         match option.as_str() {
+            "--source" if file && !source => source = true,
             "--request-id" if request_id.is_none() => {
                 request_id = Some(
                     iter.next()
@@ -1166,7 +1167,10 @@ fn parse_open<'a>(
         }
     }
     let action = if file {
-        Action::OpenFile { path: path.clone() }
+        Action::OpenFile {
+            path: path.clone(),
+            source,
+        }
     } else {
         Action::OpenDiff { path: path.clone() }
     };
@@ -1837,8 +1841,9 @@ fn absolute_action(action: Action) -> Result<Action, String> {
             .or_else(|reason| workspace_refusal(&reason, "Check the current directory and retry"))
     };
     Ok(match action {
-        Action::OpenFile { path } => Action::OpenFile {
+        Action::OpenFile { path, source } => Action::OpenFile {
             path: absolute(path)?,
+            source,
         },
         Action::OpenDiff { path } => Action::OpenDiff {
             path: absolute(path)?,
@@ -1854,29 +1859,12 @@ fn workspace_action(env: &Env, action: Action, request_id: Option<&str>) -> Resu
 }
 
 /// `hide mission decide --show <path>`: opens the path as the caller's View,
-/// an HTML file as a page and anything else as a file, and answers its id.
-/// A refusal is printed as the open's own line.
+/// as `hide file open` opens it (an HTML file as its page), and answers its
+/// id. A refusal is printed as the open's own line.
 pub(crate) fn open_view_for_decision(env: &Env, path: &str) -> Result<String, String> {
-    let page = std::path::Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
-        });
-    let action = if page {
-        let cwd = std::env::current_dir().map_err(|_| "cwd_unavailable".to_owned())?;
-        match crate::browser_cli::address(path, &cwd) {
-            Ok(url) => Action::OpenBrowser {
-                url,
-                area_id: None,
-                new_target: false,
-            },
-            Err(_) => return workspace_refusal("invalid_address", "Use a readable HTML file"),
-        }
-    } else {
-        Action::OpenFile {
-            path: path.to_owned(),
-        }
+    let action = Action::OpenFile {
+        path: path.to_owned(),
+        source: false,
     };
     let answer = workspace_action_value(env, action, None)?;
     answer["result"]["view_id"]
@@ -1891,13 +1879,14 @@ fn workspace_action_value(
     request_id: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let action = match action {
-        Action::OpenFile { path } => Action::OpenFile {
+        Action::OpenFile { path, source } => Action::OpenFile {
             path: match absolute_caller_path(&path) {
                 Ok(path) => path,
                 Err(reason) => {
                     return workspace_refusal(&reason, "Check the current directory and retry");
                 }
             },
+            source,
         },
         Action::OpenDiff { path } => Action::OpenDiff {
             path: match absolute_caller_path(&path) {
@@ -5468,6 +5457,7 @@ mod tests {
             Ok(CommandKind::WorkspaceAction {
                 action: Action::OpenFile {
                     path: "src/lib.rs".into(),
+                    source: false,
                 },
                 request_id: None,
                 repo: None,
@@ -5498,6 +5488,7 @@ mod tests {
             Ok(CommandKind::WorkspaceAction {
                 action: Action::OpenFile {
                     path: "notes.md".into(),
+                    source: false,
                 },
                 request_id: None,
                 repo: Some("/films".into()),

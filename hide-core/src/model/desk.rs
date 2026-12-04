@@ -165,21 +165,32 @@ impl DeskBotLook {
     }
 }
 
-/// Desk's own desk (PRD desk-own-desk D-01, D-02): its View areas as a
-/// Workspace's desk carries them, under the key a `view_layout`,
-/// `browser_open` or `browser_state` names it by (`device_id` the core's own
-/// node, `path` Desk's own name). Each file names its checkout, and a page a
+/// Hide Bot's desk in front (PRD desk-own-desk D-01, D-02; a desk per
+/// thread, operator decision 2026-12-04): the room's own or the front
+/// thread's, its View areas as a Workspace's desk carries them, under the
+/// key a `view_layout`, `browser_open` or `browser_state` names it by
+/// (`device_id` the core's own node, `path` that desk's own name,
+/// `crate::desk::DeskSlot::path`). Each file names its checkout, and a page a
 /// session opened the checkout it loads from (`origin`). Whether the desk is
 /// drawn is the window's.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskViewSnapshot {
     pub device_id: String,
     pub path: String,
+    /// The thread whose desk this is, null for the room's: the window draws
+    /// it only while its room shows that thread.
+    pub thread: Option<u64>,
     pub layout: crate::model::ViewLayoutSnapshot,
-    /// How many files Desk's agent placed with `hide file open` since the
-    /// core started: a window showing Desk shows the desk when it moves
-    /// (B35), and one on another screen moves nothing.
+    /// The number of the last file Desk's agent placed on this desk with
+    /// `hide file open` since the core started: a window showing this desk
+    /// shows it when the number grows (B35), and one on another screen or
+    /// another thread moves nothing.
     pub opened: u64,
+    /// The open number when a window last named this desk to bring it in
+    /// front: the first `desk_view` of a thread a window just came to shows
+    /// the desk when `opened` is above it, an open made after it came in
+    /// front, which no growth the window saw could say.
+    pub in_front_since: u64,
 }
 
 /// The widths of Desk's two panels as the operator last dragged them (PRD
@@ -1788,6 +1799,9 @@ pub struct DeskThreadRow {
     pub opener: DeskThreadOpener,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When Hide Bot sent the reply used for this row's preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_unix_ms: Option<u64>,
     /// The agent it runs to its end; none only for the thread moved from an
     /// earlier Desk that named none, until its first reply.
     pub agent: Option<AdapterId>,

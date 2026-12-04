@@ -12,14 +12,14 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
+import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
+import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
@@ -27,7 +27,7 @@ import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAct
 import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, useThreadFilesRequest, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
-import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -681,11 +681,9 @@ function useDeskPartActions(actions: Actions, room: RoomActions, scope: Explorer
       openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => openPullRequest(actions, pull.url, `#${pull.number}`),
       followRelation: (_source: string, target: string) => actions.openDeskSession(target),
       openAgent: (pane: string) => actions.openDeskSession(pane),
-      // The Explorer chooses an HTML file's page or its source as the Workspace's does: a row or Open in browser is
-      // the page, Open source or a file it just made the source.
-      openFile: (path: string, preview: boolean) => openExplorerFile(actions, scope, path, { preview, source: true }),
+      // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
+      openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
       openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
-      openInBrowser: (path: string) => openExplorerFile(actions, scope, path, {}),
     };
     return desk;
   }, [actions, room, scope]);
@@ -696,19 +694,6 @@ function openPullRequest(actions: Actions, url: string, label: string) {
   const job = everyCard().find((one) => one.outputs.some((output) => output.kind === "pr" && output.url === url));
   const listed = job?.outputs.find((output) => output.kind === "pr" && output.url === url);
   actions.deskOpen({ kind: "output", output: listed ?? { id: `pr:${url}`, kind: "pr", label, thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url }, project: job?.project.workspace_id ?? null });
-}
-
-/**
- * A file chip an answer drew, pressed (feedback 2 frame M [2]): a project's
- * file opens on Desk's desk; a path outside every
- * project never reaches the core, and this computer's file manager only
- * shows it, selected in its folder.
- */
-function openAnswerFile(actions: Actions, file: FoundAnswerPath) {
-  if (file.kind === "project") return actions.deskOpen({ kind: "file", device_id: file.device, root: file.root, path: file.path });
-  const bridge = hostBridge();
-  if (!bridge) return useShellStore.getState().noteDiagnostic("desk file chip: no desktop host to reveal an outside path");
-  bridge.revealPath(file.path);
 }
 
 /** A file Desk's Explorer opened: on Desk's desk, under the session's checkout it lists (B37, B38). */
@@ -728,7 +713,7 @@ function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: s
 function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: RoomActions; chat: React.ReactNode; /** The older rows the center list loaded, where an open thread past the newest finds its row. */ older: readonly DeskThreadRow[] }) {
   const place = useUiStore((s) => s.deskRoom);
   const lane = useShellStore((s) => s.desk?.lane ?? NO_WIDTHS);
-  const view = useShellStore((s) => deskViewOf(s.rest));
+  const view = useShellStore((s) => deskViewOf(s.rest, deskThread(place)));
   // The session's checkout, which Desk's Explorer lists whatever is in front (B37); on a thread's replies tab the
   // project its `파일` picked (Doop 12-04 ⑨, 3).
   const scopePlace = (rest: SnapshotRest | null) => (place.session ? checkoutOfPane(rest, place.session) : place.folder ? projectPlace(rest, place.folder) : null);
@@ -1012,7 +997,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: (mention) => threadMention(actions, thread, tabs, mention),
     onHanded: (paneId) => room.session({ name: "", mark: null, agent_kind: null, pane_id: paneId }),
-    onFile: (file) => openAnswerFile(actions, file),
+    onFile: (file, external) => actions.openFileLink(file, external),
   };
   const queued = page?.queued ?? NO_QUEUED;
   const paused = page?.queued_paused ?? false;
@@ -1193,20 +1178,22 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
 }
 
 /**
- * B35: a file Desk's agent puts on Desk's desk shows it while this window
- * shows Desk; on any other screen nothing moves, and the tab waits on the desk
- * until something next opens there. Only a move of the core's count after the room opened shows it.
+ * B35: a file Desk's agent puts on the desk this window's room shows shows it
+ * while this window shows Desk; on any other screen or another thread nothing
+ * moves, and the tab waits on its desk until something next opens there. Only
+ * a move of that desk's number after the room came to it shows it.
  */
 function useDeskAgentOpens() {
-  const opened = useShellStore((s) => deskViewOf(s.rest)?.opened ?? null);
-  const seen = useRef(opened);
+  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const view = useShellStore((s) => deskViewOf(s.rest, thread));
+  const seen = useRef<DeskOpenSeen>({ thread, opened: view?.opened ?? null });
   useEffect(() => {
     const before = seen.current;
-    seen.current = opened;
-    // Only a count that grew is an open: Desk switched on again, or a core
-    // that restarted from zero, shows nothing.
-    if (opened !== null && before !== null && opened > before) useUiStore.getState().setDeskRoom(showDesk);
-  }, [opened]);
+    seen.current = { thread, opened: view?.opened ?? null };
+    // Another thread's desk coming in front, Desk switched on again, or a
+    // core that restarted from zero shows nothing (`agentOpenedHere`).
+    if (agentOpenedHere(before, thread, view)) useUiStore.getState().setDeskRoom(showDesk);
+  }, [thread, view]);
 }
 
 /**
@@ -1356,7 +1343,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
       onMission={room.mission}
       onSession={room.session}
       onCopy={(text, what) => actions.copyText(text, what)}
-      onFile={(file) => openAnswerFile(actions, file)}
+      onFile={(file, external) => actions.openFileLink(file, external)}
       place={place}
     />
     </>
@@ -1448,7 +1435,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
       onMission={room.mission}
       onSession={room.session}
       onCopy={(text, what) => actions.copyText(text, what)}
-      onFile={(file) => openAnswerFile(actions, file)}
+      onFile={(file, external) => actions.openFileLink(file, external)}
       place={place}
     />
     )}

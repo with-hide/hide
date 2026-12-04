@@ -27,6 +27,7 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 10px;
+  --radius-dialog: 12px;
   --radius-xl: 16px;
   --text-micro: calc(11px * var(--interface-scale, 1));
   --text-caption: calc(12px * var(--interface-scale, 1));
@@ -34,6 +35,7 @@
   --text-subhead: calc(14px * var(--interface-scale, 1));
   --text-title: calc(15px * var(--interface-scale, 1));
   --text-headline: calc(18px * var(--interface-scale, 1));
+  --radius-reply-bar-agent: 3px;
 }
 
 @theme inline {
@@ -45,6 +47,7 @@
   --color-popover-nested: var(--popover-nested);
   --color-popover-foreground: var(--popover-foreground);
   --color-dialog: var(--dialog);
+  --color-dialog-border: var(--dialog-border);
   --shadow-raised: var(--elevation-raised);
   --shadow-overlay: var(--elevation-overlay);
   --shadow-modal: var(--elevation-modal);
@@ -276,7 +279,7 @@
   --size-bot-face-large: 44px;
   --size-bot-face-badge-message: 10px;
   --size-selected-edge: 2px;
-  --size-reply-bar-dot-ring: 1.5px;
+  --size-reply-bar-badge-ring: 1.5px;
   --size-desk-composer-text-max: 160px;
   --size-tool-rail: 48px;
   --size-tool-rail-button: 40px;
@@ -586,6 +589,7 @@
   --popover-nested: var(--gray-100);
   --popover-foreground: var(--foreground);
   --dialog: var(--gray-100);
+  --dialog-border: var(--gray-91);
   --elevation-raised: 0 1px 2px 0 rgb(16 17 18 / 0.05), 0 2px 8px -2px rgb(16 17 18 / 0.08);
   --elevation-overlay: 0 0 0 1px rgb(16 17 18 / 0.06), 0 8px 24px -4px rgb(16 17 18 / 0.16);
   --elevation-modal: 0 0 0 1px rgb(16 17 18 / 0.06), 0 24px 64px -8px rgb(16 17 18 / 0.24);
@@ -721,10 +725,11 @@
   --popover: var(--gray-26);
   --popover-nested: var(--gray-31);
   --popover-foreground: var(--foreground);
-  --dialog: var(--gray-26);
+  --dialog: var(--gray-23);
+  --dialog-border: var(--gray-31);
   --elevation-raised: 0 1px 2px 0 rgb(0 0 0 / 0.5);
   --elevation-overlay: 0 0 0 1px rgb(255 255 255 / 0.08), 0 24px 64px -8px rgb(0 0 0 / 0.7);
-  --elevation-modal: 0 0 0 1px rgb(255 255 255 / 0.08), 0 24px 64px -8px rgb(0 0 0 / 0.7);
+  --elevation-modal: 0 18px 40px rgb(0 0 0 / 0.45);
   --scrim: rgb(0 0 0 / 0.6);
   --raised: var(--gray-29);
   --primary: var(--accent-choice-lime);
@@ -859,6 +864,7 @@
   --popover: var(--gray-100);
   --popover-nested: var(--gray-100);
   --dialog: var(--gray-100);
+  --dialog-border: var(--slate-91-5);
   --raised: var(--gray-100);
   --muted: var(--slate-96-5);
   --muted-foreground: var(--slate-52);
@@ -884,7 +890,8 @@
   --card: var(--slate-26);
   --popover: var(--slate-29);
   --popover-nested: var(--slate-34);
-  --dialog: var(--slate-29);
+  --dialog: var(--slate-26);
+  --dialog-border: var(--slate-32);
   --raised: var(--slate-32);
   --muted: var(--slate-26);
   --muted-foreground: var(--slate-68);

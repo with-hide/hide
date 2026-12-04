@@ -55,8 +55,9 @@ function initial(): HideBotsModel {
 function row(model: HideBotsModel): DeskThreadRow | null {
   if (!model.post) return null;
   const answered = model.replied;
+  const replyAt = answered ? model.post.at + REPLIES_AFTER_MS : undefined;
   return {
-    number: 1, bot: MADE_BOT, opener: { kind: "operator" }, at_unix_ms: model.post.at, last_at_unix_ms: model.post.at + (answered ? REPLIES_AFTER_MS : 0), agent: "claude",
+    number: 1, bot: MADE_BOT, opener: { kind: "operator" }, at_unix_ms: model.post.at, last_at_unix_ms: replyAt ?? model.post.at, last_reply_at_unix_ms: replyAt, agent: "claude",
     title: model.post.text, text: model.post.text, text_cut: false, files: 0, attachments: [], preview: answered ? { kind: "text", text: REPLY } : null, summary: null,
     replies: answered ? 1 : 0, sessions: answered ? 1 : 0, state: answered ? "done" : "thinking", wait: null, unread: false, mark: answered ? "done" : "going", mark_read: false, blocked: null, rev: answered ? 2 : 1,
   };

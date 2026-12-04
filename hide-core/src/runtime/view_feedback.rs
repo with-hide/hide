@@ -2207,7 +2207,10 @@ mod tests {
                 Ok((id, true))
             })
             .unwrap();
-        let open = crate::workspace_control::Action::OpenFile { path: path.into() };
+        let open = crate::workspace_control::Action::OpenFile {
+            path: path.into(),
+            source: false,
+        };
         runtime.stamp_control_opener(&key, "recipient", &open, &view);
         view
     }
@@ -2278,6 +2281,7 @@ mod tests {
         let checkout = crate::workspace_control::checkout_caller_id(&"a".repeat(32), CHECKOUT);
         let open = crate::workspace_control::Action::OpenFile {
             path: "src/login.ts".into(),
+            source: false,
         };
         assert!(guard.opener_of_pane("sender").is_none());
         guard.stamp_control_opener(&key(), &checkout, &open, &view);

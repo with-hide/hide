@@ -13,6 +13,8 @@ import { SessionChipProvider } from "./components/desk/session-chip";
 import { ThreadPanel } from "./components/desk/thread-panel";
 import type { DeskSessionRef } from "./desk";
 import { useSessionChipSource } from "./sessionChipSource";
+import { LinkOpenContext, type LinkOpener } from "./linkOpen";
+import { holdsCommandKey } from "./host";
 
 /** The same session panel Desk uses, over a pane's still-mounted terminal. */
 export function PaneConversation({ paneId, actions }: { paneId: string; actions: Actions }) {
@@ -29,7 +31,9 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   const onSession = useCallback((session: DeskSessionRef) => { if (session.pane_id) actions.openListedAgent(session.pane_id); }, [actions]);
   // A name in the conversation shows the same card on a rest as in Desk's, Desk on or off.
   const chips = useSessionChipSource(onSession);
-  return <SessionChipProvider source={chips}><ThreadPanel
+  // A link in the conversation is this pane's, as one its terminal prints.
+  const linkOpener = useMemo<LinkOpener>(() => ({ open: (url, modifier) => actions.openClickedLink(url, modifier, paneId), modifier: holdsCommandKey }), [actions, paneId]);
+  return <LinkOpenContext.Provider value={linkOpener}><SessionChipProvider source={chips}><ThreadPanel
     job={job} paneId={paneId} actions={actions} paneConversation handedBy={handedBy} focused answer={answer} onAnswered={() => setAnswer(false)}
     asks={row?.open_asks?.items}
     onAsk={(id, status) => { const session = row ? askingSession(row) : null; if (session) actions.setMissedStatus(session, id, status); }}
@@ -40,11 +44,11 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
       const holder = location ? { device_id: output.device_id ?? location.device, path: output.checkout ?? location.checkout } : null;
       if (output.kind === "page" && holder && actions.openPageView(paneId, output.id, holder)) return;
       if (output.url) actions.openLink(output.url, false, paneId);
-      else if (output.path && location) actions.openThreadFile({ kind: "project", path: output.path, device: output.device_id ?? location.device, root: output.checkout ?? location.checkout }, paneId);
+      else if (output.path && location) actions.openFileLink({ kind: "project", path: output.path, device: output.device_id ?? location.device, root: output.checkout ?? location.checkout }, false, paneId);
     }}
     onMission={(id) => actions.openMission(id)}
     onSession={onSession}
     onCopy={(text, what) => actions.copyText(text, what)}
-    onFile={(file) => actions.openThreadFile(file, paneId)} place={place}
-  /></SessionChipProvider>;
+    onFile={(file, external) => actions.openFileLink(file, external, paneId)} place={place}
+  /></SessionChipProvider></LinkOpenContext.Provider>;
 }

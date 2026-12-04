@@ -28,6 +28,8 @@ function readable() {
     '--background': color('#000000', '#FFFFFF', {value: '#0D191B', light: '#F6F8F8'}),
     '--sidebar': color('#000000', '#FFFFFF'),
     '--card': color('#000000', '#FFFFFF'),
+    '--dialog': color('#000000', '#FFFFFF'),
+    '--foreground': color('#FFFFFF', '#000000'),
     '--muted-foreground': color('#FFFFFF', '#000000'),
     '--subtle-foreground': {type: 'alias', value: '--muted-foreground'},
     '--status-seen': color('#FFFFFF', '#000000'),
@@ -65,6 +67,17 @@ test('a secondary grey is checked on the background, the sidebar and a card', ()
   assert.ok(found.every(line => line.includes('light') && line.includes('on --card')), found.join('\n'));
 });
 
+test('body and secondary text must remain readable on a modal surface', () => {
+  const tokens = readable();
+  tokens['--dialog'] = color('#000000', '#FFFFFF', {value: '#888888', light: '#FFFFFF'});
+  assert.deepEqual(failures(tokens), [
+    'hide dark: --foreground #FFFFFF on --dialog #888888 is 3.54:1',
+    'hide dark: --muted-foreground #FFFFFF on --dialog #888888 is 3.54:1',
+    'hide dark: --subtle-foreground #FFFFFF on --dialog #888888 is 3.54:1',
+    'hide dark: --status-seen #FFFFFF on --dialog #888888 is 3.54:1',
+  ]);
+});
+
 const fill = (alpha, light) => ({type: 'fill', value: {step: '--white', alpha}, light: {step: '--black', alpha: light}});
 
 function layered() {
@@ -81,6 +94,7 @@ function layered() {
     '--popover': step('#232427', '#FFFFFF'),
     '--popover-nested': step('#2F3033', '#FFFFFF'),
     '--dialog': step('#232427', '#FFFFFF'),
+    '--dialog-border': step('#393A3E', '#D9DBDD'),
     '--border': step('#393A3E', '#D9DBDD'),
     '--secondary': fill(0.06, 0.045),
     '--accent': fill(0.05, 0.04),
@@ -119,6 +133,14 @@ test('a menu opened inside a modal has to stand a step above the modal, in Dark;
     'neutral dark: --popover-nested on --dialog: #232427 on #232427 is 1.00:1, under 1.15:1',
     'hide dark: --popover-nested on --dialog: #232427 on #232427 is 1.00:1, under 1.15:1',
   ]);
+});
+
+test('a modal border must stand apart from its surface in both modes', () => {
+  const tokens = layered();
+  tokens['--dialog-border'] = {type: 'alias', value: '--dialog'};
+  const found = layerFailures(tokens);
+  assert.equal(found.length, 4);
+  assert.ok(found.every(line => line.includes('--dialog-border on --dialog') && line.endsWith('under 1.2:1')), found.join('\n'));
 });
 
 test('a see-through fill is checked over every surface it can sit on, each composited on its own', () => {

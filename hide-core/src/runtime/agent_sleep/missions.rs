@@ -265,10 +265,7 @@ impl Runtime {
             {
                 self.save_missions();
             }
-            let conducts = self.missions.book.missions.iter().any(|mission| {
-                mission.status.open() && mission.conductor.agent_id.as_deref() == Some(&child.id)
-            });
-            if conducts {
+            if self.missions.book.conducts_open(&child.id) {
                 continue;
             }
             let origin = Origin::Report {
@@ -319,11 +316,7 @@ impl Runtime {
                 "agent_id": agent, "code": code,
             }));
         }
-        let conducts =
-            self.missions.book.missions.iter().any(|open| {
-                open.status.open() && open.conductor.agent_id.as_deref() == Some(agent)
-            });
-        if conducts {
+        if self.missions.book.conducts_open(agent) {
             return;
         }
         let origin = Origin::Record {
@@ -387,7 +380,8 @@ impl Runtime {
             return false;
         };
         let mut budget = ends_left(&self.snapshot.ui_state.agent_sleep);
-        let letters = crate::agent_sleep::LetterWaits::of(&ledger);
+        let letters = crate::agent_sleep::PaneSessions::letters(&ledger);
+        let conductors = crate::agent_sleep::PaneSessions::conductors(&ledger, &self.missions.book);
         let mut on_screen: HashMap<Option<String>, HashSet<String>> = HashMap::new();
         let mut changed = false;
         let mut kept = Vec::new();
@@ -417,7 +411,13 @@ impl Runtime {
                     None => {}
                 }
             }
-            let verdict = self.mission_sleep_verdict(&actor, &letters, &mut on_screen, now_unix_ms);
+            let verdict = self.mission_sleep_verdict(
+                &actor,
+                &letters,
+                &conductors,
+                &mut on_screen,
+                now_unix_ms,
+            );
             match verdict {
                 Verdict::Keep => kept.push(mark),
                 Verdict::Drop(why) => {
@@ -453,12 +453,14 @@ impl Runtime {
     /// Whether the agent `actor` registers may be put to sleep now for its
     /// mark (D-18): the pane menu's rules, the same session still in its
     /// pane, and nothing that keeps every automatic sleep off it
-    /// (`agent_sleep::Awake`: the operator's screen, a letter waiting for it)
+    /// (`agent_sleep::Awake`: the operator's screen, a letter waiting for it,
+    /// an open mission it conducts, which it may have opened since its mark)
     /// but a refused end's hour, which a mark does not wait (D-19).
     fn mission_sleep_verdict(
         &self,
         actor: &crate::delivery::Actor,
-        letters: &crate::agent_sleep::LetterWaits,
+        letters: &crate::agent_sleep::PaneSessions,
+        conductors: &crate::agent_sleep::PaneSessions,
         on_screen: &mut HashMap<Option<String>, HashSet<String>>,
         now_unix_ms: u64,
     ) -> Verdict {
@@ -520,8 +522,12 @@ impl Runtime {
             backoff_until: &HashMap::new(),
             letters,
             queued: &queued,
+            conductors,
         };
-        if awake.holds(agent, now_unix_ms) || self.pane_move_holds_pane(pane) {
+        if awake.holds(agent, now_unix_ms)
+            || awake.conducts(agent)
+            || self.pane_move_holds_pane(pane)
+        {
             return Verdict::Keep;
         }
         Verdict::Sleep(pane.clone())

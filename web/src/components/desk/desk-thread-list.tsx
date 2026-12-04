@@ -2,8 +2,8 @@
 // B5-B10, B24, B46, B52; Doop page `가독성 (Slack처럼) 12-03`, RoomPost,
 // ReplyBar and FeedDivider): one post per thread, oldest first as they were
 // posted, each with my face, `나` and when, the words and the files it
-// carried, then its reply bar: the bot's face with a status dot, the
-// replies, the time and agent of the last reply, and Hide AI's line about it.
+// carried, then its reply bar: the bot's face with the status and agent,
+// the reply count, the last reply's time and Hide AI's line about it.
 // Posts minutes apart group, a day's caption heads its first post and `새 글 N`
 // the first one with an unread reply. The rows are the core's
 // (`desk_threads`); a press opens the thread at the right.
@@ -18,8 +18,6 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { mentionWords } from "../../desk";
 import { THREAD_STATE, groupsWith, sameDay, threadStateWord } from "../../deskThreads";
-import { AgentLogo } from "../../AgentLogo";
-import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
@@ -126,7 +124,8 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
  * A post's reply bar (Doop ReplyBar): the bot's face with the core's status
  * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; working grey and breathing, the
  * operator's turn orange, a seat's wait still and faint, none at rest; operator 2026-12-04), `답글 n` in bold, a seat's
- * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time and agent logo, Hide AI's
+ * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
+ * at the face's lower-right corner, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press opens
  * the thread; hovered it lights with a thin edge and `›`.
  */
@@ -144,29 +143,23 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
   const preview = previewText(row, jobs, t);
   const stopped = row.state === "stopped";
   const waiting = row.state === "waiting";
-  const showReplyTime = !waiting && row.replies > 0;
+  const showReplyDetails = !waiting && row.replies > 0;
+  const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   const projects = row.projects ?? [];
   return (
     <div className="group/bar pointer-events-auto relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={t("deskBots.row.open")} tabIndex={-1} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-bar-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" badge={{
-          mark: row.mark,
-          read: row.mark_read,
-          className: selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent",
-          "data-desk-thread-state": row.state,
-        }} />
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
+          badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }}
+          ringClassName={selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent"} />
         {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
-        {showReplyTime ? (
+        {replyAt != null ? (
           <>
             <span aria-hidden="true">·</span>
-            <span className="flex shrink-0 items-center gap-xxs">
-              <ThreadClock at={row.last_at_unix_ms} />
-              {row.agent ? <><AgentLogo kind={row.agent} className="size-(--size-icon-sm)!" /><span className="sr-only">{agentProductName(row.agent)}</span></> : null}
-            </span>
-            {preview ? <span aria-hidden="true">·</span> : null}
+            <ThreadClock at={replyAt} />
           </>
         ) : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
