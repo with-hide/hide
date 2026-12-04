@@ -26,8 +26,12 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
-    if record["type"] == "custom_message" && record["customType"] == "async-result" {
-        async_results(record, thread);
+    if record["type"] == "custom_message" {
+        if record["customType"] == "async-result" {
+            async_results(record, thread);
+        } else {
+            thread.skip("program_notice");
+        }
         return;
     }
     // Where Pi or omp compacted; its summary stays out.
@@ -38,6 +42,7 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     // A change of the model or the thinking level is written when it is
     // made, before any reply runs with it.
     match record["type"].as_str() {
+        Some("custom") => thread.skip("program_notice"),
         Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
         Some("thinking_level_change") => {
             if let Some(level) = record["thinkingLevel"].as_str() {
@@ -86,9 +91,9 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         }
         (Some("toolResult"), Value::Array(blocks)) => result(message, blocks, session, thread),
         (Some("user" | "assistant" | "toolResult"), _) => thread.unreadable("pi_message_shape"),
-        // Pi's own records (bash runs the operator typed, custom messages,
-        // the summary a compaction or a branch hands the model) are not the
-        // conversation drawn here.
+        (Some("custom"), _) => thread.skip("program_notice"),
+        // Bash runs the operator typed and compaction summaries are
+        // not the conversation drawn here.
         _ => {}
     }
 }

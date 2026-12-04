@@ -34,6 +34,14 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
         thread.compacted();
         return;
     }
+    if matches!(
+        record["method"].as_str(),
+        Some("configWarning" | "deprecationNotice")
+    ) {
+        thread.skip("program_notice");
+        return;
+    }
+
     let payload = &record["payload"];
     let paginated = header["payload"]["history_mode"] == "paginated";
     let cwd = header["payload"]["cwd"].as_str().unwrap_or_default();
@@ -50,6 +58,9 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
         (Some("response_item"), Some("message")) => message(payload, thread),
         (Some("response_item"), Some("reasoning")) => reasoning(payload, thread),
         (Some("event_msg"), Some("item_completed")) => item(payload, paginated, cwd, thread),
+        (Some("event_msg"), Some("warning" | "error" | "deprecation_notice")) => {
+            thread.skip("program_notice");
+        }
         (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
             if let Some(turn) = payload["turn_id"].as_str() {
                 thread.turn_ended(turn);
