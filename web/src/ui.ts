@@ -31,7 +31,6 @@ import type { SessionThreadSection, SessionThreadHistorySection } from "./snapsh
 /** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
 export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
 
-/** What the bot settings window shows: a new bot, or the bot `id`'s settings with `rename` putting the keyboard in its name. */
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };

@@ -157,7 +157,7 @@ export function botNumbers(numbers: readonly number[] | undefined, bot: string, 
   });
 }
 
-/** What the bot settings window holds while the operator edits it (B4, B6, B8, B9). */
+/** What the bot settings hold while the operator edits them (B4, B6, B8, B9). */
 export type BotDraft = {
   name: string;
   /** The look picked; null reads it from the name. */
