@@ -299,6 +299,8 @@ mod letter_woken {
             ]}))
             .unwrap();
         let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
+        // The label worker dates each change of state (`labels::overlay`).
+        row.changed_at_unix_ms = Some(1_000 * seq);
         row.session_id = Some("lead-session".into());
         row.row_facts = Some(crate::request_view::RowFacts {
             end: Some(end),
@@ -332,7 +334,7 @@ mod letter_woken {
 
     struct Lead {
         runtime: Runtime,
-        transitions: push::Transitions,
+        transitions: push::Rings,
     }
 
     impl Lead {
@@ -341,7 +343,7 @@ mod letter_woken {
         fn read_and_woken() -> Self {
             let mut lead = Self {
                 runtime: asking(Vec::new()),
-                transitions: push::Transitions::default(),
+                transitions: push::Rings::default(),
             };
             lead.engine(turn("idle", 1, LabelEnd::Done, "", &[]));
             lead.shown();
@@ -453,8 +455,7 @@ mod letter_woken {
             let listed = phone.agents().next().unwrap();
             assert_eq!((listed.group.as_str(), listed.asks_behind), ("done", 1));
             assert_eq!(serde_json::to_value(listed).unwrap()["asks_behind"], 1);
-            assert_eq!(notices.len(), 1, "the finish is announced ({end:?})");
-            assert_eq!(notices[0].state, push::NoticeState::Done);
+            assert!(notices.is_empty(), "a finish is never a notice ({end:?})");
 
             // Read, the question leads the row again, at rest.
             lead.runtime.set_operator_focus(Some("lead".into()));
@@ -578,7 +579,6 @@ mod letter_woken {
         );
         assert_eq!(news.detail.as_deref(), Some("판례 3건 반영 PR #41 올림"));
         assert!(!news.status_word_visible);
-        assert_eq!(notices.len(), 1, "the turn is announced once");
-        assert_eq!(notices[0].state, push::NoticeState::Done);
+        assert!(notices.is_empty(), "a finished turn is never a notice");
     }
 }

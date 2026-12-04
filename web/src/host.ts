@@ -197,6 +197,7 @@ export type HostBridge = {
   onNotificationOpen(listener: (id: string) => void): () => void;
   /** Closes the shown notifications with these ids (an agent the operator has seen); at most 64. */
   withdrawNotifications(ids: string[]): void;
+  reconcilePeerNotices?(peer: string, kept: string[]): void;
   /** Whether the system lets Hide show notifications; read on each call, at most one read at a time. */
   notificationPermission(): Promise<NotificationPermission>;
   /** Opens Hide's page of the system's notification settings (macOS). */

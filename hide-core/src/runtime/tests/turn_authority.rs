@@ -1213,7 +1213,7 @@ fn a_prompt_the_last_turn_took_is_no_draft_once_the_turn_rests() {
 /// ended. A turn the agent's session says was interrupted is no finished
 /// turn, whatever the screen says, so the row stands in no Done group and
 /// says no finished notice; a turn that finished does, keyed by its number,
-/// so the notice is said once for that turn (`push::Transitions`).
+/// so the notice is said once for that turn (`push::Rings`).
 #[test]
 fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_number() {
     for kind in ["claude", "codex"] {

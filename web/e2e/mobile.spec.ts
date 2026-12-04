@@ -4,7 +4,7 @@
 // its code over a loopback relay, lists the agents in four groups, opens a
 // detail, and its reply and quick keys reach the pane's PTY; a loopback push
 // endpoint decrypts what hided sends and proves the pause switch, the viewing
-// rule and the Seen clear; revoke, the phone limit, the seven-day revoke, the
+// rule and the legacy phone's lack of clear replay; revoke, the phone limit, the seven-day revoke, the
 // unreachable line and the empty list follow; the start sheet starts an agent
 // in a checkout and in Home and keeps its text while the phone is away; and
 // no code, credential or key reaches the log.
@@ -22,7 +22,7 @@ import http from "node:http";
 import path from "node:path";
 import { agentPane } from "./agent-pane";
 import { startFixture, type AgentFixture } from "./engine-fixture";
-import { agentIn, checkoutAt, closePane, coreLog, focusTab, openProject, sendKeys, tabOfPane, untilLogged, withControl } from "./daemon-actions";
+import { agentIn, checkoutAt, closePane, coreLog, focusTab, loggedCount, openProject, sendKeys, tabOfPane, untilLogged, withControl } from "./daemon-actions";
 import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
@@ -493,7 +493,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await phone.locator('[data-phone-back="true"]').tap();
 
     // A browser tab reports no system activity and cannot replace desktop notices,
-    // so the pause switch still sends here. Reading two clears its notice (B34).
+    // so the pause switch still sends here. Reading two ends its notice (B34).
     await choosePush(page, "app_closed");
     await work(daemon!, two);
     await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("working");
@@ -502,9 +502,12 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("needs_you");
     await page.keyboard.press("Escape");
     await expect(page.locator('[data-mobile-tab="true"]')).toHaveCount(0);
+    const withdrawal = { kind: "notice.withdrawn", phone: true };
+    const withdrawals = loggedCount(daemon, withdrawal);
     await page.locator(`nav[data-sidebar] [data-project] [data-agent-open="${two}"]`).click();
     await expect.poll(async () => readOf(await phoneFrames(phone), two), { timeout: 20_000 }).toBe(true);
     await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("seen"); // a read ask leaves Needs You (operator decision 2026-11-23)
+    await untilLogged(daemon, withdrawal, withdrawals + 1, "the earlier phone notice withdrawal");
     await page.close();
     await work(daemon!, one);
     await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("working");
@@ -513,7 +516,9 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     const closed = push.received[2]!;
     expect(closed.payload.title).toBe("Agent one");
     expect(closed.payload.state).toBe("needs_you");
-    expect(closed.payload.clear).toContain(`${closed.payload.device_id}|${two}`);
+    // This web receiver registers without notice_state. A later push carries no earlier clear.
+    expect(closed.payload.clear).toEqual([]);
+    expect(closed.payload).not.toHaveProperty("notice_state");
 
     // B28: the pane closes under an open detail; the reply bar goes inert.
     await twoRow.tap();
@@ -635,6 +640,8 @@ test("the phone caches group and row status words in the desktop language", asyn
         observer_unconfirmed: "관찰자가 경고를 확인하지 않았어요",
         letter_undelivered: "편지가 전달되지 않았어요",
         phone_paired: "새 폰이 연결됐어요",
+        notice_batch_title: "내 차례 {{count}}건",
+        notice_batch_body: "{{first}} 외 {{rest}}건",
         status_question: "확인할 것",
         status_approval: "승인",
         status_error: "막힘",

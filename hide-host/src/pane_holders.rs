@@ -177,7 +177,16 @@ fn ask(holders: &dyn PaneHolders, call: PaneCall) -> PaneAnswer {
         PaneCall::Renew { start, request } => holders.renew(&start, request).and_then(value),
         PaneCall::ShellLaunch => value(holders.shell_launch()),
         PaneCall::Terminate { pane } => holders.terminate(&pane).and_then(value),
-        PaneCall::Read { pane, lines } => holders.read(&pane, lines).and_then(text),
+        PaneCall::Read {
+            pane,
+            lines,
+            screen_within_ms,
+        } => match screen_within_ms {
+            Some(ms) => holders
+                .read_with_screen(&pane, lines, std::time::Duration::from_millis(ms))
+                .and_then(value),
+            None => holders.read(&pane, lines).and_then(text),
+        },
         PaneCall::ReadStyled { pane, read } => holders.read_styled(&pane, read).and_then(text),
         PaneCall::ReadVisible { pane } => holders.read_visible(&pane).and_then(|text| {
             value(PaneText {
@@ -412,6 +421,19 @@ mod tests {
         fn read(&self, _: &str, lines: u16) -> Result<(String, bool), HolderError> {
             Ok((format!("{lines} rows"), true))
         }
+        fn read_with_screen(
+            &self,
+            pane: &str,
+            lines: u16,
+            within: Duration,
+        ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+            assert_eq!(within, Duration::from_millis(750));
+            let (text, truncated) = self.read(pane, lines)?;
+            Ok(hide_node_link::holders::PaneRead {
+                body: hide_node_link::holders::PaneText { text, truncated },
+                screen: Some("\x1b[2mnext\x1b[0m".to_owned()),
+            })
+        }
         fn read_styled(&self, _: &str, _: StyledRead) -> Result<(String, bool), HolderError> {
             unreachable!()
         }
@@ -511,21 +533,32 @@ mod tests {
             ),
             Err(HolderError::NoPane { .. })
         ));
-        let read = answered(
+        let old_read = serde_json::from_value(serde_json::json!({
+            "ask": "read", "pane": "w1:p1", "lines": 5
+        }))
+        .unwrap();
+        let read = answered(&slot, old_read).unwrap();
+        assert_eq!(
+            read,
+            serde_json::json!({"text": "5 rows", "truncated": true})
+        );
+        let styled = answered(
             &slot,
             PaneCall::Read {
                 pane: "w1:p1".to_owned(),
                 lines: 5,
+                screen_within_ms: Some(750),
             },
         )
         .unwrap();
         assert_eq!(
-            serde_json::from_value::<PaneText>(read).unwrap(),
+            serde_json::from_value::<PaneText>(styled.clone()).unwrap(),
             PaneText {
                 text: "5 rows".to_owned(),
                 truncated: true,
             }
         );
+        assert_eq!(styled["screen"], "\x1b[2mnext\x1b[0m");
         let proof = answered(
             &slot,
             PaneCall::Proof {
