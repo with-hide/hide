@@ -17,6 +17,7 @@ import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import { PlayIcon } from "lucide-react";
+import { useAppNoticeSweep } from "./appNotices";
 
 markAppHost();
 followPhoneTheme();
@@ -57,6 +58,9 @@ function Loader() {
   const [version, setVersion] = useState<{ device: number; supported: number[] } | null>(null);
   // How many computers this phone knows: none shows the first screen, any shows the list (one opens at once, hostToOpen). Null while it is read.
   const [known, setKnown] = useState<number | null>(null);
+  // The computers kept with a credential, whose notifications the app settles while this page is in front with none open.
+  const [saved, setSaved] = useState<(PairedHost & { credential: string })[] | null>(null);
+  useAppNoticeSweep(target ? null : saved, null);
   const [settings, setSettings] = useState(false);
   const [openingNotice, setOpeningNotice] = useState(appHost() && new URLSearchParams(location.search).has("open"));
   useEffect(() => {
@@ -80,6 +84,7 @@ function Loader() {
       const open = paired ? null : hostToOpen(new URLSearchParams(location.search), hosts);
       if (open) setTarget(open);
       setKnown(hosts.length);
+      setSaved(hosts.filter((host): host is PairedHost & { credential: string } => host.credential !== null));
     }, () => { setKnown(-1); if (new URLSearchParams(location.search).has("host")) setError("storage"); });
     const followQr = () => {
       void takePairing().then((qr) => {
