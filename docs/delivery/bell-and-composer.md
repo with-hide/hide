@@ -110,6 +110,8 @@ A screen not read empty names the step that stopped it (`composer::Miss`): `no_r
 | omp | the `╰─` line | nothing, or the `⇧⇥ to change thinking effort` hint; the next prompt omp 19 predicts after a turn holds text, since omp draws it in its theme's `dim` colour, which a theme may give typed text too; a paste shows `📄 #1` |
 | Antigravity | the `>` line between the last two `─` rules, with only its status line beginning `? for shortcuts` under the bottom rule | nothing after the marker, or only text in palette grey (colour 8): the mode hint shift+tab cycles, whose words change with the mode; typed text and the paste mark are drawn in the default colour |
 
+The same declaration tells `hide pane read` whose the composer's text is ([pane commands](pane-commands.md)): a placeholder that is the agent's guess at the next prompt (`suggests`: Claude Code's dim text, Grok's italic ghost text) reads as the agent's suggestion, a fixed hint (Codex, omp, Antigravity) as nothing, and omp's composer declares `unmarked_suggestion`, since its prediction has no pen of its own, so text it holds has no author Hide can tell.
+
 A paste of many lines that an agent keeps as one mark is declared with the mark's words and how it counts the lines (`Composer::pasted`, `PasteMark`), so a brief Hide typed is read as still in the composer when the composer shows that mark alone with the brief's count: Claude Code `[Pasted text #1 +11 lines]` for twelve lines (it counts line breaks), Antigravity `[Pasted text #1 +12 lines]`, Pi `[paste #1 +12 lines]` and Grok `[Pasted: 12 lines]` (they count lines), from the same captures.
 Codex shows a paste as its text, and omp's `📄 #1` carries no count that ties it to the text, so neither declares one.
 
