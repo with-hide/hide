@@ -116,7 +116,14 @@ impl Shown<'_> {
 /// page's own new target or area is a window gateway's, never Desk's.
 fn shown_of(action: &Action) -> Result<Shown<'_>, Refusal> {
     match action {
-        Action::OpenFile { path } => Ok(Shown::File(path)),
+        // An HTML file opens as its page unless the agent asked for its
+        // source, as every open of it does (`view_layout::page_of_file`).
+        Action::OpenFile { path, source } => {
+            Ok(match crate::view_layout::page_of_file(path, *source) {
+                Some(_) => Shown::FilePage(path.clone(), ""),
+                None => Shown::File(path),
+            })
+        }
         Action::OpenBrowser {
             url,
             area_id: None,

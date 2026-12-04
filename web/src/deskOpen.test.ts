@@ -94,30 +94,31 @@ describe("what Desk opens on its own desk", () => {
 
   // Operator decision 2026-12-02 (mission-123): Desk and a terminal give the same result, so an HTML file Desk opens,
   // from the Explorer, a session's words or a closed View's tile, is its page, as a terminal's click on it opens one.
-  it("opens an HTML file of a checkout as its page, from a path or a session's output, with the keyboard following its receipt", () => {
+  it("sends an HTML file of a checkout as any file, from a path or a session's output, for the core to show as its page, the keyboard following the View that shows it", () => {
     actions.deskOpen(file("/repo/out/mockup.html"), { preview: true });
     actions.deskOpen({ kind: "output", output: output({ id: "gone", kind: "page", label: "mockup.html", checkout: null, path: "/repo/out/mockup.html" }) });
-    const page = { kind: "page", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", request_id: expect.stringMatching(/^follow:/) };
-    expect(opens()).toEqual([page, page]);
-    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), browserOpen: opens()[1]!.request_id });
+    expect(opens()).toEqual([
+      { kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false },
+      { kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: false, beside: false },
+    ]);
+    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk" }), opened: { path: "/repo/out/mockup.html", kind: "file", committed: null } });
     // Its source, where the caller chose it as the Workspace's Explorer and ⌘P do.
     sent = [];
     actions.deskOpen(file("/repo/out/mockup.html"), { preview: true, source: true });
-    expect(opens()).toEqual([{ kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false }]);
+    expect(opens()).toEqual([{ kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false, source: true }]);
   });
 
   // Operator decision 2026-12-04: each thread has its own desk; an open in a thread names it, so the core brings that
-  // thread's desk in front and puts the open on it, and the keyboard follows the receipt on that desk.
-  it("opens on the desk of the thread the room shows, naming the thread, and follows its receipt there", () => {
+  // thread's desk in front and puts the open on it, and the keyboard follows the View that shows it on that desk.
+  it("opens on the desk of the thread the room shows, naming the thread, and follows the View there", () => {
     useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 12 } });
     actions.deskOpen(mission);
     actions.deskOpen(file("/repo/out/mockup.html"));
     expect(opens()).toEqual([
       { kind: "card", thread: 12, card: { kind: "mission", mission: "m-39" } },
-      { kind: "page", thread: 12, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", request_id: expect.stringMatching(/^follow:/) },
+      { kind: "file", thread: 12, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: false, beside: false },
     ]);
-    const request = opens()[1]!.request_id as string;
-    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk/thread/12" }), browserOpen: request });
+    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "local", path: "hide:desk/thread/12" }), opened: { path: "/repo/out/mockup.html", kind: "file", committed: null } });
   });
 
   it("opens nothing, and says so only in the log, for a file outside every checkout or while Desk is off", () => {

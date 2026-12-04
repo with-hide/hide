@@ -105,6 +105,7 @@ mod herdr_import;
 mod hide_ai_devices;
 #[path = "tests/home_retire.rs"]
 mod home_retire;
+mod html_views;
 #[path = "tests/human_turn.rs"]
 mod human_turn;
 #[path = "tests/inbound.rs"]
