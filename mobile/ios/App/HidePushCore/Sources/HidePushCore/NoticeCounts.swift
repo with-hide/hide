@@ -10,10 +10,6 @@ public final class NoticeCounts {
     public static let service = "me.grab.hide.ios.notice-count"
     /// Above any count a person can read on an icon; a larger one from a computer is kept as this.
     static let maxCount = 9999
-    /// The most records one read returns: the paired computers' (`PushKeychain.maxItems`) with room for those a failed
-    /// delete or an extension's write racing a computer's removal left behind, which the app's next `prune` removes.
-    public static let maxRecords = PushKeychain.maxItems * 4
-
     private let accessGroup: String?
     private let itemService: String
 
@@ -51,38 +47,47 @@ public final class NoticeCounts {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw PushKeychainError.status(status) }
     }
 
-    /// Every computer's count, by room, at most `maxRecords` of them.
-    public func all() throws -> [String: Int] {
-        var query = base(nil)
-        query[kSecReturnAttributes as String] = true
+    /// One computer's count, read by its own key: none where it has not said one. However many records others left
+    /// behind, a paired computer's count is read whole.
+    public func count(room: String) throws -> Int? {
+        var query = base(room)
         query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = Self.maxRecords
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return [:] }
-        guard status == errSecSuccess, let rows = result as? [[String: Any]] else { throw PushKeychainError.status(status) }
-        var counts: [String: Int] = [:]
-        for row in rows {
-            guard let room = row[kSecAttrAccount as String] as? String, let data = row[kSecValueData as String] as? Data,
-                  let count = Int(String(decoding: data, as: UTF8.self)) else { continue }
-            counts[room] = count
-        }
-        return counts
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw PushKeychainError.status(status) }
+        return Int(String(decoding: data, as: UTF8.self))
     }
 
-    /// Removes the counts of computers not in `rooms`, those whose notices this phone opens, up to `maxRecords` at a
-    /// time: what a failed delete or a late write left behind goes the next time the app sets the number. Returns how many went.
-    @discardableResult
-    public func prune(keeping rooms: [String]) throws -> Int {
+    /// The icon number for the computers in `rooms` (those whose notices this phone opens, at most
+    /// `PushKeychain.maxItems`), each count read by its own key.
+    public func total(rooms: [String]) throws -> Int {
+        var counts: [String: Int] = [:]
+        for room in Set(rooms) { counts[room] = try count(room: room) }
+        return Self.total(counts, rooms: rooms)
+    }
+
+    /// The rooms that have a count kept, read by name only.
+    public func rooms() throws -> [String] {
         var query = base(nil)
         query[kSecReturnAttributes as String] = true
-        query[kSecMatchLimit as String] = Self.maxRecords
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return 0 }
+        if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess, let rows = result as? [[String: Any]] else { throw PushKeychainError.status(status) }
+        return rows.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+
+    /// Removes the counts of computers not in `rooms`, those whose notices this phone opens. Every writer calls it after its
+    /// write, so the records stay the paired computers' and those a write racing a computer's removal, or a failed delete,
+    /// left since the last write; a failed prune leaves them to the next one, and no count of a paired computer depends on
+    /// it. Returns how many went.
+    @discardableResult
+    public func prune(keeping rooms: [String]) throws -> Int {
         let kept = Set(rooms)
-        let stale = rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter { !kept.contains($0) }
+        let stale = try self.rooms().filter { !kept.contains($0) }
         for room in stale { try remove(room: room) }
         return stale.count
     }

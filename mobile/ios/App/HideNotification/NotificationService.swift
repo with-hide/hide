@@ -42,9 +42,10 @@ final class NotificationService: UNNotificationServiceExtension {
     /// The icon number once this notice's computer says how many lines its 내 차례 has: nil (the number stays) from a
     /// computer that does not say, or when the counts cannot be kept.
     static func badge(after notice: Notice, rooms: [String], counts: NoticeCounts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup())) -> Int? {
-        guard let lines = notice.needsYouLines, (try? counts.set(room: notice.room, count: lines)) != nil,
-              let all = try? counts.all() else { return nil }
-        return NoticeCounts.total(all, rooms: rooms)
+        guard let lines = notice.needsYouLines, (try? counts.set(room: notice.room, count: lines)) != nil else { return nil }
+        // What a removed computer left goes with this write; the number does not wait on it.
+        _ = try? counts.prune(keeping: rooms)
+        return try? counts.total(rooms: rooms)
     }
 
     /// Removes the delivered notices `notice` closes, then calls `done`; with nothing it could close, at once.

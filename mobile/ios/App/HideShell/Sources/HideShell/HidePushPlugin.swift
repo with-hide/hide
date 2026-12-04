@@ -260,10 +260,10 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Sets the icon number to every computer's 내 차례 count added. With the number not allowed, iOS draws none.
     private func showNumber() {
         guard let rooms = try? keychain.rooms() else { return }
-        // The counts of computers no longer paired go first, so the records stay as few as the computers.
-        _ = try? counts.prune(keeping: rooms)
-        guard let all = try? counts.all() else { return }
-        let number = NoticeCounts.total(all, rooms: rooms)
+        // The counts of computers no longer paired go, so the records stay as few as the computers; the number reads each
+        // paired computer's own and does not wait on it.
+        do { try counts.prune(keeping: rooms) } catch { CAPLog.print("notice count cleanup failed") }
+        guard let number = try? counts.total(rooms: rooms) else { return }
         if #available(iOS 16.0, *) {
             center().setBadgeCount(number) { _ in }
         } else {

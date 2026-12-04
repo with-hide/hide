@@ -127,20 +127,26 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 1, "a removed computer adds nothing")
     }
 
-    /// A count outlives its computer only until the app next sets the number: those of computers no longer paired are
-    /// removed, past the most one read returns, while the paired computers' stay (mission-126).
-    func testCountsOfComputersNoLongerPairedAreRemovedAndAReadStaysBounded() throws {
+    /// A count outlives its computer only until the next count is written, and however many such records there are, every
+    /// paired computer's count is read whole and the arriving notice's badge is right: a late write after a computer's
+    /// removal adds nothing and goes with the next write (mission-126).
+    func testCountsOfComputersNoLongerPairedGoWithTheNextWriteAndNeverHideAPairedOne() throws {
         let counts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup(), service: "me.grab.hide.ios.notice-count.test")
         let name = { (index: Int) in String(("r\(index)" + String(repeating: "q", count: 43)).prefix(43)) }
-        let paired = [name(0), name(1)]
-        let gone = (2..<(NoticeCounts.maxRecords + 7)).map(name)
-        defer { _ = try? counts.prune(keeping: []); _ = try? counts.prune(keeping: []) }
-        for one in paired + gone { try counts.set(room: one, count: 1) }
-        XCTAssertEqual(try counts.all().count, NoticeCounts.maxRecords, "one read returns at most the bound")
-        var removed = 0
-        while case let went = try counts.prune(keeping: paired), went > 0 { removed += went }
-        XCTAssertEqual(removed, gone.count)
-        XCTAssertEqual(try counts.all(), [name(0): 1, name(1): 1])
+        let gone = (2..<(PushKeychain.maxItems * 8)).map(name)
+        defer { _ = try? counts.prune(keeping: []) }
+        // Records left behind first, so a read that stopped at a bound would miss the paired computers written after them.
+        for one in gone { try counts.set(room: one, count: 7) }
+        try counts.set(room: name(0), count: 2)
+        XCTAssertEqual(try counts.total(rooms: [name(0), name(1)]), 2, "a paired computer's count past every left-behind record")
+        var notice = NoticeSealer.notice(room: name(1))
+        notice["needs_you_lines"] = 3
+        let arriving = try XCTUnwrap(Notice(json: JSONSerialization.data(withJSONObject: notice)))
+        XCTAssertEqual(NotificationService.badge(after: arriving, rooms: [name(0), name(1)], counts: counts), 5)
+        XCTAssertEqual(try counts.rooms().sorted(), [name(0), name(1)], "the write took what removed computers left")
+        try counts.set(room: gone[0], count: 7)
+        XCTAssertEqual(try counts.total(rooms: [name(0), name(1)]), 5, "a late write for a removed computer adds nothing")
+        XCTAssertEqual(try counts.prune(keeping: [name(0), name(1)]), 1)
     }
 
     /// Several lines at once are one notice worded as the desktop words it, and a tap opens 내 차례.

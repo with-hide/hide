@@ -67,7 +67,7 @@ An older device can miss a clear while offline or when no push carries it.
 
 ### Phone notices
 
-Each push to a modern app carries `notice_state: {tags, complete}` for that phone, and the authenticated app connection also carries it on connect and whenever it changes.
+Each push to a modern app carries `notice_state: {tags, complete}` for that phone, and the authenticated app connection also carries it on connect, right after `hello` and before any list, and whenever it changes, so an app that has a list from a computer and no set has it from a computer that sends none.
 On a complete state the phone closes this computer's turn notices absent from the set.
 If the full set cannot fit within the transport budget, the sender sets `complete: false` with an empty list and the phone makes no withdrawals from that frame.
 The phone app's reconciliation, including the operating system's background delivery limits, is owned by the companion app.

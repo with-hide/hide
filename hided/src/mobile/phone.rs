@@ -1171,7 +1171,6 @@ async fn run(
     let mut meta = mobile.subscribe_meta();
     let mut notice_moves = mobile.subscribe_notice_moves();
     notice_moves.mark_changed();
-    let mut last_notice_state = None;
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
     let mut open = Open::default();
     let mut catalog = mobile.subscribe_catalog();
@@ -1236,18 +1235,23 @@ async fn run(
     let mut agents_omitted = 0;
     let (agents, omitted) = agents_frame(&projection.borrow_and_update());
     note_agents_omitted(phone_id, &mut agents_omitted, omitted);
+    // A phone that reads `notice_state` gets this computer's set before any
+    // list (mission-126): a list that comes with no set before it is then a
+    // computer's that sends none, and the app closes by its lists only there.
+    let mut last_notice_state = mobile.phone_notice_state(phone_id);
     let first = [
-        hello,
-        meta_frame(&meta.borrow_and_update()),
-        agents,
-        missions_frame(&missions.borrow_and_update()),
-        prs_frame(&prs.borrow_and_update()),
-        automations_frame(&automations.borrow_and_update()),
+        Some(hello),
+        last_notice_state.clone(),
+        Some(meta_frame(&meta.borrow_and_update())),
+        Some(agents),
+        Some(missions_frame(&missions.borrow_and_update())),
+        Some(prs_frame(&prs.borrow_and_update())),
+        Some(automations_frame(&automations.borrow_and_update())),
         // An addition: an older bundle passes an unknown frame by, and draws
         // no bot tab (PRD Hide Bot 2 B35).
-        super::bots::bots_frame(&bots.borrow_and_update()),
+        Some(super::bots::bots_frame(&bots.borrow_and_update())),
     ];
-    for frame in &first {
+    for frame in first.iter().flatten() {
         if !send_frame(socket, frame, phone_id).await {
             return;
         }
@@ -3709,6 +3713,76 @@ mod tests {
         // them.
         let frame = rows_frame(&terminal_key(), "\x1b[0mEND", true, 200, false);
         assert_eq!(frame["more"], true);
+    }
+
+    /// mission-126: a phone that reads `notice_state` is sent this computer's
+    /// set before any list, so the app can tell a computer that sends a set
+    /// from one that sends none by the time a list comes; a phone that does
+    /// not read it gets no such frame.
+    #[tokio::test]
+    async fn a_phone_reading_notice_state_gets_the_set_before_any_list() {
+        use hide_relay_protocol::noise::{NoiseKeypair, Session};
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        let mut credentials = Vec::new();
+        for reads in [true, false] {
+            let code = {
+                let mut inner = mobile.lock();
+                inner.phones.new_code(super::super::now_ms());
+                inner.phones.code().unwrap().0.to_owned()
+            };
+            let (record, credential) = mobile.pair(&code, "Phone").unwrap();
+            let registration = serde_json::from_value(json!({
+                "token": "ab".repeat(32), "environment": "sandbox", "p256dh": "key", "auth": "secret",
+            }))
+            .unwrap();
+            assert!(mobile.lock().phones.set_registration(
+                &record.id,
+                super::super::phones::Way::Apns(registration),
+                super::super::store::Opens { own: reads, list: reads, notice_state: reads },
+            ));
+            credentials.push((reads, credential));
+        }
+        for (id, (reads, credential)) in (1u32..).zip(credentials) {
+            let key = NoiseKeypair::generate().unwrap();
+            let mut responder = Session::responder(&key, id).unwrap();
+            let mut phone = Session::initiator(&key.public_key(), id).unwrap();
+            responder
+                .read_handshake(&phone.write_handshake().unwrap())
+                .unwrap();
+            phone
+                .read_handshake(&responder.write_handshake().unwrap())
+                .unwrap();
+            let (incoming, rx) = mpsc::channel(8);
+            let (tx, mut outgoing) = mpsc::channel(32);
+            let socket = Socket::new(responder, rx, tx, id, Road::Relay);
+            let auth = json!({"client_kind": "phone", "token": credential});
+            let task = tokio::spawn(serve_socket(socket, auth, Arc::clone(&mobile), u64::from(id), String::new()));
+            let mut kinds = Vec::new();
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while kinds.last().map(String::as_str) != Some("bots") {
+                    let Some(super::super::relay::Output::Frame { bytes, .. }) = outgoing.recv().await
+                    else {
+                        panic!("the relay connection closed");
+                    };
+                    if let Some(plain) = phone.recv_message(&bytes, 0).unwrap() {
+                        let frame: Value = serde_json::from_slice(&plain).unwrap();
+                        kinds.push(frame["type"].as_str().unwrap().to_owned());
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            task.abort();
+            drop(incoming);
+            let at = |kind: &str| kinds.iter().position(|seen| seen == kind);
+            if reads {
+                assert!(at("notice_state").unwrap() < at("agents").unwrap(), "{kinds:?}");
+            } else {
+                assert_eq!(at("notice_state"), None, "{kinds:?}");
+            }
+        }
     }
 
     /// A frame past the relay's message is never handed to the relay, which

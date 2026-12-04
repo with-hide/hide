@@ -3,8 +3,22 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computerTurn, presenceTurn, resetSettled, settleComputer, sweepComputers, SWEEP_LISTEN_MS, useAppNoticeSweep, type SweepWatch } from "./appNotices";
-import type { Presence } from "./presence";
+import { watchHost, type Presence } from "./presence";
 import { LEGACY_OWN_GROUPS, withOwnFrame, type AgentGroup, type OwnKnown, type PhoneAgent, type ServerFrame } from "./protocol";
+
+/** The sockets the real watcher opened; each is a stand-in the test speaks for as the computer. */
+const sockets = vi.hoisted(() => [] as { onmessage: ((event: { data: string }) => void) | null }[]);
+vi.mock("./relaySocket", () => ({
+  RelaySocket: class {
+    readyState = 1;
+    onopen: unknown = null;
+    onmessage: unknown = null;
+    onclose: unknown = null;
+    constructor() { sockets.push(this as never); }
+    send() {}
+    close() {}
+  },
+}));
 
 // mission-126: the app closes a notification whose line left its computer's 내 차례 when the app opens, only that computer's,
 // only a line's, only once its list came and only where the list is whole, and sets the icon number to every computer's
@@ -189,6 +203,24 @@ describe("the sweep when the app opens", () => {
     await flush();
     expect(settles.at(-1), "its whole turn counts it").toEqual({ room: MINI, close: ["mac|w9:p1"], count: 0 });
     expect(watched.has(MINI), "every frame came").toBe(false);
+    stop();
+  });
+
+  it("closes by a computer's set of what stands from the first list on, as that computer sends its frames", async () => {
+    sockets.length = 0;
+    // A batch whose lines were answered while another line (w3:p1) still waits, and the same batch tag from another computer.
+    delivered = [{ room: MINI, tag: "hide:list|1234-1" }, { room: MINI, tag: "mac|w3:p1" }, { room: MAC, tag: "hide:list|1234-1" }];
+    const stop = sweepComputers([host(MAC), host(MINI)], MAC, rooms, watchHost);
+    const send = async (frame: unknown) => { sockets[0]!.onmessage!({ data: JSON.stringify(frame) }); await flush(); };
+    // hided's order on connect: hello, the set, then the lists (hided/src/mobile/phone.rs, `run`).
+    await send({ type: "hello" });
+    await send({ type: "notice_state", tags: ["mac|w3:p1"], complete: true });
+    await send({ type: "meta" });
+    await send({ type: "agents", groups: groups(["w3:p1"]), devices: [], omitted: 0 });
+    for (const frame of [{ type: "missions", items: [], failed: false, asks: [], asks_omitted: 0 }, { type: "prs" }, { type: "automations", items: [], asks: [], looks: [], asks_omitted: 0, looks_omitted: 0 }, { type: "bots", bots: [], rows: [], asks: [] }]) await send(frame);
+    expect(settles.map((settle) => settle.close), "every settle by the set, the first included").toEqual(settles.map(() => ["hide:list|1234-1"]));
+    expect(settles.every((settle) => settle.room === MINI)).toBe(true);
+    expect(settles.at(-1)).toEqual({ room: MINI, close: ["hide:list|1234-1"], count: 1 });
     stop();
   });
 
