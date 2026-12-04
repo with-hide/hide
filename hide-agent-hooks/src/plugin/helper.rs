@@ -380,7 +380,11 @@ fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
         hide_agent_hooks::plan_record::record_refusal(home, runtime, pane, refused);
         return json!({ "deny": refused.reason() });
     }
-    let Some(pane) = pane.filter(|_| !input.guard_only) else {
+    // The opener guard holds in a pane and in a Hide Bot seat (ADR 0068).
+    let Some(pane) = pane
+        .or_else(hide_agent_hooks::pane::caller)
+        .filter(|_| !input.guard_only)
+    else {
         return json!({});
     };
     let Some(program) = workspace_context::cli_program() else {

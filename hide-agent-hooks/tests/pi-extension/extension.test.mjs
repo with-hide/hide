@@ -25,6 +25,8 @@ const LOG = process.env.HIDE_EXTENSION_HELPER_LOG;
 const ANSWERS = process.env.HIDE_EXTENSION_HELPER_ANSWERS;
 
 const PANE = { HIDE_PANE_ID: "w1:p1" };
+// A Hide Bot seat's agent names no pane and carries the reference the core handed the seat (ADR 0068).
+const SEAT = { HIDE_CAP_REF: "/state/pane-capabilities/seat.json" };
 const NESTED = ["OMPCODE", "PI_SESSION_ID"];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The global instruction guard's corpus, which the helper's guard is run on too (`src/global_guard.rs`), with
@@ -140,7 +142,7 @@ async function extension(env = PANE) {
   rmSync(LOG, { force: true });
   answers = {};
   answer({});
-  for (const key of [...Object.keys(PANE), ...NESTED]) delete process.env[key];
+  for (const key of [...Object.keys(PANE), ...NESTED, ...Object.keys(SEAT)]) delete process.env[key];
   Object.assign(process.env, env);
   // A fresh module per test: omp shares the module between its sessions, and a test must not.
   loads += 1;
@@ -256,7 +258,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 16 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 17 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -538,6 +540,25 @@ test("a headless run and an unsaved session take no letters", async () => {
   assert.equal(made("prompt").length, 0);
 });
 
+test("a Hide Bot seat's agent, in its host's RPC mode, gets the guidance and Memory a pane's TUI gets", async () => {
+  const rpc = { hasUI: true, mode: "rpc" };
+  const host = await extension(SEAT);
+  answer({ start: { context: "HIDE-GUIDANCE" } });
+  await host.emit("session_start", sample("session_start").event, context("session_start", rpc));
+  await until("start");
+  answer({ prompt: { context: "MEMORY-PROMPT", letters: [] } });
+  const result = await prompt(host, "Fix it", context("before_agent_start", rpc));
+  assert.match(result?.message?.content ?? "", /HIDE-GUIDANCE/);
+  assert.match(result.message.content, /MEMORY-PROMPT/);
+  const [call] = await until("prompt");
+  assert.equal(call.env.HIDE_PANE_ID, undefined);
+  // In a pane, the same RPC session is another program's, and takes nothing.
+  const pane = await extension();
+  await started(pane, "");
+  answer({ prompt: { context: "MEMORY-PROMPT", letters: [] } });
+  assert.equal(await prompt(pane, "x", context("before_agent_start", rpc)), undefined);
+});
+
 test("a session file counts when it is absolute on either system, and not when it is relative", async () => {
   // Windows names its session files `C:\...` or `\\server\share\...`; the check is on the string, so it holds on every system.
   const absolute = [
@@ -598,7 +619,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 16 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 17 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -623,7 +644,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 16 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 17 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

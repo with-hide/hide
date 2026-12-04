@@ -1194,11 +1194,8 @@ fn run_hook(arguments: &[String], started: Instant) {
     };
     // Claude Code's hook inside Grok leaves the letters where they are: the
     // session that runs it is not the pane's Claude Code.
-    // A Hide Bot seat's letters come with its thread's next turn, which the
-    // core hands it, so its hook never takes one (ADR 0068).
-    let takes_letters = !hide_agent_hooks::pane::in_seat()
-        && (runtime != Some(AgentRuntime::ClaudeCode)
-            || hide_agent_hooks::runtime::takes_letters(|name| std::env::var_os(name)));
+    let takes_letters = runtime != Some(AgentRuntime::ClaudeCode)
+        || hide_agent_hooks::runtime::takes_letters(|name| std::env::var_os(name));
     let pulls = event == HookEvent::UserPromptSubmit && prompt_hook && takes_letters;
     let memory_runtime = runtime.filter(|_| memory_injection);
     // What the session's start did not give it, which this prompt asks for
