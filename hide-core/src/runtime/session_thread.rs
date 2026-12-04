@@ -4725,11 +4725,20 @@ mod tests {
                 "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":true,\"value\":{"}}]})
         };
         let updates = vec![
-            call("a", "hide letter reply letter-7 --intent approach-ok --body OK 2>&1 | head -c 20"),
+            call(
+                "a",
+                "hide letter reply letter-7 --intent approach-ok --body OK 2>&1 | head -c 20",
+            ),
             cut("a"),
-            call("b", "hide letter reply letter-3 --intent old --body OK 2>&1 | head -c 20"),
+            call(
+                "b",
+                "hide letter reply letter-3 --intent old --body OK 2>&1 | head -c 20",
+            ),
             cut("b"),
-            call("c", "hide letter send review --kind request --intent ask --body 봐줘 | head -c 20"),
+            call(
+                "c",
+                "hide letter send review --kind request --intent ask --body 봐줘 | head -c 20",
+            ),
             cut("c"),
         ];
         let read = ReadPage::of(

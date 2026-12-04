@@ -2155,18 +2155,22 @@ impl Core {
     /// Where each session a page of a thread names runs now, as the
     /// desktop's thread page places them (`ThreadPage::sessions`): a
     /// letter's addressee, a spawn's new agent and a letter's sender, for
-    /// the phone's conversation. Only the ledger's handle is taken under the
-    /// lock; the names are found in it after the lock is let go.
+    /// the phone's conversation; first each reply whose answer the record
+    /// does not hold is addressed by the letter it sent, the same lookup the
+    /// desktop's page reader makes (`address_replies`). Only the ledger's
+    /// handle is taken under the lock; the names are found in it after the
+    /// lock is let go.
     pub fn thread_sessions(
         &self,
         updates: &[serde_json::Value],
-        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        parts: &mut std::collections::BTreeMap<String, hide_session::thread::HideCall>,
     ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
         if !check_owner_thread(self, "thread_sessions") {
             return std::collections::BTreeMap::new();
         }
         let (ledger, node) = lock_recover(&self.runtime).thread_places();
         ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
+            crate::runtime::address_replies(parts, &ledger);
             crate::runtime::page_sessions(updates, parts, &ledger, &node)
         })
     }

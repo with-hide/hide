@@ -176,6 +176,13 @@ pub struct Entry {
     update: Value,
 }
 
+#[cfg(test)]
+impl Entry {
+    pub fn new(id: u64, update: Value) -> Self {
+        Self { id, update }
+    }
+}
+
 /// What a frame carries of some entries, as `form` says.
 #[derive(Debug, Default, PartialEq)]
 pub struct Page {
@@ -1293,6 +1300,13 @@ pub fn named_sessions(page: &Page) -> (Vec<Value>, BTreeMap<String, HideCall>) {
         .parts
         .iter()
         .filter(|(_, part)| match part {
+            // A reply that names no one yet is one the core may address
+            // from the letter it sent (`Core::thread_sessions`).
+            HideCall::Letter {
+                to: None,
+                reply_to: Some(_),
+                ..
+            } => true,
             HideCall::Letter { to, .. } => short(to.as_deref()),
             HideCall::Spawn { name, .. } => short(name.as_deref()),
             _ => false,
