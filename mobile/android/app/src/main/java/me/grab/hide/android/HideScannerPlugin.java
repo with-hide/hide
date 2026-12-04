@@ -70,20 +70,28 @@ public class HideScannerPlugin extends Plugin {
             .addOnFailureListener((error) -> Log.w(TAG, "scanner module request failed (" + when + "): " + describe(error)));
     }
 
+    /** An error that is not ML Kit's, which carries no code. */
+    static final int NO_CODE = -1;
+
+    /** The ML Kit code of a scan's error ({@link MlKitException#getErrorCode}), or {@link #NO_CODE}. */
+    static int mlKitCode(Exception error) {
+        return error instanceof MlKitException ? ((MlKitException) error).getErrorCode() : NO_CODE;
+    }
+
     /**
-     * Why a scanner did not open, from Play services' state ({@link GoogleApiAvailability}'s answer) and the scan's error:
-     * Play services missing or too old outranks the error, since its module can then never come.
+     * Why a scanner did not open, from Play services' state ({@link GoogleApiAvailability}'s answer) and the error's ML
+     * Kit code: Play services missing or too old outranks the error, since its module can then never come.
      */
-    static String failure(int playServices, Exception error) {
+    static String failure(int playServices, int mlKitCode) {
         if (playServices != ConnectionResult.SUCCESS) return "play_services_missing";
-        if (error instanceof MlKitException && ((MlKitException) error).getErrorCode() == MlKitException.UNAVAILABLE) return "scanner_downloading";
+        if (mlKitCode == MlKitException.UNAVAILABLE) return "scanner_downloading";
         return "scanner_failed";
     }
 
     /** The exception's kind, its ML Kit code when it has one, and Google's message: no scanned text reaches here. */
-    static String describe(Exception error) {
-        String code = error instanceof MlKitException ? " code=" + ((MlKitException) error).getErrorCode() : "";
-        return error.getClass().getSimpleName() + code + " " + error.getMessage();
+    private static String describe(Exception error) {
+        int code = mlKitCode(error);
+        return error.getClass().getSimpleName() + (code == NO_CODE ? "" : " code=" + code) + " " + error.getMessage();
     }
 
     @PluginMethod
@@ -121,7 +129,7 @@ public class HideScannerPlugin extends Plugin {
             .addOnFailureListener((error) -> {
                 scanning = false;
                 int playServices = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(getContext());
-                String code = failure(playServices, error);
+                String code = failure(playServices, mlKitCode(error));
                 Log.w(TAG, "scanner did not open: " + code + " playServices=" + playServices + " " + describe(error));
                 if (code.equals("scanner_downloading")) fetchScanner("scan");
                 call.reject(code, code);
