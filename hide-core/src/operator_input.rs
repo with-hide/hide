@@ -536,8 +536,10 @@ pub struct PickedOn<'a> {
 /// stands on there after the downs and ups before it, and is the choice the
 /// agent's key table reads the same keys as from the first row; an Esc is the
 /// table's Esc choice wherever the highlight stands. The screen must show the
-/// ask's rows and, for an approval, the command it was asked for, and a row
-/// the table names by its words must read them. `None`, not proven, for a
+/// ask's rows and, for an approval, the command it was asked for, and the row
+/// it lands on must read a question's choice, or the words the table names
+/// it by. An approval with no command is read only for an agent whose hook
+/// names the command (`permission_by_hook`). `None`, not proven, for a
 /// question that is not one question of one pick (the record's choices then
 /// run on across questions), a permission whose command is not known, no row
 /// highlighted, another key moving first, a row the table does not name, or
@@ -598,8 +600,13 @@ pub fn picked(on: &PickedOn, visible: &str, pressed: &[&str]) -> Option<String> 
         (Ask::Permission, Some(command)) => screen.showing(command),
         _ => screen,
     };
-    let named = match (&screen.pick, place) {
-        (Some((at, words)), Some(place)) if *at == place => rows.reads(visible, place, words),
+    // The landing row reads the words the record or the table gives it: a
+    // question's choice, or a row the table names (an approve label).
+    let named = match (ask, &screen.pick, place) {
+        (Ask::Question(_), _, Some(place)) => labels
+            .get(place)
+            .is_some_and(|label| rows.reads(visible, place, label)),
+        (_, Some((at, words)), Some(place)) if *at == place => rows.reads(visible, place, words),
         _ => true,
     };
     (screen.shows(visible, None) && named).then_some(choice)
@@ -2028,6 +2035,9 @@ mod tests {
         );
         // The first row of the plan is no choice of the table: not proven.
         assert_eq!(picked(&approval, &manual, &["enter"]), None);
+        // The landing row must read the choice the record gives that place.
+        let other = "● 계속할까요?\n   1. 예\n ❯ 2. 아니요\n";
+        assert_eq!(picked(&one, other, &["enter"]), None);
         // A permission is proven only on the dialog of the command it asked.
         let dialog = |command: &str| {
             format!(
@@ -2044,6 +2054,41 @@ mod tests {
             picked(
                 &on(Ask::Permission, false, None),
                 &dialog("rm -rf build"),
+                &["enter"]
+            ),
+            None
+        );
+        // An agent whose hook names the command is read with none, but a
+        // command it does give must be the dialog's.
+        let codex = |command| PickedOn {
+            agent_kind: "codex",
+            ask: Ask::Permission,
+            labels: &[],
+            one_pick: false,
+            command,
+        };
+        let codex_dialog = |line: &str| {
+            format!(
+                "Would you like to run the following command?\n\nEnvironment: local\n\n{line}\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again (p)\n  3. No, and tell Codex what to do differently (esc)\n"
+            )
+        };
+        assert_eq!(
+            picked(&codex(None), &codex_dialog("$ cargo test"), &["enter"]).as_deref(),
+            Some("allow")
+        );
+        assert_eq!(
+            picked(
+                &codex(Some("cargo test")),
+                &codex_dialog("$ cargo test"),
+                &["enter"]
+            )
+            .as_deref(),
+            Some("allow")
+        );
+        assert_eq!(
+            picked(
+                &codex(Some("cargo test")),
+                &codex_dialog("$ cargo test --all"),
                 &["enter"]
             ),
             None
