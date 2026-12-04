@@ -144,6 +144,7 @@ pub(super) struct VerdictAsk {
     pub(super) reply: u64,
     pub(super) operator: String,
     pub(super) text: String,
+    pub(super) questions: Vec<crate::labels::DeskReplyQuestion>,
 }
 
 /// What `모두 지우기` took from Desk's waiting line.
@@ -2247,6 +2248,16 @@ impl Runtime {
         // A turn that only ran calls keeps them too, so a failed one shows what it did;
         // one that only came with items leaves them where they stand.
         if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
+            let text = turn.answer.text().to_owned();
+            let answered = state == DeskReplyState::Done
+                && !turn.cut
+                && turn.kind != hide_desk::commands::Kind::Command
+                && !text.trim().is_empty();
+            let questions = if answered {
+                self.desk_reply_questions(thread, &turn.read)
+            } else {
+                Vec::new()
+            };
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
@@ -2254,14 +2265,6 @@ impl Runtime {
             if let Some(ended) = self.desk.ended.back_mut() {
                 ended.reply = Some(id);
             }
-            // Each chip's token is kept as the chip names it, a quoted name without its quotes.
-            let text = turn.answer.text().to_owned();
-            // A reply with words, finished as the agent meant it, is read
-            // for a question once the lock is let go.
-            let answered = state == DeskReplyState::Done
-                && !turn.cut
-                && turn.kind != hide_desk::commands::Kind::Command
-                && !text.trim().is_empty();
             if answered {
                 let operator = turn
                     .message
@@ -2278,6 +2281,7 @@ impl Runtime {
                     reply: id,
                     operator,
                     text: text.clone(),
+                    questions,
                 });
             }
             let mentions = session_chips(&turn.answer);
@@ -2301,9 +2305,6 @@ impl Runtime {
                 mentions,
                 missions,
             });
-            if answered {
-                self.desk_asks_replied(thread, &turn.read, id);
-            }
             self.desk.threads.changed(thread);
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
@@ -2345,6 +2346,9 @@ impl Runtime {
         let Some(read) = read.filter(|_| self.desk.stored.settings.enabled) else {
             return false;
         };
+        // A newer reply supersedes the row's summary, but it cannot unsay a question an earlier reply conveyed.
+        let relayed = self.desk.threads.line(thread).is_some()
+            && self.desk_asks_replied(thread, &read.relayed, reply);
         let running = self
             .desk
             .seats
@@ -2356,12 +2360,16 @@ impl Runtime {
             .line_mut(thread)
             .filter(|held| held.last_reply == Some(reply))
         else {
+            if relayed {
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+            }
             crate::diagnostic!(json!({
                 "component": "desk",
                 "kind": "desk.verdict_dropped",
                 "thread": thread,
             }));
-            return false;
+            return relayed;
         };
         // A reply the operator already queued answers the question, so a
         // late verdict never puts the thread back on Needs You (review
@@ -2371,7 +2379,7 @@ impl Runtime {
             line: read.line,
             question: read.question && !running && held.queued == 0,
         };
-        if held.verdict.as_ref() == Some(&verdict) {
+        if held.verdict.as_ref() == Some(&verdict) && !relayed {
             return false;
         }
         held.verdict = Some(verdict);
@@ -3813,6 +3821,7 @@ mod tests {
         Some(crate::labels::DeskReplyRead {
             line: line.into(),
             question,
+            relayed: Vec::new(),
         })
     }
 

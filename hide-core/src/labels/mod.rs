@@ -325,6 +325,13 @@ impl TranscriptSource for NodeTranscripts {
 pub(crate) struct DeskReplyRead {
     pub(crate) line: String,
     pub(crate) question: bool,
+    pub(crate) relayed: Vec<(String, u64)>,
+}
+
+pub(crate) struct DeskReplyQuestion {
+    pub(crate) key: (String, u64),
+    pub(crate) name: String,
+    pub(crate) text: String,
 }
 
 /// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
@@ -339,6 +346,7 @@ pub(crate) fn desk_reply_job(
     reply_item: u64,
     operator: &str,
     reply: &str,
+    questions: Vec<DeskReplyQuestion>,
     done: impl FnOnce(Option<DeskReplyRead>) + Send + 'static,
 ) -> analyzer::AnalysisJob {
     use hide_session::label_transcript::{LabelEvent, LabelEventKind};
@@ -354,7 +362,7 @@ pub(crate) fn desk_reply_job(
         event(LabelEventKind::Human, operator),
         event(LabelEventKind::Assistant, reply),
     ];
-    let context = format!(
+    let mut context = format!(
         "{}{}",
         context_label::session_role(false),
         analysis::analysis_context(
@@ -364,19 +372,51 @@ pub(crate) fn desk_reply_job(
             0
         )
     );
+    let mut question_keys = Vec::with_capacity(questions.len());
+    if !questions.is_empty() {
+        let open: Vec<_> = questions
+            .into_iter()
+            .enumerate()
+            .map(|(id, question)| {
+                question_keys.push(question.key);
+                serde_json::json!({"id": format!("child-{id}"), "kind": "ask", "text": format!("{}: {}", question.name, question.text)})
+            })
+            .collect();
+        context.push_str(&analysis::redact(&format!(
+            "\n<open-missed>{}</open-missed>",
+            serde_json::Value::Array(open)
+        )));
+    }
+    let answer = analysis::turn_answer(&events);
+    let mut request = context_label::request(
+        analysis::AnalysisPhase::TurnEnd,
+        language,
+        &format!("desk/{thread}"),
+        format!("desk-{thread}-{reply_item}"),
+        &context,
+    );
+    if !question_keys.is_empty() {
+        request.system.push_str(" The open questions are from child sessions. For each whose decision or question the assistant actually put to the operator in the last answer, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.");
+    }
     analyzer::AnalysisJob {
         phase: analysis::AnalysisPhase::TurnEnd,
-        request: context_label::request(
-            analysis::AnalysisPhase::TurnEnd,
-            language,
-            &format!("desk/{thread}"),
-            format!("desk-{thread}-{reply_item}"),
-            &context,
-        ),
+        request,
         done: Box::new(move |result| {
-            done(result.ok().map(|(_, analysis)| DeskReplyRead {
-                question: analysis.end == analysis::LabelEnd::Question,
-                line: analysis.line,
+            done(result.ok().map(|(_, analysis)| {
+                let mut relayed: Vec<_> = analysis
+                    .work
+                    .iter()
+                    .flat_map(|work| work.relayed_questions(&answer))
+                    .filter_map(|id| id.strip_prefix("child-")?.parse::<usize>().ok())
+                    .filter_map(|at| question_keys.get(at).cloned())
+                    .collect();
+                relayed.sort_unstable();
+                relayed.dedup();
+                DeskReplyRead {
+                    question: analysis.end == analysis::LabelEnd::Question,
+                    line: analysis.line,
+                    relayed,
+                }
             }))
         }),
     }

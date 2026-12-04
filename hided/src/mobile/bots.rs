@@ -263,6 +263,7 @@ mod tests {
                     id: (*id).into(),
                     name: (*id).into(),
                     default: *id == "hide",
+                    rows_rev: 0,
                     look: None,
                     agent: None,
                     model: None,

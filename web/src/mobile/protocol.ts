@@ -605,6 +605,8 @@ export const NOTICE_OPENS: NoticeOpens = ["own"];
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
   id: string;
+  /** Includes changes to rows that do not fit in a frame. */
+  rows_rev?: number;
   name: string;
   /** The default bot, Hide, which wears Hide's icon. */
   default: boolean;

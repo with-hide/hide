@@ -1498,14 +1498,14 @@ impl Runtime {
             message.once = false;
             message
         });
-        let Some(mut fold) = fold else {
+        let Some(fold) = fold else {
             let Some(message) = message else {
                 return false;
             };
             self.desk_start_turn(seat, number, agent, Some(message), answer, Read::default());
             return true;
         };
-        self.desk_fold_told(number, &mut fold.read);
+        self.desk_fold_told(number, &fold.read);
         let sent = match (&message, answer) {
             (_, Some(answer)) => format!("{}\n{answer}", fold.text),
             (Some(message), None) => format!("{}\n{}", fold.text, message.text),

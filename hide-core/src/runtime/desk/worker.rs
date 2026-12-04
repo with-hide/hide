@@ -159,6 +159,7 @@ impl Reporter {
                     reply,
                     &ask.operator,
                     &ask.text,
+                    ask.questions,
                     move |read| {
                         let _ = orders.send(Order::Verdict {
                             thread,

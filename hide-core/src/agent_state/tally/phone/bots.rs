@@ -54,6 +54,8 @@ pub struct PhoneBots {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneBot {
     pub id: String,
+    /// Moves when any of this bot's rows moves, including those outside the frame.
+    pub rows_rev: u64,
     pub name: String,
     /// The default bot, Hide, which wears Hide's icon.
     pub default: bool,
@@ -246,6 +248,7 @@ fn phone_bot(
     };
     PhoneBot {
         id: bot.id.clone(),
+        rows_rev: threads.map_or(0, |of| of.rows_rev),
         name: bot.name.clone(),
         default: bot.default,
         look: bot.look,
@@ -469,6 +472,7 @@ mod tests {
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
+                rows_rev: 99,
                 unread: true,
                 turn: true,
                 counts: DeskThreadCounts {
@@ -487,6 +491,7 @@ mod tests {
         assert_eq!(ids, ["hide", "b1"]);
         let made = bots.bot("b1").unwrap();
         assert!(made.unread && made.turn && made.more);
+        assert_eq!(made.rows_rev, 99);
         assert_eq!((made.counts.asking, made.counts.active), (1, 2));
         assert_eq!(
             (made.model.as_deref(), made.effort.as_deref()),

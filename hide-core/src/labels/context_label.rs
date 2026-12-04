@@ -448,6 +448,16 @@ pub(crate) struct AskChecks {
 }
 
 impl JudgedWork {
+    /// Which already known questions the assistant actually put to the operator in this reply.
+    pub(crate) fn relayed_questions(&self, answer: &str) -> impl Iterator<Item = &str> {
+        let answer = quote_form(answer);
+        self.missed.iter().filter_map(move |line| {
+            (line.addressed_to == Some(Addressee::Operator) && line.asked_in(&answer))
+                .then_some(line.same_as.as_deref())
+                .flatten()
+        })
+    }
+
     /// The open questions a turn that ended on a question (`end`) only asked
     /// again: each line naming an open one (`same_as`) whose quoted sentence
     /// is in the turn's own answer `answer`. Empty unless Hide AI said the
@@ -1059,6 +1069,32 @@ mod tests {
         .work
         .unwrap()
         .checked(answer)
+    }
+
+    #[test]
+    fn a_relay_needs_a_quoted_child_question_put_to_the_operator() {
+        let answer = "Which signing key should the session use? Which name do you want?";
+        let ask = |quote, id, to| line("ask", quote, id, Some("decision"), Some(to));
+        let work = json!({"missed": [
+            ask("Which signing key should the session use?", Some("child-0"), "operator"),
+            ask("Which deployment branch?", Some("child-1"), "operator"),
+            ask("Which name do you want?", Some("child-2"), "parent"),
+            ask("Which name do you want?", None, "operator"),
+        ], "resolved": []});
+        let analysis = parse(
+            AnalysisPhase::TurnEnd,
+            OutputLanguage::English,
+            end_answer(work, "question"),
+        )
+        .unwrap();
+        assert_eq!(
+            analysis
+                .work
+                .unwrap()
+                .relayed_questions(answer)
+                .collect::<Vec<_>>(),
+            ["child-0"]
+        );
     }
 
     /// What a stopped turn's end reads as, decided in one place and in one

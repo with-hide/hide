@@ -37,7 +37,7 @@ export function boxKey(box: BotBox): string {
 }
 
 type Waiting =
-  | { kind: "read"; thread: number; before: number | null }
+  | { kind: "read"; thread: number; before: number | null; refresh: boolean }
   | { kind: "list"; bot: string }
   | { kind: "send"; box: string; text: string; unanswered: string };
 
@@ -71,24 +71,27 @@ function call(id: string, message: BotThreadCall, what: Waiting): boolean {
 }
 
 /** Reads the open thread's newest page, or the page before item `before`; one read per thread and window at a time. */
-export function readThread(thread: number, before: number | null = null): boolean {
+export function readThread(thread: number, before: number | null = null, refresh = false): boolean {
   for (const pending of waiting.values()) {
-    if (pending.kind === "read" && pending.thread === thread && pending.before === before) return true;
+    if (pending.kind === "read" && pending.thread === thread && pending.before === before) {
+      pending.refresh ||= refresh;
+      return true;
+    }
   }
   const page = usePhone.getState().botPage;
   if (before !== null && page?.thread === thread) patch({ botPage: { ...page, olderReading: true, olderFailed: false } });
-  return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before });
+  return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before, refresh: false });
 }
 
 /**
  * The open thread's page: read when the thread opens, and again once its row's `rev` moved past the page's or a read failed;
  * a page that is current is kept.
  */
-export function openThreadPage(thread: number, rev: number | null): void {
+export function openThreadPage(thread: number, rev: number | null, refresh = false): void {
   const page = usePhone.getState().botPage;
   if (page?.thread !== thread) patch({ botPage: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
-  else if (page.page && page.state === "ok" && !page.stale && (rev === null || page.page.row.rev === rev)) return;
-  readThread(thread);
+  else if (!refresh && page.page && page.state === "ok" && !page.stale && page.page.row.rev === rev) return;
+  readThread(thread, null, true);
 }
 
 /** A `list` from the bot's newest thread back: no thread number reaches it. */
@@ -163,10 +166,17 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
   switch (pending.kind) {
     case "read": {
       const page = state.botPage;
-      // Only the open thread's.
-      if (page?.thread !== pending.thread) return;
-      if (pending.before === null) patch({ botPage: newestPage(page, frame) });
-      else patch({ botPage: olderPage(page, frame) });
+      if (pending.before !== null) {
+        if (page?.thread === pending.thread) patch({ botPage: olderPage(page, frame) });
+        return;
+      }
+      const row = frame.ok ? (frame.value as PhoneThreadPage).row : null;
+      const room = state.botRoomOlder;
+      patch({
+        ...(page?.thread === pending.thread ? { botPage: newestPage(page, frame) } : {}),
+        ...(room && row?.bot === room.bot ? { botRoomOlder: { ...room, rows: room.rows.map((old) => old.number === row.number ? row : old) } } : {}),
+      });
+      if (pending.refresh && state.threadOpen === pending.thread) readThread(pending.thread);
       return;
     }
     case "list": {

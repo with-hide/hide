@@ -33,7 +33,7 @@ import { renderMarkdown, type InlinePart } from "./markdown";
 import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
-import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage, PhoneThreadRow } from "./protocol";
+import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage } from "./protocol";
 import { closeThread, openMission, setBotDraft, usePhone } from "./store";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
@@ -41,26 +41,22 @@ type T = ReturnType<typeof useInterfaceTranslation>["t"];
 /** How near the end, in pixels, still counts as reading the newest line. */
 const AT_END_SLACK = 48;
 
-/** The row a thread's head reads: the frame's while it lists it, else the room's older one, else the page's own. */
-function useThreadRow(thread: number): PhoneThreadRow | null {
-  const frame = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
-  const older = usePhone((s) => s.botRoomOlder?.rows.find((row) => row.number === thread) ?? null);
-  const page = usePhone((s) => (s.botPage?.thread === thread ? (s.botPage.page?.row ?? null) : null));
-  return frame ?? older ?? page;
-}
-
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const { t } = useInterfaceTranslation();
-  const row = useThreadRow(thread);
+  const listed = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
+  const older = usePhone((s) => s.botRoomOlder?.rows.find((row) => row.number === thread) ?? null);
+  const asked = usePhone((s) => s.bots?.asks?.some((ask) => ask.thread === thread) ?? false);
   const page = usePhone((s) => (s.botPage?.thread === thread ? s.botPage : null));
+  const row = listed ?? page?.page?.row ?? older;
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
   const dim = unreachable && !connected;
-  const rev = row?.rev ?? null;
-  // Opened, back in reach, or its row moved: read the page again.
+  const rev = listed?.rev ?? null;
+  const unlistedRev = listed ? null : (bot.rows_rev ?? Number(asked));
+  // A page outside the frame follows the bot's revision, even when its ask has left the list.
   useEffect(() => {
-    if (connected) openThreadPage(thread, rev);
-  }, [connected, thread, rev]);
+    if (connected) openThreadPage(thread, rev, unlistedRev !== null);
+  }, [connected, thread, rev, unlistedRev]);
   const items = page ? pageItems(page) : [];
   const through = page?.page ? Math.max(page.page.head.item, ...items.map((item) => item.id)) : null;
   // Shown here, its replies are read on the desktop too.

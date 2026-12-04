@@ -1358,6 +1358,7 @@ pub(super) mod tests {
             read: Some(crate::labels::DeskReplyRead {
                 line: "A와 B 중 고르기".into(),
                 question: true,
+                relayed: Vec::new(),
             }),
         }));
         let row = &page(&mut runtime, 1)["row"];

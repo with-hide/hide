@@ -90,6 +90,48 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
   }
 });
 
+it("refreshes a thread outside the bots frame and updates its older room row after reading", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    const frame = (rev: number, asks: PhoneBotAsk[]): ServerFrame => ({
+      type: "bots",
+      bots: [bot("deploy", { rows_rev: rev, more: true, turn: asks.length > 0 })],
+      rows: [row(20, { state: "done", mark: "done" })],
+      omitted: 1,
+      asks,
+    });
+    const unread = row(12, { unread: true });
+    const read = row(12, { mark_read: true, rev: 5 });
+    const reply = { ...page(), row: unread, items: [
+      { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
+    ] } satisfies PhoneThreadPage;
+    await serve(frame(3, [ASK]));
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    await click("[data-phone-bot-more]");
+    await answer({ ok: true, value: { rows: [unread], more: false } });
+    await click('[data-phone-thread-row="12"] button');
+    const initial = calls().length;
+    // A newer frame racing the page read queues one refresh, even if two revisions arrive.
+    await serve(frame(4, [ASK]));
+    await serve(frame(5, []));
+    expect(calls()).toHaveLength(initial);
+    await answer({ ok: true, value: reply });
+    expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
+    expect(calls()).toHaveLength(initial + 1);
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+    await answer({ ok: true, value: { ...reply, row: read } });
+    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(true);
+    await click('[data-phone-back="bot"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    await click('[data-phone-back="bots"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-ask]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 async function connect() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);

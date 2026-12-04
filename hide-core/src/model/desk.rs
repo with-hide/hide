@@ -1953,6 +1953,8 @@ pub struct DeskThreadsSection {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct DeskBotThreads {
     pub bot: String,
+    /// The latest row revision of this bot, including rows left out of a frame.
+    pub rows_rev: u64,
     /// A thread of it has a reply the operator has not read (B2).
     pub unread: bool,
     /// A thread of it stands in Needs You (B2's orange dot).
