@@ -2129,6 +2129,13 @@ class RustChange(unittest.TestCase):
             base, head = pr.git("rev-parse", "main").strip(), pr.git("rev-parse", "topic").strip()
             change = ci.Change(base, head, Path(directory))
             self.assertIn("a change inside a Windows item", ci.windows_change(name, change))
+            # A clone whose git drops or renames the `a/` `b/` prefixes reads the same file names.
+            pr.git("config", "diff.noprefix", "true")
+            pr.git("config", "diff.mnemonicPrefix", "true")
+            self.assertEqual(ci.Change(base, head, Path(directory)).hunks, change.hunks)
+            self.assertEqual(list(change.hunks), [name])
+            pr.git("config", "--unset", "diff.noprefix")
+            pr.git("config", "--unset", "diff.mnemonicPrefix")
             # A commit that cannot be read is no answer about the file, so Windows runs.
             broken = ci.Change(base, head, Path(directory))
             broken.base = "0" * 40

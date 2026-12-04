@@ -675,13 +675,16 @@ def item_end(tokens, opener, scan):
 
 class Change:
     """A pull request's change read from git: each Rust file's text on both
-    sides and the line ranges its hunks replace."""
+    sides and the line ranges its hunks replace. The prefixes are named, so a
+    clone's `diff.noprefix` or `diff.mnemonicPrefix` cannot move the names
+    the headers are read by."""
 
     def __init__(self, base, head, root=ROOT):
         self.base, self.head, self.root = base, head, root
         self.hunks, self.texts, self.modules = {}, {}, {}
         raw = subprocess.check_output(
-            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base, head, "--", "*.rs"],
+            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+             base, head, "--", "*.rs"],
             cwd=root, stderr=subprocess.PIPE,
         ).decode("utf-8", errors="replace")
         name = None
@@ -1112,6 +1115,11 @@ NAMED_LANES = (
     # and the Rust module scanner it reads a crate's test modules with.
     ("scripts/ci-repeat.py", {"repeat"}),
     ("scripts/rust_scan.py", {"repeat"}),
+    # The lines of each test of a spec, which the repeat lane's count reads to
+    # leave out a known flaky test whose own lines did not change, and its
+    # unit test, which the web package's Vitest runs in `checks`.
+    ("web/scripts/e2e-test-lines.mjs", {"repeat", "checks"}),
+    ("web/scripts/e2e-test-lines.test.mjs", {"checks"}),
     # The vt lane's own scripts; `prepare-vt-inputs.py`, which every Rust lane
     # runs through `verify-cargo.sh`, plans every lane.
     ("scripts/check-vt-build-refusals.sh", {"vt"}),
