@@ -33,6 +33,7 @@ import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot, THIS_MACHINE } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
+import { deskStore } from "./hide-bot-stack";
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -1181,7 +1182,10 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await expect(row).toHaveAttribute("data-phone-automation-state", /on|running/);
 
     // B35: the computer goes away; the list stays dimmed under the other tabs' line with its buttons off, and fills again on reconnect.
-    daemon = await live.restart(async () => {
+    // Hide Bot is switched on while it is away, for the bot automation below.
+    daemon = await live.restart(async (stateDir) => {
+      fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
       await expect(phone.locator('[data-phone-unreachable="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone notices the stopped hided by its lost socket
       await expect(phone.locator('[data-phone-automations="true"] [aria-busy="true"] [data-phone-automation]')).toHaveCount(1);
       for (const button of await phone.locator("[data-phone-automation-press]").all()) await expect(button).toBeDisabled();
@@ -1200,6 +1204,22 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     });
     await expect(phone.locator("[data-phone-automation]")).toHaveCount(2);
     await expect(phone.locator("[data-phone-automation]").nth(1).locator('[data-phone-automation-once="true"]')).toContainText(`${date.slice(5)} 09:00 · once`);
+
+    // PRD bot-automation B20: an automation that writes to a Hide Bot bot leads its line, and its page, with the bot's face and name.
+    await withControl(daemon, async (control) => {
+      control.send("desk_thread_call", { request_id: "e2e-bot", call: { bot_create: { name: "Morning triage", agent: "claude" } } });
+      control.send("automation_add", { name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } });
+    });
+    const botRow = phone.locator("[data-phone-automation]").filter({ hasText: "Triage issues" });
+    await expect(botRow).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the automation reaches the phone's frame
+    // The phone draws a bot it lists, which its bot tab asks for.
+    await phone.locator('[data-phone-tab="bots"]').tap();
+    await expect(phone.locator('[data-phone-bot="b1"]').first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
+    await phone.locator('[data-phone-tab="automations"]').tap();
+    await expect(botRow.locator('[data-phone-automation-bot="b1"]')).toContainText("Morning triage");
+    await botRow.locator('[data-slot="row-overlay-button"]').tap();
+    await expect(phone.locator('[data-phone-automation-page] [data-phone-automation-bot="b1"]')).toContainText("Morning triage");
+    await screenshot(phone, "mobile-phone-bot-automation-page");
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();

@@ -16,7 +16,7 @@ const POSTED = 1_796_000_000_000;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 /** Hide Bot switched on. */
-function deskStore(): string {
+export function deskStore(): string {
   return JSON.stringify({
     schema_version: 1,
     selection: { agent: "claude", model: null, effort: null },

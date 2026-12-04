@@ -1166,7 +1166,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
-      automations={<GlanceAutomations automations={automations} desk={desk} onOpen={(id) => actions.openAutomation(id)} onNew={() => actions.newBotAutomation(bot)} />}
+      // B5: the part is drawn only while an automation writes to this bot.
+      automations={automations.length > 0 ? <GlanceAutomations automations={automations} desk={desk} onOpen={(id) => actions.openAutomation(id)} onNew={() => actions.newBotAutomation(bot)} /> : null}
       threadLabel={threadLabel}
       onMission={(card, mission) => {
         openCard(card);

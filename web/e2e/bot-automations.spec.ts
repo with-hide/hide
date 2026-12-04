@@ -55,6 +55,10 @@ test("a bot automation is made in the form with its bot and project, stops its r
     // An agent automation beside it, as the screen lists both (B5).
     await automationCall(stack, { call: "add", name: "실패한 CI 고치기", task: "main에서 실패한 CI가 있으면 원인을 찾아 고쳐줘.", schedule: { kind: "every_hours", hours: 6, time: "09:00" }, agent: { kind: "claude" }, worktree: false, run_now: false });
     await look(page, "light");
+    // B5: a bot no automation writes to has no 자동화 part in its 개요.
+    await page.locator('[data-sidebar-bot="b1"]').click();
+    await expect(page.locator("[data-desk-glance]").first()).toBeVisible();
+    await expect(page.locator('[data-desk-glance-part="automations"]')).toHaveCount(0);
 
     await page.locator("[data-sidebar-automations]").click();
     await expect(page.locator("[data-automation-screen]")).toBeVisible();
