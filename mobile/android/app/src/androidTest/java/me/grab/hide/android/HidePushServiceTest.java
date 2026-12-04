@@ -114,9 +114,13 @@ public class HidePushServiceTest {
         throw new AssertionError("the system never listed the expected notifications: " + tags(active));
     }
 
+    /** The tags the notifications were given: a computer's own (kept in its extras), else the app's. */
     private static List<String> tags(List<StatusBarNotification> active) {
         List<String> tags = new ArrayList<>();
-        for (StatusBarNotification notification : active) tags.add(notification.getTag());
+        for (StatusBarNotification notification : active) {
+            String kept = notification.getNotification().extras.getString(Notices.TAG);
+            tags.add(kept != null ? kept : notification.getTag());
+        }
         return tags;
     }
 
