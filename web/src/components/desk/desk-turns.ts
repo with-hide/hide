@@ -145,28 +145,31 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
     at = end;
   };
   const place = (line: DeskTurnLine, index: number, cut: number) => {
-    if (line.kind === "tool" && (line.call as AcpToolCallFields)._meta?.hide?.background_start) return;
-    words(cut);
     switch (line.kind) {
       case "tool": {
         const update = line.call as AcpSessionUpdate;
         if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+          words(cut);
           segment.push({ kind: "agent", id: `${source.key}~p${index}`, message: null, text: update.content.text, atMs: update._meta?.hide?.at_ms ?? null, progress: true });
           return;
         }
         const read = calls.get(line);
+        // A record that draws no row cannot cut the words around it.
         if (!read) return;
+        words(cut);
         // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
         const id = `${source.key}~${read.id}`;
         segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" || read.kind === "background" ? { ...read, id, at: id } : { ...read, id });
         return;
       }
       case "thought":
+        words(cut);
         segment.push({ kind: "thought", id: `${source.key}~t${index}`, message: null, text: line.text });
         return;
       case "item": {
         const item = byId.get(line.id);
         if (!item) return;
+        words(cut);
         const id = `${source.key}~i${item.id}`;
         if (item.kind === "job") {
           const session: DeskSessionRef = { name: item.job_id, mark: null, agent_kind: null };
