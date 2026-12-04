@@ -23,6 +23,7 @@
 //! Every frame to the phone goes through `encode` and then the session's
 //! Noise encryption, on both roads.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +44,7 @@ use super::prs;
 use super::store::{ApnsRegistration, FcmRegistration, Notifications, PushSubscription};
 use super::{InputState, Mobile, PhoneMeta, Reservation, Road};
 use hide_core::operator_input::{self, Typed};
+use hide_session::thread::HideCall;
 
 /// How often an open detail reads its pane again.
 const DETAIL_INTERVAL: Duration = Duration::from_secs(1);
@@ -565,16 +567,19 @@ fn spawn_detail(
                 _ = tokio::time::sleep(DETAIL_INTERVAL) => {}
                 changed = asks.changed() => if changed.is_err() { return },
                 Some(cursor) = older.recv() => {
-                    let Some(pager) = transcript.as_ref().map(Transcript::pager) else { continue };
+                    let Some((pager, session)) = transcript.as_ref().map(|open| (open.pager(), open.source().session())) else { continue };
                     let reader = Arc::clone(&mobile);
                     let read = tokio::task::spawn_blocking(move || {
-                        pager.before(cursor).map(|page| {
-                            let sessions = sessions_of(&reader, &page, form);
+                        pager.before(cursor).map(|mut page| {
+                            let sessions = sessions_of(&reader, &session, &mut page, form);
                             (page, sessions)
                         })
                     });
                     match read.await {
                         Ok(Ok((page, sessions))) => {
+                            if let Some(open) = transcript.as_mut() {
+                                open.remember_replies(&page);
+                            }
                             let mut frame = conversation_frame(&key, "older", &page, form, sessions);
                             frame["before"] = json!(page.before);
                             if frames.send(frame).await.is_err() { return; }
@@ -861,14 +866,15 @@ async fn conversation_step(
             return (None, None, None);
         };
         let calls = follow_calls(&reader, &source, &account, calls, follow);
+        let session = source.session();
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
         if let Some(mut open) = held {
             match open.poll() {
                 Ok(Tail::Entries(page)) if page.entries.is_empty() && page.drop_from.is_none() => {
                     return (Some(open), calls, None);
                 }
-                Ok(Tail::Entries(page)) => {
-                    let sessions = sessions_of(&reader, &page, form);
+                Ok(Tail::Entries(mut page)) => {
+                    let sessions = sessions_of(&reader, &session, &mut page, form);
                     return (Some(open), calls, Some((page, sessions, "append")));
                 }
                 Ok(Tail::Reset) => {}
@@ -876,8 +882,8 @@ async fn conversation_step(
             }
         }
         match Transcript::open(&reader.session_accounts(), &account, source, form) {
-            Ok((open, page)) => {
-                let sessions = sessions_of(&reader, &page, form);
+            Ok((open, mut page)) => {
+                let sessions = sessions_of(&reader, &session, &mut page, form);
                 (Some(open), calls, Some((page, sessions, "reset")))
             }
             // Reported, and nothing written yet.
@@ -904,8 +910,25 @@ async fn conversation_step(
 }
 
 /// Where the sessions a page names run, for a phone that reads the thread:
-/// the core places them as it places the desktop's (`Core::thread_sessions`).
-fn sessions_of(mobile: &Mobile, page: &conversation::Page, form: Form) -> Value {
+/// the core places them as it places the desktop's, and addresses each reply
+/// whose answer the record does not hold as the desktop's page reader does
+/// (`Core::thread_sessions`), so `page` takes the parts it addressed. A
+/// reply is addressed only by a letter `session`, the conversation's own
+/// native session, sent.
+fn sessions_of(mobile: &Mobile, session: &str, page: &mut conversation::Page, form: Form) -> Value {
+    placed(page, form, |letters, parts| {
+        mobile
+            .core()
+            .thread_sessions(session.to_owned(), letters, parts)
+    })
+}
+
+/// `sessions_of` with the core's answer as `place`.
+fn placed(
+    page: &mut conversation::Page,
+    form: Form,
+    place: impl FnOnce(Vec<Value>, BTreeMap<String, HideCall>) -> crate::core::ThreadPlaces,
+) -> Value {
     if form == Form::Messages {
         return Value::Null;
     }
@@ -913,7 +936,9 @@ fn sessions_of(mobile: &Mobile, page: &conversation::Page, form: Form) -> Value 
     if letters.is_empty() && parts.is_empty() {
         return json!({});
     }
-    json!(mobile.core().thread_sessions(letters, parts))
+    let (addressed, sessions) = place(letters, parts);
+    page.parts.extend(addressed);
+    conversation::wire_sessions(sessions)
 }
 
 /// A `conversation` frame carrying `page` in the phone's `form`.
@@ -4251,6 +4276,71 @@ mod tests {
             .unwrap()
             .extend(body.as_object().unwrap().clone());
         message
+    }
+
+    /// A reply whose answer the shell cut names no addressee in the record
+    /// (the Conductor's `hide letter reply ... | head -c 20`, 2026-12-04): the
+    /// phone's page asks the core to place it with the page's other names, and
+    /// the frame carries the addressee the core read from the letter it sent,
+    /// as the desktop's page does, with where that session runs.
+    #[test]
+    fn a_reply_whose_answer_was_cut_reaches_the_phone_addressed_by_the_core() {
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "r1", "kind": "execute",
+            "title": "hide letter reply letter-7 --intent ok --body OK | head -c 20"});
+        let cut = json!({"sessionUpdate": "tool_call_update", "toolCallId": "r1", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":true,\"value\":{"}}]});
+        let updates = vec![call, cut];
+        let parts = hide_core::thread_page_parts(&updates, &BTreeMap::new());
+        let mut page = conversation::Page {
+            entries: updates
+                .into_iter()
+                .enumerate()
+                .map(|(id, update)| conversation::Entry::new(id as u64, update))
+                .collect(),
+            before: None,
+            parts,
+            ..conversation::Page::default()
+        };
+        let mut asked = None;
+        let sessions = placed(&mut page, Form::Thread, |_, parts| {
+            asked = Some(parts.clone());
+            let addressed = parts
+                .into_iter()
+                .map(|(id, part)| match part {
+                    HideCall::Letter {
+                        to: None,
+                        body,
+                        letter_kind,
+                        reply_to,
+                        intent,
+                    } => (
+                        id,
+                        HideCall::Letter {
+                            to: Some("agent-5".into()),
+                            body,
+                            letter_kind,
+                            reply_to,
+                            intent,
+                        },
+                    ),
+                    other => (id, other),
+                })
+                .collect();
+            let place = hide_core::ThreadSession {
+                pane_id: "w1:p5".into(),
+                machine: "mac".into(),
+                ..Default::default()
+            };
+            (addressed, BTreeMap::from([("agent-5".to_owned(), place)]))
+        });
+        // The reply that names no one is among the names the core is asked to place.
+        assert!(matches!(
+            asked.as_ref().and_then(|parts| parts.get("r1")),
+            Some(HideCall::Letter { to: None, reply_to: Some(answered), .. }) if answered == "letter-7"
+        ));
+        let frame = conversation::fields(&page, Form::Thread, sessions);
+        assert_eq!(frame["parts"]["r1"]["to"], "agent-5");
+        assert_eq!(frame["sessions"]["agent-5"]["pane_id"], "w1:p5");
     }
 
     #[test]

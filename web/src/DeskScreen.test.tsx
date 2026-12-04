@@ -669,7 +669,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     const bot = Array.from(document.body.querySelectorAll<HTMLElement>('[data-desk-message="bot"]'));
     expect(bot.flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink]))).toEqual([
-      ["agent", "down"], ["letter", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["done", "up"],
+      ["new", "down"], ["letter", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["done", "up"],
     ]);
     // An answered line says the typed words or what the send did, never a key's name or a choice.
     const answered = Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-answered]"));
@@ -679,8 +679,11 @@ describe("Hide Bot's room", () => {
     // The end stands in the bot's message now, and no line between two rules is left.
     expect(document.body.querySelector('[data-desk-message="bot"] [data-desk-item="session_end"] [data-end-session]')?.textContent).toBe("release-check");
     expect(document.body.querySelector('[data-desk-item="session_end"] [data-conversation-end]')?.getAttribute("data-rail-mark")).toBe("done");
-    // In the bot's message a session's letter names the session, and still opens on a press.
+    // The started session's line reads New session first, then the session and its project (option D).
+    expect(document.body.querySelector('[data-desk-item="job"]')?.textContent).toBe("New sessionrelease-checkrepo");
+    // In the bot's message a session's letter names the session after ←, and still opens on a press.
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-peer]')?.textContent).toBe("release-check");
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-arrow]')?.textContent).toBe("←");
     const press = document.body.querySelector<HTMLButtonElement>('[data-desk-item="letter"] button[aria-expanded]')!;
     await act(async () => press.click());
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent).toBe("다시 빌드해 서명했어요");

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { conversationRows, conversationTurns, runCounts, type ConversationRow } from "../components/conversation/rows";
+import { letterPeerName } from "../components/letter-mark";
 import { phoneLines } from "./messages";
 import { MESSAGE_CHARS, mergeConversation, type Conversation, type PhoneAgent, type PhoneThreadUpdate } from "./protocol";
 
@@ -111,6 +112,41 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     const band = rows.find((row) => row.kind === "letter");
     expect(band?.kind === "letter" && band.letter).toMatchObject({ direction: "sent", kind: "reply", first: "확인했어요", peer: { name: "m115-rows", pane_id: "w1:p3" } });
     expect(phoneLines(value, [codex]).keys.get("m115-rows")).toEqual({ device_id: "local", pane_id: "w1:p3" });
+  });
+
+  it("names a reply whose addressee the Mac read a frame after its call, once that frame is taken in", () => {
+    const codex: PhoneAgent = { device_id: "local", pane_id: "w1:p3", root_pane_id: "w1:p3", group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "codex", title: "m115-rows", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false };
+    // The call reaches the phone before its answer: its reply names no one yet.
+    const reply = { kind: "letter", body: "확인했어요", letter_kind: "reply", reply_to: "letter-7" } as const;
+    const first = mergeConversation(null, {
+      mode: "reset",
+      updates: [say("agent_message_chunk", "답장할게요.", "a1"), at({ sessionUpdate: "tool_call", toolCallId: "r1", title: "", kind: "execute", status: "pending" })],
+      parts: { r1: { ...reply, to: null } },
+      sessions: {},
+      before: null,
+    });
+    const peer = (value: Conversation) => {
+      const band = rowsOf(value, [codex]).find((row) => row.kind === "letter");
+      return band?.kind === "letter" ? (band.letter.peer?.name ?? null) : undefined;
+    };
+    expect(peer(first)).toBeNull();
+    // The answer's frame carries the reply again, as the core addressed it, under the call's id (hided/src/mobile/conversation.rs).
+    const both = mergeConversation(first, {
+      mode: "append",
+      updates: [at({ sessionUpdate: "tool_call_update", toolCallId: "r1", status: "completed" })],
+      parts: { r1: { ...reply, to: "m115-rows" } },
+      sessions: { "m115-rows": { pane_id: "w1:p3", machine: "local" } },
+    });
+    expect(peer(both)).toBe("m115-rows");
+  });
+
+  it("reads a letter to a Hide Bot thread as someone's, never by the thread's registration id", () => {
+    const value = conversation(
+      [say("agent_message_chunk", "보고할게요.", "a1"), at({ sessionUpdate: "tool_call", toolCallId: "s1", title: "", kind: "execute", status: "completed" })],
+      { parts: { s1: { kind: "letter", to: "agent-9", body: "끝났어요", letter_kind: "request", reply_to: null } }, sessions: { "agent-9": { pane_id: "hide:thread:1", machine: "local" } } },
+    );
+    const band = rowsOf(value).find((row) => row.kind === "letter");
+    expect(band?.kind === "letter" && letterPeerName(band.letter.peer)).toBeNull();
   });
 
   it("matches an answer a later page named to its question by the Mac's key, never to one that reads alike", () => {

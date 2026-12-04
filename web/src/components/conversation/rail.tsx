@@ -1,14 +1,14 @@
 // A message's activity as a timeline (Doop page `Activity lines 12-04`, option B; operator 2026-12-04, "B가 훨
 // 나은듯?"): inside an agent's or a bot's message, each step it took is one short gray line on a thin rail at the
 // words' left edge, its mark telling its kind: a small dot for a step (a thought, a run of calls, a mission, where
-// background work ended), the agent's logo for a new session, an envelope for a letter, a green check for a session
-// that finished and a red square for one that stopped. The steps that follow one another in one message share one
-// rail, including any words before a later call. Closing words, questions, Views and cards stand off it and break it. The desktop draws its conversations
+// background work ended), ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
+// check for a session that finished and a red square for one that stopped. The steps that follow one another in one message share one
+// rail, including words before a later call. Closing words, questions, Views and cards stand off it and break it.
+// The desktop draws its conversations
 // so (a bot's thread, a session beside Desk, a pane's conversation); the phone keeps its own lines.
 
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MailIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MailIcon, PlusIcon } from "lucide-react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
-import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { ThreadClock } from "../desk/thread-clock";
@@ -18,13 +18,13 @@ import type { ConversationRow, Letter, ToolRun } from "./rows";
 import { endState, useEndWords } from "./session-end-line";
 import type { SessionEnd } from "../../desk";
 import { ThoughtWords, ToolRunLine } from "./tool-lines";
+import { LETTER_ARROW, letterPeerName } from "../letter-mark";
 
 /**
- * A step's mark: `step` a small dot, `letter` an envelope, `done` a check, `stopped` a square, `{ agent }` that agent's
- * logo (its definition's, `null` for an agent Hide does not know), `none` no mark, the rail running past (a call of an
- * opened run, under the run's line).
+ * A step's mark: `step` a small dot, `letter` an envelope, `done` a check, `stopped` a square, `new` a new session's ＋
+ * on a small tile, `none` no mark, the rail running past (a call of an opened run, under the run's line).
  */
-export type RailMark = "step" | "letter" | "done" | "stopped" | "none" | { agent: string | null };
+export type RailMark = "step" | "letter" | "done" | "stopped" | "new" | "none";
 
 /** Whether the rail runs up to the step before and down to the step after. */
 export type RailLink = { above: boolean; below: boolean };
@@ -84,7 +84,11 @@ function Mark({ mark }: { mark: RailMark }) {
   if (mark === "letter") return <MailIcon className="size-(--size-icon-sm) text-muted-foreground" />;
   if (mark === "done") return <CheckIcon className="size-(--size-icon-sm) text-success" />;
   if (mark === "stopped") return <span className="size-(--size-rail-dot) bg-destructive" />;
-  return <AgentMark kind={mark.agent} className="size-(--size-icon-sm)!" />;
+  return (
+    <span className="flex size-(--size-icon-sm) items-center justify-center rounded-xs bg-secondary text-subtle-foreground">
+      <PlusIcon className="size-full p-(--size-hairline)" strokeWidth={3} />
+    </span>
+  );
 }
 
 /** The rail's line above or below a mark: a hairline where it joins a step, room alone where it does not. */
@@ -99,9 +103,8 @@ function Segment({ on, className }: { on: boolean; className: string }) {
  * takes the props and the ref a hint's trigger hands it, so a command behind it can show on hover.
  */
 export function RailItem({ mark, link, children, className, ...rest }: { mark: RailMark; link: RailLink; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
-  const kind = typeof mark === "string" ? mark : "agent";
   return (
-    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm text-caption leading-normal text-muted-foreground", className)} data-rail-mark={kind} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"}>
+    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm text-caption leading-normal text-muted-foreground", className)} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"}>
       <span aria-hidden="true" className="flex flex-col items-center" data-rail-gutter="true">
         {mark === "none" ? (
           <Segment on={link.above || link.below} className="flex-1" />
@@ -149,24 +152,26 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }
 }
 
 /**
- * A letter as a step on the rail (option B): its envelope, the other session (`name`, the screen's own chip, or the name
- * the record wrote), after → when the session sent it (the envelope alone says a letter came), its kind, when it came (`at`) and a
- * screen's own word (`trail`, Desk's `읽음`), then its first line, two lines at most; pressed, the whole letter stands
- * there, selectable, and folds again on the next press. `name={false}` says the message it stands in is already its
- * sender's, so the name does not repeat it (operator 2026-12-04); a press on the name goes to that session. `words` draws
- * its text, the screen's own way of drawing the sessions and projects it names as their chips.
+ * A letter as a step on the rail (option B; option A of the letters in a conversation, operator 2026-12-04): its
+ * envelope, → when the session sent it and ← when it got it, the other session (`name`, the screen's own chip, else
+ * the name the record wrote, else `누군가` for a letter whose other side Hide cannot name, never an empty slot), its kind,
+ * when it came (`at`) and a screen's own word (`trail`, Desk's `읽음`), then its first line, two lines at most; pressed,
+ * the whole letter stands there, selectable, and folds again on the next press. `name={false}` says the message it
+ * stands in is already its sender's (a bot's thread's letter in that bot's message), so neither the arrow nor the name
+ * repeats it; a press on the name goes to that session. `words` draws its text, the screen's own way of drawing the
+ * sessions and projects it names as their chips.
  */
 export function RailLetter({ letter, open, onToggle, link, name, at = null, trail, words = plainWords }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode; words?: (text: string) => ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const peer = letter.peer?.name ?? t("conversation.letter.someone");
-  const shown = name === false ? null : (name ?? letter.peer?.name ?? null);
+  const peer = letterPeerName(letter.peer) ?? t("conversation.letter.someone");
+  const shown = name === false ? null : (name ?? peer);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
     <RailItem mark="letter" link={link} className="group/letter relative" data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
       <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 flex-col group-hover/letter:text-subtle-foreground">
         <p className="flex min-w-0 items-baseline gap-xs">
-          {name === false || letter.direction !== "sent" ? null : <span aria-hidden="true" className="shrink-0">→</span>}
+          {name === false ? null : <span aria-hidden="true" className="shrink-0" data-letter-arrow="true">{LETTER_ARROW[letter.direction]}</span>}
           {shown ? <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-letter-peer="true">{shown}</span> : null}
           <span className="shrink-0 rounded-xs border border-border px-xs text-micro text-subtle-foreground">{t(letter.kind ? LETTER_KIND_WORD[letter.kind] : "conversation.letter.kind.letter")}</span>
           {at === null ? null : <ThreadClock at={at} />}
@@ -182,16 +187,15 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
 /**
  * A session's end as the rail's node (option B, in place of the line between two rules a message used to hold): a green
  * check for a turn that finished, a red square for one that stopped or whose program ended, then the session (`name`,
- * the screen's own chip, else the name Hide wrote; none when `name` is `false`, the message it stands in being that
- * session's own, as a letter's), how it ended (`useEndWords`) and when, where Hide knows it.
+ * the screen's own chip, else the name Hide wrote), how it ended (`useEndWords`) and when, where Hide knows it.
  */
-export function RailEnd({ end, name, link }: { end: SessionEnd; name?: ReactNode | false; link: RailLink }) {
+export function RailEnd({ end, name, link }: { end: SessionEnd; name?: ReactNode; link: RailLink }) {
   const state = endState(end);
   const words = useEndWords(end);
   return (
     <RailItem mark={state === "done" ? "done" : "stopped"} link={link} data-conversation-end={state}>
       <p className="flex min-w-0 items-baseline gap-xs">
-        {name === false ? null : <span className="min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-end-session="true">{name ?? end.session.name}</span>}
+        <span className="min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-end-session="true">{name ?? end.session.name}</span>
         <span className="shrink-0" data-end-words="true">{words}</span>
         {end.atMs === null ? null : <ThreadClock at={end.atMs} />}
       </p>
