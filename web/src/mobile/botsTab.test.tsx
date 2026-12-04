@@ -155,6 +155,23 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
   }
 });
 
+// Review of 2026-12-04: the left dot says unread alone, as the desktop's; a question's turn is the line's mark.
+it("marks an unread row green at its left edge, a question's too, whose turn stays on its line", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, rows: [row(12, { unread: true }), row(13)] } as ServerFrame);
+    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-bot="deploy"] button');
+    const left = (number: number) => q(`[data-phone-thread-row="${number}"]`)!.querySelector("[data-bot-dot]");
+    expect(left(12)?.getAttribute("data-bot-dot")).toBe("unread");
+    expect(left(12)?.className).toContain("bg-success");
+    expect(left(13)).toBeNull();
+    for (const number of [12, 13]) expect(q(`[data-phone-thread-row="${number}"] [data-phone-thread-state]`)!.getAttribute("data-mark")).toBe("turn");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a thread's question as one line of 내 차례 that opens the thread at its card, and answers it by a choice", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {
