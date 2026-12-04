@@ -1,14 +1,14 @@
 import { ChevronDownIcon, ChevronUpIcon, FilesIcon, GlobeIcon, ImageIcon } from "lucide-react";
-import { useState, type MouseEvent, type ReactNode } from "react";
-import { pullLabel } from "../../codeHost";
+import { useState, type ReactNode } from "react";
 import type { DeskOutput } from "../../desk";
+import { pullNumber } from "../../deskDesk";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import { CLOSED_DIM, pullsStaleness } from "../../prMark";
-import type { AgentRow, PrState, SessionPull } from "../../snapshot";
+import type { AgentRow, SessionPull } from "../../snapshot";
 import { FileMark } from "../file-mark";
-import { PrHoverCard, PrListItem, PrMark } from "../pr-mark";
+import { MadeParts } from "../made-parts";
+import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Hint } from "../ui/tooltip";
@@ -28,9 +28,6 @@ const CHIP: Record<ShelfChipSize, string> = {
   head: "h-(--size-sidebar-line-detail) min-w-0 gap-xxs rounded-xs px-xs text-micro font-normal text-subtle-foreground data-[state=open]:bg-secondary",
 };
 
-/** A pull request the shelf names: one of the session's own list, or one a View showed that the list does not hold. */
-export type ShelfPull = { id: string; label: string; title: string; state: PrState; url: string; pull: SessionPull | null };
-
 /**
  * The Views a session opened, split as the list draws them (PRD desk-own-desk
  * D-08, D-18, B21, B23): those not looked at yet, then those looked at, each
@@ -41,15 +38,24 @@ export function shelfViews(outputs: readonly DeskOutput[]): { toLook: DeskOutput
   return { toLook: views.filter((output) => !output.seen), seen: views.filter((output) => output.seen) };
 }
 
-/** The session's pull requests: its own list, then any a View showed that the list does not hold, each once. */
-export function shelfPulls(outputs: readonly DeskOutput[], pulls: readonly SessionPull[]): ShelfPull[] {
-  const rows: ShelfPull[] = pulls.map((pull) => ({ id: `pr:${pull.url}`, label: pullLabel(pull), title: pull.title, state: pull.state, url: pull.url, pull }));
+/**
+ * The session's pull requests as the PR mark takes them: its own list, then any a View showed that the list does not
+ * hold, each once; `shown` keeps the View of each of those, which opens as that View (its project's card).
+ */
+export function shelfPulls(outputs: readonly DeskOutput[], pulls: readonly SessionPull[]): { pulls: SessionPull[]; shown: ReadonlyMap<string, DeskOutput> } {
+  const all = [...pulls];
+  const shown = new Map<string, DeskOutput>();
   for (const output of outputs) {
-    if (output.kind !== "pr" || !output.url || rows.some((row) => row.url === output.url)) continue;
+    if (output.kind !== "pr" || !output.url || all.some((pull) => pull.url === output.url)) continue;
     if (!output.pr_state) throw new Error(`PR output ${output.id} carries no pr_state`);
-    rows.push({ id: output.id, label: output.label, title: "", state: output.pr_state, url: output.url, pull: null });
+    const number = pullNumber(output.url);
+    if (number === null) throw new Error(`PR output ${output.id} names no number in its address`);
+    // The core labels a pull request's View `#<number> <title>` (`DeskJobOutput`); the mark writes the number itself.
+    const title = output.label.startsWith(`#${number} `) ? output.label.slice(`#${number} `.length) : output.label;
+    all.push({ url: output.url, number, title, state: output.pr_state, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+    shown.set(output.url, output);
   }
-  return rows;
+  return { pulls: all, shown };
 }
 
 /** Where a View is (B23): a file's folder under its checkout, a page's address. */
@@ -105,15 +111,16 @@ export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row 
 /** How many chips' worth of Views and pull requests the outputs and the pull list make: the Views, plus each pull request once. */
 export function shelfCount(outputs: readonly DeskOutput[], pulls: readonly SessionPull[]): number {
   const views = shelfViews(outputs);
-  return views.toLook.length + views.seen.length + shelfPulls(outputs, pulls).length;
+  return views.toLook.length + views.seen.length + shelfPulls(outputs, pulls).pulls.length;
 }
 
 /**
- * What a session made, as chips, in the pane head's order (operator decision 2026-12-04): one `뷰 N` chip, with the
- * 볼 것 mark while any View is not looked at yet, then `work` (the work chip, or a thread's missions), then the pull
- * request mark, or `PR n` when there are several. Each chip opens its list floating over the conversation, which
- * neither the conversation nor the input box moves for; a press on a row opens it on Desk's desk and closes the list,
- * as Escape and a press outside do. A View row shows its preview tile beside it under the pointer.
+ * What a session made, as chips, in the pane head's order (`MadeParts`): one `뷰 N` chip, with the 볼 것 mark while any
+ * View is not looked at yet, then `work` (the work chip, or a thread's missions), then the PR mark every row and the
+ * pane head draw (`AgentPrMark`), over the session's row's list or, with no row, the pull requests gathered here. The
+ * `뷰 N` chip opens its list floating over the conversation, which neither the conversation nor the input box moves
+ * for; a press on a row opens it on Desk's desk and closes the list, as Escape and a press outside do. A View row
+ * shows its preview tile beside it under the pointer.
  */
 export function ShelfChips({ outputs, more = false, pulls, row = null, work = null, size, onOpen, onPull }: {
   /** Newest first, at most 32 (`DeskJob.outputs`). */
@@ -133,17 +140,16 @@ export function ShelfChips({ outputs, more = false, pulls, row = null, work = nu
   const views = shelfViews(outputs);
   const prs = shelfPulls(outputs, pulls);
   const count = views.toLook.length + views.seen.length;
-  const openPull = (item: ShelfPull, event: MouseEvent) => {
-    if (item.pull) return onPull(item.pull, event.metaKey || event.ctrlKey);
-    const output = outputs.find((one) => one.id === item.id);
-    if (output) onOpen(output);
+  const openPull = (pull: SessionPull) => {
+    const output = prs.shown.get(pull.url);
+    return output ? onOpen(output) : onPull(pull, false);
   };
   return (
-    <>
-      {count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} size={size} onOpen={onOpen} /> : null}
-      {work}
-      {prs.length === 1 ? <OnePull item={prs[0]!} row={row} size={size} onPress={openPull} onPull={onPull} /> : prs.length > 1 ? <PullsChip items={prs} size={size} onPress={openPull} /> : null}
-    </>
+    <MadeParts
+      views={count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} size={size} onOpen={onOpen} /> : null}
+      work={work}
+      pr={prs.pulls.length > 0 ? <AgentPrMark agent={row} pulls={prs.pulls} side="bottom" onOpen={openPull} onExternal={(pull) => onPull(pull, true)} /> : null}
+    />
   );
 }
 
@@ -191,49 +197,5 @@ function ViewRow({ output, unseen, onOpen }: { output: DeskOutput; unseen: boole
         {unseen ? <UnseenMark /> : null}
       </DropdownMenuItem>
     </Hint>
-  );
-}
-
-/** The session's one pull request, as the pane head's PR mark draws it, with its card under the pointer (B26). */
-function OnePull({ item, row, size, onPress, onPull }: { item: ShelfPull; row: AgentRow | null; size: ShelfChipSize; onPress: (item: ShelfPull, event: MouseEvent) => void; onPull: (pull: SessionPull, external: boolean) => void }) {
-  const chip = (
-    <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink")} data-desk-pulls={1} onClick={(event) => onPress(item, event)}>
-      <PrMark state={item.state} label={item.label} stale={item.pull?.stale} className={cn("min-w-0", item.state === "closed" && CLOSED_DIM)} />
-    </Button>
-  );
-  if (item.pull && row) {
-    const pull = item.pull;
-    return <PrHoverCard agent={row} pulls={[pull]} staleness={pullsStaleness([pull])} side="bottom" onOpenPullRequest={(_, external) => onPull(pull, external)}>{chip}</PrHoverCard>;
-  }
-  return <Hint label={item.title ? `${item.label} ${item.title}` : item.label} side="bottom">{chip}</Hint>;
-}
-
-/** `PR n` and its floating list, each row a pull request as the PR list draws it (B26). */
-function PullsChip({ items, size, onPress }: { items: ShelfPull[]; size: ShelfChipSize; onPress: (item: ShelfPull, event: MouseEvent) => void }) {
-  const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink-0")} data-desk-pulls={items.length}>
-          <span>{t("desk.pulls.chip", { count: items.length })}</span>
-          <Chevron aria-hidden="true" className={ICON} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-(--size-desk-shelf-list) w-(--size-pr-popover) overflow-y-auto" data-desk-pulls-list={items.length}>
-        {items.map((item) => (
-          // A ⌘-press opens the pull request on its host; the item's own select would not carry the key.
-          <DropdownMenuItem key={item.id} data-desk-pull-row={item.id} onClick={(event) => onPress(item, event)}>
-            {item.pull ? <PrListItem pull={item.pull} /> : (
-              <>
-                <PrMark state={item.state} label={item.label} className={cn("shrink-0", item.state === "closed" && CLOSED_DIM)} />
-                <span className={cn("min-w-0 flex-1 truncate text-foreground", item.state === "closed" && CLOSED_DIM)}>{item.title}</span>
-              </>
-            )}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

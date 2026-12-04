@@ -110,7 +110,7 @@ describe("a Hide Bot thread's session tab head", () => {
   const pull: SessionPull = { url: "https://github.com/o/r/pull/3520", number: 3520, title: "keep a head", state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null };
   const mission = { id: "mission-129", title: "세션 식별", device_id: "mac", status: "running", nodes: [], conductor: { pane_id: "w1:p2", present: true, session: null }, decision: null, question: null, delay: null, closed_at_unix_ms: null, created_at_unix_ms: 1 };
   const row = { id: "row-1", pane_id: "w1:p2", device_id: "mac", identity_label: "세션 식별 이슈", pulls: { pulls: [pull] } } as unknown as AgentRow;
-  const parts = "[data-desk-views], [data-pane-mission-chip], [data-desk-pulls], [data-device-chip], [data-desk-session-own-tab], [data-desk-session-files], [data-desk-session-terminal], [data-desk-session-ended]";
+  const parts = "[data-desk-views], [data-pane-mission-chip], [data-agent-pr], [data-device-chip], [data-desk-session-own-tab], [data-desk-session-files], [data-desk-session-terminal], [data-desk-session-ended]";
   const name = (element: Element) => [...element.attributes].find((one) => parts.includes(`[${one.name}]`))!.name;
 
   async function tabHead(props: { job: DeskJob | null; row: AgentRow | null; machine?: string | null; disconnected?: boolean; ended?: { pulls: { number: number; state: "merged" }[] } }) {
@@ -134,9 +134,9 @@ describe("a Hide Bot thread's session tab head", () => {
     try {
       const container = await tabHead({ job: job([view]), row });
       const head = container.querySelector("[data-desk-session-tab-head]")!;
-      expect([...head.querySelectorAll(parts)].map(name)).toEqual(["data-desk-views", "data-pane-mission-chip", "data-desk-pulls", "data-desk-session-own-tab", "data-desk-session-files", "data-desk-session-terminal"]);
+      expect([...head.querySelectorAll(parts)].map(name)).toEqual(["data-desk-views", "data-pane-mission-chip", "data-agent-pr", "data-desk-session-own-tab", "data-desk-session-files", "data-desk-session-terminal"]);
       expect(head.querySelector("[data-pane-mission-chip]")?.textContent).toContain("M129");
-      expect(head.querySelector("[data-desk-pulls]")?.textContent).toContain(`#${pull.number}`);
+      expect(head.querySelector("[data-agent-pr]")?.textContent).toContain(`#${pull.number}`);
       // The tab names the session: the row draws no title or agent, and a mark only for a View still to look at.
       expect(head.querySelector("[data-desk-session-title], [data-agent-mark]")).toBeNull();
       expect([...head.querySelectorAll("[data-mark]")].map((mark) => mark.closest("[data-desk-views]") !== null)).toEqual([true]);
