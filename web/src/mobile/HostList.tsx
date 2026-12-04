@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { LaptopIcon, PlusIcon, ServerIcon, type LucideIcon } from "lucide-react";
+import { LaptopIcon, PlusIcon, ServerIcon } from "lucide-react";
+import { DeviceTile } from "../components/device-tile";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../components/ui/context-menu";
@@ -102,13 +103,6 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
     </Button>
     {error ? <p role="alert">{t("mobile.relay.storage")}</p> : null}
   </div>;
-}
-
-/** A device's icon in its small rounded tile: a paired computer's laptop, a reached device's server (`compact`, a size smaller), and 기기 추가's choices. */
-export function DeviceTile({ icon: Icon, compact = false }: { icon: LucideIcon; compact?: boolean }) {
-  return <span aria-hidden="true" className={cn("flex shrink-0 items-center justify-center rounded-sm bg-secondary text-subtle-foreground", compact ? "size-(--size-control)" : "size-(--size-control-lg)")}>
-    <Icon className={compact ? "size-(--size-icon)" : "size-(--size-icon-lg)"} />
-  </span>;
 }
 
 /**

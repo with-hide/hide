@@ -13,6 +13,9 @@ import type { InterfaceLanguage } from "./i18n/locale";
 /** The iPhone app's App Store page, the same address the site's downloads page links (`site/public/downloads.js`, `APP_STORE_URL`). */
 export const APP_STORE_URL = "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181";
 
+/** The Android app's Google Play page, the same address the site's downloads page links (`site/public/downloads.js`, `PLAY_STORE_URL`). */
+export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=me.grab.hide.android";
+
 /** The daemon's `mobile` frame (hided/src/mobile/mod.rs `frame_value`). */
 export type MobileState = {
   /** The relay link, which runs only while a phone is paired or the QR window wants a code. */

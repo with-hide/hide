@@ -20,9 +20,9 @@ export default chapter<ConnectModel>({
   steps: [
     { id: "settings", quest: true, target: "[data-device-rail]", side: "right", scene: 1500, command: "settings", shown: "[data-settings-tab]" },
     { id: "tab", quest: true, target: '[data-settings-tab="devices"]', side: "right", gesture: { click: true }, shown: "[data-device-add-open]" },
-    { id: "add", quest: true, target: "[data-device-add-open]", side: "left", gesture: { click: true }, shown: '[data-add-choice="computer"]' },
+    { id: "add", quest: true, target: "[data-device-add-open]", side: "left", gesture: { click: true }, shown: '[data-add-choice="hide"]' },
     // Add device asks a computer or a phone first; the Mac mini is a computer.
-    { id: "computer", target: '[data-add-choice="computer"]', side: "left", gesture: { click: true }, shown: "[data-add-link-input]" },
+    { id: "computer", target: '[data-add-choice="hide"]', side: "left", gesture: { click: true }, shown: "[data-add-link-input]" },
     // The link the Mac mini shared, in the field; done once the whole link is there, not when Connect turns on at its
     // first words, so a quick press never sends half a link.
     { id: "paste", target: "[data-add-by-link]", side: "left", gesture: { type: { input: "[data-add-link-input]", text: LINK, open: "[data-device-add-open]" } }, shown: `[data-add-link-input][value="${LINK}"]` },

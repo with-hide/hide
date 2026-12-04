@@ -155,6 +155,19 @@ impl Runtime {
             .any(|machine| machine.key == key && active(machine))
     }
 
+    /// The system the paired machine that `device_id` is said it runs on in
+    /// its last hello, when the device is one.
+    pub(super) fn peer_system(&self, device_id: &str) -> Option<String> {
+        let key = self.device_registration(device_id)?.origin.peer_key()?;
+        self.snapshot
+            .navigator
+            .peers
+            .iter()
+            .find(|machine| machine.key == key)?
+            .system
+            .clone()
+    }
+
     /// Brings the device registrations in line with the paired machines,
     /// after the list replaced `before`. Whether anything drawn changed.
     pub(super) fn reconcile_peer_devices(&mut self, before: &[PeerMachine]) -> bool {
@@ -273,6 +286,15 @@ impl Runtime {
                 registration.label = machine.name.clone();
                 self.rebuild_device_rows();
                 self.persist_current_ui_state();
+                changed = true;
+            }
+            // Its row names the system its hello told (`peer_system`).
+            let told_before = before
+                .iter()
+                .find(|earlier| earlier.key == machine.key)
+                .and_then(|earlier| earlier.system.as_deref());
+            if told_before != machine.system.as_deref() {
+                self.rebuild_device_rows();
                 changed = true;
             }
             // A machine whose grant became active again is dialed now, not

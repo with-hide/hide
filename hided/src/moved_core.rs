@@ -301,6 +301,7 @@ fn save_host(state: &Path, accepted: &Accepted) -> Result<(), SplitFailure> {
             device: accepted.device.clone(),
             name: accepted.name.clone(),
             chosen_name: None,
+            system: None,
             grant: accepted.grant.clone(),
             state: KnownState::Confirming,
             candidates: accepted.candidates.clone(),

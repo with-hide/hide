@@ -218,7 +218,7 @@ export function toggledFold(folds: readonly string[], fold: string): string[] {
 export type HideAiTab = "suggestions" | "memory";
 
 /** What Settings › Devices was opened for (`devicesRequest`). */
-export type DevicesRequest = "add" | "add_computer" | "phones";
+export type DevicesRequest = "add" | "phones";
 
 export type Overlay = "none" | "shortcuts" | "find" | "add_project" | "file_palette" | "diff_palette" | "search" | "settings" | "project_settings";
 
@@ -368,9 +368,6 @@ type UiStore = {
    */
   remoteShowing: Record<string, ShownGuestPane | null>;
   setRemoteShowing: (device: string, shown: ShownGuestPane | null) => void;
-  /** The share window is open, and shows the allow step a pasted link asks for in place of the allow window. */
-  sharing: boolean;
-  setSharing: (sharing: boolean) => void;
   /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
   deskDrafts: Readonly<Record<string, DeskDraft>>;
   setDeskDraft: (bot: string, draft: DeskDraft) => void;
@@ -611,7 +608,7 @@ type UiStore = {
   openSettings: (tab: SettingsTab) => void;
   openProjectSettings: (target: ProjectSettingsTarget, returnFocus?: HTMLElement | null, focus?: "name") => void;
   /** Opens Settings on Devices with the Add device dialog in front, asking computer or phone unless `kind` names a computer. */
-  openAddDevice: (kind?: "computer") => void;
+  openAddDevice: () => void;
   /** Opens Settings on Devices with its phone group in view, where every way to a phone's settings leads. */
   openPhones: () => void;
   clearDevicesRequest: () => void;
@@ -675,8 +672,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
-  sharing: false,
-  setSharing: (sharing) => set({ sharing }),
   deskDrafts: {},
   setDeskDraft: (bot, draft) => set((state) => {
     const next = { ...state.deskDrafts };
@@ -881,7 +876,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   openSettings: (settingsTab) => set({ overlay: "settings", settingsTab }),
   openProjectSettings: (projectSettingsTarget, returnFocus, focus) => set({ overlay: "project_settings", projectSettingsTarget, projectSettingsFocus: focus ?? null, projectSettingsReturnFocus: returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) }),
-  openAddDevice: (kind) => set({ overlay: "settings", settingsTab: "devices", devicesRequest: kind === "computer" ? "add_computer" : "add" }),
+  openAddDevice: () => set({ overlay: "settings", settingsTab: "devices", devicesRequest: "add" }),
   openPhones: () => set({ overlay: "settings", settingsTab: "devices", devicesRequest: "phones" }),
   clearDevicesRequest: () => set({ devicesRequest: null }),
   openStoreAsk: (id) => set({ overlay: "settings", settingsTab: "skills", storeAskRequested: id }),

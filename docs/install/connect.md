@@ -39,8 +39,8 @@ With no phone paired and no QR open, the computer keeps no relay link and no Tai
 ## Connect another computer that runs Hide
 
 Two computers that each run Hide can open each other, with no account and no sign-in: one shares a link, both screens show the same four words, and each person says yes.
-On the computer to be opened, open Settings › Devices and press `링크 만들기` on `이 컴퓨터 공유하기`; the link works once and for nine minutes.
-On the other computer, press `기기 추가`, paste the link and press `연결`.
+On the computer to be opened, open Settings › Devices › `기기 추가` › `Hide가 있는 컴퓨터` and press `공유하기` under `이 컴퓨터를 열게 하기`; the link works once and for nine minutes.
+On the other computer, open the same window, paste the link under `다른 컴퓨터 열기` and press `연결`.
 Both screens then show four words: check that they are the same words in the same order, press `같아요` on the computer that pasted the link and `허락` on the one that shared it.
 The allow window says what allowing gives: the other computer can run commands and agents here and see the screen, and its Hide program and agent hooks are installed in this account.
 A no from either person, two minutes without an answer, or a closed window connects nothing.
@@ -56,9 +56,9 @@ A project kept outside those folders, such as `~/projects`, needs nothing, which
 An answer of Don't Allow is undone in System Settings › Privacy & Security › Files and Folders, under hide.
 One limit stays: an agent that opens such a folder for a reason of its own, as Claude Code does when its settings point into iCloud Drive, is asked the same way even when the project is elsewhere.
 
-A computer you reach over SSH that already runs its own Hide needs no link: choose its Host under `SSH 기계`, and when the card says `Hide가 있어요 → 설치 없이 바로 이어요`, press `서버로 연결`.
+A computer you reach over SSH that already runs its own Hide needs no link: choose its Host under `기기 추가` › `SSH 서버`, and when the card says `Hide가 있어요 → 설치 없이 바로 이어요`, press `서버로 연결`.
 Nothing is installed there and there are no words to compare, because signing in to that account over SSH already proves it is yours.
-A computer that runs no Hide is connected the same way by default: the card says `Hide가 없어요 → <기기>에 Hide를 깔아요`, and `깔고 서버로 연결` installs Hide's helper there, starts that account's own Hide and connects the two, so its work goes on while this computer sleeps.
+A computer that runs no Hide is connected the same way by default: the card says `Hide가 없어요. Hide를 깔아 서버로 연결하면 이 컴퓨터를 꺼도 계속 돌아요.`, and `깔고 서버로 연결` installs Hide's helper there, starts that account's own Hide and connects the two, so its work goes on while this computer sleeps.
 An agent that Hide there says is installed starts in its terminals however that Hide was started, by its login item (`systemd --user` on Linux, launchd on a Mac) or over SSH: a terminal there finds what your own terminal there finds on the folders your login files put on `PATH`, such as `~/.local/bin` added in `~/.profile`, and on Linux also what Hide found in its usual install folders ([What each system supports](systems.md#what-each-system-supports)).
 To use a machine over SSH alone, with only a small tool there and everything run from this computer, press `이걸로 연결` in the row under the card; a machine that cannot be a server (Windows for now, a Linux without systemd, a login that asks for a password) says why in one line and offers only that way.
 At a terminal, `hide device add <alias>` takes the same way, and `hide device add <alias> --ssh` adds over SSH alone.
@@ -125,7 +125,7 @@ Versions before 1.2.0 could move this Mac's core to an always-on Mac reached ove
 A Mac whose core was moved then is split from it the first time this version reaches the other Mac, without a question, because moving the core there was the consent:
 
 1. This Mac updates the core on the other Mac to this app's build over the SSH alias the move used, as it always did.
-2. The two are connected both ways over that same SSH login, as `SSH로 추가` connects a computer that already runs Hide: no link, no words to compare.
+2. The two are connected both ways over that same SSH login, as `SSH 서버` connects a computer that already runs Hide: no link, no words to compare.
 3. This Mac reaches the other Mac once over the connection two Hides use, so a login that works is not taken for a connection that does.
 4. This Mac sets its record of the moved core aside and runs a core of its own; the window reconnects to it by itself.
 

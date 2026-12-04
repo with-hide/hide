@@ -27,11 +27,11 @@ import {
   deviceMissions,
   groupMissions,
   listedMissions,
+  entryLineText,
   missionEntry,
   missionProjects,
   rowActionKey,
   rowLine,
-  rowLineText,
   rowMark,
   type MissionEntry,
   type MissionGroup,
@@ -379,7 +379,7 @@ function RowSecondLine({ entry, action = null }: { entry: MissionEntry; action?:
   const tool = useContext(InToolCell);
   const held = useDelayPill(entry.mission);
   const line = rowLine(entry.mission, entry.lead);
-  const text = line ? rowLineText(line, t) : null;
+  const text = entryLineText(entry, t);
   if (!text && !held && !action) return null;
   const asks = entry.group === "turn" && !tool;
   return (

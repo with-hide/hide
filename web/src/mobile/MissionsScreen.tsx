@@ -16,7 +16,7 @@ import { Button } from "../components/ui/button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { CLOSED_SHOWN, STATE_PILL, groupMissions, rowLine, rowLineText, rowMark, type MissionEntry, type MissionGroup } from "../missionList";
+import { CLOSED_SHOWN, STATE_PILL, entryLineText, groupMissions, rowLine, rowMark, type MissionEntry, type MissionGroup } from "../missionList";
 import { gatesAhead, missionCells } from "../missions";
 import { cn } from "../lib/utils";
 import { ConnectionLine } from "./OfflineText";
@@ -130,7 +130,7 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
   const { done, total } = progress(mission);
   const elapsed = useElapsed(mission.stale ? null : (mission.started_at_unix_ms ?? mission.created_at_unix_ms));
   const line = rowLine(mission, lead);
-  const text = line ? rowLineText(line, t) : null;
+  const text = entryLineText(entry, t);
   const mark = rowMark(entry);
   return (
     <RowButton

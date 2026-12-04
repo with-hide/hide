@@ -9,7 +9,7 @@
 // group (PRD device-connect-iroh D-70, D-76). Every value is the daemon's
 // `mobile` frame; every control sends one `mobile_*` event.
 
-import { ExternalLinkIcon, MoreHorizontalIcon } from "lucide-react";
+import { MoreHorizontalIcon, SmartphoneIcon } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "../actions";
@@ -20,9 +20,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Group, Note, Row, Status, Value } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { APP_STORE_URL, codeCountdown, lastSeen, phoneLine, phoneProblem, phoneRoad, type MobileState, type PhoneRow } from "../mobileSettings";
+import { APP_STORE_URL, PLAY_STORE_URL, codeCountdown, lastSeen, phoneProblem, phoneRoad, type MobileState, type PhoneRow } from "../mobileSettings";
 import { useShellStore } from "../store";
 import { RenameDevice } from "./RenameDevice";
+import { DeviceListRow } from "./DeviceListRow";
+import { phoneRowLine } from "./rowLines";
 
 /**
  * The phone group, the same on this machine's own window and on a paired
@@ -56,6 +58,7 @@ export function PhoneGroup({ actions, pairing, onPair, onPairingClose }: { actio
         data-device-section="phones"
         data-mobile-tab="true"
         data-mobile-phones={String(mobile.phones.length)}
+        empty={mobile.phones.length === 0 ? <NoPhone onPair={onPair} /> : undefined}
       >
         {problem ? (
           <Row data-mobile-problem={mobile.relay.state} label={<Note tone="warn">{problem.text}</Note>}>
@@ -69,7 +72,6 @@ export function PhoneGroup({ actions, pairing, onPair, onPairingClose }: { actio
         {mobile.phones.map((row) => (
           <PhoneRowView key={row.id} phone={row} now={mobile.now_ms} language={language} onPair={onPair} onRename={setRenaming} onDetails={setDetails} onRevoke={setRevoking} />
         ))}
-        {mobile.phones.length === 0 ? <Row data-mobile-empty="true" label={<Note>{t("mobileSetup.empty")}</Note>} /> : null}
       </Group>
       {pairing ? <PairDialog state={mobile} actions={actions} onClose={onPairingClose} /> : null}
       {shown ? <PhoneDetails phone={shown} state={mobile} language={language} onClose={() => setDetails(null)} /> : null}
@@ -104,70 +106,85 @@ export function PhoneGroup({ actions, pairing, onPair, onPairingClose }: { actio
 }
 
 /**
- * One phone, drawn as a computer's row is: its name, what the operator
- * would read about it (when it was last seen while away, its notifications,
- * the days until the seven-day revoke), one state, and ⋯. The pairing
- * record carries no system of its own, so none is shown (design 10). A phone
- * paired the old Tailscale way says instead, as a device row's reason does,
- * that it needs the QR scanned again, with the one button that opens it.
+ * One phone, drawn as every device is (`DeviceListRow`, mission-127): what
+ * the operator would read about it (when it was last seen while away, its
+ * notifications, the days until the seven-day revoke), its state, and ⋯.
+ * The pairing record carries no system of its own, so none is shown
+ * (design 10). A phone paired the old Tailscale way says instead, as a
+ * warning, that it needs the QR scanned again, with the one button that
+ * opens it.
  */
 function PhoneRowView({ phone, now, language, onPair, onRename, onDetails, onRevoke }: { phone: PhoneRow; now: number; language: ReturnType<typeof requireInterfaceLanguage>; onPair: () => void; onRename: (id: string) => void; onDetails: (id: string) => void; onRevoke: (id: string) => void }) {
   const { t } = useInterfaceTranslation();
   // The daemon's clock decides "just now" and the revoke date; this only adds the time since its frame.
-  const line = phoneLine(phone, now + useSinceFrame(phone, 30_000, true), t, language);
+  const say = phoneRowLine(phone, now + useSinceFrame(phone, 30_000, true), t, language);
   return (
-    <Row
+    <DeviceListRow
       data-mobile-phone-row={phone.id}
-      label={
-        <span className="flex min-w-0 flex-col" data-mobile-phone={phone.id}>
-          <span className="break-words font-semibold">{phone.name}</span>
-          {phone.rescan ? <Note tone="warn" data-mobile-rescan={phone.id}>{t("mobileSetup.rescan")}</Note>
-            : line ? <span className="break-words text-caption text-muted-foreground" data-mobile-phone-line={phone.id}>{line}</span> : null}
-        </span>
+      data-mobile-phone={phone.id}
+      data-mobile-phone-state={`${phone.id}:${phone.rescan ? "rescan" : phone.connected ? "connected" : "away"}`}
+      icon={SmartphoneIcon}
+      name={phone.name}
+      say={say}
+      action={phone.rescan ? <Button variant="secondary" size="sm" onClick={onPair} data-mobile-rescan-qr={phone.id}>{t("mobileSetup.showQr")}</Button> : undefined}
+      menu={
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={t("mobileSetup.moreAria", { name: phone.name })} data-mobile-phone-menu={phone.id}>
+              <MoreHorizontalIcon aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" data-mobile-phone-menu-content={phone.id}>
+            <DropdownMenuItem onSelect={() => onRename(phone.id)} data-mobile-rename={phone.id}>{t("devices.renameMenu")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onDetails(phone.id)} data-mobile-details={phone.id}>{t("devices.detailsMenu")}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => onRevoke(phone.id)} data-mobile-revoke-menu={phone.id}>{t("mobileSetup.revokeMenu")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       }
-    >
-      {phone.rescan ? <Button variant="secondary" size="sm" onClick={onPair} data-mobile-rescan-qr={phone.id}>{t("mobileSetup.showQr")}</Button> : null}
-      <Status tone={phone.connected ? "live" : "muted"} data-mobile-phone-state={`${phone.id}:${phone.connected ? "connected" : "away"}`}>
-        {t(phone.connected ? "devices.line.ready" : "devices.state.unavailable")}
-      </Status>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={t("mobileSetup.moreAria", { name: phone.name })} data-mobile-phone-menu={phone.id}>
-            <MoreHorizontalIcon aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" data-mobile-phone-menu-content={phone.id}>
-          <DropdownMenuItem onSelect={() => onRename(phone.id)} data-mobile-rename={phone.id}>{t("devices.renameMenu")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => onDetails(phone.id)} data-mobile-details={phone.id}>{t("devices.detailsMenu")}</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => onRevoke(phone.id)} data-mobile-revoke-menu={phone.id}>{t("mobileSetup.revokeMenu")}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </Row>
+    />
   );
 }
 
-/** ⋯ › 연결 정보: what the row leaves out, each from the pairing record or the frame. */
+/** No phone yet: one dashed row that says so, whose 폰 연결 › opens the QR window at once (Doop ②). */
+function NoPhone({ onPair }: { onPair: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex items-center justify-between gap-md rounded-md border border-dashed border-border px-md py-md" data-mobile-empty="true">
+      <span className="break-keep text-body text-muted-foreground">{t("mobileSetup.empty")}</span>
+      <Button variant="text" size="inline" className="shrink-0 text-body" onClick={onPair} data-mobile-empty-pair="true">{t("mobileSetup.emptyPair")} ›</Button>
+    </div>
+  );
+}
+
+/**
+ * ⋯ › 연결 정보 (Doop ⑦): the road a connected phone came by, when it was
+ * last seen, its notifications and, once the operator renamed it, the name
+ * it paired with. The note under them says who can read what passes; on the
+ * relay, or while no road is known, it adds that the same Tailscale would
+ * connect the two without the relay.
+ */
 function PhoneDetails({ phone, state, language, onClose }: { phone: PhoneRow; state: MobileState; language: ReturnType<typeof requireInterfaceLanguage>; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const notifications = phone.notifications === "on" ? t("mobileSetup.notificationsOn") : phone.notifications === "off" ? t("mobileSetup.notificationsOff") : t("mobileSetup.details.unasked");
   const road = phoneRoad(phone, t);
+  const direct = phone.connected && phone.road === "direct";
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent data-mobile-details-dialog={phone.id}>
+      <DialogContent showCloseButton initialFocus="container" data-mobile-details-dialog={phone.id}>
         <DialogHeader>
           <DialogTitle>{t("mobileSetup.details.title", { name: phone.name })}</DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-md">
           <div className="divide-y divide-border rounded-md border border-border bg-card">
-            {/* Shown only once the operator renamed it, beside the name it paired with. */}
-            {phone.own_name ? <Row label={t("mobileSetup.details.ownName")}><Value mono={false} data-mobile-own-name={phone.id}>{phone.own_name}</Value></Row> : null}
             {/* The road its session came by, only while it is connected (mission-127). */}
             {road ? <Row label={t("mobileSetup.details.road")}><Value mono={false} data-mobile-road={phone.road ?? ""}>{road}</Value></Row> : null}
             <Row label={t("mobileSetup.details.seen")}><Value mono={false}>{lastSeen(phone.last_seen_ms, state.now_ms, phone.connected, t, language)}</Value></Row>
             <Row label={t("mobileSetup.details.notifications")}><Value mono={false}>{notifications}</Value></Row>
+            {/* Shown only once the operator renamed it, beside the name it paired with. */}
+            {phone.own_name ? <Row label={t("mobileSetup.details.ownName")}><Value mono={false} data-mobile-own-name={phone.id}>{phone.own_name}</Value></Row> : null}
           </div>
-          <Note>{t("mobileSetup.relay.encrypted")}</Note>
+          <Note data-mobile-details-note={direct ? "direct" : "relay"}>{t(direct ? "mobileSetup.relay.encrypted" : "mobileSetup.details.noteRelay")}</Note>
         </DialogBody>
       </DialogContent>
     </Dialog>
@@ -175,11 +192,14 @@ function PhoneDetails({ phone, state, language, onClose }: { phone: PhoneRow; st
 }
 
 /**
- * The QR window, which Add device › 폰 and a phone's 다시 찍기 row open: it
- * asks for one five-minute code as it opens, which brings the relay up for it,
- * shows the relay's state until the code comes, then the QR, where it opens
- * and its countdown. An expired code offers a fresh one; a phone that pairs
- * closes the window, and closing it ends the code (PRD settings-cleanup B58).
+ * The QR window, which Add device › 폰, the dashed no-phone row and a
+ * phone's 다시 찍기 row open (Doop ④): it asks for one five-minute code as it
+ * opens, which brings the relay up for it, shows the relay's state until the
+ * code comes, then the one QR every phone pairs with, how to scan it with the
+ * Hide app (from the App Store or Google Play) or, without the app, with the
+ * camera, and its countdown. An expired code offers a fresh one; a phone that
+ * pairs closes the window, and closing it ends the code (PRD
+ * settings-cleanup B58).
  */
 function PairDialog({ state, actions, onClose }: { state: MobileState; actions: Actions; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -209,7 +229,7 @@ function PairDialog({ state, actions, onClose }: { state: MobileState; actions: 
   const ready = state.qr !== null && !expired;
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent showCloseButton data-mobile-pair-dialog="true">
+      <DialogContent showCloseButton className="w-(--size-dialog-wide)" data-mobile-pair-dialog="true">
         <DialogHeader>
           <DialogTitle>{t("mobileSetup.pair")}</DialogTitle>
         </DialogHeader>
@@ -223,17 +243,11 @@ function PairDialog({ state, actions, onClose }: { state: MobileState; actions: 
             <div className="flex flex-wrap items-center gap-xl" data-mobile-pairing="ready">
               <QrCode text={state.qr} />
               <div className="flex min-w-0 flex-1 flex-col gap-sm">
-                <span className="text-headline font-semibold text-foreground">{t("mobileSetup.scan")}</span>
-                <span className="text-subhead text-muted-foreground" data-mobile-scan="iphone">
-                  {t("mobileSetup.scanIphone")}{" "}
-                  <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-xs text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring" data-mobile-app-store="true">
-                    {t("mobileSetup.appStore")}
-                    <ExternalLinkIcon aria-hidden="true" className="size-(--size-icon)" />
-                  </a>
-                </span>
-                <span className="text-subhead text-muted-foreground" data-mobile-scan="other">{t("mobileSetup.scanOther")}</span>
-                <span className="break-all font-mono text-subhead text-subtle-foreground" data-mobile-url={state.url ?? ""}>{state.url}</span>
-                <span className="font-mono text-subhead text-muted-foreground" data-mobile-countdown={countdown ?? "expired"}>
+                <span className="text-title font-semibold text-foreground">{t("mobileSetup.scan")}</span>
+                <span className="break-keep text-subhead text-subtle-foreground" data-mobile-scan="app">{t("mobileSetup.scanApp")}</span>
+                <StoreBadges />
+                <span className="break-keep text-body text-muted-foreground" data-mobile-scan="camera">{t("mobileSetup.scanCamera")}</span>
+                <span className="text-body text-muted-foreground tabular-nums" data-mobile-countdown={countdown ?? "expired"}>
                   {countdown ? t("mobileSetup.codeExpires", { time: countdown }) : t("mobileSetup.codeExpired")}
                 </span>
               </div>
@@ -247,6 +261,39 @@ function PairDialog({ state, actions, onClose }: { state: MobileState; actions: 
         </DialogBody>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Where to get the Hide app: each store's page, an outlined link with its mark. */
+function StoreBadges() {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span className="flex flex-wrap gap-sm" data-mobile-stores="true">
+      <Button asChild variant="outline">
+        <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" data-mobile-app-store="true">
+          <StoreMark d={APPLE_MARK} />
+          {t("mobileSetup.appStore")}
+        </a>
+      </Button>
+      <Button asChild variant="outline">
+        <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" data-mobile-play-store="true">
+          <StoreMark d={PLAY_MARK} />
+          {t("mobileSetup.googlePlay")}
+        </a>
+      </Button>
+    </span>
+  );
+}
+
+// The two stores' marks, one path each on a 24-unit box (Material's apple and Simple Icons' Google Play).
+const APPLE_MARK = "M17.05 20.28c-.98.95-2.05.8-3.08.35c-1.09-.46-2.09-.48-3.24 0c-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8c1.18-.24 2.31-.93 3.57-.84c1.51.12 2.65.72 3.4 1.8c-3.12 1.87-2.38 5.98.48 7.13c-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25c.29 2.58-2.34 4.5-3.74 4.25";
+const PLAY_MARK = "m22.018 13.298l-3.919 2.218l-3.515-3.493l3.543-3.521l3.891 2.202a1.49 1.49 0 0 1 0 2.594M1.337.924a1.5 1.5 0 0 0-.112.568v21.017c0 .217.045.419.124.6l11.155-11.087zm12.207 10.065l3.258-3.238L3.45.195a1.47 1.47 0 0 0-.946-.179zm0 2.067l-11 10.933c.298.036.612-.016.906-.183l13.324-7.54z";
+
+function StoreMark({ d }: { d: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-(--size-icon)">
+      <path d={d} fill="currentColor" />
+    </svg>
   );
 }
 

@@ -949,6 +949,7 @@ mod tests {
             resolved_recent: false,
             revisit: None,
             escalation: None,
+            mission_carried: false,
             letters_waiting: None,
             notices_waiting: None,
             letters_reason: None,

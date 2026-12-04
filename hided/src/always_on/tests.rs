@@ -256,6 +256,7 @@ fn host(state: hide_peer::store::KnownState) -> hide_peer::store::Host {
         device: "d2".to_owned(),
         name: "Mac".to_owned(),
         chosen_name: None,
+        system: None,
         grant: "g".to_owned(),
         state,
         candidates: Vec::new(),

@@ -264,7 +264,7 @@ it("lists the steps by default, says how long a worked step has worked from the 
 // condition, its failed head and its foot.
 it("says how a waiting step's wait failed on a pull request that closed without a merge, and whose turn that is", async () => {
   const page = mission("m-wait", { nodes: [
-    node("vendor", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, pr: 2528, external_pr: 2528, external_base: "main", external_state: "closed", wait_target: { pr: 2528 }, wait_outcome: "closed_unmerged", attention: { reason: "pr_closed", pr: 2528, to: "conductor", since_unix_ms: Date.now(), on_row: false, item: false } }),
+    node("vendor", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, pr: 2528, external_pr: 2528, external_base: "main", external_state: "closed", wait_target: { pr: 2528 }, wait_outcome: "closed_unmerged", attention: { reason: "pr_closed", pr: 2528, to: "conductor", since_unix_ms: Date.now() } }),
   ] });
   const { container, click, unmount } = await connect([page]);
   try {
@@ -286,7 +286,7 @@ it("says how a waiting step's wait failed on a pull request that closed without 
 // Opus review O1: the phone's frame carries a failed CI wait's checks and a read that could not say, so its card says them as the desktop's does.
 it("draws a waiting step's failed CI checks and a read that could not say, as the desktop's card does", async () => {
   const page = mission("m-ci", { nodes: [
-    node("ci", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { ci: 12 }, wait_outcome: "ci_failed", wait_checks: ["rust workspace", "web e2e"], attention: { reason: "ci_failed", pr: 12, to: "conductor", since_unix_ms: Date.now(), on_row: false, item: false } }),
+    node("ci", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { ci: 12 }, wait_outcome: "ci_failed", wait_checks: ["rust workspace", "web e2e"], attention: { reason: "ci_failed", pr: 12, to: "conductor", since_unix_ms: Date.now() } }),
     node("read", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { pr: 13 }, unread: true }),
   ] });
   const { container, click, unmount } = await connect([page]);
@@ -309,7 +309,7 @@ it("counts a step's time only while its worker works: a stopped or sleeping step
   const page = mission("m-pace", { nodes: [
     node("stopped", "working", { worked_at_unix_ms: forty, work: { state: "stopped" } }),
     node("asleep", "working", { worked_at_unix_ms: forty, work: { state: "asleep" } }),
-    node("owed", "working", { worked_at_unix_ms: forty, attention: { reason: "worker_ended", pr: null, to: "operator", since_unix_ms: now, on_row: false, item: false } }),
+    node("owed", "working", { worked_at_unix_ms: forty, attention: { reason: "worker_ended", pr: null, to: "operator", since_unix_ms: now } }),
     node("merge", "done", { pr: 37, pr_state: "mergeable", merge: { by: "operator", state: "due", why: "DB review", prs: [37] }, landing: { state: "left", action: "merge" } }),
   ] });
   const { container, click, unmount } = await connect([page]);
@@ -378,14 +378,14 @@ it("counts the Conductor's held notices and says on the safety net that it has n
 it("draws the raises its Conductor has not settled as one safety net card with a line per held step, and folds the lines the Conductor skipped on its own", async () => {
   const now = Date.now();
   const held = ["a", "b", "c", "d", "e"].map((key) => ({ key, title: `Step ${key}`, reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }));
-  const nodes = held.map((one) => node(one.key, "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: one.since_unix_ms, on_row: false, item: false } }));
+  const nodes = held.map((one) => node(one.key, "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: one.since_unix_ms } }));
   const skip = { node: "a", title: "Step a", line: "check", kind: "check" as const, reason: "no check command in this repo", by: "conductor", at_unix_ms: now - 5 * 60_000 };
   const silent = mission("m-net", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held }, skipped_alone: [skip] });
   const gone = mission("m-gone", { nodes, conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held } });
   const { container, click, serve, unmount } = await connect([silent, gone]);
   try {
     await click('[data-phone-tab="missions"]');
-    expect(container.querySelector('[data-phone-mission="m-net"] [data-phone-mission-line]')?.textContent).toBe("5 stuck · the Conductor has not settled them yet");
+    expect(container.querySelector('[data-phone-mission="m-net"] [data-phone-mission-line]')?.textContent).toBe("5 stuck · The Conductor has not settled them yet");
     await click('[data-phone-mission="m-net"]');
     await click("[data-phone-mission-map-toggle]");
     const net = container.querySelector('[data-phone-safety-net="present"]')!;
@@ -970,10 +970,42 @@ it("reads a step a Hide sends by its old kind as the general step of that preset
   }
 });
 
+it("draws a mission's asks on its one 내 차례 row, the first the core says was asked leading and the rest counted with the next named (mission-126 A1)", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
+  const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } }), node("bots", "working")];
+  const asks = [{ kind: "safety_net" as const, since_unix_ms: now - 25 * 60_000 }, { kind: "worker_blocked" as const, node: "bots", cause: "child_blocked" as const, since_unix_ms: now - 60_000 }];
+  const both = mission("m-both", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held }, asks });
+  const { container, serve, unmount } = await connect([both]);
+  try {
+    await serve({ type: "missions", items: [both], failed: false, asks: ["m-both"] });
+    const group = container.querySelector('[data-phone-group="needs_you"]')!;
+    expect(group.querySelectorAll("[data-phone-mission]")).toHaveLength(1);
+    expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet · +1 more (Step bots · waiting for approval)");
+  } finally {
+    await unmount();
+  }
+});
+
+it("stands a merge wait whose core asks nothing in 머지 기다림 with no count, and one whose merge it asks in 내 차례 (mission-126 A1)", async () => {
+  const left = [node("x", "done", { pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })];
+  const quiet = mission("m-wait", { status: "merge_wait", nodes: left, landing_order: ["x"], asks: [] });
+  const asked = mission("m-merge", { status: "merge_wait", nodes: left, landing_order: ["x"], asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] });
+  const { container, click, unmount } = await connect([quiet, asked]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    const grouped = (name: string) => [...container.querySelectorAll(`[data-phone-mission-group="${name}"] [data-phone-mission]`)].map((row) => row.getAttribute("data-phone-mission"));
+    expect([grouped("turn"), grouped("merge_wait")]).toEqual([["m-merge"], ["m-wait"]]);
+    expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+  } finally {
+    await unmount();
+  }
+});
+
 it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the agents tab, as the desktop counts it", async () => {
   const now = Date.now();
   const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
-  const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000, on_row: false, item: false } })];
+  const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } })];
   const net = mission("m-net", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held } });
   const { container, click, serve, unmount } = await connect([net, mission("m-run")]);
   try {
@@ -984,7 +1016,7 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
     expect([...group.querySelectorAll("[data-phone-mission]")].map((row) => row.getAttribute("data-phone-mission"))).toEqual(["m-net"]);
-    expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · the Conductor has not settled them yet");
+    expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
     // The row opens the mission's page.
     await click('[data-phone-group="needs_you"] [data-phone-mission="m-net"]');
