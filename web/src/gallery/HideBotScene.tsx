@@ -29,6 +29,7 @@ import { galleryAgentState } from "./agentStates";
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
   { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
+  { state: "compaction", label: "A bot reply split by the compaction divider, with its own message head on each side" },
   { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, its ✕ at the strip's end, a Conductor's tab wears the mission mark, and the replies tab gathers their 뷰, missions and PRs in one row (PRD Hide Bot 2 B39, B47, B48; Doop ⑦ 12-04)" },
   { state: "conductor", label: "③ A Conductor's tab: one row of the pane head's own parts, 뷰 · mission · PR, then its children and tools (Doop page 봇 스레드 위쪽 정리, frame ⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
@@ -96,11 +97,14 @@ const DESK: DeskSection = {
 /** The thread open at the right, as the core's `read` answers it: its first post is the head, never an item (letter-54547). */
 function page(now: number, state: SceneState, opened: DeskThreadRow, cards: DeskJob[]): DeskThreadPage {
   const at = (minutes: number) => now - minutes * MINUTE;
+  const first = "테스트는 mention 세션에 이어서 맡겼어요. ";
   const items: DeskItem[] = [
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", thought_ms: null },
     ...cards.map((card, index): DeskItem => ({ kind: "job", id: 3 + index, job_id: card.id })),
     { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), mentions: [] },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: first + "끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null,
+      ...(state === "compaction" ? { compactions: [{ at: new TextEncoder().encode(first).length, before: 0, at_ms: at(5) }] } : {}),
+    },
     ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
   return {
@@ -187,7 +191,7 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, compaction: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
 
 /** A thread's pull request, as a session's row lists it. */
 function pull(number: number, state: SessionPull["state"], title: string): SessionPull {
