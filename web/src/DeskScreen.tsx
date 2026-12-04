@@ -40,7 +40,7 @@ import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
+import { OutputShelf, ShelfChips, shelfCount, type OpenView } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { rowPulls } from "./prMark";
@@ -842,7 +842,7 @@ function ThreadShelfLine({ thread, tabs, actions, deskActions }: { thread: numbe
         pulls={shelf.pulls}
         size="head"
         work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
-        onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
+        onOpen={(output, options) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null }, options)}
         onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
       />
     </section>
@@ -1376,7 +1376,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
     onTerminal: () => actions.deskTerminal(),
     onOwnTab: () => actions.openListedAgent(paneId),
   };
-  const openOutput = (output: DeskOutput) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null });
+  const openOutput: OpenView = (output, options) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null }, options);
   const openPull = (pull: SessionPull, external: boolean) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }));
   // A thread's session tab is one row of the pane head's parts; the session beside Desk keeps its head and the shelf under it.
   const head = inThread ? (

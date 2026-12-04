@@ -1,7 +1,9 @@
 import { ChevronDownIcon, ChevronUpIcon, FilesIcon, GlobeIcon, ImageIcon } from "lucide-react";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { pullLabel } from "../../codeHost";
+import { isHtmlFile } from "../../address";
 import type { DeskOutput } from "../../desk";
+import type { DeskOpenOptions } from "../../deskDesk";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -63,6 +65,14 @@ export function viewWhere(output: DeskOutput): string | null {
 }
 
 /** A row's kind mark (B23): an image's small picture, a page's globe, a document's file type. */
+/** Opens a View; `page`, an HTML file the View shows as its source opens as its page (`브라우저에서 열기`). */
+export type OpenView = (output: DeskOutput, options?: Pick<DeskOpenOptions, "page">) => void;
+
+/** A View that shows an HTML file as its source: it has the file, where a page has its address. */
+export function htmlSource(output: DeskOutput): boolean {
+  return output.url === null && output.path !== null && isHtmlFile(output.path);
+}
+
 export function ViewMark({ output }: { output: DeskOutput }) {
   if (output.kind === "image") {
     return (
@@ -71,7 +81,8 @@ export function ViewMark({ output }: { output: DeskOutput }) {
       </span>
     );
   }
-  if (output.kind === "page") return <GlobeIcon aria-hidden="true" className={ICON} />;
+  // An HTML file shown as its source is drawn as the file it is (Doop 12-04 ⑨, 4).
+  if (output.kind === "page" && !htmlSource(output)) return <GlobeIcon aria-hidden="true" className={ICON} />;
   return <FileMark icon={fileIcon(output.label)} className={ICON} />;
 }
 
@@ -87,7 +98,7 @@ export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row 
   /** Older Views were left out of `outputs` (B27). */
   more?: boolean;
   pulls: readonly SessionPull[];
-  onOpen: (output: DeskOutput) => void;
+  onOpen: OpenView;
   /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
   onPull: (pull: SessionPull, external: boolean) => void;
   /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
@@ -126,7 +137,7 @@ export function ShelfChips({ outputs, more = false, pulls, row = null, work = nu
   /** Between the Views and the pull requests, as the pane head draws its work chip there. */
   work?: ReactNode;
   size: ShelfChipSize;
-  onOpen: (output: DeskOutput) => void;
+  onOpen: OpenView;
   /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
   onPull: (pull: SessionPull, external: boolean) => void;
 }) {
@@ -148,7 +159,7 @@ export function ShelfChips({ outputs, more = false, pulls, row = null, work = nu
 }
 
 /** `뷰 N` and its floating list (B21-B25, B27). */
-function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; size: ShelfChipSize; onOpen: (output: DeskOutput) => void }) {
+function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; size: ShelfChipSize; onOpen: OpenView }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
@@ -179,18 +190,34 @@ function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[];
   );
 }
 
-/** One View in the list (B23, B24): its kind, its name, where it is, the turn mark while not looked at; its preview tile beside it under the pointer. */
-function ViewRow({ output, unseen, onOpen }: { output: DeskOutput; unseen: boolean; onOpen: (output: DeskOutput) => void }) {
+/**
+ * One View in the list (B23, B24): its kind, its name, where it is, the turn mark while not looked at; its preview tile
+ * beside it under the pointer. An HTML file shown as its source carries `브라우저에서 열기` at its end, the Explorer
+ * menu's words, which opens it as its page (Doop 12-04 ⑨, 4): an item of its own, so the arrow keys reach it next.
+ */
+function ViewRow({ output, unseen, onOpen }: { output: DeskOutput; unseen: boolean; onOpen: OpenView }) {
+  const { t } = useInterfaceTranslation();
   const where = viewWhere(output);
-  return (
+  const source = htmlSource(output);
+  const row = (
     <Hint label={output.label} side="left" content={<PreviewTile file={tileOf(output)} />}>
-      <DropdownMenuItem data-desk-view-row={output.id} data-desk-view-unseen={unseen ? "true" : undefined} onSelect={() => onOpen(output)}>
+      <DropdownMenuItem className={cn(source && "min-w-0 flex-1")} data-desk-view-row={output.id} data-desk-view-unseen={unseen ? "true" : undefined} onSelect={() => onOpen(output)}>
         <span className="flex size-(--size-icon) shrink-0 items-center justify-center"><ViewMark output={output} /></span>
         <span className="min-w-0 flex-1 truncate text-foreground">{output.label}</span>
         {where ? <span className="max-w-[40%] shrink-0 truncate text-caption text-muted-foreground" data-desk-view-where="true">{where}</span> : null}
         {unseen ? <UnseenMark /> : null}
       </DropdownMenuItem>
     </Hint>
+  );
+  if (!source) return row;
+  return (
+    <div className="flex min-w-0 items-center gap-xxs">
+      {row}
+      <DropdownMenuItem className="h-(--size-sidebar-line-detail) shrink-0 gap-xxs border border-border px-xs text-caption" data-desk-view-page={output.id} onSelect={() => onOpen(output, { page: true })}>
+        <GlobeIcon aria-hidden="true" />
+        {t("explorer.openBrowser")}
+      </DropdownMenuItem>
+    </div>
   );
 }
 

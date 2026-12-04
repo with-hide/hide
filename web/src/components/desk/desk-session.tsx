@@ -16,7 +16,7 @@ import { AncestorPath, usePaneMenu } from "../../PaneRelations";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { AgentRow, PaneRow, SessionPull } from "../../snapshot";
 import { rowPulls } from "../../prMark";
-import { ShelfChips } from "./output-shelf";
+import { ShelfChips, type OpenView } from "./output-shelf";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PrMark } from "../pr-mark";
@@ -142,7 +142,7 @@ export function SessionTabHead({ job, row, machine, disconnected, ended = null, 
   disconnected: boolean;
   /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
   ended?: { pulls: readonly DeskPullRequest[] } | null;
-  onOutput: (output: DeskOutput) => void;
+  onOutput: OpenView;
   /** Opens one of the session's pull requests; `external` (⌘-press) on its host. */
   onPull: (pull: SessionPull, external: boolean) => void;
 }) {

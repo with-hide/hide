@@ -29,7 +29,7 @@ async function render(outputs: DeskOutput[], pulls: SessionPull[], opened: strin
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><OutputShelf outputs={outputs} more={more} pulls={pulls} onOpen={(one) => opened.push(one.id)} onPull={(one, external) => opened.push(`${external ? "github " : ""}#${one.number}`)} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><OutputShelf outputs={outputs} more={more} pulls={pulls} onOpen={(one, options) => opened.push(options?.page ? `page ${one.id}` : one.id)} onPull={(one, external) => opened.push(`${external ? "github " : ""}#${one.number}`)} /></TooltipProvider>));
   return host;
 }
 
@@ -76,6 +76,21 @@ it("opens a row's View and closes the list (B25)", async () => {
   await act(async () => document.querySelector<HTMLElement>('[data-desk-view-row="b.md"]')!.click());
   expect(opened).toEqual(["b.md"]);
   expect(document.querySelector("[data-desk-views-list]")).toBeNull();
+});
+
+// Operator decision 2026-12-04 (Doop 12-04 ⑨, 4): an HTML file a session opened as its source carries the Explorer
+// menu's `브라우저에서 열기`, which opens it as its page; the row itself still opens the View as it is, and a page has none.
+it("offers an HTML file shown as its source as its page, apart from opening the View itself", async () => {
+  const opened: string[] = [];
+  const source: DeskOutput = { ...output("slides.html", "doc", true, "/repo/day1/slides.html"), kind: "page" };
+  await render([source, output("page", "page", true)], [], opened);
+  await openList("[data-desk-views]");
+  expect(Array.from(document.querySelectorAll<HTMLElement>("[data-desk-view-page]")).map((one) => one.dataset.deskViewPage)).toEqual(["slides.html"]);
+  expect(document.querySelector('[data-desk-view-page="slides.html"]')?.textContent).toBe("Open in Browser");
+  await act(async () => document.querySelector<HTMLElement>('[data-desk-view-page="slides.html"]')!.click());
+  await openList("[data-desk-views]");
+  await act(async () => document.querySelector<HTMLElement>('[data-desk-view-row="slides.html"]')!.click());
+  expect(opened).toEqual(["page slides.html", "slides.html"]);
 });
 
 it("ends the list with a dim line when older Views were left out (B27)", async () => {
