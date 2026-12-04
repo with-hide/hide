@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use hide_agent_adapter::composer::{Composer, Miss, Verdict};
+use hide_agent_adapter::composer::{Composer, Input, Miss, Verdict};
 use serde_json::json;
 
 use crate::engine::{Engine, EngineError, Wait};
@@ -322,11 +322,9 @@ pub(crate) fn shows(
     text: &str,
 ) -> Result<Shows, &'static str> {
     let (composer, screen) = read(engine, pane, kind)?;
-    if composer.holds(&screen, text) {
-        return Ok(Shows::Typed);
-    }
-    match composer.explain(&screen) {
-        Ok(()) => Ok(Shows::Empty),
+    match composer.draft_or_empty(&screen, text) {
+        Ok(true) => Ok(Shows::Typed),
+        Ok(false) => Ok(Shows::Empty),
         Err(miss) if miss.verdict() == Verdict::Holds => Ok(Shows::Other),
         Err(_) => Err(UNCONFIRMED),
     }
@@ -347,33 +345,34 @@ pub(crate) fn left(
     composer.shown(&screen).map_err(|_| UNREADABLE)
 }
 
-/// What the agent of `kind` drew in `pane`'s empty composer itself
-/// (`Composer::drawn`), for a read of the pane to name apart from typed text:
-/// none when the composer holds anything else or `kind` declares no
-/// composer, and none when the screen cannot be read whole, which is logged
-/// and the read then answers without.
-pub(crate) fn drawn(engine: &dyn Engine, pane: &str, kind: &str) -> Option<String> {
-    let composer = hide_agent_adapter::adapter(kind).and_then(|row| row.composer.supported())?;
-    match engine.read_screen(Wait::Small(READ_TIMEOUT), pane) {
-        Ok(screen) if !screen.truncated => composer.drawn(&screen.text),
-        unread => {
-            crate::diagnostic!(json!({
-                "component": "delivery", "kind": "pane_read.suggestion_unread",
-                "pane_id": pane, "agent": kind,
-                "reason": if unread.is_ok() { "truncated" } else { "read_failed" },
-            }));
-            None
-        }
+/// Judge the input box on the same styled screen as its read. Missing
+/// evidence should give a useful body with unknown authorship. A missing
+/// declaration is checked before asking for the extra styling.
+pub(crate) fn input_on(composer: &Composer, screen: &str, pane: &str, kind: &str) -> Input {
+    match composer.input(screen) {
+        Input::Unknown(None) => unread(pane, kind, "not_found"),
+        input => input,
     }
+}
+
+pub(crate) fn unread(pane: &str, kind: &str, reason: &str) -> Input {
+    crate::diagnostic!(
+        json!({"component":"pane_command","kind":"pane_command.input_unread",
+        "pane_id":pane,"agent":kind,"reason":reason})
+    );
+    Input::Unknown(None)
+}
+
+/// The declaration of `kind`'s composer, if it has one.
+pub(crate) fn declaration(kind: &str) -> Option<Composer> {
+    hide_agent_adapter::adapter(kind).and_then(|row| row.composer.supported())
 }
 
 /// The declaration of `kind`'s composer and `pane`'s visible screen read
 /// with styling, whole: a kind with no declaration, a failed read and a cut
 /// screen are [`UNCONFIRMED`].
 fn read(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(Composer, String), &'static str> {
-    let composer = hide_agent_adapter::adapter(kind)
-        .and_then(|row| row.composer.supported())
-        .ok_or(UNCONFIRMED)?;
+    let composer = declaration(kind).ok_or(UNCONFIRMED)?;
     let screen = engine
         .read_screen(Wait::Small(READ_TIMEOUT), pane)
         .map_err(|_| UNCONFIRMED)?;

@@ -21,8 +21,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::delivery::composer;
 use crate::engine::keys::PaneKey;
-use crate::engine::{EngineError, SharedEngine, Wait};
+use crate::engine::{Engine, EngineError, PaneText, SharedEngine, Wait};
 
 /// How many of a pane's last lines a read prints when it names none.
 pub const DEFAULT_LINES: u32 = 120;
@@ -42,6 +43,9 @@ pub const COMMAND_LIMIT: usize = 1_000;
 
 /// How long one engine call of these commands waits.
 const CALL_WAIT: Duration = Duration::from_secs(5);
+/// How long the combined plain and styled read may wait. On expiry the
+/// command asks for plain text alone, with the rest of its normal exchange.
+const READ_WITH_SCREEN_WAIT: Duration = Duration::from_secs(1);
 /// How long another machine's core has to answer a read asked of it.
 const CORE_WAIT: Duration = Duration::from_secs(15);
 /// How long a pane `hide pane open` made gets for its shell to take the
@@ -286,17 +290,51 @@ pub struct PaneRead {
     pub text: String,
     /// Whether the engine cut the answer short.
     pub truncated: bool,
-    /// What the pane's agent itself drew in its empty input box, which
-    /// `text` shows as the screen does: a placeholder its composer
-    /// declaration names, such as the next prompt Claude Code (dim) or Grok
-    /// (italic) suggests, or Codex's `Ask Codex to do anything`. Nobody typed
-    /// it. Absent when the box holds typed text or nothing, when the pane's
-    /// agent declares no composer, when its screen could not be read whole,
-    /// and when `text`, read a moment before the screen, does not show it; a
-    /// read with styling (`--format ansi`) never carries it, since the style
-    /// is in its text.
+    /// Who put what the agent's input box shows there, read from the pane's
+    /// visible screen by the agent's composer declaration; absent for a pane
+    /// that runs no agent Hide observes (`docs/delivery/pane-commands.md`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggestion: Option<String>,
+    pub input: Option<PaneInput>,
+}
+
+/// What an agent's input box shows and who put it there. `text` keeps the
+/// same words wherever the box shows them; only this says whose they are.
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PaneInput {
+    pub author: InputAuthor,
+    /// What the box shows, its lines joined by newlines; null for an empty
+    /// box and for one Hide did not find.
+    pub text: Option<String>,
+}
+
+/// Who put the input box's text there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputAuthor {
+    /// Nothing, or only a hint the agent always draws there.
+    Empty,
+    /// The agent's own guess at the next prompt, drawn in the pen its
+    /// definition names for one: nobody typed it, and it is no one's words.
+    Suggestion,
+    /// Typed or pasted into the box and not sent, by whoever typed into the
+    /// pane: the operator, Hide or another agent.
+    Typed,
+    /// Hide cannot tell who put it there: the agent draws its guesses in a
+    /// pen typed text can take, or the box was not found or read.
+    Unknown,
+}
+
+impl From<hide_agent_adapter::composer::Input> for PaneInput {
+    fn from(input: hide_agent_adapter::composer::Input) -> Self {
+        use hide_agent_adapter::composer::Input;
+        let (author, text) = match input {
+            Input::Empty => (InputAuthor::Empty, None),
+            Input::Suggestion(text) => (InputAuthor::Suggestion, Some(text)),
+            Input::Typed(text) => (InputAuthor::Typed, Some(text)),
+            Input::Unknown(text) => (InputAuthor::Unknown, text),
+        };
+        Self { author, text }
+    }
 }
 
 /// `hide pane send`: the pane typed into and what reached it. Each field
@@ -408,10 +446,9 @@ pub struct Prepared {
     pub(crate) caller: String,
     /// Admits a send's write to its pane (`input_gate`).
     pub(crate) gate: Option<std::sync::Arc<crate::input_gate::PaneInputGate>>,
-    /// The kind of agent in the pane a send types into or a read reads, whose
-    /// composer a send reads for a person's draft right before the write and
-    /// a read for what the agent drew there itself; none for a pane with no
-    /// agent.
+    /// The kind of agent in the pane, whose composer a send reads for a
+    /// person's draft right before the write and a read judges for who put
+    /// its text there; none for a pane with no agent.
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
     /// The prompt a Hide Bot thread's agent answers with this send: the
@@ -545,30 +582,30 @@ impl Prepared {
                 let read = engine
                     .read_screen(wait, &raw)
                     .map_err(|error| failed("read_screen", &raw, &error, "pane_unavailable"))?;
+                let input = agent_kind.as_deref().map(|kind| {
+                    let input = match composer::declaration(kind) {
+                        None => composer::unread(&raw, kind, "kind_undeclared"),
+                        Some(_) if read.truncated => composer::unread(&raw, kind, "read_truncated"),
+                        Some(declaration) => {
+                            composer::input_on(&declaration, &read.text, &raw, kind)
+                        }
+                    };
+                    input.into()
+                });
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
-                    suggestion: None,
+                    input,
                 })
             }
             Step::Read { pane, raw, lines } => {
-                let read = engine
-                    .read_pane(wait, &raw, "recent_unwrapped", lines)
-                    .map_err(|error| failed("read", &raw, &error, "pane_unavailable"))?;
-                // Plain text drops the style that tells an agent's suggestion
-                // from typed text, so it is named apart (operator report 2026-12-04).
-                // It comes from a second read of the screen, so it is named
-                // only where the text read first shows it too.
-                let suggestion = agent_kind
-                    .as_deref()
-                    .and_then(|kind| crate::delivery::composer::drawn(engine, &raw, kind))
-                    .filter(|drawn| drawn.lines().all(|line| read.text.contains(line)));
+                let (read, input) = read_recent(engine, wait, &raw, lines, agent_kind.as_deref())?;
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
-                    suggestion,
+                    input,
                 })
             }
             Step::Send {
@@ -985,6 +1022,41 @@ impl Send<'_> {
     }
 }
 
+/// Prefer a single terminal capture. If it fails, discard the attempt
+/// altogether; the fallback's text supplies no evidence about styling.
+fn read_recent(
+    engine: &dyn Engine,
+    wait: Wait,
+    pane: &str,
+    lines: u32,
+    kind: Option<&str>,
+) -> Result<(PaneText, Option<PaneInput>), String> {
+    let input = if let Some(kind) = kind {
+        let reason = if let Some(declaration) = composer::declaration(kind) {
+            match engine.read_pane_with_screen(Instant::now() + READ_WITH_SCREEN_WAIT, pane, lines)
+            {
+                Ok((body, screen)) => {
+                    let input = match screen {
+                        Some(screen) => composer::input_on(&declaration, &screen, pane, kind),
+                        None => composer::unread(pane, kind, "screen_unavailable"),
+                    };
+                    return Ok((body, Some(input.into())));
+                }
+                Err(_) => "read_failed",
+            }
+        } else {
+            "kind_undeclared"
+        };
+        Some(composer::unread(pane, kind, reason).into())
+    } else {
+        None
+    };
+    engine
+        .read_pane(wait, pane, "recent_unwrapped", lines)
+        .map(|body| (body, input))
+        .map_err(|error| failed("read", pane, &error, "pane_unavailable"))
+}
+
 /// A failed engine call, logged with the pane or workspace it was about and
 /// never with text, answered by `code`.
 fn failed(step: &str, subject: &str, error: &EngineError, code: &str) -> String {
@@ -1020,74 +1092,6 @@ fn wait_for_shell(engine: &dyn crate::engine::Engine, pane: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Claude Code 2.1.332's composer with the next prompt it suggests drawn
-    /// dim, then with words typed (`hide-agent-adapter`'s
-    /// `tests/fixtures/composer`, 2026-11-29).
-    const CLAUDE_SUGGESTED: &str = include_str!(
-        "../../hide-agent-adapter/tests/fixtures/composer/claude-2.1.332-suggest-0-suggested.ansi"
-    );
-    const CLAUDE_TYPED: &str = include_str!(
-        "../../hide-agent-adapter/tests/fixtures/composer/claude-2.1.332-suggest-1-typed.ansi"
-    );
-
-    /// The pane's recent text as `hide pane read` prints it.
-    const SUGGESTED_TEXT: &str = "● 보고서를 다 썼습니다.\n\n❯ CI 결과 알려줘\n";
-
-    /// `hide pane read` of a Claude Code pane whose screen is `screen` and
-    /// whose recent text, read just before it, is `text`, the pane's agent
-    /// known as `kind`: the answer as the command line gets it.
-    fn read(text: &'static str, screen: &'static str, kind: Option<&str>) -> Value {
-        let engine = crate::engine::fake::FakeEngine::start(move |method, _| match method {
-            "read_pane" => crate::engine::fake::reply(crate::engine::PaneText {
-                text: text.to_owned(),
-                truncated: false,
-            }),
-            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
-                text: screen.to_owned(),
-                truncated: false,
-            }),
-            other => panic!("unexpected {other}"),
-        });
-        Prepared {
-            engine: Some(engine.engine()),
-            step: Step::Read {
-                pane: "w1:p2".into(),
-                raw: "p2".into(),
-                lines: 40,
-            },
-            noted: None,
-            caller: "w1:p1".into(),
-            gate: None,
-            agent_kind: kind.map(str::to_owned),
-            runtime: std::sync::Weak::new(),
-            thread_answer: None,
-        }
-        .run()
-        .expect("read")
-    }
-
-    /// mission-130 child-rewake (operator report 2026-12-04): plain text
-    /// drops the dim style that tells an agent's suggested next prompt from
-    /// typed words, so a read names what the agent drew in its own empty
-    /// composer apart, by its composer declaration, and the screen's text
-    /// stays as it is; typed words, and a pane whose agent is not known,
-    /// name none, nor does a suggestion the screen drew after the text was
-    /// read, which the printed text does not show.
-    #[test]
-    fn a_read_names_the_suggestion_an_agent_drew_in_its_empty_composer() {
-        let suggested = read(SUGGESTED_TEXT, CLAUDE_SUGGESTED, Some("claude"));
-        assert_eq!(suggested["suggestion"], "CI 결과 알려줘");
-        assert_eq!(suggested["text"], SUGGESTED_TEXT);
-        let named = |text, screen, kind| read(text, screen, kind).get("suggestion").is_some();
-        assert!(!named(SUGGESTED_TEXT, CLAUDE_TYPED, Some("claude")));
-        assert!(!named(SUGGESTED_TEXT, CLAUDE_SUGGESTED, None));
-        assert!(!named(
-            "● 보고서를 다 썼습니다.\n\n❯ \n",
-            CLAUDE_SUGGESTED,
-            Some("claude")
-        ));
-    }
 
     /// Operator 2026-12-04: a Hide Bot's answered line says typed words as
     /// typed and else only what its first answering key did, never a choice

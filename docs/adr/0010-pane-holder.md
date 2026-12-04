@@ -91,6 +91,9 @@ A node logs each notice it is sent with the pane's id (`pane_holder.answers_refu
 
 An ask is a connection's first message in place of a hello, answered on that connection and closed, without taking the pane over or moving the screen's scroll position (D-11, D-18), except a scroll to.
 A read gives the last 1 to 2000 rows as text, soft wraps joined, cut from the oldest side to 1 MiB and marked truncated when rows were left out.
+A combined read gives the same text and, from the same terminal state, the physical rows of the styled active screen at its newest position.
+The holder omits the styled screen when it cannot read it whole within 65,535 bytes.
+The combined read has its own version 1 ask and answer tags, so older nodes still get the original text answer and an older holder's `hello_invalid` refusal lets a newer node use that original read.
 A process list gives the shell's pid and the foreground process group with up to 256 members and their names; on Windows `hide_platform::process::console_foreground` proves shell readiness from the shell's live children, excluding console hosts and validating process birth times, and otherwise names the oldest child, following only a single-child cmd or PowerShell wrapper chain.
 A process table or child identity that cannot be read is unknown with the reason, never proof of an idle shell.
 A styled read gives the rows the screen shows now, wherever a connection scrolled it, as the terminal drew them, cut from the oldest side to 1 MiB at a row's start so no sequence is cut in two; or the last 1 to 2000 rows a read reads with soft wraps joined, so a reader narrower than the pane (the phone) wraps each line at its own width, each line carrying its styling as escape sequences, which the parser closes at every line's end and opens again at the next.

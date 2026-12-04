@@ -1,6 +1,6 @@
 # Pane commands, worktree removal and verification
 
-- Code: `hide-core/src/pane_command.rs`, `hide-core/src/runtime/pane_command.rs`, `hide-core/src/worktree_command.rs`, `hide-core/src/coordination/identity_wait.rs`, `hided/src/pane_cli.rs`, `hide-agent-adapter/src/composer.rs`
+- Code: `hide-core/src/pane_command.rs`, `hide-core/src/runtime/pane_command.rs`, `hide-core/src/worktree_command.rs`, `hide-core/src/coordination/identity_wait.rs`, `hided/src/pane_cli.rs`
 - Index: [delivery.md](../delivery.md)
 
 ### A registration that waits for its agent's session
@@ -40,12 +40,20 @@ They need the running daemon and a pane-bound caller, like the letter commands; 
 The daemon admits the caller's pane and checkout on the core's owner thread (`Runtime::prepare_pane_command`), and the engine calls run on the caller's task, off the runtime lock, through the engine boundary (`hide_core::pane_command`); nothing they do is recorded in the ledger.
 
 - They reach the pane the id names: a bare pane id is a pane of the caller's machine, `remote:<device>:pane:<id>` a pane this core runs on a device, and `core:<device>:pane:<id>` or `core:<device>:agent:<id>` one another machine's own core keeps, which is read by that core and never typed into ([Another machine's agents](ps-and-machines.md#another-machines-agents)); `hide ps` and `hide agent list` print each pane in the form that reaches it, to pass as written; an agent is named as a letter's target is, by its name, registration id or pane, and two agents of one name are `target_ambiguous`.
-- A read prints the pane's last 120 lines unwrapped and without styling (`recent_unwrapped`), at most 2,000 (`lines_out_of_range` past it); `--json` prints the answer line `{"ok":true,"value":{"pane","text","truncated"}}` instead, with `"suggestion"` in `value` when the read names one.
-  Plain text drops the style that tells what an agent drew in its own empty input box, each placeholder its composer declaration names, such as the next prompt Claude Code suggests (dim) or Grok predicts (italic), Codex's `Ask Codex to do anything`, Antigravity's mode hint and omp's fixed hint, from words someone typed, and an agent that read such a suggestion as the operator's typing told the operator so (operator report 2026-12-04).
-  So a read of an agent's pane, `hide agent read` too, judges its visible screen by the agent's composer declaration, the one that reads a composer empty for a letter's bell ([Reading the composer](bell-and-composer.md#reading-the-composer)), and names that text apart as `suggestion` (`Composer::drawn`), leaving `text` as the screen shows it; the plain read prints the text and then `[hide] The input box is empty: the agent drew "<suggestion>" in it itself; nobody typed it.`
-  A composer that holds anything typed, pasted or taken, an agent with no composer declaration, a screen that could not be read whole (logged as `pane_read.suggestion_unread`), and a suggestion the text does not show, since the screen is read a moment after the text, name none; the read answers without it.
+- A read prints the pane's last 120 lines unwrapped and without styling (`recent_unwrapped`), at most 2,000 (`lines_out_of_range` past it); `--json` prints the answer line `{"ok":true,"value":{"pane","text","truncated","input"}}` instead.
   `hide pane read <pane> --source visible --format ansi [--json]` reads the whole visible screen with its physical rows and styling through the engine's existing `read_screen` operation, without taking over its terminal connection.
   Both options are required together, and this whole-screen form refuses `--lines`; the ordinary read and `hide agent read` keep their defaults.
+- A read of a pane Hide observes an agent in also says whose the text in the agent's input box is, so no reader takes the agent's own suggestion for someone's unsent words (Hide Bot did on 2026-12-04, telling the operator a Claude Code suggestion was their draft).
+  The answer carries `input: {author, text}`, judged by the agent's composer declaration, the one the doorbell reads ([Reading the composer](bell-and-composer.md#reading-the-composer), `Composer::input`).
+  The whole-screen form judges the screen it returns.
+  The ordinary read obtains its text and the styled active screen from one terminal state in the pane holder, regardless of where the operator's viewport is scrolled.
+  It gives that combined read one second, including a holder still starting and the node link on either machine.
+  When the combined read fails or times out, it asks once for the ordinary text and answers with `unknown`.
+  A node built before the combined read already supplies the ordinary text, so its answer adds `unknown` without another ask.
+  `author` is `empty` (nothing, or only a hint the agent always draws), `suggestion` (only the agent's guess at the next prompt, in the pen its declaration names for one, `Placeholder::suggests`), `typed` (text no declared drawing explains, less any cell in a suggestion's pen, as Grok leaves the rest of its guess after typed letters) or `unknown` (the style cannot identify its author or Hide could not read the input box).
+  `text` is what the box shows, or null when empty or unreadable.
+  An unreadable box records `pane_command.input_unread` with its reason (`not_found`, `screen_unavailable`, `read_truncated`, `read_failed` or `kind_undeclared`) and no screen text.
+  A pane with no agent has no `input`, and neither has the answer of a daemon built before it; the printed read ends with one `[hide: input box: …]` line for every author but `empty`, and the whole-screen form prints the screen alone.
 - `hide pane send` types the text, then presses the keys in order, then Enter, and answers `{"pane","text_sent","keys_sent","enter_sent"}`: what the engine took, never what the agent did with it (`enter_sent` is an Enter written, not a prompt taken).
   The keys are Hide's own names, `esc`, `enter`, `tab`, `shift-tab`, `up`, `down`, `left`, `right`, `backspace` and `ctrl-c` (`engine::keys::PaneKey`), which the engine turns into the keys the pane's program takes; at most 32 a send (`too_many_keys`).
   Text without `--paste` is one line with no control character (`text_invalid`), since a line break or an Escape would act as a key nobody named; with `--paste` it keeps its line breaks (each sent as a CR, as a terminal pastes) and tabs, never an Escape that could end the paste early, and goes in as one paste, which the engine brackets when the program asked for bracketed paste.
