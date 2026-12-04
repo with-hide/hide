@@ -106,8 +106,6 @@ export const ONBOARDING_STATES = [
   "settings-on",
   "settings-off",
   "settings-blocked",
-  "settings-done-only",
-  "settings-both",
   "settings-refused",
   "settings-update",
   "settings-import",
@@ -239,7 +237,7 @@ function providers(): AiProvider[] {
 function permissionOf(state: OnboardingState, system: OnboardingSystem): NotificationPermission {
   if (state === "notifications-no-service") return "no_service";
   if (system !== "mac") return "unsupported";
-  if (state === "notifications-on" || state === "settings-on" || state === "settings-done-only" || state === "settings-both") return "granted";
+  if (state === "notifications-on" || state === "settings-on") return "granted";
   if (state === "notifications-blocked" || state === "settings-blocked") return "denied";
   if (state === "notifications-unreadable") return "unknown";
   return "not_determined";
@@ -322,7 +320,7 @@ function sceneRest(state: OnboardingState, system: OnboardingSystem): SnapshotRe
   // Help's walk is the page's own, over a first run that ended (B45).
   const step = state === "agents-setup" ? "done" : state === "import-start" ? "project" : state.startsWith("agents") ? "agents" : state.startsWith("devices") ? "devices" : state.startsWith("notifications") ? "notifications" : state.startsWith("project") ? "project" : "done";
   // The switch is on once Turn on was pressed; macOS's answer is the host's (`permissionOf`).
-  const enabled = (state.startsWith("notifications-") && state !== "notifications-no-service") || state === "settings-on" || state === "settings-blocked" || state === "settings-both";
+  const enabled = (state.startsWith("notifications-") && state !== "notifications-no-service") || state === "settings-on" || state === "settings-blocked";
   // A first pass that stopped before changing anything: a state folder HIDE_STATE_DIR chose that other
   // accounts can change, read as each system spells the folder at fault; nothing was judged, so no agent is listed.
   const refused = state === "agents-refused" || state === "settings-refused";
@@ -363,7 +361,6 @@ function sceneRest(state: OnboardingState, system: OnboardingSystem): SnapshotRe
       agent_onboarding: state === "agents-refused" ? null : step === "agents" ? "pending" : "done",
       conductor_settings: SCENE_CONDUCTOR,
       desktop_notifications: enabled,
-      desktop_notifications_done: state === "settings-done-only" || state === "settings-both",
       workspace_registrations: [...projects.map((row) => ({ id: row.id, label: row.label, path: row.path, device_id: "local", pinned: false }))],
     },
     status: { ...sceneEngineStatus(state), background_ai: { enabled: true, provider: "claude", chosen: true, providers: providers(), unavailable_reason: null }, machine_profiles: { state: state === "devices-loading" ? "loading" : state === "devices-failed" ? "failed" : "ready", error: state === "devices-failed" ? "Saved profiles could not be read" : null, profiles: deviceStep ? savedProfiles : [], truncated: false }, remote: state === "devices-partial" ? [{ target_id: "build", state: "connected" }, { target_id: "research", state: "error", message: "SSH access was refused" }] : state === "home-device-not-connected" ? [{ target_id: "window", state: "not_connected", message: "Reconnecting to the device", session: null, unreachable_since_unix_ms: (now - 180) * 1000 }] : sshRemotes(state) },

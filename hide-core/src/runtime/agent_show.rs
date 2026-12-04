@@ -569,7 +569,6 @@ mod tests {
             cause: crate::agent_state::escalation::Cause::Draft,
             letter_id: Some("letter-9".into()),
             since_unix_ms: Some(3),
-            human_notice: false,
         });
         let raised = waiting(raised).unwrap();
         assert_eq!(

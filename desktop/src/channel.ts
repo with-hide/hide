@@ -48,6 +48,7 @@ export const NOTIFY_OPEN_CHANNEL = "hide:notify-open";
  * opens Hide's page of the system's notification settings (renderer -> main).
  */
 export const NOTIFY_WITHDRAW_CHANNEL = "hide:notify-withdraw";
+export const NOTIFY_PEER_STATE_CHANNEL = "hide:notify-peer-state";
 export const NOTIFY_PERMISSION_CHANNEL = "hide:notify-permission";
 export const NOTIFY_SETTINGS_CHANNEL = "hide:notify-settings";
 

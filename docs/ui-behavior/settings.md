@@ -81,15 +81,15 @@ Product analytics has no autocapture, session recording, person profiles or loca
 ### Notifications
 
 Notifications holds every notification Hide sends, in two groups (PRD settings-left-nav B6).
-The first, named for this machine and only in the desktop app, has two independently stored switches in the existing row group: `Notify me when an agent needs me` (Needs You) and `Notify me when an agent finishes` (Done).
-Both default off before the wizard's choice; the fresh wizard enables Needs You only, and `Not now` disables both.
-An existing install whose old shared switch was on migrates to both on; an old off or absent switch migrates to both off, so no existing notification choice silently disappears.
-Each toggle sends one event and persists through the core's existing UI-state writer; a repeated choice publishes nothing and a stale generic UI save cannot replace either choice.
-While either switch is on, the group shows what macOS allows with `Open System Settings` when it blocks Hide or `Send a test` when it allows, or a `Test notification` row on Windows and Linux.
-The note says notices arrive only while no Hide window is in front, and that while the Needs You switch is on the app icon shows the 내 차례 number (First run above).
+The first, named for this machine and only in the desktop app, has one switch in the existing row group, `Notify me when an agent needs me`, for 내 차례; a finished turn is never a notice, so there is no Done switch (operator decision 2026-12-03, mission-126), and a saved Done choice from before is dropped as the file loads.
+It defaults off before the wizard's choice; the wizard turns it on, and `Not now` leaves it off.
+Each toggle sends one event and persists through the core's existing UI-state writer; a repeated choice publishes nothing and a stale generic UI save cannot replace it.
+While the switch is on, the group shows what macOS allows with `Open System Settings` when it blocks Hide or `Send a test` when it allows, or a `Test notification` row on Windows and Linux.
+The note says notices come only for what is in 내 차례, only while no Hide window is in front, several at once as one, and that the app icon shows the 내 차례 number (First run above).
 A notice goes to one place (PRD device-connect-iroh D-60, B59): this computer's windows get a new one only while the computer is in use, by the same rule, and a computer that is on and not in use gets none, so the same question never rings here and on a phone.
-There a wait that began while no one was at the computer is not announced when someone returns; its row stands in Needs You.
+A line rings where the operator is when it rings: one rung on this computer never reaches the phone when the operator steps away, and only lines that ring after that go to the phone; a line that rang while no one was at the computer is not announced again when someone returns.
 Between paired computers the same rule picks one of them (B59, B71): work of a machine no one is at rings on the computer in use that may open that machine, the one used last when there are several, worded as that computer's own notices are, and a click opens that agent as pressing its row in the sidebar lists does: that machine's screen comes forward with the agent's pane chosen, as an SSH device's agent opens on its pane, and in a window that draws no other computer's screen (a browser tab, an older desktop app) it selects that machine's tile (`openComputerAgent` in `web/src/actions.ts`).
+That machine's mission, automation, Hide Bot question or several lines at once open the same way on its screen, as their own click opens them there: the mission, the automation, the thread to reply in, or 내 차례 (`openComputerLine`, the screen's `open` work), and its tile where no screen of it can be drawn.
 A computer that does not show it within 5 s is passed over for the next one, and the phone of the work's machine rings when no computer showed it; when the operator has seen the work, the notice is taken back wherever it was shown.
 A row that arrived from another machine never rings on its own.
 The second, Phone, has one switch, `컴퓨터를 쓰는 동안 폰 알림 쉬기`, on by default.
