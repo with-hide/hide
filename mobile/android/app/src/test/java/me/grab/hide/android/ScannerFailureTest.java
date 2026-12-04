@@ -16,7 +16,7 @@ public class ScannerFailureTest {
     public void aModuleStillBeingFetchedIsToldApart() {
         // The code the scanner answered on the emulator before Play services had fetched its module.
         assertEquals("scanner_downloading", HideScannerPlugin.failure(ConnectionResult.SUCCESS, 200));
-        assertEquals("scanner_downloading", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.UNAVAILABLE));
+        assertEquals(200, MlKitException.CODE_SCANNER_UNAVAILABLE);
     }
 
     @Test
@@ -30,6 +30,8 @@ public class ScannerFailureTest {
 
     @Test
     public void anyOtherFailureIsTheScannerFailing() {
+        // ML Kit's general UNAVAILABLE is also a server or a closed scanner, never read as the module still coming.
+        assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.UNAVAILABLE));
         assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.INTERNAL));
         assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.CODE_SCANNER_PIPELINE_INITIALIZATION_ERROR));
         assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, HideScannerPlugin.NO_CODE));
