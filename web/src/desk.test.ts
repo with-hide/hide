@@ -102,6 +102,11 @@ describe("mentionWords", () => {
     expect(mentionWords("@session(w1:p3 Windows 설치 확인) 끝났어요 @someone")).toBe("Windows 설치 확인 끝났어요 @someone");
     expect(mentionWords("@project(~/work/my app my app) 정리하고 @thread(9 1.3.1 릴리스 준비됐어?) 이어서")).toBe("my app 정리하고 1.3.1 릴리스 준비됐어? 이어서");
   });
+
+  it("reads a reply's automation and mission as their names (PRD bot-automation B7)", () => {
+    expect(mentionWords("자동화를 만들었어요: @automation(8b8u63 proj README 요약)")).toBe("자동화를 만들었어요: proj README 요약");
+    expect(mentionWords("@mission(mission-63 결제 흐름 정리) 띄웠어요")).toBe("결제 흐름 정리 띄웠어요");
+  });
 });
 
 describe("a letter's sender and a command's start (B25, D-75)", () => {

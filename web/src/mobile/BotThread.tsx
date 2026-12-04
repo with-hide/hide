@@ -7,7 +7,7 @@
 // page. Read with `bot_thread` when it opens and again when its row moves;
 // opening it reads its replies here and on the desktop.
 
-import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
+import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -35,7 +35,7 @@ import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage } from "./protocol";
-import { closeThread, openMission, setBotDraft, usePhone } from "./store";
+import { closeThread, openAutomation, openMission, setBotDraft, usePhone } from "./store";
 import { LETTER_ARROW } from "../components/letter-mark";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
@@ -164,7 +164,7 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
   const progress = useMemo(() => progressBefore(items), [items]);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
-      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} />
+      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} automation={page.row.automation} />
       {olderMore && items.length > 0 ? (
         <div className="flex flex-col items-center gap-xs">
           <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
@@ -192,10 +192,17 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
 
 /** The operator's words: a bubble at the right, its files by name, its time under it. */
 /** `truncated`: the words were cut on the computer to fit the phone, as the agent conversation cuts a long message. */
-function Mine({ text, truncated = false, files, at }: { text: string; truncated?: boolean; files: string[]; at: number }) {
+/** The operator's post, or the first post an automation wrote, which names it above its words (PRD bot-automation B9, B20). */
+function Mine({ text, truncated = false, files, at, automation }: { text: string; truncated?: boolean; files: string[]; at: number; automation?: string }) {
   const { t, i18n } = useInterfaceTranslation();
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
+      {automation !== undefined ? (
+        <span className="flex max-w-5/6 min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-phone-bot-automation-post="true">
+          <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+          <span className="min-w-0 truncate font-medium text-foreground">{automation}</span>
+        </span>
+      ) : null}
       <p className={OPERATOR_BUBBLE}>{text}</p>
       {truncated ? <p className="text-caption text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
@@ -223,6 +230,21 @@ function SessionName({ name, agent = null, mark = null }: { name: string; agent?
  * A mission a reply names (B49): the phone's mission chip with its title, as the desktop's reply draws it, which opens the
  * phone's page of it while this phone holds it; else its title alone.
  */
+/** An automation a reply names (PRD bot-automation B7, B20): its chip, pressed to open it on the automations tab; its name while the phone holds none of that id. */
+function AutomationName({ id, name }: { id: string; name: string }) {
+  const { t } = useInterfaceTranslation();
+  const held = usePhone((s) => s.automations?.some((one) => one.id === id) === true);
+  if (!held) return <span className="font-medium" data-phone-bot-automation={id}>{name}</span>;
+  return (
+    <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("mobile.bots.automation", { name })} data-phone-bot-automation={id} onClick={() => openAutomation(id)}>
+      <PhoneChip className="text-subtle-foreground">
+        <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+        <span className="min-w-0 truncate text-foreground">{name}</span>
+      </PhoneChip>
+    </Button>
+  );
+}
+
 function MissionName({ id, title }: { id: string; title: string }) {
   const { t } = useInterfaceTranslation();
   const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
@@ -312,6 +334,7 @@ function replyParts(item: BotReply): InlinePart[] {
   return [
     ...item.sessions.map((session) => ({ token: `@session(${session.pane_id} ${session.name})`, node: <SessionName name={session.name} agent={session.agent_kind} mark={session.mark} /> })),
     ...item.missions.map((mission) => ({ token: markedMission(mission), node: <MissionName id={mission.id} title={mission.title} /> })),
+    ...(item.automations ?? []).map((automation) => ({ token: `@automation(${automation.id} ${automation.name})`, node: <AutomationName id={automation.id} name={automation.name} /> })),
   ];
 }
 

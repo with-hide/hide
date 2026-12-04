@@ -176,7 +176,7 @@
   "session_thread_view_kind": ["browser", "file", "diff"],
   "automation_trigger": ["scheduled", "manual", "missed"],
   "automation_run_state": ["starting", "running", "succeeded", "failed", "stopped"],
-  "automation_pause_reason": ["operator", "login_expired", "folder_missing", "agent_missing", "folder_detached", "machine_changed", "folder_in_repository"],
+  "automation_pause_reason": ["operator", "login_expired", "folder_missing", "agent_missing", "folder_detached", "machine_changed", "folder_in_repository", "bot_deleted"],
   "automation_missed_reason": ["core_off", "asleep"],
   "automation_weekday": ["sun", "mon", "tue", "wed", "thu", "fri", "sat"],
   "peer_opens": ["confirming", "active", "paused", "paused_there", "removing", "unpaired"],

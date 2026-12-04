@@ -23,6 +23,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { pressAutomation, seeAutomationLook } from "./connection";
 import { ConnectionLine } from "./OfflineText";
+import { BotFace } from "./BotFace";
 import { DeviceTag } from "./parts";
 import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
 import { SettingsButton, TabBar } from "./TabBar";
@@ -117,12 +118,29 @@ export function ScheduleLine({ automation, page = false, className }: { automati
         : page && next.kind === "at" ? t("mobile.automations.nextAt", { when }) : when;
   const tone = next.kind === "running" ? "working" : paused && paused.reason !== "operator" ? "warning" : "quiet";
   return (
-    <span className={cn("break-keep text-body wrap-anywhere", once && "inline-flex items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
+    <span className={cn("break-keep text-body wrap-anywhere", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
+      {automation.bot !== undefined ? <AutomationBot bot={automation.bot} /> : null}
       {once ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : null}
       <span>
         {once ? scheduleWithDate(automation.schedule, language, t) : scheduleText(automation.schedule, language, t)}
         {after === null ? null : <>{" · "}{after}</>}
       </span>
+    </span>
+  );
+}
+
+/**
+ * The bot a bot automation writes to, leading its schedule line (PRD bot-automation B20): the bot's face and name as the
+ * phone's bot tab draws it; while the phone lists no bot of that id (a bot deleted, or its list not come yet), none.
+ */
+function AutomationBot({ bot }: { bot: string }) {
+  const listed = usePhone((s) => s.bots?.bots.find((one) => one.id === bot) ?? null);
+  if (!listed) return null;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-xxs text-foreground" data-phone-automation-bot={bot}>
+      <BotFace bot={listed} size="line" />
+      <span className="min-w-0 truncate">{listed.name}</span>
+      <span aria-hidden="true" className="text-muted-foreground">·</span>
     </span>
   );
 }

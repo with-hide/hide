@@ -2463,6 +2463,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * A new automation that writes to bot `bot` (PRD bot-automation B6): its
+     * 개요's `+` opens the form with 실행할 것 = 봇 and that bot.
+     */
+    newBotAutomation(bot: string) {
+      const state = ui();
+      if (state.overviewOpen) state.setOverviewOpen(false);
+      leaveDirectDevice();
+      state.setAutomations({ selected: null, run: null, form: "new", bot });
+      if (state.screen?.kind !== "automations") state.setScreen({ kind: "automations" });
+    },
+
+    /**
      * One automation on the automation screen, with the run whose terminal
      * the detail shows, if any (B11, B15-B17): the sidebar's row, a Needs You
      * line or a run agent's row brings it, whatever the center showed.

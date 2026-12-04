@@ -114,11 +114,12 @@ fn automations_of(count: usize, asking: usize, paused: Option<u64>) -> OwnAsks {
                 model: None,
                 effort: None,
             },
-            folder: Folder {
+            folder: Some(Folder {
                 path: "/tmp/automation".into(),
                 default: true,
                 worktree: false,
-            },
+            }),
+            bot: None,
             paused: paused.filter(|_| index == asking).map(|at| Pause {
                 reason: PauseReason::LoginExpired,
                 at_unix_ms: at,

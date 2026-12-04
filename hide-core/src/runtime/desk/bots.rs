@@ -526,6 +526,19 @@ impl Runtime {
         })
     }
 
+    /// The id of the live bot of this machine that `key` names, by its id
+    /// or its exact name when one bot has it (PRD bot-automation B7).
+    pub(in crate::runtime) fn desk_bot_named(&self, key: &str) -> Option<String> {
+        let live = || self.desk.bots.list.live();
+        live()
+            .find(|bot| bot.id == key)
+            .or_else(|| {
+                let mut named = live().filter(|bot| bot.name == key);
+                named.next().filter(|_| named.next().is_none())
+            })
+            .map(|bot| bot.id.clone())
+    }
+
     /// The checkout the hooks of the seat holding `grant` are answered for
     /// (ADR 0068): the project folder of its thread's bot's default project,
     /// while that is a registered project of this machine, where a seat
@@ -877,6 +890,9 @@ impl Runtime {
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
         );
         self.desk.bots.files.want(&delete.id);
+        // The automations that write to it stop in the same event (PRD
+        // bot-automation D-14).
+        self.automations_bot_deleted(&delete.id);
         // Its group dissolves: the sessions it started stay in their tabs
         // as the operator's (D-16).
         self.desk_follow_bots();

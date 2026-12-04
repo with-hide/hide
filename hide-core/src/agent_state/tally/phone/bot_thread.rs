@@ -15,8 +15,8 @@ use super::bots::PhoneThreadRow;
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
-    DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMentionKind,
-    DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention,
+    DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -140,6 +140,10 @@ pub enum PhoneItem {
         state: DeskReplyState,
         sessions: Vec<PhoneSession>,
         missions: Vec<DeskMissionMention>,
+        /// The automations it names as `@automation(<id> <name>)` (PRD
+        /// bot-automation B7, B20); none from a Mac before them.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        automations: Vec<DeskAutomationMention>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         progress: Vec<PhoneProgress>,
         /// The oldest progress blocks were left out to fit the phone frame.
@@ -308,6 +312,8 @@ enum ItemIn {
         mentions: Vec<PhoneSession>,
         #[serde(default)]
         missions: Vec<DeskMissionMention>,
+        #[serde(default)]
+        automations: Vec<DeskAutomationMention>,
         #[serde(default)]
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
@@ -628,6 +634,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             state,
             mentions,
             missions,
+            automations,
             lines,
             lines_cut,
         } => {
@@ -666,6 +673,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 state,
                 sessions: mentions,
                 missions,
+                automations,
                 progress,
                 progress_cut: false,
                 command_finished,

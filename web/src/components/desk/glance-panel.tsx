@@ -76,16 +76,18 @@ export function sceneProjects(glance: BotGlance, bot: string, rows: readonly Des
 
 /**
  * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
- * operator 2026-12-04, drawing `overview-by-project-approved`): one part per project, the start folder's first, then by
+ * operator 2026-12-04, drawing `overview-by-project-approved`): the bot's `자동화 N` at the top, then one part per project, the start folder's first, then by
  * threads, then `프로젝트 없음`; under each only what it has, its sessions (내 차례, then at work, then the ended ones
  * behind `› 끝남 n`), missions, files and newest threads, the files and threads past three behind `› n개 더`. With the
  * room filtered only that project's part stands. A start folder with nothing yet says where a post starts, and with
  * nothing at all one line says what gathers here. `▯|` folds the whole panel, so the room's list takes the room. A
  * part about the whole bot (an automation's) would stand above the projects.
  */
-export function GlancePanel({ glance, projects, threadLabel, onThread, onMission, onSession, onFile, onFold }: {
+export function GlancePanel({ glance, projects, automations = null, threadLabel, onThread, onMission, onSession, onFile, onFold }: {
   glance: Pick<BotGlance, "sessions" | "names">;
   projects: GlanceProjects;
+  /** The bot's `자동화 N` part, drawn above its projects (PRD bot-automation B5): it is the bot's, not one project's. */
+  automations?: ReactNode;
   /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
   threadLabel: (thread: number) => string;
   /** A thread row: that thread opens. */
@@ -110,7 +112,8 @@ export function GlancePanel({ glance, projects, threadLabel, onThread, onMission
         </Hint>
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {shown.length === 0 ? <Quiet data-desk-glance-empty="true">{t("desk.glance.empty")}</Quiet> : null}
+        {automations ? <div className="border-b border-border px-xs pb-sm pt-xs">{automations}</div> : null}
+        {shown.length === 0 && !automations ? <Quiet data-desk-glance-empty="true">{t("desk.glance.empty")}</Quiet> : null}
         {shown.map((group) => (
           <ProjectPart key={group.project?.id ?? NO_PROJECT_ROW} group={group} projects={projects} selected={picked !== undefined} names={glance.names} threadLabel={threadLabel} onThread={onThread} onMission={onMission} onSession={onSession} onFile={onFile} />
         ))}

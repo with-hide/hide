@@ -639,3 +639,29 @@ it("says when a thread could not be read, keeps a page already shown, and reads 
     await unmount();
   }
 });
+
+// PRD bot-automation B7, B9, B20: an automation's post is the automation's in the room and over the thread's first post, and
+// an automation a reply names is its chip, which opens the automation's page.
+it("names an automation's post by the automation in the room and the thread, and opens an automation a reply names", async () => {
+  const { q, all, serve, click, answer, store, unmount } = await connect();
+  try {
+    await serve({ type: "automations", items: [{ id: "a1", name: "Morning triage", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: NOW + 3_600_000, running: false, unseen: 0, records: [], bot: "deploy" }], zone: "UTC" });
+    const posted = row(12, { automation: "Morning triage", unread: false, state: "done", mark: "done" });
+    await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triage"]);
+    // A reply's line reads an automation it names by its name.
+    await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done", line: { kind: "text", text: "Made @automation(a1 Morning triage)" } })], asks: [] });
+    expect(q('[data-phone-thread-row="13"] [data-phone-thread-line]')!.textContent).toContain("Made Morning triage");
+    await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
+    const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Made @automation(a1 Morning triage) for you.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [], automations: [{ id: "a1", name: "Morning triage" }] };
+    await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
+    expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triage");
+    expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
+    await click("[data-phone-bot-automation=a1]");
+    expect(store.usePhone.getState()).toMatchObject({ tab: "automations", automationOpen: "a1" });
+  } finally {
+    await unmount();
+  }
+});

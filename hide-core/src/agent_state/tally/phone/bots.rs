@@ -87,6 +87,11 @@ pub struct PhoneThreadRow {
     pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
     pub title: String,
+    /// The automation that posted it, by its name then (PRD bot-automation
+    /// B9, B20), which the row names as the post's author; none for the
+    /// operator's post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -288,6 +293,10 @@ impl PhoneThreadRow {
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
+            automation: match &row.opener {
+                crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
+                crate::model::DeskThreadOpener::Operator => None,
+            },
             files: row.files,
             line,
             replies: row.replies,
@@ -554,6 +563,31 @@ mod tests {
         assert_eq!(with_time["last_reply_at_unix_ms"], 50);
         let without_time = serde_json::to_value(bots.row(2).unwrap()).unwrap();
         assert!(without_time.get("last_reply_at_unix_ms").is_none());
+    }
+
+    /// PRD bot-automation B20: an automation's post names the automation as
+    /// its author on the phone, by the name it had when it posted; the
+    /// operator's names none.
+    #[test]
+    fn an_automation_s_post_names_the_automation_on_the_phone() {
+        let mut posted = row(1, "hide");
+        posted.opener = crate::model::DeskThreadOpener::Automation {
+            id: "a1".into(),
+            name: "아침 이슈 정리".into(),
+            day: "12-04".into(),
+        };
+        let threads = DeskThreadsSection {
+            rows: vec![posted, row(2, "hide")],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        assert_eq!(
+            bots.row(1).unwrap().automation.as_deref(),
+            Some("아침 이슈 정리")
+        );
+        assert_eq!(bots.row(2).unwrap().automation, None);
+        let wire = serde_json::to_value(bots.row(2).unwrap()).unwrap();
+        assert!(wire.get("automation").is_none());
     }
 
     /// Past the frame's budget the oldest rows go first and are counted,

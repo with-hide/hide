@@ -3151,6 +3151,7 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         }
     }
 
@@ -3381,6 +3382,7 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3417,6 +3419,7 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3453,6 +3456,7 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
         assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");

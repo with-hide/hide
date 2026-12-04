@@ -214,3 +214,25 @@ it("marks the chip of the session open beside Desk as the open one, and no other
   document.body.innerHTML = "";
   expect(marked(await open("w1:p9"))).toEqual([]);
 });
+
+it("draws an automation a bot's reply names as its chip of name, schedule and next time, which opens it, and keeps the name of one the app does not hold (PRD bot-automation B7)", async () => {
+  const saved = useShellStore.getState();
+  const automation = { id: "85hleh", name: "아침 이슈 정리", task: "새 이슈 정리", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: Date.UTC(2026, 11, 7, 0, 0), paused: false, records: [] };
+  useShellStore.setState({ automations: { items: [automation], zone: "UTC" } } as unknown as Partial<ReturnType<typeof useShellStore.getState>>);
+  try {
+    const opened: string[] = [];
+    const automations = [{ id: "85hleh", name: "아침 이슈 정리" }, { id: "gone1", name: "지운 자동화" }];
+    const text = "매주 월요일에 쓸게요: @automation(85hleh 아침 이슈 정리). 예전 것: @automation(gone1 지운 자동화).";
+    const host = await render(<DeskReply text={text} automations={automations} onAutomation={(id) => opened.push(id)} />);
+    const chip = host.querySelector<HTMLElement>("[data-desk-automation-chip]")!;
+    expect(chip.getAttribute("data-desk-automation-chip")).toBe("85hleh");
+    expect(chip.textContent).toContain("아침 이슈 정리");
+    expect(chip.getAttribute("aria-label")!.split(" · ").length).toBe(3);
+    expect([...host.querySelectorAll("[data-desk-automation-mention]")].map((one) => one.textContent)).toEqual(["지운 자동화"]);
+    expect(host.textContent).not.toContain("@automation(");
+    await act(async () => chip.click());
+    expect(opened).toEqual(["85hleh"]);
+  } finally {
+    useShellStore.setState(saved, true);
+  }
+});

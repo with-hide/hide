@@ -46,6 +46,7 @@ import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from
 import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
+import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
@@ -907,7 +908,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   // A card past what the page and the snapshot carry is not drawn; its line goes with it.
   const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
-  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions } : null), [live]);
+  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions, automations: live.automations } : null), [live]);
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback 1 c3).
   const turnLine = useMemo(() => (asks ? null : live ? { phase: deskPhase(live.step, live.text || null), since: live.started_at_ms } : row.state === "thinking" ? { phase: deskPhase(null, null), since: null } : null), [asks, live, row.state]);
   const agent = desk?.agents.find((one) => one.id === (page?.agent ?? row.agent)) ?? null;
@@ -978,6 +979,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     onRequeue: (job) => actions.deskJobRequeue(job.id),
     onRetry: (job) => actions.deskJobRequeue(job.id),
     onMission: room.mission,
+    onAutomation: (id) => actions.openAutomation(id),
     onApproval: (id, option, text) => actions.deskApproval(thread, id, option, text),
     onAsk: reply.answer,
     onNoticeAction,
@@ -1002,7 +1004,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           <>
             <DeskChat
               items={shown}
-              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies }}
+              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, automation: row.opener?.kind === "automation" ? row.opener.name : null }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
               jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
@@ -1140,6 +1142,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  const automationItems = useShellStore((s) => s.automations?.items);
+  const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
   // 개요 by project (operator 2026-12-04): the bot's start folder, then where its threads, sessions, missions and files
   // went, over the rows the window holds; a project's press is the room's filter, the core's, and its 📁 the room's own
   // desk's Explorer.
@@ -1168,6 +1172,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
+      // B5: the part is drawn only while an automation writes to this bot.
+      automations={automations.length > 0 ? <GlanceAutomations automations={automations} desk={desk} onOpen={(id) => actions.openAutomation(id)} onNew={() => actions.newBotAutomation(bot)} /> : null}
       projects={{
         groups,
         filter,

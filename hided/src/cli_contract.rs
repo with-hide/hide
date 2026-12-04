@@ -415,6 +415,10 @@ pub(crate) const AUTOMATION_DRAFT_REFUSALS: &[&str] = &[
     "automation_cap",
     "automation_running",
     "automation_changed_unread",
+    "automation_bot_unknown",
+    "automation_bot_off",
+    "automation_project_unknown",
+    "automation_runs_bot",
 ];
 
 /// A command on one automation and nothing else.
@@ -2700,19 +2704,29 @@ pub const COMMANDS: &[Spec] = &[
         words: &["automation", "add"],
         arguments: &[],
         repeats: None,
-        needs_one_of: &[],
+        // The agent each run starts, or the bot each time writes to (PRD bot-automation B7).
+        needs_one_of: &["--kind", "--bot"],
         options: &[
             required("--name", Text),
             required("--brief", Body),
             required("--schedule", Text),
-            required("--kind", Text),
+            optional("--kind", Text),
+            Opt {
+                name: "--bot",
+                value: Some(Text),
+                values: 1,
+                required: false,
+                requires: &[],
+                conflicts: &["--profile", "--worktree"],
+                repeats: None,
+            },
             Opt {
                 name: "--profile",
                 value: Some(Text),
                 values: 1,
                 required: false,
                 requires: &["--kind"],
-                conflicts: &[],
+                conflicts: &["--bot"],
                 repeats: None,
             },
             Opt {
@@ -2740,7 +2754,7 @@ pub const COMMANDS: &[Spec] = &[
                 values: 0,
                 required: false,
                 requires: &["--repo"],
-                conflicts: &[],
+                conflicts: &["--bot"],
                 repeats: None,
             },
             switch("--run-now"),
@@ -2784,6 +2798,8 @@ pub const COMMANDS: &[Spec] = &[
             "--no-repo",
             "--worktree",
             "--no-worktree",
+            "--bot",
+            "--no-bot",
         ],
         options: &[
             optional("--name", Text),
@@ -2791,12 +2807,36 @@ pub const COMMANDS: &[Spec] = &[
             optional("--schedule", Text),
             optional("--kind", Text),
             Opt {
+                name: "--bot",
+                value: Some(Text),
+                values: 1,
+                required: false,
+                requires: &[],
+                conflicts: &[
+                    "--no-bot",
+                    "--profile",
+                    "--no-repo",
+                    "--worktree",
+                    "--no-worktree",
+                ],
+                repeats: None,
+            },
+            Opt {
+                name: "--no-bot",
+                value: None,
+                values: 0,
+                required: false,
+                requires: &["--kind"],
+                conflicts: &["--bot"],
+                repeats: None,
+            },
+            Opt {
                 name: "--profile",
                 value: Some(Text),
                 values: 1,
                 required: false,
                 requires: &["--kind"],
-                conflicts: &[],
+                conflicts: &["--bot"],
                 repeats: None,
             },
             Opt {
@@ -2818,9 +2858,9 @@ pub const COMMANDS: &[Spec] = &[
                 repeats: None,
             },
             cleared("--repo", Text, &["--no-repo"]),
-            clearing("--no-repo", &["--repo"]),
-            clearing("--worktree", &["--no-worktree"]),
-            clearing("--no-worktree", &["--worktree"]),
+            clearing("--no-repo", &["--repo", "--bot"]),
+            clearing("--worktree", &["--no-worktree", "--bot"]),
+            clearing("--no-worktree", &["--worktree", "--bot"]),
         ],
         rest: None,
         answers: &["automation"],
@@ -4620,8 +4660,12 @@ mod tests {
             {
                 base.push(exported_sample(&argument["value"]));
             }
-            // Every form comes with the options the command requires.
-            for option in options.iter().filter(|option| option["required"] == true) {
+            // Every form comes with the options the command requires, each
+            // once: a retired spelling is the same option (`--task` is `--brief`).
+            for option in options
+                .iter()
+                .filter(|option| option["required"] == true && option["retired_for"].is_null())
+            {
                 base.push(option["name"].as_str().unwrap().to_owned());
                 if !option["value"].is_null() {
                     base.push(exported_sample(&option["value"]));

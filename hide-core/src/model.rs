@@ -12985,6 +12985,7 @@ mod wire_enum_tests {
             PauseReason::FolderDetached,
             PauseReason::MachineChanged,
             PauseReason::FolderInRepository,
+            PauseReason::BotDeleted,
         ];
         for variant in pauses {
             match variant {
@@ -12994,7 +12995,8 @@ mod wire_enum_tests {
                 | PauseReason::AgentMissing
                 | PauseReason::FolderDetached
                 | PauseReason::MachineChanged
-                | PauseReason::FolderInRepository => {}
+                | PauseReason::FolderInRepository
+                | PauseReason::BotDeleted => {}
             }
         }
         assert_wire(&contract, "automation_pause_reason", &pauses);

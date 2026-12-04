@@ -295,6 +295,14 @@ impl Threads {
         self.changed(number);
     }
 
+    /// Whether thread `number`'s file and an index listing it are on disk;
+    /// always with no store (a test's).
+    pub(super) fn saved(&self, number: u64) -> bool {
+        self.store
+            .as_ref()
+            .is_none_or(|store| !store.body_pending(number) && !store.index_pending())
+    }
+
     /// Lets go of thread `number`'s body once it is on disk.
     pub(super) fn drop_body(&mut self, number: u64) {
         if self
@@ -475,6 +483,17 @@ impl Threads {
         let _ = self.save_index_written();
     }
 
+    /// Blocks until every thread file waiting is on disk: the index is
+    /// written after every body handed before it, so its write covers them.
+    #[cfg(test)]
+    pub(in crate::runtime) fn test_saved(&self) {
+        if let Some(written) = self.save_index_written() {
+            written
+                .wait(crate::latest_file::DISK_WAIT)
+                .expect("the thread files reach the disk");
+        }
+    }
+
     /// [`Self::save_index`], with the wait for it to reach the disk.
     fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {
@@ -650,6 +669,14 @@ fn ask_id(thread: u64, item: u64) -> String {
 /// A thread's title (D-05, D-14): the first line of its first post with no
 /// control characters, cut at [`TITLE_CHARS`].
 pub(super) fn thread_title(line: &ThreadLine) -> String {
+    // An automation's post is titled by its name and day (PRD
+    // bot-automation D-16), its body being the task as written.
+    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = &line.opener {
+        return format!("{name} · {day}")
+            .chars()
+            .take(TITLE_CHARS)
+            .collect();
+    }
     line.text
         .lines()
         .map(str::trim)
@@ -1083,7 +1110,7 @@ impl Runtime {
         DeskThreadRow {
             number: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-            opener: line.opener,
+            opener: line.opener.clone(),
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
             last_reply_at_unix_ms: line.last_reply_at_ms,
@@ -1175,6 +1202,11 @@ impl Runtime {
         }
         asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
         resting.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        let by_number: HashMap<u64, DeskThreadState> = states.iter().copied().collect();
+        if by_number != self.desk.thread_states {
+            self.desk.thread_states = by_number;
+            self.desk.thread_states_rev += 1;
+        }
         let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
         let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
         let bots = self.desk_bot_threads(&states, &asking_threads, newest);

@@ -839,8 +839,11 @@ export const markedMention = (mention: DeskMention) => `@${mention.kind}(${menti
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
 
-/** Every mention token a Desk message's text holds (`markedMention`): its kind and what is between its brackets. */
-const MARKED = /@(session|project|thread)\(([^)]*)\)/g;
+/**
+ * Every mention token a Desk message's text holds (`markedMention`), and a reply's mission and automation tokens
+ * (`@mission(<id> <title>)`, `@automation(<id> <name>)`, PRD bot-automation B7): its kind and what is between its brackets.
+ */
+const MARKED = /@(session|project|thread|mission|automation)\(([^)]*)\)/g;
 
 /**
  * The name a marked mention's chip shows, read from the token alone (`<id> <name>`), for words read without their
@@ -878,10 +881,11 @@ export function textMentions(text: string, own: readonly DeskMention[]): DeskMen
   const found = [...own];
   for (const match of text.matchAll(MARKED)) {
     const [token, kind, inside] = [match[0], match[1]!, match[2]!];
-    if (kind === "thread" || seen.has(token)) continue;
+    // A mission's and an automation's chips are drawn from the reply's own lists (`DeskReply`).
+    if ((kind !== "session" && kind !== "project") || seen.has(token)) continue;
     seen.add(token);
     const name = markedName(kind, inside);
-    found.push({ kind: kind as "session" | "project", id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+    found.push({ kind, id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
   }
   return found;
 }

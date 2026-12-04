@@ -16,6 +16,7 @@ This record holds the core side: the store, the seat a thread runs in, the one p
 ### Threads on disk
 
 A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
+Its line keeps who opened it (`opener`): the operator, or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
 The line takes its preview and optional reply time from that same last reply, with a separate time for the thread's latest activity.

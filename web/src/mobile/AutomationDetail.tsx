@@ -3,7 +3,7 @@
 // and its runs, newest first, each with its mark, time, tags and result.
 // The rest of a run (its terminal, its conversation) stays on the desktop.
 
-import { CheckIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
 import { lineTime, onceTaken, recordText, spendText, whenText, type RecordTone } from "../automationWords";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
@@ -11,11 +11,12 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { ScheduleLine } from "./AutomationsScreen";
+import { RowOverlayButton } from "../components/ui/row-button";
 import { PageHead, TwoLineRow } from "./layout";
 import { pressAutomation } from "./connection";
 import { OfflineText } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
-import { automationOf, closeAutomation, usePhone } from "./store";
+import { automationOf, closeAutomation, openThread, usePhone } from "./store";
 
 export function AutomationDetail() {
   const automation = usePhone((s) => automationOf(s.automations, s.automationOpen));
@@ -120,6 +121,7 @@ const TONE: Record<Exclude<RecordTone, "running">, { icon: typeof CheckIcon; cla
   failed: { icon: XIcon, className: "text-destructive" },
   skipped: { icon: MinusIcon, className: "text-muted-foreground" },
   stopped: { icon: SquareIcon, className: "text-muted-foreground" },
+  asking: { icon: CircleAlertIcon, className: "text-warning" },
 };
 
 /** When a record happened, in the computer's zone: a run's start, a skipped or missed line's one time; a line of several times says its own span. */
@@ -143,8 +145,12 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const tag = record.kind === "run" && record.trigger !== "scheduled" ? t(record.trigger === "manual" ? "mobile.automations.manual" : "mobile.automations.missedRun") : null;
   const unseen = record.kind === "run" && !record.seen && line.tone !== "running";
   const spend = record.kind === "run" && record.spend ? spendText(record.spend, language, t) : null;
+  // A bot run opens its post's thread in the room of the bot that took it, while the phone lists that bot (PRD bot-automation B13, B20).
+  const listed = usePhone((s) => (line.bot !== undefined && s.bots?.bots.some((bot) => bot.id === line.bot)) === true);
+  const thread = line.thread !== undefined && line.bot !== undefined && listed ? { number: line.thread, bot: line.bot } : null;
   return (
-    <div className="flex min-h-(--size-touch-target) items-center py-md" data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone}>
+    <div className={cn("relative flex min-h-(--size-touch-target) items-center py-md", line.gone && "opacity-(--opacity-dimmed)")} data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone} data-phone-automation-thread={thread?.number}>
+      {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} className="active:bg-accent" onClick={() => openThread(thread.bot, thread.number)} /> : null}
       <TwoLineRow
         lead={line.tone === "running" ? <StatusMark mark="going" /> : <ToneIcon tone={line.tone} />}
         head={

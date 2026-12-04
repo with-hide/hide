@@ -4617,6 +4617,7 @@ mod tests {
                 recent_spend: None,
                 records: Vec::new(),
                 records_omitted: 0,
+                bot: None,
             }],
             omitted: 0,
             zone: None,
