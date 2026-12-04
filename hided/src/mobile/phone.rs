@@ -319,7 +319,7 @@ fn missions_frame(missions: &PhoneMissions) -> Value {
     json!({
         "type": "missions", "items": missions.items, "failed": missions.failed,
         "omitted": missions.omitted, "asks": missions.asks,
-        "own_groups": missions.own_groups,
+        "asks_omitted": missions.asks_omitted, "own_groups": missions.own_groups,
     })
 }
 
@@ -345,6 +345,7 @@ pub(super) fn automations_frame(automations: &PhoneAutomations) -> Value {
     json!({
         "type": "automations", "items": automations.items, "omitted": automations.omitted,
         "zone": automations.zone, "asks": automations.asks, "looks": automations.looks,
+        "asks_omitted": automations.asks_omitted, "looks_omitted": automations.looks_omitted,
         "own_groups": automations.own_groups, "unreadable": automations.unreadable,
     })
 }
@@ -4405,6 +4406,8 @@ mod tests {
         PhoneAutomations {
             asks: Vec::new(),
             looks: Vec::new(),
+            asks_omitted: 0,
+            looks_omitted: 0,
             own_groups: Default::default(),
             unreadable: false,
             items: vec![hide_core::agent_state::phone::PhoneAutomation {
