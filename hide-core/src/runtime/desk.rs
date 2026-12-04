@@ -3661,6 +3661,80 @@ mod tests {
         }
     }
 
+    #[test]
+    fn background_work_does_not_tell_parents_of_a_screen_block_but_a_real_ask_does() {
+        use crate::agent_state::agent_turn::{Hook, Record};
+        use hide_node_link::panes::HookTurn;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = parent::tests::Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let payload: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [
+                {"pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "state_change_seq": 1,
+                 "lineage_session": "parent-session"},
+                {"pane_id": "w1:p2", "agent": "claude", "agent_status": "blocked", "state_change_seq": 2}
+            ]
+        }))
+        .unwrap();
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        let mut child = payload.agents[1].clone();
+        let background = Record::read(
+            Some(2),
+            Some(hide_session::turns::TurnEnded::Completed),
+            Vec::new(),
+        )
+        .wake(1, 0, false);
+        child.facts = Some(crate::request_view::RowFacts {
+            end: Some(crate::labels::analysis::LabelEnd::Waiting),
+            record: background.clone(),
+            ..Default::default()
+        });
+        child.hook = Hook::reported(Some(HookTurn::Done), false);
+
+        let list_for_pane_parent = |runtime: &mut Runtime, child| {
+            let mut row = crate::sidebar::project_agent(child).unwrap();
+            row.delegated = true;
+            row.lineage_parent_pane_id = Some("w1:p1".into());
+            runtime
+                .blocked_children
+                .observe(&mut [row], 10, &Default::default());
+            runtime.drive_blocked_notes();
+            let actor = &runtime.delivery_observations["w1:p1"].actor;
+            let ledger = runtime.delivery_state().ok();
+            runtime.cells_of(&crate::runtime::status_recipient(ledger.as_deref(), actor))
+        };
+        let list_for_bot_parent = |runtime: &mut Runtime, child| {
+            let mut row = crate::sidebar::project_agent(child).unwrap();
+            row.bot_thread = Some(1);
+            runtime.snapshot.navigator.agents = vec![row];
+            runtime.desk_note_session_asks();
+            runtime.desk_fold(1).map(|fold| fold.text)
+        };
+
+        assert_eq!(list_for_bot_parent(runtime, child.clone()), None);
+        assert!(live(runtime).is_none(), "the bot stays at rest");
+        assert!(list_for_pane_parent(runtime, child.clone()).is_empty());
+
+        let mut recorded = child.clone();
+        recorded.hook = Hook::default();
+        assert_eq!(list_for_bot_parent(runtime, recorded.clone()), None);
+        assert!(list_for_pane_parent(runtime, recorded).is_empty());
+
+        let mut permission = child.clone();
+        permission.hook = Hook::reported(Some(HookTurn::Waiting), false);
+        let cells = list_for_pane_parent(runtime, permission);
+        assert_eq!(cells.len(), 1);
+        assert!(cells[0].line.contains("is blocked at a prompt"));
+
+        child.facts.as_mut().unwrap().record = background.awaiting_operator(true);
+        assert!(
+            list_for_bot_parent(runtime, child)
+                .unwrap()
+                .contains("is blocked at a prompt: read it with `hide pane read w1:p2`")
+        );
+    }
+
     /// Thread 1's conversation, its first post too, with each chip as the
     /// screen draws it now; empty before the first message.
     pub(super) fn items(runtime: &Runtime) -> Vec<DeskItem> {

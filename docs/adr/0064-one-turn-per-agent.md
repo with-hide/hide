@@ -29,6 +29,10 @@ The module makes the turn in two steps, both its own:
 1. In the pass that lays the hook facts (`Runtime::lay_hook_facts`, the local path and a device's `observe_device_session` alike), after the labels, it makes each agent's own turn from its three materials and the turn it kept for that pane, and lays it on the agent (`SessionAgentPayload::turn`).
 2. Where the rows have their lineage (`agent_state::tally`), it adds the turns of the agent's working descendants to the turn's phase and its work left, so waiting on children is the descendants' turns, read once.
 
+Both steps read the same background work fact (`background_pending`) from the hook's task list and the session read.
+The first step uses it to settle a stopped turn when the screen alone appears blocked, and the second uses it to keep the row waiting on its work.
+An explicit hook wait or native question or approval still holds.
+
 ### The turn's shape
 
 ```rust
