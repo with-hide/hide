@@ -101,7 +101,8 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           ) : (
             <Elapsed since={ask.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-desk-ask-elapsed="true" />
           )}
-          <FoldLane />
+          {/* The projects tree ends every row in the fold slot; a 태스크 row ends in its time. */}
+          {task ? null : <FoldLane />}
         </>}
       >
         <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline leading-(--size-sidebar-line-detail)">
