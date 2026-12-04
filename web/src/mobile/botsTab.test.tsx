@@ -208,6 +208,27 @@ it("shows a question's explanation on the rail even when there is no closing rep
   }
 });
 
+it("shows that an empty reply was stopped, with or without saved progress", async () => {
+  const { all, q, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const saved = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "stopped" as const, sessions: [], missions: [] };
+    const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped] } });
+    const replies = all('[data-phone-bot-reply="stopped"]');
+    expect(replies.map((reply) => reply.textContent)).toEqual([
+      expect.stringMatching(/ · Stopped$/),
+      expect.stringMatching(/ · Stopped$/),
+    ]);
+    const progress = q('[data-phone-bot-progress="42"]')!;
+    expect(progress.textContent).toContain("Checking the existing key.");
+    expect(progress.compareDocumentPosition(replies[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  } finally {
+    await unmount();
+  }
+});
+
 it("answers a card in the operator's own words, and says why the core refused a card no longer waiting", async () => {
   const { q, serve, click, calls, answer, type, submit, unmount } = await connect();
   try {

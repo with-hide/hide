@@ -332,14 +332,15 @@ function ReplyProgress({ item, lines }: { item: BotReply; lines: readonly string
 function Reply({ item, language, t }: { item: BotReply; language: string; t: T }) {
   const truncated = item.truncated || item.progress_cut;
   const commandFinished = item.command_finished ?? (item.state === "done" && !truncated && !item.progress?.length);
-  if (!item.text && !commandFinished && !truncated) return null;
+  const stopped = item.state === "stopped";
+  if (!item.text && !commandFinished && !truncated && !stopped) return null;
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
       {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts: replyParts(item) })}</div> : commandFinished ? <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p> : null}
       {truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}
-        {item.state === "stopped" ? ` · ${t("desk.reply.stopped")}` : null}
+        {stopped ? ` · ${t("desk.reply.stopped")}` : null}
       </span>
     </div>
   );
