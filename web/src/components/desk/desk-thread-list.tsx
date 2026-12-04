@@ -6,7 +6,8 @@
 // the reply count, the last reply's time and Hide AI's line about it.
 // Posts minutes apart group, a day's caption heads its first post and `새 글 N`
 // the first one with an unread reply. The rows are the core's
-// (`desk_threads`); a press opens the thread at the right.
+// (`desk_threads`); a press on the reply bar alone opens the thread at the
+// right, so the row's words stay there to select and copy.
 
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
@@ -71,8 +72,8 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
 
 /**
  * One post of a room (Doop page `가독성 (Slack처럼) 12-03`, RoomPost): the operator's face, `나` and the time, the post
- * whole up to six lines (bold while a reply is unread) and its files, then its reply bar; a press anywhere opens its
- * thread at the right, and `selected` is the thread open there (the fill and the primary edge). A post `grouped` with
+ * whole up to six lines (bold while a reply is unread) and its files, then its reply bar, the one part whose press opens
+ * its thread at the right (operator 2026-12-04: the words are there to drag over and copy), and `selected` is the thread open there (the fill and the primary edge). A post `grouped` with
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * Unread is the green dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
  */
@@ -101,12 +102,11 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}
     >
-      <RowOverlayButton aria-label={row.title} hover={false} aria-current={selected ? "true" : undefined} onClick={onOpen} data-desk-thread-open={row.number} />
-      {row.unread ? <BotDot dot="unread" className={cn("pointer-events-none absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
+      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
-        <span aria-hidden="true" className="pointer-events-none relative flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
-      ) : <MyFace className="pointer-events-none relative" />}
-      <div className="pointer-events-none relative flex min-w-0 flex-col">
+        <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
+      ) : <MyFace />}
+      <div className="flex min-w-0 flex-col">
         {grouped ? null : (
           <div className="flex items-baseline gap-sm">
             <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
@@ -115,7 +115,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
         )}
         {row.text ? <RowPost thread={row.number} text={row.text} cut={row.text_cut} unread={row.unread} /> : null}
         {shownFiles > 0 ? (
-          <div className="mt-xs self-start [&_button]:pointer-events-auto" data-desk-thread-files={row.files}>
+          <div className="mt-xs self-start" data-desk-thread-files={row.files}>
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
@@ -131,8 +131,8 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
  * operator's turn orange, a seat's wait still and faint, none at rest; operator 2026-12-04), `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
  * at the face's lower-right corner, Hide AI's
- * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press opens
- * the thread; hovered it lights with a thin edge and `›`.
+ * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
+ * Enter or Space on it, opens the thread, a post with no reply yet too; hovered it lights with a thin edge and `›`.
  */
 function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -152,8 +152,8 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
   const showReplyDetails = !waiting && row.replies > 0;
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   return (
-    <div className="group/bar pointer-events-auto relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
-      <RowOverlayButton aria-label={t("deskBots.row.open")} tabIndex={-1} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-bar-open={row.number} />
+    <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
+      <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
           badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }}
@@ -183,7 +183,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
  * The thread's first post on its row (operator 2026-12-03): up to six lines, and past them `더 보기`, which shows it whole
  * on the row, and `접기`, which folds it again. The row holds only the post's first 1 KiB, which ends in `…` when there is
  * more; `더 보기` then reads the post whole from its thread, as `첫 글 복사` does, keeping it while the row is drawn, and
- * shows the row's part until it comes. The rest of the row still opens the thread.
+ * shows the row's part until it comes.
  */
 function RowPost({ thread, text, cut, unread }: { thread: number; text: string; cut: boolean; unread: boolean }) {
   const { t } = useInterfaceTranslation();
@@ -205,7 +205,7 @@ function RowPost({ thread, text, cut, unread }: { thread: number; text: string; 
         {whole && full !== null ? full : cut ? `${text}…` : text}
       </p>
       {long || whole ? (
-        <Button variant="text" size="inline" className="pointer-events-auto self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>
+        <Button variant="text" size="inline" className="self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>
           {t(whole ? "desk.list.postLess" : "desk.list.postMore")}
           {whole ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
         </Button>
