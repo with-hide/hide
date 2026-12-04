@@ -150,7 +150,8 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   ];
   const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { handedBy: { bot: "b2" } });
   const parts = { sent: { kind: "letter" as const, to: "리뷰어", body: "지금 볼게요", letter_kind: "reply", reply_to: "letter-7" } };
-  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const sessions = { "hide:thread:2": { pane_id: "", machine: "mac", name: "배포 점검" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions } }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const heads = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
     .map((message) => [message.dataset.deskMessage, message.querySelector("[data-desk-message-head] b")?.textContent]);
   expect(heads).toEqual([
@@ -177,6 +178,25 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
   expect(band("agent")).toEqual(["←리뷰어", "→리뷰어"]);
   expect(container.querySelector('[data-desk-message="session"]')).toBeNull();
+});
+
+// A session a bot started writes to its parent, the bot's thread, whose registration runs in no pane (verify round 1):
+// the line names that bot where the window knows it, else says 누군가, never the registration's id.
+it("names a letter sent to a bot's thread by that bot, and one to a thread this window cannot place as someone", async () => {
+  useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection, deskThreads: null });
+  const call = (id: string) => ({ sessionUpdate: "tool_call", toolCallId: id, title: "", kind: "execute", status: "completed" });
+  const updates = [said("보고할게요"), call("known"), call("unknown")];
+  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null);
+  const parts = {
+    known: { kind: "letter" as const, to: "agent-9", body: "끝났어요", letter_kind: "request", reply_to: null },
+    unknown: { kind: "letter" as const, to: "agent-10", body: "끝났어요", letter_kind: "request", reply_to: null },
+  };
+  const sessions = { "agent-9": { pane_id: "", machine: "mac", name: "배포 점검" }, "agent-10": { pane_id: "hide:thread:9", machine: "mac" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const lines = Array.from(container.querySelectorAll('[data-conversation-letter="sent"]'))
+    .map((one) => `${one.querySelector("[data-letter-arrow]")?.textContent ?? ""}${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
+  expect(lines).toEqual(["→배포 점검", "→someone"]);
+  expect(container.textContent).not.toMatch(/agent-(9|10)|hide:thread/);
 });
 
 it.each(["one page", "two pages"])("distinguishes Hide's notices from a session also called Hide across %s", async (pages) => {
@@ -1314,8 +1334,27 @@ it("draws a message's steps on one rail its words break, and a session's end as 
   expect(end.dataset.railMark).toBe("done");
   expect(end.querySelector("[data-end-session]")?.textContent).toBe("release-check");
   expect(container.querySelector('[data-desk-message="session"]')).toBeNull();
-  // The new session still goes to its session on a press.
-  expect(container.querySelector('[data-desk-hide-part="spawn"] button')?.getAttribute("aria-label")).toBe("Open release-check");
+  // A new session Hide cannot place has nowhere to go: no press and no ›, though its name stands (review round 1).
+  const spawn = container.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
+  expect(spawn.querySelector("button")).toBeNull();
+  expect(spawn.querySelector("svg.lucide-chevron-right")).toBeNull();
+  expect(spawn.textContent).toContain("release-check");
+});
+
+it("goes to a new session from anywhere on its line once Hide places it, its project read from its card", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  await shown({
+    record: "r1", start: 0, updates: [operator("세션 하나 띄워 줘"), shell("s1", "hide agent spawn --name release-check")],
+    parts: { s1: { kind: "spawn", name: "release-check", agent_id: "agent-11", intent: null } },
+    sessions: { "agent-11": { pane_id: "w1:p11", machine: "mac" } },
+  });
+  const spawn = container.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
+  expect(spawn.textContent).toMatch(/^New session/);
+  expect(spawn.querySelector("svg.lucide-chevron-right")).not.toBeNull();
+  const line = spawn.querySelector<HTMLButtonElement>('button[aria-label="Open release-check"][tabindex="-1"]')!;
+  await act(async () => line.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pane_id: "w1:p11" }));
 });
 
 it("reaches an ended session from its end's node, and draws the sessions and projects words and letters name as chips", async () => {

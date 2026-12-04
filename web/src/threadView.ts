@@ -101,7 +101,7 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
     const place = conversation.sessions[name];
     const row = place ? byPane.get(place.pane_id) : undefined;
     if (row) return { name: row.identity_label, mark: row.mark, agent_kind: row.agent_kind, pane_id: row.pane_id };
-    return { name, mark: null, agent_kind: null, pane_id: place?.pane_id ?? null };
+    return { name: place?.name ?? name, mark: null, agent_kind: null, pane_id: place?.pane_id || null };
   };
   const plan = thread?.pane_id ? (held.plans?.items.find((one) => one.pane_id === thread.pane_id) ?? null) : null;
   const lastPlan = [...conversation.updates].reverse().find((update) => update.sessionUpdate === "tool_call" && conversation.parts[update.toolCallId as string]?.kind === "plan")?.toolCallId as string | undefined;
@@ -129,7 +129,7 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
       return { kind: "spawn", session: placed.mark === null && part.name ? { ...placed, name: part.name } : placed, target: `spawn:${placed.pane_id ?? named}` };
     }
     case "letter": {
-      // A reply's addressee is the one its answer named; one whose answer the record does not hold names no one.
+      // The core takes the addressee from the command's answer or from the exact reply's ledger entry.
       const peer = part.to === null ? null : found.session(part.to);
       return { kind: "letter", peer, body: (part.body ?? "").trim(), letterKind: letterKindOf(part.letter_kind), target: `letter:${peer?.pane_id ?? part.to ?? part.reply_to ?? ""}` };
     }

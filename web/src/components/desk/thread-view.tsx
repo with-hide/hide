@@ -4,6 +4,7 @@ import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, Th
 import { askPlace, letterFromHide, letterThread, markedMention, mentionParts, textMentions, unquotedMentions } from "../../desk";
 import { HIDE_FACE } from "../../deskBots";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { letterPeerName } from "../letter-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownMark } from "../../MarkdownText";
@@ -19,7 +20,7 @@ import type { ComposerMenus } from "./composer-menus";
 import { sentWords, type ComposerTray } from "../../deskComposer";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
-import { SessionChip, useSessionFacts } from "./session-chip";
+import { SessionChip, sessionTarget, useSessionFacts } from "./session-chip";
 import { DeskMentionChip, MarkedText, useMentionChips, type MentionPress } from "./desk-chat";
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
@@ -112,10 +113,11 @@ function HidePartLine({ part, command, actions, link = RAIL_ALONE }: { part: Thr
   return command ? <Hint label={command} reveals contentClassName="font-mono">{body}</Hint> : body;
 }
 
-/** A new session the turn started (option D): its chip, its project as its card names it, and a press that goes to it. */
+/** A new session the turn started (option D): its chip, its project as its card names it, and a press that goes to it while it has somewhere to go. */
 function SpawnLine({ session, actions, link }: { session: DeskSessionRef; actions: ThreadPartActions; link: RailLink }) {
   const facts = useSessionFacts(session);
-  const open = () => actions.onSession(session);
+  const target = sessionTarget(session, facts);
+  const open = target ? () => actions.onSession({ ...session, pane_id: target }) : undefined;
   return <NewSessionLine name={<SessionChip session={session} look="marked" onPress={open} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} />;
 }
 
@@ -240,11 +242,12 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} />;
     case "letter": {
       const peer = row.letter.peer;
+      const canOpen = peer?.pane_id || row.letter.direction === "received";
       // A letter a bot's thread sent stands in that bot's message, whose head already names it: the node says its kind
       // and first line alone. Every other letter is a node of the agent's message naming the other session, ← its
       // sender or → its addressee (option A, operator 2026-12-04).
       const name = writer?.sender.kind === "bot" ? false
-        : peer ? <SessionChip session={peer} look="plain" onPress={() => actions.onSession(peer)} /> : undefined;
+        : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
       return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
     }
     case "end":
@@ -336,7 +339,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
 /** A received letter's writer: Hide, the bot whose thread sent it (no one for a thread this window cannot place), else the agent it came to. */
 function letterWriter({ from, peer }: Letter, at: number | null, bots: SessionBots): SessionWriter | null {
   if (letterFromHide(from)) return botWriter(HIDE_FACE, at);
-  const thread = peer ? letterThread(peer.name) : null;
+  const thread = letterThread(from ?? "") ?? (peer ? letterThread(peer.name) : null);
   if (thread === null) return { key: "agent", at, sender: AGENT };
   const bot = bots.ofThread(thread);
   return bot ? botWriter(bot, at) : null;

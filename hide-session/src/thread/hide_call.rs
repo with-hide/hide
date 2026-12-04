@@ -22,10 +22,12 @@ pub enum HideCall {
     },
     /// `hide letter send <to>`: a letter, with its body when it was written
     /// on the command line, its `--kind` as typed (`request`, `report`,
-    /// `progress`, `block`; `letter_kind`, since `kind` names the part) and
-    /// the letter it answers (`--reply-to`). `hide letter reply <id>` is a
-    /// letter of kind `reply` to the letter `<id>`: the command names no
-    /// addressee (`to` is none). The answer either call printed names the
+    /// `progress`, `block`; `letter_kind`, since `kind` names the part),
+    /// and the letter it answers (`--reply-to`). `hide letter reply <id>` is
+    /// a letter of kind `reply` to `<id>`: it names no addressee (`to` is none).
+    /// The reply's intent identifies its retained envelope in the ledger
+    /// (`address_replies` in hide-core) until the addressee is known. The intent
+    /// stays in the core and never reaches a screen. The answer either call printed names the
     /// agent the letter went to (`letter_addressee`), which takes the place
     /// of the word the command was given, a pane id or a name alike.
     Letter {
@@ -35,6 +37,8 @@ pub enum HideCall {
         letter_kind: Option<String>,
         #[serde(default)]
         reply_to: Option<String>,
+        #[serde(default, skip_serializing)]
+        intent: Option<String>,
     },
     /// `hide browser|file|diff open <target>`: a View the session opened,
     /// by the target as typed, and the View id its answer named when the
@@ -130,6 +134,28 @@ pub fn letter_addressee(output: &str) -> Option<String> {
     })
 }
 
+/// Whether a `hide letter send` or `hide letter reply` call's output printed
+/// its refusal: the letter was not sent. A refusal the shell cut short
+/// (`| head -c 20`) still starts as one: the answer's first field is `ok`.
+pub fn letter_refused(output: &str) -> bool {
+    let starts_refusal = |text: &str| {
+        text.trim_start()
+            .strip_prefix('{')
+            .and_then(|rest| rest.trim_start().strip_prefix(r#""ok""#))
+            .and_then(|rest| rest.trim_start().strip_prefix(':'))
+            .and_then(|rest| rest.trim_start().strip_prefix("false"))
+            .is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.is_empty() || rest.starts_with([',', '}'])
+            })
+    };
+    starts_refusal(output)
+        || output.lines().any(|line| match printed(line) {
+            Some(answer) => answer["ok"] == false,
+            None => starts_refusal(line),
+        })
+}
+
 /// The View a `hide browser|file|diff open` call's output names: the
 /// `view_id` of the answer it printed, or of a `--wait` refusal that came
 /// after the View was placed (`applied`), whose View stands; a refused
@@ -179,12 +205,14 @@ fn read(args: &[String]) -> Option<HideCall> {
             body: option(tail, "--body"),
             letter_kind: option(tail, "--kind"),
             reply_to: option(tail, "--reply-to"),
+            intent: None,
         }),
         ("letter", Some("reply")) => Some(HideCall::Letter {
             to: None,
             body: option(tail, "--body"),
             letter_kind: Some("reply".to_owned()),
             reply_to: Some(positional(tail, &["--intent", "--body"])?.to_owned()),
+            intent: option(tail, "--intent"),
         }),
         ("browser" | "file" | "diff", Some("open")) => Some(HideCall::View {
             view: match verb.as_str() {
@@ -242,6 +270,7 @@ mod tests {
             body: body.map(str::to_owned),
             letter_kind: kind.map(str::to_owned),
             reply_to: None,
+            intent: None,
         }
     }
 
@@ -282,6 +311,7 @@ mod tests {
                     body: Some("ok".to_owned()),
                     letter_kind: Some("request".to_owned()),
                     reply_to: Some("letter-5".to_owned()),
+                    intent: None,
                 }),
             ),
             // A reply names the letter it answers, not its addressee.
@@ -292,6 +322,7 @@ mod tests {
                     body: Some("고쳤어요".to_owned()),
                     letter_kind: Some("reply".to_owned()),
                     reply_to: Some("letter-9".to_owned()),
+                    intent: Some("m:a".to_owned()),
                 }),
             ),
             (
@@ -415,6 +446,17 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    #[test]
+    fn a_letter_call_reads_as_refused_only_when_its_output_says_so_even_cut() {
+        assert!(letter_refused(
+            r#"{"ok":false,"error":{"code":"letter_not_found"}}"#
+        ));
+        assert!(letter_refused(r#"{"ok":false,"error":{"#));
+        assert!(letter_refused("{\n  \"ok\": false,"));
+        assert!(!letter_refused(r#"{"ok":true,"value":{"#));
+        assert!(!letter_refused("Exit code 1"));
     }
 
     #[test]

@@ -87,9 +87,9 @@ export function phoneLines(conversation: Conversation, agents: readonly PhoneAge
   const session = (name: string): DeskSessionRef => {
     const place = conversation.sessions[name];
     const agent = place ? agents.find((one) => one.pane_id === place.pane_id && one.device_id === place.machine) : undefined;
-    if (place) keys.set(agent?.title ?? name, { device_id: place.machine, pane_id: place.pane_id });
+    if (place?.pane_id) keys.set(agent?.title ?? name, { device_id: place.machine, pane_id: place.pane_id });
     if (agent) return { name: agent.title, mark: agent.mark, agent_kind: agent.agent_kind, pane_id: agent.pane_id };
-    return { name, mark: null, agent_kind: null, pane_id: place?.pane_id ?? null };
+    return { name: place?.name ?? name, mark: null, agent_kind: null, pane_id: place?.pane_id || null };
   };
   const parts: Record<string, ThreadHidePart> = {};
   for (const [id, part] of Object.entries(conversation.parts)) {

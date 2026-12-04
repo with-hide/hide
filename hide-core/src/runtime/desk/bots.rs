@@ -354,6 +354,32 @@ fn bot_name(name: &str) -> Result<String, &'static str> {
 }
 
 impl Runtime {
+    /// Name only the bot threads placed by this page. Each uses the same
+    /// thread index and bot list as a turn, and needs no thread body.
+    pub(crate) fn name_thread_bots(
+        &self,
+        sessions: &mut std::collections::BTreeMap<String, crate::model::ThreadSession>,
+    ) {
+        for session in sessions.values_mut() {
+            if self.node != session.machine {
+                continue;
+            }
+            let Some(line) = session
+                .bot_thread
+                .and_then(|thread| self.desk.threads.line(thread))
+            else {
+                continue;
+            };
+            let id = self.desk.bots.owner(line.bot.as_deref());
+            session.name = self
+                .desk
+                .bots
+                .live(Some(id))
+                .ok()
+                .map(|bot| bot.name.clone());
+        }
+    }
+
     /// What a turn of thread `thread` takes from its bot (D-09, D-15,
     /// D-17): the folder its session opens in (none for the default bot,
     /// which keeps Desk's own), what a new session is told, and where its

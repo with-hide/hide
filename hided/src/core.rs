@@ -331,6 +331,7 @@ enum Command {
     /// Where the sessions a page of a thread names run, for a phone's
     /// conversation, with its parts as the core addressed them.
     ThreadSessions {
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
         reply: Sender<ThreadPlaces>,
@@ -1640,12 +1641,14 @@ impl CoreHandle {
     /// owner thread is gone.
     pub fn thread_sessions(
         &self,
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
     ) -> ThreadPlaces {
         let (reply, rx) = mpsc::channel();
         if let Err(mpsc::SendError(Command::ThreadSessions { parts, .. })) =
             self.commands.send(Command::ThreadSessions {
+                session,
                 updates,
                 parts,
                 reply,
@@ -2580,11 +2583,12 @@ fn owner_loop(
                 let _ = reply.send(core.pane_account(&pane_id));
             }
             Command::ThreadSessions {
+                session,
                 updates,
                 mut parts,
                 reply,
             } => {
-                let sessions = core.thread_sessions(&updates, &mut parts);
+                let sessions = core.thread_sessions(&session, &updates, &mut parts);
                 let _ = reply.send((parts, sessions));
             }
             Command::CheckoutChanges {

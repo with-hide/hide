@@ -23,7 +23,7 @@
 //! the agent's words alone, as before. The kind and start of a running command
 //! and the cut command a permission waits on come from `super::calls`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hide_agent_adapter::AccountKey;
@@ -92,6 +92,8 @@ const QUESTIONS: usize = 8;
 const FRAME_REST_BYTES: usize = 4 * 1024;
 /// One placed session at most: its name and where it runs.
 const SESSION_BYTES: usize = 6 * (NAME_CHARS + 1) + 512;
+/// Headroom for one reply's addressee and its placement, including escapes.
+const REPLY_ADDRESSEE_BYTES: usize = (6 * NAME_CHARS + 2) + SESSION_BYTES;
 const _: () = assert!(ITEM_BYTES < FRAME_BYTES);
 const _: () = assert!(FRAME_BYTES + SESSIONS * SESSION_BYTES + FRAME_REST_BYTES <= FRAME_LIMIT);
 // A call cut to its marks fits its bound, and every kind of item fits one:
@@ -105,7 +107,8 @@ const _: () = assert!(
         + WRAP_BYTES
         <= ITEM_BYTES
 );
-const _: () = assert!(CALL_FIELDS_BYTES + PART_BYTES + 2 * WRAP_BYTES <= ITEM_BYTES);
+const _: () =
+    assert!(CALL_FIELDS_BYTES + PART_BYTES + 2 * WRAP_BYTES + REPLY_ADDRESSEE_BYTES <= ITEM_BYTES);
 /// The most bytes an item's cut mark takes: its kind, state and kind of
 /// update as names, its ids, its time and the words that say it was cut.
 const MARK_BYTES: usize = 3 * 6 * (NAME_CHARS + 1) + 2 * 6 * (ID_CHARS + 1) + 256;
@@ -207,6 +210,15 @@ pub struct Source {
 }
 
 impl Source {
+    /// The session as its agent reported it, the native session its
+    /// registration keeps: whose letters the conversation's replies are.
+    pub fn session(&self) -> String {
+        match &self.identity {
+            SessionIdentity::Id(id) => id.clone(),
+            SessionIdentity::Path(path) => path.to_string_lossy().into_owned(),
+        }
+    }
+
     /// The thread of this session, read in `account`.
     pub fn thread_request(&self, account: AccountKey) -> ThreadRequest {
         let (reference_kind, reference_value) = match &self.identity {
@@ -422,7 +434,13 @@ impl Sent {
     /// [`ITEM_BYTES`] it leaves as its cut mark.
     /// A bundle that draws no background end (`ends` false) is sent none.
     fn of(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Option<Self> {
-        let part = (update["sessionUpdate"] == "tool_call")
+        // A part goes with its call, and again with the call's finished answer,
+        // which may name what the call made a poll later (a spawn's agent, a
+        // reply's addressee): the phone takes the newer part by its id.
+        let carries = update["sessionUpdate"] == "tool_call"
+            || (update["sessionUpdate"] == "tool_call_update"
+                && matches!(update["status"].as_str(), Some("completed" | "failed")));
+        let part = carries
             .then(|| update["toolCallId"].as_str())
             .flatten()
             .and_then(|id| parts.get(id).map(|part| (wire_id(id), redact_part(part))));
@@ -442,10 +460,9 @@ impl Sent {
             .to_string()
             .len()
             + 1
-            + self
-                .part
-                .as_ref()
-                .map_or(0, |(id, part)| json!({id: part}).to_string().len())
+            + self.part.as_ref().map_or(0, |(id, part)| {
+                json!({id: part}).to_string().len() + unaddressed_room(part)
+            })
     }
 
     /// Itself within [`ITEM_BYTES`], or past them its cut mark: its kind,
@@ -630,7 +647,14 @@ impl Transcript {
                 self.live.sent.truncate(kept);
             }
             let fresh = rest[kept..].to_vec();
-            let found = hide_core::thread_page_parts(&fresh, &parts);
+            // The full raw page retains the calls that the phone already
+            // has. A completion can send a revised part under that call id.
+            let mut found = hide_core::thread_page_parts(&read, &parts);
+            let changed: BTreeSet<_> = fresh
+                .iter()
+                .filter_map(|update| update["toolCallId"].as_str())
+                .collect();
+            found.retain(|id, _| changed.contains(id.as_str()));
             parts.extend(found);
             for update in fresh {
                 let entry = Entry {
@@ -835,9 +859,14 @@ impl Pager {
             older.oldest = None;
             return Err(ReadError::Refused("conversation_cursor_stale".to_owned()));
         }
+        let mut parts = hide_core::thread_page_parts(&older.held, &BTreeMap::new());
         let taken = older.held.split_off(start);
         older.marks.retain(|(at, _)| *at < start);
-        let parts = hide_core::thread_page_parts(&taken, &BTreeMap::new());
+        let calls: BTreeSet<_> = taken
+            .iter()
+            .filter_map(|update| update["toolCallId"].as_str())
+            .collect();
+        parts.retain(|id, _| calls.contains(id.as_str()));
         let first = older.next_id + 1 - taken.len() as u64;
         older.next_id = first.saturating_sub(1);
         let entries = taken
@@ -1287,26 +1316,57 @@ fn redact_part(part: &HideCall) -> Value {
     value
 }
 
+/// The room a reply's addressee may still take: a reply sent with no `to`
+/// is addressed by the core after the page is measured (`Core::thread_sessions`),
+/// with a name of at most [`NAME_CHARS`] and its place among the frame's
+/// sessions past the [`SESSIONS`] the frame keeps room for, so the page is
+/// measured as it may leave, its largest form.
+fn unaddressed_room(part: &Value) -> usize {
+    if part["kind"] == "letter" && part["to"].is_null() && part["reply_to"].is_string() {
+        REPLY_ADDRESSEE_BYTES
+    } else {
+        0
+    }
+}
+
+/// Keep each placement within the space reserved for it, including its
+/// key and a bot's display name. An oversized pane or device is omitted
+/// instead of turning a shortened id into a destination.
+pub(super) fn wire_sessions(sessions: BTreeMap<String, hide_core::ThreadSession>) -> Value {
+    let places = sessions.into_iter().filter_map(|(id, mut place)| {
+        if let Some(name) = place.name.as_mut() {
+            *name = cut(name, NAME_CHARS);
+        }
+        let wire = json!(place);
+        (json!({&id: &wire}).to_string().len() <= SESSION_BYTES).then_some((id, wire))
+    });
+    Value::Object(places.collect())
+}
+
 /// The names `parts` and the updates' letters name, for placing.
 pub fn named_sessions(page: &Page) -> (Vec<Value>, BTreeMap<String, HideCall>) {
-    let updates = page
-        .entries
-        .iter()
-        .map(|entry| entry.update.clone())
-        .collect::<Vec<_>>();
+    let updates = page.entries.iter().map(|entry| &entry.update);
     // A name past what the phone is sent of it names no session it holds.
     let short = |name: Option<&str>| name.is_some_and(|name| name.chars().count() <= NAME_CHARS);
-    let parts: BTreeMap<String, HideCall> = page
-        .parts
-        .iter()
-        .filter(|(_, part)| match part {
-            // A reply that names no one yet is one the core may address
-            // from the letter it sent (`Core::thread_sessions`).
+    // A reply that names no one yet is one the core may address from the
+    // letter it sent (`Core::thread_sessions`); it is no name to place, so it
+    // takes none of the [`SESSIONS`] places, and the page bounds how many.
+    let unaddressed = |part: &HideCall| {
+        matches!(
+            part,
             HideCall::Letter {
                 to: None,
                 reply_to: Some(_),
+                intent: Some(_),
                 ..
-            } => true,
+            }
+        )
+    };
+    let mut parts: BTreeMap<String, HideCall> = page
+        .parts
+        .iter()
+        .filter(|(_, part)| match part {
+            HideCall::Letter { .. } if unaddressed(part) => false,
             HideCall::Letter { to, .. } => short(to.as_deref()),
             HideCall::Spawn { name, .. } => short(name.as_deref()),
             _ => false,
@@ -1314,13 +1374,34 @@ pub fn named_sessions(page: &Page) -> (Vec<Value>, BTreeMap<String, HideCall>) {
         .take(SESSIONS)
         .map(|(id, part)| (id.clone(), part.clone()))
         .collect();
-    let letters = updates
-        .into_iter()
+
+    let mut ledger_updates: Vec<Value> = updates
+        .clone()
         .filter(|update| short(update["_meta"]["hide"]["from"].as_str()))
         .take(SESSIONS.saturating_sub(parts.len()))
-        .map(|update| json!({"_meta": {"hide": {"from": update["_meta"]["hide"]["from"]}}}))
+        .map(|update| {
+            let hide = &update["_meta"]["hide"];
+            json!({"_meta": {"hide": {"from": hide["from"], "summary": hide["summary"]}}})
+        })
         .collect();
-    (letters, parts)
+    ledger_updates.extend(updates.filter_map(|update| {
+        let id = update["toolCallId"].as_str()?;
+        let part = page.parts.get(id)?;
+        if !unaddressed(part)
+            || update["sessionUpdate"] != "tool_call_update"
+            || update["status"] != "completed"
+        {
+            return None;
+        }
+        parts.insert(id.to_owned(), part.clone());
+        Some(json!({
+            "sessionUpdate": "tool_call_update",
+            "status": "completed",
+            "toolCallId": id,
+            "_meta": {"hide": {"at_ms": update["_meta"]["hide"]["at_ms"]}}
+        }))
+    }));
+    (ledger_updates, parts)
 }
 
 /// The frame's fields for `page` in `form`: `messages` for an older phone,
@@ -1740,6 +1821,150 @@ mod tests {
         assert_eq!(words(&appended), ["다 통과했어요"]);
         assert!(appended.entries[0].id > page.entries.last().unwrap().id);
         assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
+    }
+
+    /// Replies the core may still address take none of the places the
+    /// page's names are kept to, and each is measured at the most its
+    /// addressee may take once addressed, so the frame's bounds hold for the
+    /// page as it leaves (review round 1).
+    #[test]
+    fn replies_to_address_are_outside_the_names_cap_and_measured_addressed() {
+        let reply = |to: Option<String>| HideCall::Letter {
+            to,
+            body: Some("OK".to_owned()),
+            letter_kind: Some("reply".to_owned()),
+            reply_to: Some("letter-7".to_owned()),
+            intent: Some("ok".to_owned()),
+        };
+        let mut parts = BTreeMap::new();
+        let mut entries = Vec::new();
+        for index in 0..(SESSIONS + 1) {
+            let (named, unnamed) = (format!("n{index:03}"), format!("r{index:03}"));
+            parts.insert(named.clone(), reply(Some(format!("agent-{index}"))));
+            parts.insert(unnamed.clone(), reply(None));
+            for (id, update) in [(named, "tool_call"), (unnamed, "tool_call_update")] {
+                entries.push(Entry::new(
+                    entries.len() as u64,
+                    json!({"sessionUpdate": update, "toolCallId": id, "kind": "execute", "status": "completed"}),
+                ));
+            }
+        }
+        let page = Page {
+            entries,
+            parts,
+            ..Page::default()
+        };
+        let (_, asked) = named_sessions(&page);
+        let unaddressed = asked
+            .values()
+            .filter(|part| matches!(part, HideCall::Letter { to: None, .. }))
+            .count();
+        assert_eq!(unaddressed, SESSIONS + 1);
+        assert_eq!(asked.len() - unaddressed, SESSIONS);
+        let received = json!({"from": "A sender's cut name", "summary": "First line of a letter"});
+        let placement = Page {
+            entries: vec![Entry::new(0, json!({"_meta": {"hide": received}}))],
+            ..Page::default()
+        };
+        assert_eq!(named_sessions(&placement).0[0]["_meta"]["hide"], received);
+        // Measured before the core addresses it, a reply is no smaller than
+        // after, with the widest name the phone is sent.
+        let update = json!({"sessionUpdate": "tool_call", "toolCallId": "r", "kind": "execute", "status": "completed"});
+        let before = sent_len(&update, &BTreeMap::from([("r".to_owned(), reply(None))]));
+        let after = sent_len(
+            &update,
+            &BTreeMap::from([("r".to_owned(), reply(Some("\u{1}".repeat(4 * NAME_CHARS))))]),
+        );
+        assert!(
+            before >= after + SESSION_BYTES,
+            "{before} < {after} + {SESSION_BYTES}"
+        );
+
+        // The page of 65 replies fits on its own, including room for 65
+        // placements. Actually send that page with each name addressed.
+        let mut replies = Page {
+            entries: page
+                .entries
+                .into_iter()
+                .filter(|entry| entry.update["sessionUpdate"] == "tool_call_update")
+                .collect(),
+            parts: asked
+                .into_iter()
+                .filter(|(_, part)| matches!(part, HideCall::Letter { to: None, .. }))
+                .collect(),
+            ..Page::default()
+        };
+        let measured = entries_len(&replies.entries, &replies.parts);
+        assert!(measured <= FRAME_BYTES);
+        let mut places = BTreeMap::new();
+        for (id, part) in &mut replies.parts {
+            let HideCall::Letter { to, .. } = part else {
+                unreachable!()
+            };
+            let addressee = format!("agent-{id}");
+            *to = Some(addressee.clone());
+            places.insert(
+                addressee,
+                hide_core::ThreadSession {
+                    machine: "mac".into(),
+                    name: Some("\u{1}".repeat(NAME_CHARS)),
+                    ..Default::default()
+                },
+            );
+        }
+        let frame = fields(&replies, Form::Thread, wire_sessions(places));
+        assert_eq!(frame["parts"].as_object().unwrap().len(), SESSIONS + 1);
+        assert_eq!(frame["sessions"].as_object().unwrap().len(), SESSIONS + 1);
+        assert!(
+            serde_json::to_vec(&frame["updates"]).unwrap().len()
+                + serde_json::to_vec(&frame["parts"]).unwrap().len()
+                <= FRAME_BYTES
+        );
+        assert!(serde_json::to_vec(&frame).unwrap().len() + FRAME_REST_BYTES <= FRAME_LIMIT);
+    }
+
+    /// A reply's call on the phone, its cut answer read a poll later: the
+    /// answer's update carries the reply again, under the call's id, so the
+    /// core can address it there and the phone's letter line takes the name
+    /// (review round 1, S2).
+    #[test]
+    fn a_reply_answered_a_poll_after_its_call_is_carried_with_its_answer() {
+        let session = Session::new(&[]);
+        let call = session.record(
+            "assistant",
+            json!([{"type": "tool_use", "id": "r1", "name": "Bash",
+                "input": {"command": "hide letter reply letter-7 --intent ok --body OK | head -c 20"}}]),
+            1,
+        );
+        session.append(&[call]);
+        let (mut open, first) = session.open(Form::Thread);
+        let sent = fields(&first, Form::Thread, json!({}));
+        assert_eq!(sent["parts"]["r1"]["reply_to"], "letter-7");
+        assert!(sent["parts"]["r1"]["to"].is_null());
+        // The key the core matches the ledger by never reaches the phone.
+        assert!(sent["parts"]["r1"].get("intent").is_none());
+        session.append(&[session.record(
+            "user",
+            json!([{"type": "tool_result", "tool_use_id": "r1", "content": "{\"ok\":true,\"value\":{"}]),
+            2,
+        )]);
+        let Tail::Entries(mut answered) = open.poll().unwrap() else {
+            panic!("an append reads on");
+        };
+        assert!(matches!(
+            answered.parts.get("r1"),
+            Some(HideCall::Letter { to: None, reply_to: Some(letter), intent: Some(intent), .. })
+                if letter == "letter-7" && intent == "ok"
+        ));
+        // As the core addresses it (`Core::thread_sessions`).
+        if let Some(HideCall::Letter { to, .. }) = answered.parts.get_mut("r1") {
+            *to = Some("agent-5".to_owned());
+        }
+        let frame = fields(&answered, Form::Thread, json!({}));
+        let updates = frame["updates"].as_array().unwrap();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0]["update"]["sessionUpdate"], "tool_call_update");
+        assert_eq!(frame["parts"]["r1"]["to"], "agent-5");
     }
 
     /// The agent's question already on the phone, answered after it opened:
@@ -2423,6 +2648,7 @@ mod tests {
                     body: Some(widest(MESSAGE_CHARS * 2)),
                     letter_kind: Some(widest(NAME_CHARS * 2)),
                     reply_to: Some(widest(NAME_CHARS * 2)),
+                    intent: None,
                 },
             );
         }
@@ -2573,6 +2799,7 @@ mod tests {
                                 body: Some(wide(next(3 * MESSAGE_CHARS))),
                                 letter_kind: Some(wide(next(3 * NAME_CHARS))),
                                 reply_to: Some(wide(next(3 * NAME_CHARS))),
+                                intent: None,
                             },
                         );
                         json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": wide(next(MESSAGE_CHARS)), "kind": "execute", "status": wide(next(3 * NAME_CHARS))})

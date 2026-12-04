@@ -559,11 +559,11 @@ fn spawn_detail(
                 _ = tokio::time::sleep(DETAIL_INTERVAL) => {}
                 changed = asks.changed() => if changed.is_err() { return },
                 Some(cursor) = older.recv() => {
-                    let Some(pager) = transcript.as_ref().map(Transcript::pager) else { continue };
+                    let Some((pager, session)) = transcript.as_ref().map(|open| (open.pager(), open.source().session())) else { continue };
                     let reader = Arc::clone(&mobile);
                     let read = tokio::task::spawn_blocking(move || {
                         pager.before(cursor).map(|mut page| {
-                            let sessions = sessions_of(&reader, &mut page, form);
+                            let sessions = sessions_of(&reader, &session, &mut page, form);
                             (page, sessions)
                         })
                     });
@@ -855,6 +855,7 @@ async fn conversation_step(
             return (None, None, None);
         };
         let calls = follow_calls(&reader, &source, &account, calls, follow);
+        let session = source.session();
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
         if let Some(mut open) = held {
             match open.poll() {
@@ -862,7 +863,7 @@ async fn conversation_step(
                     return (Some(open), calls, None);
                 }
                 Ok(Tail::Entries(mut page)) => {
-                    let sessions = sessions_of(&reader, &mut page, form);
+                    let sessions = sessions_of(&reader, &session, &mut page, form);
                     return (Some(open), calls, Some((page, sessions, "append")));
                 }
                 Ok(Tail::Reset) => {}
@@ -871,7 +872,7 @@ async fn conversation_step(
         }
         match Transcript::open(&reader.session_accounts(), &account, source, form) {
             Ok((open, mut page)) => {
-                let sessions = sessions_of(&reader, &mut page, form);
+                let sessions = sessions_of(&reader, &session, &mut page, form);
                 (Some(open), calls, Some((page, sessions, "reset")))
             }
             // Reported, and nothing written yet.
@@ -900,10 +901,14 @@ async fn conversation_step(
 /// Where the sessions a page names run, for a phone that reads the thread:
 /// the core places them as it places the desktop's, and addresses each reply
 /// whose answer the record does not hold as the desktop's page reader does
-/// (`Core::thread_sessions`), so `page` takes the parts it addressed.
-fn sessions_of(mobile: &Mobile, page: &mut conversation::Page, form: Form) -> Value {
+/// (`Core::thread_sessions`), so `page` takes the parts it addressed. A
+/// reply is addressed only by a letter `session`, the conversation's own
+/// native session, sent.
+fn sessions_of(mobile: &Mobile, session: &str, page: &mut conversation::Page, form: Form) -> Value {
     placed(page, form, |letters, parts| {
-        mobile.core().thread_sessions(letters, parts)
+        mobile
+            .core()
+            .thread_sessions(session.to_owned(), letters, parts)
     })
 }
 
@@ -922,7 +927,7 @@ fn placed(
     }
     let (addressed, sessions) = place(letters, parts);
     page.parts.extend(addressed);
-    json!(sessions)
+    conversation::wire_sessions(sessions)
 }
 
 /// A `conversation` frame carrying `page` in the phone's `form`.
@@ -4193,6 +4198,7 @@ mod tests {
                         body,
                         letter_kind,
                         reply_to,
+                        intent,
                     } => (
                         id,
                         HideCall::Letter {
@@ -4200,6 +4206,7 @@ mod tests {
                             body,
                             letter_kind,
                             reply_to,
+                            intent,
                         },
                     ),
                     other => (id, other),
@@ -4208,6 +4215,7 @@ mod tests {
             let place = hide_core::ThreadSession {
                 pane_id: "w1:p5".into(),
                 machine: "mac".into(),
+                ..Default::default()
             };
             (addressed, BTreeMap::from([("agent-5".to_owned(), place)]))
         });

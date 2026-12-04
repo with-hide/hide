@@ -28,7 +28,7 @@ import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { agentProductName } from "../../agentAdapters";
 import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
-import { SessionChip, useSessionChipBridge } from "./session-chip";
+import { SessionChip, sessionTarget, useSessionChipBridge, useSessionFacts } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
@@ -576,7 +576,9 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
  */
 function DeskStartLine({ job, actions, link }: { job: DeskJob; actions: DeskChatActions; link: RailLink }) {
   const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id };
-  const open = job.pane_id ? () => (job.activity === "asking" ? actions.onAnswer(job) : actions.onOpen(job)) : undefined;
+  // The press, its › and where it goes read one pane: the one the screen knows the session by, which an old pane id moved to.
+  const target = sessionTarget(session, useSessionFacts(session));
+  const open = target ? () => (job.activity === "asking" ? actions.onAnswer({ ...job, pane_id: target }) : actions.onOpen({ ...job, pane_id: target })) : undefined;
   return <NewSessionLine name={<SessionChip session={session} look="marked" onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
 }
 

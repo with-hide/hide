@@ -17,6 +17,7 @@ import type { ConversationRow, Letter, ToolRun } from "./rows";
 import { endState, useEndWords } from "./session-end-line";
 import type { SessionEnd } from "../../desk";
 import { ThoughtWords, ToolRunLine } from "./tool-lines";
+import { LETTER_ARROW, letterPeerName } from "../letter-mark";
 
 /**
  * A step's mark: `step` a small dot, `letter` an envelope, `done` a check, `stopped` a square, `new` a new session's ＋
@@ -155,7 +156,7 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }
  */
 export function RailLetter({ letter, open, onToggle, link, name, at = null, trail, words = plainWords }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode; words?: (text: string) => ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const peer = letter.peer?.name ?? t("conversation.letter.someone");
+  const peer = letterPeerName(letter.peer) ?? t("conversation.letter.someone");
   const shown = name === false ? null : (name ?? peer);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
@@ -163,7 +164,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
       <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 flex-col group-hover/letter:text-subtle-foreground">
         <p className="flex min-w-0 items-baseline gap-xs">
-          {name === false ? null : <span aria-hidden="true" className="shrink-0" data-letter-arrow="true">{letter.direction === "sent" ? "→" : "←"}</span>}
+          {name === false ? null : <span aria-hidden="true" className="shrink-0" data-letter-arrow="true">{LETTER_ARROW[letter.direction]}</span>}
           {shown ? <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-letter-peer="true">{shown}</span> : null}
           <span className="shrink-0 rounded-xs border border-border px-xs text-micro text-subtle-foreground">{t(letter.kind ? LETTER_KIND_WORD[letter.kind] : "conversation.letter.kind.letter")}</span>
           {at === null ? null : <ThreadClock at={at} />}
@@ -179,16 +180,15 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
 /**
  * A session's end as the rail's node (option B, in place of the line between two rules a message used to hold): a green
  * check for a turn that finished, a red square for one that stopped or whose program ended, then the session (`name`,
- * the screen's own chip, else the name Hide wrote; none when `name` is `false`, the message it stands in being that
- * session's own, as a letter's), how it ended (`useEndWords`) and when, where Hide knows it.
+ * the screen's own chip, else the name Hide wrote), how it ended (`useEndWords`) and when, where Hide knows it.
  */
-export function RailEnd({ end, name, link }: { end: SessionEnd; name?: ReactNode | false; link: RailLink }) {
+export function RailEnd({ end, name, link }: { end: SessionEnd; name?: ReactNode; link: RailLink }) {
   const state = endState(end);
   const words = useEndWords(end);
   return (
     <RailItem mark={state === "done" ? "done" : "stopped"} link={link} data-conversation-end={state}>
       <p className="flex min-w-0 items-baseline gap-xs">
-        {name === false ? null : <span className="min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-end-session="true">{name ?? end.session.name}</span>}
+        <span className="min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-end-session="true">{name ?? end.session.name}</span>
         <span className="shrink-0" data-end-words="true">{words}</span>
         {end.atMs === null ? null : <ThreadClock at={end.atMs} />}
       </p>

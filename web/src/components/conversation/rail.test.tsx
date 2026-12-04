@@ -145,7 +145,7 @@ describe("RailEnd", () => {
       <>
         <RailEnd end={{ session, stopped: false, reason: null, atMs: Date.UTC(2026, 11, 4, 7, 31) }} link={{ above: true, below: false }} />
         <RailEnd end={{ session, stopped: true, reason: "error", atMs: null }} link={RAIL_ALONE} />
-        <RailEnd end={{ session, stopped: true, reason: "exited", atMs: null }} link={RAIL_ALONE} name={false} />
+        <RailEnd end={{ session, stopped: true, reason: "exited", atMs: null }} link={RAIL_ALONE} />
       </>,
     );
     const ends = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
@@ -154,8 +154,7 @@ describe("RailEnd", () => {
     expect(ends[0]?.querySelector("[data-rail-gutter] svg")?.getAttribute("class")).toContain("text-success");
     expect(ends[1]?.textContent).toBe("release-checkStopped · error");
     expect(ends[1]?.querySelector("[data-rail-gutter] span span")?.className).toContain("bg-destructive");
-    // In the ended session's own message the node does not name it again.
-    expect(ends[2]?.textContent).toBe("Exited");
+    expect(ends[2]?.textContent).toBe("release-checkExited");
   });
 });
 
@@ -164,13 +163,13 @@ describe("NewSessionLine", () => {
   // project and ›, the whole line pressing to the session.
   it("is a ＋ node with New session first, then the session, its project and ›, pressing to the session anywhere on the line", async () => {
     const visit = vi.fn();
-    const host = await render(<NewSessionLine name={<b>release-check</b>} label="release-check" project="herdr-ide" onPress={visit} link={{ above: true, below: false }} />);
+    const host = await render(<NewSessionLine name={<b>release-check</b>} label="release-check" project="shop" onPress={visit} link={{ above: true, below: false }} />);
     const node = host.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
     expect(node.dataset.railMark).toBe("new");
     expect(node.dataset.railLink).toBe("up");
     expect(node.querySelector("[data-rail-gutter] svg")).not.toBeNull();
     expect(node.querySelector("[data-rail-gutter] [data-agent-mark]")).toBeNull();
-    expect(node.textContent).toBe("New sessionrelease-checkherdr-ide");
+    expect(node.textContent).toBe("New sessionrelease-checkshop");
     expect(node.querySelector("[data-new-session]")?.className).toContain("text-foreground");
     const press = node.querySelector<HTMLButtonElement>('button[aria-label="Open release-check"]')!;
     await act(async () => press.click());

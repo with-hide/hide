@@ -30,6 +30,16 @@ export function SessionChipProvider({ source, children }: { source: SessionChipS
   return <SourceContext.Provider value={source}>{children}</SourceContext.Provider>;
 }
 
+/**
+ * Where a press on a session goes: the pane the screen knows it by (`facts`: its row's, the pane it moved to, or its
+ * record's), else the pane its words named; null for a session with nowhere to go, such as one the sidebar no longer
+ * lists and Hide keeps no record of. A line that presses to a session draws its press and its `›` only for a pane, and
+ * its press opens that pane.
+ */
+export function sessionTarget(session: DeskSessionRef, facts: SessionFacts | null): string | null {
+  return facts ? facts.pane_id : (session.pane_id ?? null);
+}
+
 /** What the screen's source knows of a session, as its chip reads it: null on a screen with no source and for a session it cannot tell. */
 export function useSessionFacts(session: DeskSessionRef): SessionFacts | null {
   return useContext(SourceContext)?.facts(session) ?? null;
@@ -99,7 +109,7 @@ export function SessionChip({ session, onPress, card: carded = true, look: drawn
   const lead = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={drawn === "marked" ? "size-(--size-icon-sm)!" : ""} />;
   const plain = drawn !== "line";
   // The name of the session open beside Desk stays underlined, as a hovered one is (B16, frame J).
-  const shown = !dimmed && source?.open != null && source.open === (facts ? facts.pane_id : session.pane_id);
+  const shown = !dimmed && source?.open != null && source.open === sessionTarget(session, facts);
   const look = cn("inline-flex max-w-full min-w-0 items-center gap-xxs align-middle decoration-1 underline-offset-2", plain ? "text-inherit [font-weight:inherit]" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
   const marks = { "data-desk-session-chip": name, "data-desk-session-gone": dimmed ? "true" : undefined, "data-desk-session-ended": ended ? "true" : undefined, "data-desk-session-open": shown ? "true" : undefined };
   // A session no longer listed and not recorded has nothing left to open.

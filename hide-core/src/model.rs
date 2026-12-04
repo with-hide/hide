@@ -12840,6 +12840,7 @@ mod wire_enum_tests {
                 body: None,
                 letter_kind: None,
                 reply_to: None,
+                intent: None,
             },
             hide_session::thread::HideCall::View {
                 view: hide_session::thread::ViewKind::File,

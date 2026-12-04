@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { LetterBand } from "./letter-band";
+import { LetterTag } from "../letter-mark";
 import { QuestionLineView } from "./question-line";
 import { SessionEndLine } from "./session-end-line";
 import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
@@ -163,4 +164,13 @@ it("draws a session's end as its mark, the session, how it ended and when", asyn
   expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
   expect(lines[1]?.textContent).toBe("■deployStopped · error");
   expect(lines[2]?.textContent).toBe("■fix-loginExited");
+});
+
+// Every letter line draws the other session after its direction's arrow (operator 2026-12-04), the session record's
+// line too; a run of letters names no single session and has none.
+it("puts ← before a letter's sender and → before its addressee on the session record's tag, and no arrow on a run", async () => {
+  const tag = async (direction?: "sent" | "received") => (await render(<LetterTag who="release-check" label="letter" direction={direction} />)).querySelector("[data-letter-tag]")!.textContent;
+  expect(await tag("received")).toBe("←release-check");
+  expect(await tag("sent")).toBe("→release-check");
+  expect(await tag()).toBe("release-check");
 });

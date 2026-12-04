@@ -29,6 +29,42 @@ fn post(runtime: &mut Runtime, bot: Option<&str>, text: &str) -> Result<Value, S
     call(runtime, json!({"send": {"text": text, "bot": bot}}))
 }
 
+#[test]
+fn a_conversation_places_a_letter_to_the_owner_of_its_bot_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Review"})).unwrap();
+    assert_eq!(
+        post(&mut runtime, Some("b1"), "review this"),
+        Ok(json!({"thread": 1}))
+    );
+    let node = runtime.node.as_str();
+    let mut ledger = crate::delivery::ledger::Ledger::default();
+    let bot = crate::delivery::Actor::desk_thread(1, node);
+    let id = crate::coordination::started::tests::register(&mut ledger, &bot);
+    let parts = std::collections::BTreeMap::from([(
+        "call".into(),
+        hide_session::thread::HideCall::Letter {
+            to: Some(id.clone()),
+            body: Some("Done".into()),
+            letter_kind: Some("report".into()),
+            reply_to: None,
+            intent: None,
+        },
+    )]);
+    let mut placed = crate::runtime::page_sessions(&[], &parts, &ledger, node);
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(
+        serde_json::to_value(&placed[&id]).unwrap(),
+        json!({"pane_id": "", "machine": node, "name": "Review"})
+    );
+    let other = placed.get_mut(&id).unwrap();
+    other.name = None;
+    other.machine = "other-node".into();
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(placed[&id].name, None);
+}
+
 fn delete(runtime: &mut Runtime, bot: &str) -> Result<Value, String> {
     call(runtime, json!({"bot_delete": {"id": bot}}))
 }

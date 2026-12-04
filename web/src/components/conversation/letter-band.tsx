@@ -8,6 +8,7 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { RowOverlayButton } from "../ui/row-button";
 import type { Letter } from "./rows";
+import { LETTER_ARROW, letterPeerName } from "../letter-mark";
 
 /** The word a letter's kind is said in, wherever the letter is drawn (요청, 답장, 보고, 진행, 막힘, 감시; 편지 for one with no kind). */
 export const LETTER_KIND_WORD = {
@@ -31,14 +32,14 @@ export const LETTER_KIND_WORD = {
  */
 export function LetterBand({ letter, open, onToggle, name, trail, className }: { letter: Letter; open: boolean; onToggle: () => void; name?: ReactNode | false; trail?: ReactNode; className?: string }) {
   const { t } = useInterfaceTranslation();
-  const peer = letter.peer?.name ?? t("conversation.letter.someone");
+  const peer = letterPeerName(letter.peer) ?? t("conversation.letter.someone");
   const shown = name === false ? null : (name ?? peer);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
     <div className={cn("relative bg-terminal-letter-band px-md py-xs text-body text-terminal-letter-text", className)} data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
       <RowOverlayButton className="rounded-none" aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 items-center gap-sm">
-        <span aria-hidden="true" className="w-(--size-icon) shrink-0 text-center font-bold">{letter.direction === "sent" ? "→" : "←"}</span>
+        <span aria-hidden="true" className="w-(--size-icon) shrink-0 text-center font-bold">{LETTER_ARROW[letter.direction]}</span>
         {shown ? <span className="pointer-events-auto min-w-0 max-w-2/5 shrink-0 truncate font-semibold" data-letter-peer="true">{shown}</span> : null}
         <span className="shrink-0 rounded-xs border border-terminal-letter-text/40 px-xs text-micro">{t(letter.kind ? LETTER_KIND_WORD[letter.kind] : "conversation.letter.kind.letter")}</span>
         <span className="min-w-0 flex-1 truncate opacity-(--opacity-secondary)">{open ? null : letter.first}</span>
