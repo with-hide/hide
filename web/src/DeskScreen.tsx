@@ -858,7 +858,9 @@ function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thr
   const toggle = useCallback((project: string) => actions.deskToggleThreadFiles(project), [actions]);
   if (missions.length === 0 && shelfCount(shelf.outputs, shelf.pulls) === 0 && folders.length === 0) return null;
   return (
-    <section className="flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border pl-md pr-sm" data-desk-shelf={shelfCount(shelf.outputs, shelf.pulls)}>
+    <section className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs border-b border-border pl-md pr-sm" data-desk-shelf={shelfCount(shelf.outputs, shelf.pulls)}>
+      {/* The made parts give way at a narrow width (the pane head's container, so a mission chip takes its narrow forms); `파일` stays. */}
+      <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">
       <ShelfChips
         outputs={shelf.outputs}
         pulls={shelf.pulls}
@@ -867,7 +869,8 @@ function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thr
         onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
         onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
       />
-      {folders.length > 0 ? <><span className="min-w-0 flex-1" /><ThreadFilesButton folders={folders} shown={shown} chord={chord} request={request} onToggle={toggle} /></> : null}
+      </div>
+      {folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} request={request} onToggle={toggle} /> : null}
     </section>
   );
 }

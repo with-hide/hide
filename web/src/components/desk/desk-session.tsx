@@ -150,7 +150,7 @@ export function SessionTabHead({ job, row, machine, disconnected, ended = null, 
   const { paneId, sleeping, deskActions } = tools;
   const pulls = useMemo(() => (row ? rowPulls(row) : []), [row]);
   return (
-    <header className="flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")} data-desk-session-tab-head="true">
+    <header className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")} data-desk-session-tab-head="true">
       <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-session-made="true">
         {ended ? (
           <>
