@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { chord } from "./chords";
 import { SPAWNS, startRooms, type AgentRunner } from "./hide-bot-stack";
 import { screenshot } from "./wire";
 
@@ -15,14 +16,16 @@ import { screenshot } from "./wire";
 // thread and the spawns it made are written into the stack's state before it
 // starts, as the core keeps them; both panes run the stand-in agent, and the
 // thread's live session opens a file from its own pane as a real agent's
-// `hide file open` does.
+// `hide file open` does. Each thread keeps its own desk (operator decision
+// 2026-12-04): a file opened in one thread stands on its desk only, and coming
+// back finds that desk as it was left.
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
 test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says it gathered nothing yet (PRD Hide Bot 2 B4, B7, B21) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { engine, daemon } = await startRooms(page, "hide-bot-rooms-make", false);
+  const { engine, daemon } = await startRooms(page, "hide-bot-rooms-make", 0);
   try {
     await expect(page.locator("[data-sidebar-bot]")).toHaveCount(1);
     await page.locator("[data-sidebar-bots-add]").click();
@@ -55,7 +58,7 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
 test("a thread's session tabs slide under 답글 n, its replies tab gathers the file a session opened, and another session's chip opens as a quick view that steps back (PRD Hide Bot 2 B23, B24, B39, B47) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 860 });
-  const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", true);
+  const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", 1);
   try {
     const [other] = engine.panes;
     // The live session opens a file as an agent does, while the operator is in Hide Bot's room.
@@ -129,7 +132,7 @@ async function mission(agent: AgentRunner, args: string[]): Promise<void> {
 test("a thread's session that leads a mission wears the mission mark on its tab, its chip leads the replies tab's line, and 개요's mission row opens the thread on that tab with the mission beside (PRD Hide Bot 2 B47, B48, B50) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", true);
+  const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", 1);
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
     // The core reads this machine's projects just after it starts; until then it answers that it is still reading.
@@ -159,6 +162,64 @@ test("a thread's session that leads a mission wears the mission mark on its tab,
     // The replies tab's row draws the mission as its Conductor's pane head does, its chip named by the mission.
     await thread.locator('[data-desk-thread-tab="replies"]').click();
     await expect(thread.locator("[data-desk-shelf] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+test("each thread keeps its own desk: a file opened in one stands only on its desk, and coming back finds it folded as it was left (operator decision 2026-12-04) @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { engine, daemon } = await startRooms(page, "hide-bot-rooms-desks", 2);
+  try {
+    const folder = path.join(engine.root, "fixture");
+    fs.writeFileSync(path.join(folder, "alpha-notes.md"), "# alpha\n");
+    fs.writeFileSync(path.join(folder, "beta-notes.md"), "# beta\n");
+    const panel = page.locator("[data-desk-tab-panel]");
+    const tabs = panel.locator('[role="tab"]');
+    // How many tabs the desk of the thread in front holds, shown or folded.
+    const held = page.locator("[data-desk-desk]");
+    const toThread = async (number: number) => {
+      await page.locator(`[data-desk-thread-row="${number}"]`).click();
+      await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+    };
+    const openFile = async (name: string) => {
+      await page.keyboard.press(chord("open_file"));
+      const palette = page.locator('[data-palette="Open file"]');
+      await palette.locator("[data-palette-input]").fill(name);
+      await expect(palette.locator("[data-palette-row]")).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect(palette).toHaveCount(0);
+    };
+
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await toThread(1);
+    await openFile("alpha-notes");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("alpha-notes.md");
+    // ⌘E folds thread 1's desk with its tab kept.
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel).toHaveCount(0);
+
+    // Thread 2 opened nothing, so it has no desk; what it opens stands on its own.
+    await toThread(2);
+    await expect(held).toHaveAttribute("data-desk-desk", "0");
+    await openFile("beta-notes");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("beta-notes.md");
+    await screenshot(page, "hide-bot-rooms-desk-thread-2");
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel).toHaveCount(0);
+
+    // Back in thread 1, its desk holds its own tab only and is folded, as it was left; ⌘E shows it.
+    await toThread(1);
+    await expect(held).toHaveAttribute("data-desk-desk", "1");
+    await expect(panel).toHaveCount(0);
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("alpha-notes.md");
+    await screenshot(page, "hide-bot-rooms-desk-thread-1");
   } finally {
     daemon.stop();
     engine.stop();
