@@ -3631,6 +3631,17 @@ mod tests {
     /// A session of `adapter` opened in `seat` for the turn under way
     /// there; its process's grant.
     pub(super) fn opened_in(runtime: &mut Runtime, seat: usize, adapter: AdapterId) -> u64 {
+        opened_at(runtime, seat, adapter, "/desk/work")
+    }
+
+    /// A session of `adapter` opened in `seat` in folder `folder`; its
+    /// process's grant.
+    pub(super) fn opened_at(
+        runtime: &mut Runtime,
+        seat: usize,
+        adapter: AdapterId,
+        folder: &str,
+    ) -> u64 {
         let grant = GRANTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let tag = runtime
             .desk_turn_tag(seat)
@@ -3644,7 +3655,7 @@ mod tests {
                 resume_failed: false,
                 choices: Choices::default(),
                 grant,
-                folder: "/desk/work".into(),
+                folder: folder.into(),
             },
         ));
         grant

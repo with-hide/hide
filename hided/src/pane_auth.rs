@@ -2322,6 +2322,52 @@ mod tests {
         assert!(!next.parent().unwrap().exists());
     }
 
+    /// ADR 0068: a hook is a seat's only when it runs under the seat's
+    /// process, as a pane's caller runs under the pane's shell; holding the
+    /// seat's reference from anywhere else proves nothing, and neither does
+    /// a reference that is not a seat's.
+    #[test]
+    fn a_hook_is_a_seat_only_under_the_seat_s_process() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
+        let context = hide_core::desk::desk_context("local");
+        let path = registry
+            .issue_desk(4, "0123456789abcdef0123456789abcdef", 12345, context)
+            .unwrap();
+        let reference: Reference = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let token = reference.token;
+        // Issued but not bound to a process yet: no caller is the seat.
+        let own = std::process::id() as i32;
+        assert_eq!(registry.seat_caller(&token, own), None);
+        registry
+            .bind_desk(&path, own, process_start(own).unwrap())
+            .unwrap();
+        // This process stands for the seat's: it, and what it runs, are the
+        // seat; the process above it is not.
+        assert_eq!(
+            registry.seat_caller(&token, own),
+            Some((token.clone(), path.clone()))
+        );
+        let parent = hide_platform::process::parent_of(own as u32).unwrap() as i32;
+        assert_eq!(registry.seat_caller(&token, parent), None);
+        // A token no capability holds, or one of a pane, is no seat's.
+        assert_eq!(registry.seat_caller("unknown", own), None);
+        let pane = registry
+            .issue(
+                &Attestation::pane("w1:p1", hide_core::desk::desk_context("local"), own),
+                "fedcba9876543210fedcba9876543210",
+                12345,
+                None,
+            )
+            .unwrap()
+            .0;
+        let pane: Reference = serde_json::from_slice(&fs::read(&pane).unwrap()).unwrap();
+        assert_eq!(registry.seat_caller(&pane.token, own), None);
+        // Its end ends the seat.
+        registry.revoke_desk(&path);
+        assert_eq!(registry.seat_caller(&token, own), None);
+    }
+
     #[test]
     fn a_desk_capability_holds_while_its_process_runs_and_ends_when_revoked() {
         let directory = tempfile::tempdir().unwrap();

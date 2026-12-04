@@ -93,15 +93,10 @@ pub(crate) fn answer(
     screens: &crate::server::Screens,
 ) -> Value {
     let result = match &request.command {
-        // A Hide Bot seat's letters come with its thread's next turn, which
-        // the core hands it (`runtime::desk::parent`): its hook takes none,
-        // so no letter reaches the bot twice (ADR 0068).
-        HookCommand::LetterPull { .. } | HookCommand::LetterConfirm { .. } if cap.is_desk() => {
-            Err((
-                "letters_with_thread_turn".to_owned(),
-                "Continue: the thread's letters come with its next turn",
-            ))
-        }
+        command if seat_letters(cap, command) => Err((
+            "letters_with_thread_turn".to_owned(),
+            "Continue: the thread's letters come with its next turn",
+        )),
         HookCommand::WorkspaceInfo {} => workspace_info(core, cap, screens),
         // The caller's proof admitted it to a registered checkout.
         HookCommand::Registration {} => Ok(json!({})),
@@ -170,6 +165,18 @@ pub(crate) fn answer(
     } else {
         answer
     }
+}
+
+/// Whether `command` asks for letters from a Hide Bot seat, whose letters
+/// come with its thread's next turn, which the core hands it
+/// (`runtime::desk::parent`): its hook takes none, so no letter reaches the
+/// bot twice (ADR 0068).
+fn seat_letters(cap: &Capability, command: &HookCommand) -> bool {
+    cap.is_desk()
+        && matches!(
+            command,
+            HookCommand::LetterPull { .. } | HookCommand::LetterConfirm { .. }
+        )
 }
 
 /// A report names a known agent and, when it names one, a session id the
@@ -476,6 +483,61 @@ mod tests {
         ] {
             assert!(!valid(&request(refused.clone())), "{refused:?}");
         }
+    }
+
+    /// ADR 0068: a seat's hook takes no letter, since its thread's turn
+    /// brings them; its Memory and every pane's letters are asked as before.
+    #[test]
+    fn a_seat_s_hook_takes_no_letter_and_a_pane_s_does() {
+        let state = tempfile::tempdir().unwrap();
+        let registry = Registry::new(state.path(), Default::default()).unwrap();
+        let own = std::process::id() as i32;
+        let start = hide_node::pane_proof::process_start(own).unwrap();
+        let desk = registry
+            .issue_desk(
+                5,
+                "0123456789abcdef0123456789abcdef",
+                1,
+                hide_core::desk::desk_context("local"),
+            )
+            .unwrap();
+        registry.bind_desk(&desk, own, start).unwrap();
+        let token = |path: &std::path::Path| -> String {
+            serde_json::from_slice::<hide_agent_hooks::hook_request::Reference>(
+                &std::fs::read(path).unwrap(),
+            )
+            .unwrap()
+            .token
+        };
+        let seat = registry.get(&token(&desk)).unwrap();
+        let pane = registry
+            .issue(
+                &crate::pane_auth::Attestation::pane(
+                    "w1:p1",
+                    hide_core::desk::desk_context("local"),
+                    own,
+                ),
+                "fedcba9876543210fedcba9876543210",
+                1,
+                None,
+            )
+            .unwrap()
+            .0;
+        let pane = registry.get(&token(&pane)).unwrap();
+        let pull = HookCommand::LetterPull {
+            prompt_digest: None,
+            session: None,
+            point: hide_node_link::panes::PullPoint::Prompt,
+            bundle: false,
+        };
+        let confirm = HookCommand::LetterConfirm {
+            ids: vec!["letter-1".into()],
+        };
+        assert!(seat_letters(&seat, &pull));
+        assert!(seat_letters(&seat, &confirm));
+        assert!(!seat_letters(&seat, &HookCommand::Registration {}));
+        assert!(!seat_letters(&pane, &pull));
+        assert!(!seat_letters(&pane, &confirm));
     }
 
     /// B1, D-31: a session start with no Memory still gets the global
