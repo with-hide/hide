@@ -488,6 +488,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     // `docs/adr/0063-a-paired-view-is-the-operator.md`).
     ("window_focus", Window),
     ("window_screen", OwnWindow),
+    // Which Hide Bot thread a window or a view shows: the daemon keeps each
+    // connection's own and ends it with the connection.
+    ("window_thread", Window),
     ("workspace_pin_set", Screen),
     ("workspace_view", Screen),
     ("worktree_name_suggest", Screen),

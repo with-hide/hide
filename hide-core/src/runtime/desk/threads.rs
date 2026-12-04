@@ -1156,6 +1156,7 @@ impl Runtime {
         if self.desk.worker.is_none() {
             return;
         }
+        self.desk_read_shown_threads();
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         let fact = |number: u64| facts.get(&number).unwrap_or(&none);

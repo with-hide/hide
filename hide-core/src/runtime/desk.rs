@@ -948,6 +948,48 @@ impl Runtime {
         true
     }
 
+    /// Reads each of `threads` through its last reply, one index write for
+    /// all of them; whether any had a reply unread. The caller composes.
+    fn desk_read_through_last_reply(&mut self, threads: impl IntoIterator<Item = u64>) -> bool {
+        let mut read = Vec::new();
+        for thread in threads {
+            if let Some(line) = self.desk.threads.line_mut(thread)
+                && line.unread()
+                && let Some(reply) = line.last_reply
+            {
+                line.seen = reply;
+                read.push(thread);
+            }
+        }
+        if read.is_empty() {
+            return false;
+        }
+        self.desk.threads.lines_changed(read);
+        true
+    }
+
+    /// The threads the operator looks at are read (`look.rs`), as a pane
+    /// looked at is: `compose_desk_threads` runs this before it projects a
+    /// row, so a reply that arrives while its thread shows is never
+    /// published unread.
+    pub(super) fn desk_read_shown_threads(&mut self) -> bool {
+        if self.reading_threads().is_empty() {
+            return false;
+        }
+        let shown = self.reading_threads().clone();
+        self.desk_read_through_last_reply(shown)
+    }
+
+    /// The look moved: the threads it reached are read and projected again;
+    /// whether that moved a row.
+    pub(super) fn refresh_thread_read_state(&mut self) -> bool {
+        let read = self.desk_read_shown_threads();
+        if read {
+            self.compose_desk_threads();
+        }
+        read
+    }
+
     /// A resting ask's reply, or the last reply, is unread again (PRD Hide
     /// Bot 2 B12): `seen` steps back to just before it, in every window.
     fn desk_thread_unseen(&mut self, thread: u64) -> bool {
@@ -979,24 +1021,16 @@ impl Runtime {
         if let Err(code) = self.desk.bots.live(Some(bot)) {
             return refused(code);
         }
-        let unread: Vec<(u64, u64)> = self
+        let owned: Vec<u64> = self
             .desk
             .threads
             .lines()
-            .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.unread())
-            .filter_map(|line| Some((line.number, line.last_reply?)))
+            .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+            .map(|line| line.number)
             .collect();
-        if unread.is_empty() {
+        if !self.desk_read_through_last_reply(owned) {
             return false;
         }
-        for (thread, reply) in &unread {
-            if let Some(line) = self.desk.threads.line_mut(*thread) {
-                line.seen = *reply;
-            }
-        }
-        self.desk
-            .threads
-            .lines_changed(unread.iter().map(|(thread, _)| *thread));
         self.compose_desk_threads();
         true
     }
@@ -3763,6 +3797,26 @@ impl Runtime {
         }
     }
 
+    /// Hide Bot's reply `item` lands in `thread`, as its row reads it.
+    pub(in crate::runtime) fn test_thread_reply(&mut self, thread: u64, item: u64) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .last_reply = Some(item);
+        self.compose_desk_threads();
+    }
+
+    /// Whether `thread`'s row is published unread.
+    pub(in crate::runtime) fn test_thread_unread(&self, thread: u64) -> bool {
+        self.snapshot
+            .desk_threads
+            .as_deref()
+            .and_then(|section| section.rows.iter().find(|row| row.number == thread))
+            .expect("the thread's row")
+            .unread
+    }
+
     /// A new empty thread on Claude, the newest.
     pub(in crate::runtime) fn test_new_thread(&mut self) -> u64 {
         self.desk.threads.create(
@@ -4425,6 +4479,45 @@ mod tests {
             .last_reply
             .unwrap();
         (thread, reply)
+    }
+
+    /// The windows' report, as hided sums it: the threads they show now.
+    fn shows_threads(runtime: &mut Runtime, threads: &[u64]) -> bool {
+        runtime.dispatch_json(
+            &serde_json::to_vec(&json!({
+                "schema_version": crate::model::SCHEMA_VERSION,
+                "kind": "window_thread",
+                "payload": {"threads": threads},
+            }))
+            .unwrap(),
+        )
+    }
+
+    /// A thread open at a room's right is read: through its reply as it
+    /// opens, and each reply that arrives while it stays open is never
+    /// published unread; one that arrives after it closed is news.
+    #[test]
+    fn an_open_thread_stays_read_through_new_replies_until_it_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let (thread, _) = answered(&mut runtime, tag, "first");
+        assert!(runtime.test_thread_unread(thread), "not open yet");
+
+        assert!(shows_threads(&mut runtime, &[thread]), "opening reads it");
+        assert!(!runtime.test_thread_unread(thread));
+
+        let turn = |runtime: &mut Runtime, text: &str| {
+            say(runtime, json!({"text": "more"}));
+            let tag = sent(&received).tag;
+            answered(runtime, tag, text).1
+        };
+        let second = turn(&mut runtime, "second");
+        assert!(!runtime.test_thread_unread(thread), "read as it arrived");
+        assert_eq!(runtime.desk.threads.line(thread).unwrap().seen, second);
+
+        shows_threads(&mut runtime, &[]);
+        turn(&mut runtime, "third");
+        assert!(runtime.test_thread_unread(thread), "closed: news again");
     }
 
     /// D-11, D-29, D-30, B53: a reply Hide AI reads as a question puts its

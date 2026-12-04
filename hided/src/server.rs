@@ -153,6 +153,9 @@ pub struct AppState {
     /// chosen on this machine only while one shows its own
     /// (`docs/status-model.md`, Hide owns the read axis).
     pub window_screen_demand: Arc<crate::demand::ScreenDemand>,
+    /// Which Hide Bot thread each window or view shows: the core reads it
+    /// as it reads a pane looked at.
+    pub window_thread_demand: Arc<crate::demand::ThreadDemand>,
     /// Which connections show which backlog item's origin: the core keeps
     /// an origin until the last of them closes it or leaves.
     pub origin_holds: Arc<crate::demand::OriginHolds>,
@@ -3271,6 +3274,26 @@ fn handle_client_text(
                 });
             return Ok(ClientAction::Replies(Vec::new()));
         }
+        // The Hide Bot thread whose replies a window or a view shows, or
+        // none, whether or not it holds the keyboard; the core reads every
+        // shown thread, and a connection that closes lets go of its own.
+        Some("window_thread") => {
+            let thread =
+                match event
+                    .get("payload")
+                    .and_then(|payload| payload.get("thread"))
+                {
+                    Some(Value::Null) => None,
+                    Some(thread) => Some(thread.as_u64().ok_or_else(|| {
+                        "window_thread.thread must be a thread number".to_owned()
+                    })?),
+                    None => return Err("window_thread.thread is required".to_owned()),
+                };
+            state.window_thread_demand.set(connection, thread, |now| {
+                dispatch_window_thread(&state.core, connection, now)
+            });
+            return Ok(ClientAction::Replies(Vec::new()));
+        }
         Some("request_view") => {
             let Some(observing) = event
                 .get("payload")
@@ -4003,6 +4026,35 @@ fn dispatch_window_screen(core: &CoreHandle, connection: u64, now: &crate::deman
         hide_core::diagnostic!(json!({
             "component": "hided",
             "kind": "window_screen.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// Tells the core every Hide Bot thread windows and views show
+/// (`window_thread`). Runs under the thread demand's lock, so it only logs
+/// and hands the event to the core's channel.
+fn dispatch_window_thread(
+    core: &CoreHandle,
+    connection: u64,
+    threads: &std::collections::BTreeSet<u64>,
+) {
+    hide_core::diagnostic!(json!({
+        "component": "hided",
+        "kind": "window_thread.observation",
+        "connection": connection,
+        "threads": threads,
+    }));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "window_thread",
+        "payload": {"threads": threads},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "window_thread.observation_failed",
             "connection": connection,
             "message": error,
         }));
@@ -6378,6 +6430,9 @@ pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, des
     });
     state.window_screen_demand.release(connection, |now| {
         dispatch_window_screen(&state.core, connection, now)
+    });
+    state.window_thread_demand.release(connection, |now| {
+        dispatch_window_thread(&state.core, connection, now)
     });
     state.origin_holds.release(connection, |key| {
         close_backlog_origin(&state.core, connection, key)

@@ -1798,6 +1798,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     noteDeskFront({ bot, thread, session, from }: DeskRoomSide) {
       dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session, from } });
     },
+    /** The thread whose replies this window shows (`windowThread.ts`): the core reads it while it shows. */
+    noteShownThread(thread: number | null) {
+      dispatch({ schema_version: 2, kind: "window_thread", payload: { thread } });
+    },
     /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */
     noteWindowScreen() {
       tellWindowScreen(true);
@@ -3230,11 +3234,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskThreadRead(thread: number) {
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread } });
-    },
-
-    /** A thread's replies tab shown up to item `through` in a window that holds the keyboard (PRD hide-bot-threads D-16, B10). */
-    deskThreadSeen(thread: number, through: number) {
-      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, through } });
     },
 
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */

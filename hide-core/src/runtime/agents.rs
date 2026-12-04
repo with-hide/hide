@@ -18,6 +18,8 @@ const MAX_PHONE_VIEWED_PANES: usize = 16;
 pub(super) struct OperatorLook {
     local: Vec<String>,
     devices: BTreeMap<String, Vec<String>>,
+    /// The Hide Bot threads looked at (`LookInputs::shown_threads`).
+    threads: BTreeSet<u64>,
 }
 
 /// Which of this machine's panes the lineage pass saw, and how each one's
@@ -1534,6 +1536,15 @@ impl Runtime {
         }
     }
 
+    /// The same for Hide Bot's threads.
+    pub(super) fn reading_threads(&self) -> &BTreeSet<u64> {
+        if self.look.selecting() {
+            &self.read_look.threads
+        } else {
+            self.look.shown_threads()
+        }
+    }
+
     /// The same for every machine's rows.
     fn reading_look(&self) -> OperatorLook {
         if self.look.selecting() {
@@ -1553,6 +1564,7 @@ impl Runtime {
     pub(super) fn operator_look(&self) -> OperatorLook {
         OperatorLook {
             local: self.local_look(),
+            threads: self.look.shown_threads().clone(),
             devices: self
                 .snapshot
                 .status
@@ -1646,8 +1658,9 @@ impl Runtime {
         // read what a device's agents send up their lineage now, and the
         // groups, presence and request rows follow every machine's rows.
         let local = self.refresh_pane_read_state();
+        let threads = self.refresh_thread_read_state();
         self.read_look = look;
-        changed | local
+        changed | local | threads
     }
 
     /// Reads the device's kept session (`device_raw_sessions`) with the look

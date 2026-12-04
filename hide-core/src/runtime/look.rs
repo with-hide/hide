@@ -2,6 +2,10 @@
 //! here so nothing else writes them, what each feature reads of it, and the
 //! one boundary a selection completes at (`Runtime::change_look`).
 //!
+//! A Hide Bot thread open at a room's right is read by the same look as a
+//! pane (`shown_threads`): through its last reply while a window shows it,
+//! and a reply that arrives meanwhile as it arrives.
+//!
 //! The operator looks at this machine on screens: this machine's own
 //! windows, together, and each paired machine's view of this one
 //! (`LookScreen`), which is the operator as much as a window here is
@@ -45,6 +49,12 @@ const MAX_VIEWING_MACHINES: usize = 32;
 /// keeps this many at most (`demand::MAX_SHOWN_THERE`). A longer list is
 /// refused whole and the one before stays.
 const MAX_SHOWN_THERE: usize = 16;
+
+/// Hide Bot threads windows and paired machines' views can show at once: one
+/// per window, and hided keeps this many at most
+/// (`demand::MAX_SHOWN_THREADS`). A longer list is refused whole and the one
+/// before stays.
+const MAX_SHOWN_THREADS: usize = 32;
 
 /// The screen a window's or a view's event was sent from, as the operator's
 /// look reads it (`Core::dispatch_bytes_from`); a tool's event names none.
@@ -194,6 +204,12 @@ pub(super) struct LookInputs {
     /// windows show (`window_screen`). Memory only; a launch starts with
     /// none.
     shown_there: BTreeSet<String>,
+    /// The Hide Bot threads whose replies a window, or a paired machine's
+    /// view, shows now, by number. Read as a pane looked at is, and nothing
+    /// else moves. hided names every one each time they change, and drops a
+    /// window's with its connection (`window_thread`). Memory only; a launch
+    /// starts with none.
+    shown_threads: BTreeSet<u64>,
     /// The screen the step running now was sent from: a window's or a
     /// view's event being dispatched, or the landing of a press it made
     /// (`Runtime::on_screen`); none otherwise.
@@ -215,6 +231,7 @@ impl LookInputs {
             views: BTreeMap::new(),
             phones: BTreeSet::new(),
             shown_there: BTreeSet::new(),
+            shown_threads: BTreeSet::new(),
             sent_from: None,
             open: 0,
         }
@@ -315,6 +332,10 @@ impl LookInputs {
 
     pub(super) fn shown_there(&self) -> &BTreeSet<String> {
         &self.shown_there
+    }
+
+    pub(super) fn shown_threads(&self) -> &BTreeSet<u64> {
+        &self.shown_threads
     }
 
     /// Whether a selection is under way: its values are not the look yet.
@@ -575,6 +596,32 @@ impl Runtime {
         self.change_look(|runtime| runtime.look.phones = panes).1
     }
 
+    /// Windows and views show exactly the Hide Bot threads `threads` now
+    /// (`window_thread`). Outside a selection this is one by itself and reads
+    /// at once; answers whether that read moved a row.
+    pub(super) fn set_shown_threads(&mut self, threads: Vec<u64>) -> bool {
+        if threads.len() > MAX_SHOWN_THREADS {
+            self.push_diagnostic(
+                "look.window_thread.refused",
+                format!(
+                    "A window report named {} shown threads; at most {MAX_SHOWN_THREADS} show at once",
+                    threads.len()
+                ),
+            );
+            return false;
+        }
+        let threads = threads.into_iter().collect::<BTreeSet<_>>();
+        if self.look.shown_threads == threads {
+            return false;
+        }
+        crate::diagnostic!(serde_json::json!({
+            "component": "runtime", "kind": "look.window_thread",
+            "threads": threads,
+        }));
+        self.change_look(|runtime| runtime.look.shown_threads = threads)
+            .1
+    }
+
     /// Reads every row again when the operator's look has moved from the
     /// look the rows were last read with, and does nothing otherwise or
     /// while a selection is under way; true when that changed a row.
@@ -584,7 +631,7 @@ impl Runtime {
     /// tab a device's window shows, a device's own keyboard, this machine's
     /// windows going to another computer's screen or back, a view shown or
     /// left, a phone, a pane of this machine's a paired machine's screen
-    /// shows. A
+    /// shows, a Hide Bot thread a window shows. A
     /// device's own keyboard that already rests on a pane sends nothing new,
     /// so the read cannot wait for the device's next session.
     fn follow_operator_look(&mut self) -> bool {

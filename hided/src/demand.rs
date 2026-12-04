@@ -290,6 +290,70 @@ impl ScreenDemand {
     }
 }
 
+/// The most Hide Bot threads the core is told are shown at once: one per
+/// window or view, and the core refuses more (`look.rs`). Past it the lowest
+/// numbers are kept and the rest dropped with a diagnostic.
+pub const MAX_SHOWN_THREADS: usize = 32;
+
+/// Which Hide Bot thread's replies each window, or paired machine's view,
+/// shows (`window_thread`), whether or not it holds the keyboard: each
+/// connection reports its own and the core hears every shown thread, which it
+/// reads as it reads a pane looked at. A connection that closes lets go of
+/// its thread, so a reply that arrives after is news.
+#[derive(Default)]
+pub struct ThreadDemand {
+    shown: Mutex<ShownThreads>,
+}
+
+#[derive(Default)]
+struct ShownThreads {
+    windows: HashMap<u64, u64>,
+    /// What the core was last told.
+    told: BTreeSet<u64>,
+}
+
+impl ThreadDemand {
+    /// Records one connection's report, or lets it go with none. When that
+    /// changes what the core should hold, `announce` receives it, called
+    /// while the demand is still locked, so two changes reach the core in the
+    /// order they happened.
+    pub fn set(
+        &self,
+        connection: u64,
+        thread: Option<u64>,
+        announce: impl FnOnce(&BTreeSet<u64>),
+    ) -> Option<BTreeSet<u64>> {
+        let mut shown = lock(&self.shown);
+        match thread {
+            Some(thread) => shown.windows.insert(connection, thread),
+            None => shown.windows.remove(&connection),
+        };
+        let mut now = shown.windows.values().copied().collect::<BTreeSet<_>>();
+        if now.len() > MAX_SHOWN_THREADS {
+            hide_core::diagnostic!(serde_json::json!({
+                "component": "hided", "kind": "window_thread.capped",
+                "threads": now.len(), "limit": MAX_SHOWN_THREADS,
+            }));
+            now = now.into_iter().take(MAX_SHOWN_THREADS).collect();
+        }
+        if now == shown.told {
+            return None;
+        }
+        shown.told = now.clone();
+        announce(&now);
+        Some(now)
+    }
+
+    /// Drops whatever report a closed connection held.
+    pub fn release(
+        &self,
+        connection: u64,
+        announce: impl FnOnce(&BTreeSet<u64>),
+    ) -> Option<BTreeSet<u64>> {
+        self.set(connection, None, announce)
+    }
+}
+
 /// Items a single window may hold the origin of at once: its panel and its
 /// Start dialog, with room for a few left open.
 pub const ORIGIN_HOLDS_PER_CONNECTION: usize = 8;
@@ -481,6 +545,25 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    /// Every shown thread reaches the core, two windows on one thread once,
+    /// and a window that goes takes its thread with it.
+    #[test]
+    fn the_core_hears_each_shown_thread_until_the_last_window_showing_it_goes() {
+        let demand = ThreadDemand::default();
+        let heard = std::cell::RefCell::new(Vec::new());
+        let say = |now: &BTreeSet<u64>| {
+            heard
+                .borrow_mut()
+                .push(now.iter().copied().collect::<Vec<_>>())
+        };
+        demand.set(1, Some(4), say);
+        demand.set(2, Some(4), say);
+        demand.set(2, Some(7), say);
+        demand.set(1, None, say);
+        demand.release(2, say);
+        assert_eq!(heard.into_inner(), [vec![4], vec![4, 7], vec![7], vec![]]);
     }
 
     /// Another computer's screen reaches the core while every window that
