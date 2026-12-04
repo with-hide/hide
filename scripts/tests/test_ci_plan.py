@@ -1102,8 +1102,9 @@ def runner_jobs(block):
         # builds, as many shards as an over-budget plan may take, and their total.
         return 4 + 2 + ci.ci_repeat.WEB_OVER_BUDGET_MAX_SHARDS + 1
     if "uses: ./.github/workflows/windows-check.yml" in block:
-        # The compile, the Rust tests and the unit suites, each on its own runner.
-        return len(yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"])
+        # The compile, the Rust tests and the unit suites' shards, each on its own runner.
+        lane = yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"]
+        return sum(len(job.get("strategy", {}).get("matrix", {}).get("shard", [None])) for job in lane.values())
     if "uses: ./.github/workflows/wsl-device.yml" in block:
         # Windows cannot build the Linux programs the distribution runs.
         return 2
@@ -1281,7 +1282,9 @@ class Workflows(unittest.TestCase):
         # pull request that changes a spec no longer waits on one runner
         # repeating it for up to 91 minutes (docs/TESTING.md, "The repeat lane").
         # The macOS desktop lane's two builds (see above) are two of the 81.
-        self.assertLessEqual(most, 81, "a run starts more jobs than the suites and native SDK contracts need")
+        # The Windows unit suites' second shard raises it to 82: one runner met
+        # the suite step's 10-minute limit on half of main's push runs (#3458).
+        self.assertLessEqual(most, 82, "a run starts more jobs than the suites and native SDK contracts need")
         testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
@@ -1375,6 +1378,24 @@ class WindowsCheckLane(unittest.TestCase):
 
     def commands(self, job):
         return "\n".join(step.get("run", "") for step in self.jobs[job]["steps"])
+
+    def test_the_unit_suites_run_in_two_shards_each_under_the_hang_guard(self):
+        # One runner met the web suite step's 10-minute limit with no failed
+        # test on half of main's push runs (#3458): each shard runs Vitest's
+        # own share of both suites, and keeps that limit as the hang guard.
+        web = self.jobs["web"]
+        self.assertEqual(web["strategy"], {"fail-fast": False, "matrix": {"shard": [1, 2]}})
+        self.assertEqual(web["name"], "web unit ${{ matrix.shard }}/2")
+        suites = {step["name"]: step for step in web["steps"] if "verify-web.sh" in step.get("run", "") and " test" in step["run"]}
+        self.assertEqual(set(suites), {"Web shell unit suite", "Desktop app unit suite"})
+        for name, step in suites.items():
+            with self.subTest(step=name):
+                self.assertTrue(step["run"].endswith(' test --shard="$SHARD"'), step["run"])
+                self.assertEqual(step["env"]["SHARD"], "${{ matrix.shard }}/2")
+                self.assertEqual(step["timeout-minutes"], 10)
+        # The relay WebAssembly is built before the capped suite step, not in it.
+        names = [step.get("name") for step in web["steps"]]
+        self.assertLess(names.index("Build the relay WebAssembly the unit tests import"), names.index("Web shell unit suite"))
 
     def test_compile_rust_tests_and_unit_suites_each_start_at_once_and_run_or_fail_the_call(self):
         self.assertEqual(set(self.jobs), {"compile", "tests", "web"})

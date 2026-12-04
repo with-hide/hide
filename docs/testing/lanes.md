@@ -171,14 +171,14 @@ The transition retains these explicit exceptions:
 | --- | --- | --- |
 | Desktop SSH specs on the own engine | Fixture prepared; existing private-SSH prerequisites still skip without that environment | Connect an isolated SSH CI lane |
 
-A run that plans every lane a pull request can plan starts at most 81 jobs.
+A run that plans every lane a pull request can plan starts at most 82 jobs.
 The package lane's six preparation and compile jobs (helper identity, two Linux device helpers, device bundles and the separate Windows and macOS compiles) are counted, and every suite runs once, on the core's own engine, since Herdr's lanes went with Herdr (PRD engine-bundle-4-herdr-removal D-2).
 `scripts/tests/test_ci_plan.py` counts them from the workflows:
 
 | Jobs | Count | Why |
 | --- | --- | --- |
 | `plan`, `policy`, `checks`, `verify` | 4 | `checks` merges `web checks` and `desktop checks`: both install the same dependencies, run for a minute or two and start a runner each |
-| `windows check` | 3 | the workspace's compile, the Windows Rust tests on their own build, and the web and desktop unit suites, three runners that start together ([Where the Windows runners went](runners-and-shards.md#where-the-windows-runners-went)): one job held them in a row for 27 minutes on a pull request, the last line of every run that planned it |
+| `windows check` | 4 | the workspace's compile, the Windows Rust tests on their own build, and the web and desktop unit suites in two shards, four runners that start together ([Where the Windows runners went](runners-and-shards.md#where-the-windows-runners-went)): one job held them in a row for 27 minutes on a pull request, the last line of every run that planned it, and one runner for the unit suites met the web suite's 10-minute limit on half of main's push runs (#3458) |
 | `rust workspace` | 5 | one build of the planned crates' tests, three shards that run them from its archive, and the lint beside the build ([The Rust lane's shards](runners-and-shards.md#the-rust-lanes-shards)): one job held all of it for 14 to 18 minutes, the longest Linux line of a run |
 | `windows e2e` | 5 | the `@platform` suite in three shards dealt by the Windows table, with the daemon and web shell builds in their own parallel jobs as on Linux: one job held all 88 tests and took 22.4 minutes at the median of 65 successful jobs, the longest of a run, while three shards plan 4.2 minutes of tests each; the reusable workflow starts no `plan` job, since a matrix picks its list by index |
 | `windows desktop` | 1 | the desktop `@platform` tests on Windows, the one job that starts the Electron app there in a pull request; it keeps the window it drew as the run's artifact |

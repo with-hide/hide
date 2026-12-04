@@ -172,11 +172,12 @@ if name == 'playwright' and '--list' in args:
         for package, name in (("web", "Web shell unit suite"), ("desktop", "Desktop app unit suite")):
             with self.subTest(package=package):
                 self.record.unlink(missing_ok=True)
-                result = self.workflow_step("windows-check.yml", "web", name)
+                # Each of the two shards runs Vitest's share of the suite (#3458).
+                result = self.workflow_step("windows-check.yml", "web", name, SHARD="2/2")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.tool_calls("vitest", package), [["run"]])
+                self.assertEqual(self.tool_calls("vitest", package), [["run", "--shard=2/2"]])
                 self.record.unlink()
-                result = self.workflow_step("windows-check.yml", "web", name, FAIL_PROGRAM="vitest")
+                result = self.workflow_step("windows-check.yml", "web", name, SHARD="1/2", FAIL_PROGRAM="vitest")
                 self.assertEqual(result.returncode, 23, result.stderr)
         # Check every step, so putting a duplicate back under another name fails.
         commands = "\n".join(step.get("run", "") for step in steps)
