@@ -3621,23 +3621,24 @@ pub(super) mod tests {
     /// (`agent_state::agent_turn::own_phase`), and it wakes the thread.
     #[test]
     fn a_prompt_a_session_shows_after_its_reported_turn_still_wakes_its_thread() {
-        use crate::model::TurnEnd;
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let child = bot.child.clone();
-        bot.letter("report", "조사 끝");
+        bot.codex("working", 1, Some(5), 6);
+        let report = bot.letter_at("report", "조사 끝", 12);
         let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{report}: {sends:?}");
         ended(&mut bot.runtime, 0, sends[0].0);
-        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+        bot.codex("done", 2, Some(5), 20);
+        assert!(bot.end_lines().is_empty(), "the report told the end");
         assert!(bot.sends().is_empty());
 
-        let row = &mut bot.runtime.snapshot.navigator.agents[0];
-        row.blocked = true;
-        row.demand = "approval".into();
-        row.turn.phase = crate::model::TurnPhase::Asking;
-        row.changed_at_unix_ms = Some(50);
-        bot.runtime.desk_note_session_asks();
-        bot.settle();
+        bot.codex("blocked", 3, Some(5), 30);
+        let row = &bot.runtime.snapshot.navigator.agents[0];
+        assert!(
+            row.blocked && row.turn.phase == crate::model::TurnPhase::Asking,
+            "the menu asks: {:?}",
+            row.turn.phase
+        );
         let sends = bot.sends();
         assert_eq!(sends.len(), 1, "{sends:?}");
         assert!(sends[0].1.contains("blocked at a prompt"), "{}", sends[0].1);
@@ -3645,24 +3646,36 @@ pub(super) mod tests {
 
     /// A report the session sent before the core saw its turn begin, while
     /// the turn's request is still unread, is that turn's report for the end
-    /// and for a question Hide then reads from its words alike
-    /// (`child_ends::turn_report`): the question stands, so the end is never
-    /// judged, and still wakes the thread no more.
+    /// and for a question Hide reads from its words alike
+    /// (`child_ends::turn_report`): read while the end waits for the request,
+    /// the question keeps the end from being judged, and read after the wait
+    /// it follows the end judged spoken; either way it wakes the thread no
+    /// more.
     #[test]
     fn a_report_before_the_core_saw_its_turn_begin_holds_a_question_read_after_it() {
-        let root = tempfile::tempdir().unwrap();
-        let mut bot = Bot::new(root.path());
-        bot.codex("idle", 1, None, 1);
-        bot.letter("report", "finished before the next poll");
-        let sends = bot.sends();
-        assert_eq!(sends.len(), 1);
-        ended(&mut bot.runtime, 0, sends[0].0);
-        bot.codex("working", 2, None, 20);
-        bot.codex("done", 3, None, 30);
-        judged_question(&mut bot);
-        assert!(bot.sends().is_empty(), "the report was the only wake");
-        assert!(bot.end_lines().is_empty());
-        assert!(bot.runtime.desk.parent.asks.is_empty());
+        let deadline = 30 + crate::runtime::child_ends::REPORT_READ_WAIT_MS;
+        for waited in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            bot.codex("idle", 1, None, 1);
+            bot.letter("report", "finished before the next poll");
+            let sends = bot.sends();
+            assert_eq!(sends.len(), 1);
+            ended(&mut bot.runtime, 0, sends[0].0);
+            bot.codex("working", 2, None, 20);
+            bot.codex("done", 3, None, 30);
+            if waited {
+                bot.settle_at(deadline);
+            }
+            judged_question(&mut bot);
+            let case = format!("read after the wait: {waited}");
+            assert!(
+                bot.sends().is_empty(),
+                "{case}: the report was the only wake"
+            );
+            assert!(bot.end_lines().is_empty(), "{case}");
+            assert!(bot.runtime.desk.parent.asks.is_empty(), "{case}");
+        }
     }
 
     /// A silent turn reaches the thread once too: by Hide's end line when
