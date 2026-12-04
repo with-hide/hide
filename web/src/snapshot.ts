@@ -3986,6 +3986,8 @@ export type DeskThreadRow = {
   replies: number;
   /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
   projects?: { id: string; label: string }[];
+  /** `projects` lost one at the core's cap (64 a thread), so it is not every project the thread worked in; no screen shows it (design 13). Absent while whole. */
+  projects_cut?: boolean;
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;

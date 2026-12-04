@@ -41,6 +41,26 @@ pub(crate) const MAX_THREADS: usize = 1000;
 /// The sessions a thread's line remembers (D-28): past it the oldest ended
 /// one goes, and one still waiting or holding a place never does.
 pub(crate) const MAX_SPAWNED: usize = 64;
+/// The projects a thread's line records ([`ThreadLine::record_project`];
+/// operator decision 2026-12-04, review round 1 O1). It counts the distinct
+/// projects one thread worked in, the unit its use adds (a project worked in
+/// again adds nothing). It is [`MAX_SPAWNED`] because an older index kept a
+/// project on each of a line's at most 64 sessions, so an older line folds
+/// into the record whole ([`ThreadLine::fold_projects`]) and a line's
+/// project bytes are no more than those 64 copies were: about 200 bytes an
+/// entry with a device-scoped id and a folder's name, at most about 400 with
+/// a 255-byte name, so 12 to 25 KiB a full line. That is a bound on a
+/// line's entries, not a proof the index fits: the other fields and lines
+/// still kept for their work past [`MAX_THREADS`] count too, and
+/// [`INDEX_READ_CAP`] stays the writer's last stop ([`encode`]).
+/// At the cap, a new project takes the place of the oldest the line
+/// records that Hide knows is gone (one of this machine's that the catalog
+/// no longer lists; never a device's, whose list may only be away), and
+/// when none is, the new one is not recorded; either way the line says its
+/// record is no longer whole ([`ThreadLine::projects_cut`]) and the caller
+/// writes a diagnostic. A line read with more (written by an uncapped
+/// build) keeps every one and takes a new one only in a gone one's place.
+pub(crate) const MAX_THREAD_PROJECTS: usize = MAX_SPAWNED;
 /// The first post's words a line keeps for the list (D-16): past the six
 /// lines its row shows before `더 보기` in any script (operator 2026-12-03),
 /// the thread itself holding the whole post.
@@ -84,6 +104,32 @@ pub(crate) struct ThreadSpawned {
 pub(crate) struct ThreadProject {
     pub id: String,
     pub label: String,
+}
+
+/// What recording a project did to a line ([`ThreadLine::record_project`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Recorded {
+    /// It is new to the line.
+    Added,
+    /// The line records it already.
+    Already,
+    /// The line was full: `dropped`, the oldest project it recorded that
+    /// Hide knows is gone, made room for it.
+    Replaced { dropped: ThreadProject },
+    /// The line was full of projects not known to be gone: it is not
+    /// recorded. `first` when the line's record was whole until now.
+    Full { first: bool },
+}
+
+impl Recorded {
+    /// Whether the line changed, so it is saved and its row moves.
+    pub(crate) fn moved(&self) -> bool {
+        match self {
+            Self::Added | Self::Replaced { .. } => true,
+            Self::Already => false,
+            Self::Full { first } => *first,
+        }
+    }
 }
 
 /// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
@@ -164,10 +210,16 @@ pub(crate) struct ThreadLine {
     /// they were recorded (operator decision 2026-12-04): its bot's working
     /// project when it was posted, a project a session it started went to,
     /// a project whose checkout holds a file its bot opened. A project is
-    /// never taken off, neither by a change of the bot's settings nor by
-    /// its removal from Hide, so the record outlives the catalog.
+    /// taken off neither by a change of the bot's settings nor by its
+    /// removal from Hide, so the record outlives the catalog, until the
+    /// line holds [`MAX_THREAD_PROJECTS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub projects: Vec<ThreadProject>,
+    /// The record lost a project at [`MAX_THREAD_PROJECTS`], a gone one
+    /// dropped or a new one left out, so `projects` is not every project the
+    /// thread worked in. It stays once set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projects_cut: bool,
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
@@ -387,6 +439,7 @@ impl ThreadLine {
             replies: 0,
             spawned: Vec::new(),
             projects: Vec::new(),
+            projects_cut: false,
             last_reply: None,
             seen: 0,
             verdict: None,
@@ -429,14 +482,31 @@ impl ThreadLine {
         });
     }
 
-    /// Records that the thread worked in `project`, once: whether it was
-    /// new to the line.
-    pub(crate) fn record_project(&mut self, project: ThreadProject) -> bool {
+    /// Records that the thread worked in `project`, once, the one way each
+    /// source records it (the bot's start folder at the start, a session
+    /// that started, a file its bot opened); `gone` says which recorded
+    /// project Hide knows is gone, the only kind that makes room at
+    /// [`MAX_THREAD_PROJECTS`].
+    pub(crate) fn record_project(
+        &mut self,
+        project: ThreadProject,
+        gone: impl Fn(&str) -> bool,
+    ) -> Recorded {
         if self.holds_project(&project.id) {
-            return false;
+            return Recorded::Already;
         }
+        if self.projects.len() < MAX_THREAD_PROJECTS {
+            self.projects.push(project);
+            return Recorded::Added;
+        }
+        let first = !self.projects_cut;
+        self.projects_cut = true;
+        let Some(at) = self.projects.iter().position(|known| gone(&known.id)) else {
+            return Recorded::Full { first };
+        };
+        let dropped = self.projects.remove(at);
         self.projects.push(project);
-        true
+        Recorded::Replaced { dropped }
     }
 
     /// Whether the line already records the project `id`.
@@ -445,8 +515,9 @@ impl ThreadLine {
     }
 
     /// Takes the projects an older Hide kept on the line's sessions into
-    /// the line's record, in the order its sessions started; a start reads
-    /// it again until the next index write leaves them out.
+    /// the line's record, in the order its sessions started, every one: at
+    /// most [`MAX_SPAWNED`] sessions held them, so they fit the cap; a start
+    /// reads it again until the next index write leaves them out.
     fn fold_projects(&mut self) {
         let older: Vec<ThreadProject> = self
             .spawned
@@ -454,7 +525,9 @@ impl ThreadLine {
             .filter_map(|spawned| spawned.project.take())
             .collect();
         for project in older {
-            self.record_project(project);
+            if !self.holds_project(&project.id) {
+                self.projects.push(project);
+            }
         }
     }
 

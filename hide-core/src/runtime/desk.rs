@@ -1123,10 +1123,14 @@ impl Runtime {
         // and keeps it whatever the bot's settings say later (operator
         // decision 2026-12-04).
         if let Some(workspace) = self.desk_bot_working(line.bot.as_deref()) {
-            line.record_project(crate::desk::thread_store::ThreadProject {
-                id: workspace.id.clone(),
-                label: workspace.label.clone(),
-            });
+            // A new line records nothing yet, so nothing need make room.
+            line.record_project(
+                crate::desk::thread_store::ThreadProject {
+                    id: workspace.id.clone(),
+                    label: workspace.label.clone(),
+                },
+                |_| false,
+            );
         }
         body.queued.push(DeskQueuedMessage {
             id,

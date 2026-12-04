@@ -20,8 +20,8 @@ use super::worker::Order;
 use crate::delivery::Actor;
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
-    MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadProject, ThreadSpawned, ThreadStore,
-    ThreadsMigrated, ThreadsRestored,
+    MAX_THREAD_PROJECTS, MAX_THREADS, Recorded, ThreadBody, ThreadIndex, ThreadLine, ThreadProject,
+    ThreadSpawned, ThreadStore, ThreadsMigrated, ThreadsRestored,
 };
 use crate::model::{
     DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity,
@@ -38,6 +38,19 @@ pub(super) const TITLE_CHARS: usize = 120;
 pub(super) const POSTS_WAITING_MAX: usize = 8;
 
 /// Every thread, by number, oldest first.
+/// The catalog's project ids at one record, read by [`GoneProjects::holds`].
+pub(super) struct GoneProjects {
+    listed: HashSet<String>,
+}
+
+impl GoneProjects {
+    /// Whether project `id` is one of this machine's the catalog no longer
+    /// lists; a device's never is.
+    pub(super) fn holds(&self, id: &str) -> bool {
+        !id.starts_with("remote:") && !self.listed.contains(id)
+    }
+}
+
 pub(super) struct Threads {
     store: Option<ThreadStore>,
     next_number: u64,
@@ -374,6 +387,7 @@ impl Threads {
         &mut self,
         seen: Vec<(u64, String, NamedSession)>,
         placed: Vec<(u64, ThreadProject)>,
+        gone: impl Fn(&str) -> bool,
     ) -> bool {
         let mut moved = false;
         for (number, intent, session) in seen {
@@ -389,7 +403,7 @@ impl Threads {
         // projects moved moves its `rev` (B10).
         let mut placed_any = false;
         for (number, project) in placed {
-            if self.record_project_unsaved(number, project) {
+            if self.record_project_unsaved(number, project, &gone) {
                 placed_any = true;
             }
         }
@@ -400,24 +414,51 @@ impl Threads {
     }
 
     /// Records that thread `number` worked in `project` (operator decision
-    /// 2026-12-04), saved with the index; whether it was new to the thread.
-    pub(super) fn record_project(&mut self, number: u64, project: ThreadProject) -> bool {
-        let recorded = self.record_project_unsaved(number, project);
-        if recorded {
+    /// 2026-12-04), saved with the index; whether its line changed.
+    pub(super) fn record_project(
+        &mut self,
+        number: u64,
+        project: ThreadProject,
+        gone: impl Fn(&str) -> bool,
+    ) -> bool {
+        let moved = self.record_project_unsaved(number, project, gone);
+        if moved {
             self.save_index();
         }
-        recorded
+        moved
     }
 
-    fn record_project_unsaved(&mut self, number: u64, project: ThreadProject) -> bool {
-        let recorded = self
-            .lines
-            .get_mut(&number)
-            .is_some_and(|line| line.record_project(project));
-        if recorded {
+    /// The one record of a thread's project ([`ThreadLine::record_project`]):
+    /// a line full at [`MAX_THREAD_PROJECTS`] that dropped a gone project or
+    /// left the new one out says so in the diagnostic log, once a line for
+    /// the second, and its row carries `projects_cut` (review round 1, O1).
+    fn record_project_unsaved(
+        &mut self,
+        number: u64,
+        project: ThreadProject,
+        gone: impl Fn(&str) -> bool,
+    ) -> bool {
+        let Some(line) = self.lines.get_mut(&number) else {
+            return false;
+        };
+        let id = project.id.clone();
+        let recorded = line.record_project(project, gone);
+        match &recorded {
+            Recorded::Replaced { dropped } => crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_project_dropped",
+                "thread": number, "project": id, "dropped": dropped.id, "cap": MAX_THREAD_PROJECTS,
+            })),
+            Recorded::Full { first: true } => crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_projects_full",
+                "thread": number, "project": id, "cap": MAX_THREAD_PROJECTS,
+            })),
+            Recorded::Added | Recorded::Already | Recorded::Full { first: false } => {}
+        }
+        let moved = recorded.moved();
+        if moved {
             self.bump(number);
         }
-        recorded
+        moved
     }
 
     fn spawned_mut(&mut self, number: u64, intent: &str) -> Option<&mut ThreadSpawned> {
@@ -938,7 +979,15 @@ impl Runtime {
     /// saved, and when what a thread's sessions do moved, its row moves and
     /// the section is composed again.
     pub(super) fn desk_take_thread_sessions(&mut self, read: ThreadSessionsRead) {
-        let placed = self.desk.threads.sessions_seen(read.seen, read.placed);
+        // Read only when a session brings a project a line lacks, which is
+        // rare; a pass with none reads nothing more.
+        let gone = (!read.placed.is_empty()).then(|| self.desk_gone_projects());
+        let placed = self
+            .desk
+            .threads
+            .sessions_seen(read.seen, read.placed, |id| {
+                gone.as_ref().is_some_and(|gone| gone.holds(id))
+            });
         if self.desk.threads.read_spawned(read.facts) || placed {
             self.compose_desk_threads();
         }
@@ -987,8 +1036,27 @@ impl Runtime {
             id: workspace.id.clone(),
             label: workspace.label.clone(),
         };
-        if self.desk.threads.record_project(thread, project) {
+        let gone = self.desk_gone_projects();
+        if self
+            .desk
+            .threads
+            .record_project(thread, project, |id| gone.holds(id))
+        {
             self.compose_desk_threads();
+        }
+    }
+
+    /// Which projects Hide knows are gone (review round 1, O1), read once
+    /// for a record: one of this machine's that its catalog, built from the
+    /// registrations it reads at launch, no longer lists. A device's
+    /// (`remote:<device>:project:…`, see `node_migration`) never is, since
+    /// its list is away while the device is.
+    pub(super) fn desk_gone_projects(&self) -> GoneProjects {
+        GoneProjects {
+            listed: self
+                .catalog_workspaces()
+                .map(|workspace| workspace.id.clone())
+                .collect(),
         }
     }
 
@@ -1025,6 +1093,7 @@ impl Runtime {
                     label: project.label.clone(),
                 })
                 .collect(),
+            projects_cut: line.projects_cut,
             sessions: u32::try_from(line.spawned.len())
                 .unwrap_or(u32::MAX)
                 .saturating_sub(facts.spawned_cancelled),
@@ -1674,6 +1743,23 @@ mod tests {
     use crate::desk::AdapterId;
     use crate::desk::thread_store::ThreadStopped;
 
+    /// Review round 1, O1: only a project of this machine that the catalog
+    /// no longer lists is gone; a device's, whose list is away while the
+    /// device is, never is, and one still listed is not.
+    #[test]
+    fn only_this_machine_s_project_the_catalog_no_longer_lists_is_gone() {
+        let gone = GoneProjects {
+            listed: HashSet::from(["ws-app".to_owned(), "remote:mini:project:p".to_owned()]),
+        };
+        assert!(gone.holds("ws-removed"));
+        assert!(!gone.holds("ws-app"));
+        assert!(!gone.holds("remote:mini:project:p"));
+        assert!(
+            !gone.holds("remote:away:project:q"),
+            "a device not connected lists nothing"
+        );
+    }
+
     fn line(number: u64) -> ThreadLine {
         ThreadLine {
             number,
@@ -1694,6 +1780,7 @@ mod tests {
             replies: 0,
             spawned: Vec::new(),
             projects: Vec::new(),
+            projects_cut: false,
             last_reply: None,
             seen: 0,
             verdict: None,

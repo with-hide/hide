@@ -757,10 +757,18 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
     let path = root.path().join("index.json");
     let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
     line.number = 1;
-    assert!(line.record_project(project("ws-creator", "creator")));
-    assert!(line.record_project(project("ws-hide-app", "hide-app")));
-    assert!(
-        !line.record_project(project("ws-creator", "creator renamed")),
+    let listed = |_: &str| false;
+    assert_eq!(
+        line.record_project(project("ws-creator", "creator"), listed),
+        Recorded::Added
+    );
+    assert_eq!(
+        line.record_project(project("ws-hide-app", "hide-app"), listed),
+        Recorded::Added
+    );
+    assert_eq!(
+        line.record_project(project("ws-creator", "creator renamed"), listed),
+        Recorded::Already,
         "a project is recorded once"
     );
     let mut none = ThreadLine::new(2, Some(AdapterId::CLAUDE), "글", &[]);
@@ -786,6 +794,125 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
         ]
     );
     assert!(read.lines[1].projects.is_empty());
+}
+
+/// A line of `count` projects `ws-0`.. in that order.
+fn full_line(count: usize) -> ThreadLine {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = 1;
+    line.projects = (0..count)
+        .map(|at| project(&format!("ws-{at}"), &format!("p{at}")))
+        .collect();
+    line
+}
+
+/// Writes `line` alone as the index and reads it back.
+fn written(line: ThreadLine) -> ThreadLine {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    let index = ThreadIndex {
+        next_number: 2,
+        migrated: None,
+        bots: true,
+        lines: vec![line],
+    };
+    write(&path, &ThreadFile::Index(index)).unwrap();
+    let read: ThreadIndex = decode(std::fs::read_to_string(&path).unwrap().as_bytes()).unwrap();
+    read.lines.into_iter().next().unwrap()
+}
+
+/// Review round 1, O1 (accepted by the mission lead, letter-56930): at
+/// [`MAX_THREAD_PROJECTS`] a new project takes the place of the oldest one
+/// Hide knows is gone, the ones still listed stay, and the line says from
+/// then on that its record is not whole, kept across the index and through
+/// later records.
+#[test]
+fn a_full_line_makes_room_only_in_place_of_a_project_hide_knows_is_gone() {
+    let mut line = full_line(MAX_THREAD_PROJECTS);
+    let gone = |id: &str| id == "ws-5" || id == "ws-9";
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), gone),
+        Recorded::Replaced {
+            dropped: project("ws-5", "p5")
+        },
+        "the oldest gone one goes"
+    );
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS);
+    assert!(
+        line.holds_project("ws-new") && line.holds_project("ws-9") && line.holds_project("ws-0")
+    );
+    assert!(!line.holds_project("ws-5"));
+    assert!(line.projects_cut);
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), gone),
+        Recorded::Already
+    );
+    let read = written(line);
+    assert!(read.projects_cut, "the cut is kept with the line");
+    assert_eq!(read.projects.last(), Some(&project("ws-new", "new")));
+}
+
+/// Review round 1, O1: a line full of projects not known to be gone leaves
+/// a new one out and says so once, a later one changes nothing more, and a
+/// project it holds is no loss: a full line that lost nothing stays whole.
+#[test]
+fn a_line_full_of_listed_projects_leaves_a_new_one_out_and_says_its_record_is_cut() {
+    let listed = |_: &str| false;
+    let mut whole = full_line(MAX_THREAD_PROJECTS);
+    assert_eq!(
+        whole.record_project(project("ws-3", "p3"), listed),
+        Recorded::Already
+    );
+    assert!(!whole.projects_cut, "a repeat at the cap loses nothing");
+    let mut line = full_line(MAX_THREAD_PROJECTS);
+    let before = line.projects.clone();
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), listed),
+        Recorded::Full { first: true }
+    );
+    assert!(Recorded::Full { first: true }.moved() && !Recorded::Full { first: false }.moved());
+    assert_eq!(
+        line.record_project(project("ws-other", "other"), listed),
+        Recorded::Full { first: false }
+    );
+    assert_eq!(
+        line.record_project(project("ws-1", "p1"), listed),
+        Recorded::Already
+    );
+    assert_eq!(line.projects, before, "nothing recorded is dropped");
+    let read = written(line);
+    assert!(read.projects_cut);
+    assert_eq!(read.projects, before);
+    let text = serde_json::to_string(&full_line(1)).unwrap();
+    assert!(
+        !text.contains("projects_cut"),
+        "a whole line carries no mark: {text}"
+    );
+}
+
+/// Review round 1, O1: a line an uncapped build wrote with more than
+/// [`MAX_THREAD_PROJECTS`] keeps every one it holds, and takes a new one
+/// only in a gone one's place.
+#[test]
+fn a_line_read_past_the_cap_keeps_every_project_and_takes_a_new_one_only_for_a_gone_one() {
+    let mut line = written(full_line(MAX_THREAD_PROJECTS + 6));
+    assert_eq!(
+        line.projects.len(),
+        MAX_THREAD_PROJECTS + 6,
+        "nothing is cut on read"
+    );
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), |_| false),
+        Recorded::Full { first: true }
+    );
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS + 6);
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), |id| id == "ws-2"),
+        Recorded::Replaced {
+            dropped: project("ws-2", "p2")
+        }
+    );
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS + 6);
 }
 
 /// The index an older build wrote kept the project each started session
@@ -835,4 +962,38 @@ fn an_older_index_s_session_projects_become_the_line_s_record_once() {
     );
     let read: ThreadIndex = decode(text.as_bytes()).unwrap();
     assert_eq!(read.lines[0].projects, line.projects);
+}
+
+/// Review round 1, O1: an older line's sessions, at most [`MAX_SPAWNED`] of
+/// them each in its own project, fold into the record whole and uncut.
+#[test]
+fn an_older_line_with_a_project_on_each_of_its_most_sessions_folds_every_one() {
+    let spawned: Vec<String> = (0..MAX_SPAWNED)
+        .map(|at| {
+            format!(
+                r#"{{"intent":"i-{at}","at_ms":{at},"project":{{"id":"ws-{at}","label":"p{at}"}}}}"#
+            )
+        })
+        .collect();
+    let index = format!(
+        r#"{{"schema_version":1,"next_number":2,"bots":true,"lines":[{{"number":1,"opener":{{"kind":"operator"}},"at_ms":1000,"last_at_ms":1000,"agent":"claude","text":"t","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false,"spawned":[{}]}}]}}"#,
+        spawned.join(",")
+    );
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    std::fs::write(hide_kit::layout::desk_threads_index(&threads), index).unwrap();
+    let mut stored = Stored::default();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let line = &restored.index.lines[0];
+    assert_eq!(line.projects.len(), MAX_SPAWNED);
+    assert_eq!(
+        line.projects[MAX_SPAWNED - 1],
+        project(
+            &format!("ws-{}", MAX_SPAWNED - 1),
+            &format!("p{}", MAX_SPAWNED - 1)
+        )
+    );
+    assert!(!line.projects_cut);
 }

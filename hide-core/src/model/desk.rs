@@ -1821,6 +1821,11 @@ pub struct DeskThreadRow {
     /// none from a core before them.
     #[serde(default)]
     pub projects: Vec<DeskThreadProject>,
+    /// `projects` is not every project the thread worked in: its record lost
+    /// one at its cap (`MAX_THREAD_PROJECTS`, review round 1 O1). No screen
+    /// shows it, as the operator cannot act on it; absent while whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projects_cut: bool,
     /// The sessions it started, the cancelled left out.
     pub sessions: u32,
     /// Its sessions that still run (a mission's Conductor one of them
