@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DESK_CAP_MAX, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection, DeskSettings,
-    DeskTurnLine,
+    DESK_CAP_MAX, DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection,
+    DeskSettings, DeskTurnLine,
 };
 
 pub(crate) mod bots;
@@ -284,41 +284,50 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
 /// thread marks a text it cut.
 const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
 
-/// Where Desk's agent's background work started or ended, as its own record
-/// says it (`hide_session::thread`, the reader a session's conversation is
-/// read by): the reader's `bg:<task>` update, a `tool_call` with
+/// What Desk's agent's own record says that its ACP stream leaves out, as
+/// the reader a session's conversation is read by says it
+/// (`hide_session::thread`): where its background work started or ended, the
+/// reader's `bg:<task>` update, a `tool_call` with
 /// `_meta.hide.background_end` or a `tool_call_update` with
-/// `_meta.hide.background_start`, kept as a turn's line with each word cut
-/// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
-/// stays under [`MAX_LINE_BYTES`]. `None` for any other update; the one
-/// place Desk decides what is a mark (`record.rs` keeps what this keeps).
-/// The facts are the reader's (`Thread::background_end` in
+/// `_meta.hide.background_start`, and where it compacted its conversation,
+/// the `tool_call_update` marked `_meta.hide.compaction`; kept as a turn's
+/// line with each word cut and a subagent's answer within
+/// [`MAX_BACKGROUND_OUTPUT_BYTES`], so one stays under [`MAX_LINE_BYTES`].
+/// `None` for any other update; the one place Desk decides what is a mark
+/// (`record.rs` keeps what this keeps). The facts are the reader's
+/// (`Thread::background_end` and `Thread::compacted` in
 /// `hide-session/src/thread/build.rs`); a test reads a real record through
 /// the reader to hold the two lists equal.
-pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn kept_mark(update: &serde_json::Value) -> Option<serde_json::Value> {
     use serde_json::{Map, Value, json};
     let hide = update.pointer("/_meta/hide")?;
-    let (mark, facts) = ["background_end", "background_start"]
-        .into_iter()
-        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
     let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
-    let mut kept_facts = Map::new();
-    for (key, value) in facts {
-        let value = match key.as_str() {
-            "description" => word(value, MAX_CALL_TEXT_BYTES),
-            "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
-            "exit_code" | "duration_ms" | "tool_uses" => value.is_number().then(|| value.clone()),
-            _ => None,
-        };
-        if let Some(value) = value {
-            kept_facts.insert(key.clone(), value);
-        }
-    }
     let mut kept_hide = Map::new();
     if let Some(at) = hide.get("at_ms").filter(|at| at.is_u64()) {
         kept_hide.insert("at_ms".into(), at.clone());
     }
-    kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    if hide.get("compaction") == Some(&json!(true)) {
+        kept_hide.insert("compaction".into(), json!(true));
+    } else {
+        let (mark, facts) = ["background_end", "background_start"]
+            .into_iter()
+            .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+        let mut kept_facts = Map::new();
+        for (key, value) in facts {
+            let value = match key.as_str() {
+                "description" => word(value, MAX_CALL_TEXT_BYTES),
+                "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
+                "exit_code" | "duration_ms" | "tool_uses" => {
+                    value.is_number().then(|| value.clone())
+                }
+                _ => None,
+            };
+            if let Some(value) = value {
+                kept_facts.insert(key.clone(), value);
+            }
+        }
+        kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    }
     let mut kept = Map::new();
     for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
         if let Some(value) = update
@@ -375,6 +384,10 @@ fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
 pub(crate) struct TurnLines {
     pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
     pub cut: u32,
+    /// Where the agent compacted during the turn, by its place among the
+    /// lines, kept beside them (`DeskCompaction`); at most
+    /// [`MAX_TURN_COMPACTIONS`], one past it dropped from the front.
+    pub compactions: Vec<DeskCompaction>,
     bytes: usize,
     /// When each piece of the words began, with where in them: kept only
     /// while the turn runs (and for the read that lands as it ends), so a
@@ -388,17 +401,30 @@ pub(crate) struct TurnLines {
 /// the oldest piece kept.
 const MAX_WORD_STARTS: usize = 256;
 
+/// The compactions one turn keeps; past it the one standing first goes.
+/// The separate cap keeps older clients' activity counts intact.
+pub(crate) const MAX_TURN_COMPACTIONS: usize = 16;
+
+/// Move the compactions of a turn whose lines lost a prefix.
+fn line_prefix_gone(compactions: &mut [DeskCompaction], count: usize) {
+    for compaction in compactions {
+        compaction.before = compaction.before.saturating_sub(count);
+    }
+}
+
 impl TurnLines {
     /// The lines a finished turn left, to place one more among them.
     fn of(
         lines: Vec<DeskTurnLine>,
         cut: u32,
+        compactions: Vec<DeskCompaction>,
         words: std::collections::VecDeque<(u64, usize)>,
     ) -> Self {
         let bytes = lines.iter().map(DeskTurnLine::bytes).sum();
         Self {
             lines: std::sync::Arc::new(lines),
             cut,
+            compactions,
             bytes,
             words,
         }
@@ -412,7 +438,11 @@ impl TurnLines {
         let begins = match self.words.back() {
             None => true,
             Some(&(_, last)) if last == offset => false,
-            Some(&(_, last)) => paragraph || self.lines.last().is_some_and(|line| line.at() > last),
+            Some(&(_, last)) => {
+                paragraph
+                    || self.lines.last().is_some_and(|line| line.at() > last)
+                    || self.compactions.last().is_some_and(|mark| mark.at > last)
+            }
         };
         if !begins {
             return;
@@ -459,15 +489,20 @@ impl TurnLines {
     }
 
     /// Where background work started or ended, `line` (already
-    /// [`kept_background`]), placed where the turn stood when the agent's
+    /// [`kept_mark`]), placed where the turn stood when the agent's
     /// record wrote it (`_meta.hide.at_ms`, the agent's clock, which is this
     /// machine's, since Desk's agent runs beside its core): after the words
     /// begun before then and the calls Desk saw before then, so it reads
     /// above the words the agent wrote after it, however late the record was
     /// read. `written` is how far the words reach now, where a mark with no
-    /// time, or one newer than every piece, stands. A mark the turn holds
-    /// already changes nothing. Answers whether anything changed.
+    /// time, or one newer than every piece, stands. A compaction's mark is
+    /// kept beside the lines at the same place ([`TurnLines::compacted`]). A
+    /// mark the turn holds already changes nothing. Answers whether anything
+    /// changed.
     pub(crate) fn background(&mut self, line: serde_json::Value, written: usize) -> bool {
+        if line.pointer("/_meta/hide/compaction") == Some(&serde_json::Value::Bool(true)) {
+            return self.compacted(seen_at(&line), written);
+        }
         let same = |held: &DeskTurnLine| {
             matches!(held, DeskTurnLine::Tool { call, .. }
                 if call.get("toolCallId") == line.get("toolCallId")
@@ -476,31 +511,74 @@ impl TurnLines {
         if self.lines.iter().any(same) {
             return false;
         }
-        let (at, index) = match seen_at(&line) {
-            Some(when) => {
-                let at = self
-                    .words
-                    .iter()
-                    .find(|(began, _)| *began > when)
-                    .map_or(written, |(_, offset)| *offset);
-                let index = self
-                    .lines
-                    .iter()
-                    .position(|held| {
-                        held.at() > at
-                            || (held.at() == at
-                                && seen_at_line(held).is_some_and(|seen| seen > when))
-                    })
-                    .unwrap_or(self.lines.len());
-                (at, index)
+        let when = seen_at(&line);
+        let (at, index) = self.place(when, written);
+        // A compaction standing where the mark goes keeps the one of the two
+        // the record wrote first before the other.
+        for mark in &mut self.compactions {
+            let first = at < mark.at
+                || (at == mark.at
+                    && matches!((when, mark.at_ms), (Some(when), Some(then)) if when < then));
+            if mark.before > index || (mark.before == index && first) {
+                mark.before += 1;
             }
-            None => (written, self.lines.len()),
-        };
+        }
         let line = DeskTurnLine::Tool { at, call: line };
         self.bytes += line.bytes();
         std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
         self.trim();
         true
+    }
+
+    /// Where the agent compacted, written at `when` by its record, placed as
+    /// [`TurnLines::background`] places a mark and kept beside the lines; one
+    /// the turn holds already (the same time, read again) changes nothing.
+    fn compacted(&mut self, when: Option<u64>, written: usize) -> bool {
+        if self.compactions.iter().any(|mark| mark.at_ms == when) {
+            return false;
+        }
+        let (at, before) = self.place(when, written);
+        let place = self
+            .compactions
+            .iter()
+            .position(|mark| (mark.before, mark.at) > (before, at))
+            .unwrap_or(self.compactions.len());
+        self.compactions.insert(
+            place,
+            DeskCompaction {
+                at,
+                before,
+                at_ms: when,
+            },
+        );
+        if self.compactions.len() > MAX_TURN_COMPACTIONS {
+            self.compactions.remove(0);
+        }
+        true
+    }
+
+    /// Where a mark the agent's record wrote at `when` stands: the bytes of
+    /// the words begun before then, and the place among the lines after the
+    /// ones Desk saw before then; with no time, at `written` after every
+    /// line.
+    fn place(&self, when: Option<u64>, written: usize) -> (usize, usize) {
+        let Some(when) = when else {
+            return (written, self.lines.len());
+        };
+        let at = self
+            .words
+            .iter()
+            .find(|(began, _)| *began > when)
+            .map_or(written, |(_, offset)| *offset);
+        let index = self
+            .lines
+            .iter()
+            .position(|held| {
+                held.at() > at
+                    || (held.at() == at && seen_at_line(held).is_some_and(|seen| seen > when))
+            })
+            .unwrap_or(self.lines.len());
+        (at, index)
     }
 
     /// A piece of a thought at `at`: it joins the thought just before it
@@ -560,6 +638,7 @@ impl TurnLines {
         if drop > 0 {
             lines.drain(..drop);
             self.cut = self.cut.saturating_add(drop as u32);
+            line_prefix_gone(&mut self.compactions, drop);
         }
     }
 }
@@ -686,16 +765,23 @@ impl Conversation {
         let Some(DeskItem::Reply {
             lines,
             lines_cut,
+            compactions,
             text,
             ..
         }) = self.items.iter_mut().find(|item| item.id() == id)
         else {
             return false;
         };
-        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut, words);
+        let mut turn = TurnLines::of(
+            std::mem::take(lines),
+            *lines_cut,
+            std::mem::take(compactions),
+            words,
+        );
         let changed = turn.background(line, text.len());
         *lines = std::sync::Arc::unwrap_or_clone(turn.lines);
         *lines_cut = turn.cut;
+        *compactions = turn.compactions;
         if changed {
             self.trim_lines();
         }
@@ -711,14 +797,30 @@ impl Conversation {
         let mut bytes = 0;
         for item in &mut self.items {
             if let DeskItem::Reply {
-                lines, lines_cut, ..
+                lines,
+                lines_cut,
+                compactions,
+                ..
             } = item
             {
                 // A line past the one-line cap (a record from before it) is
                 // dropped wherever it stands.
-                let before = lines.len();
-                lines.retain(|line| line.bytes() <= MAX_LINE_BYTES);
-                *lines_cut = lines_cut.saturating_add((before - lines.len()) as u32);
+                let mut index = 0;
+                lines.retain(|line| {
+                    if line.bytes() <= MAX_LINE_BYTES {
+                        index += 1;
+                        return true;
+                    }
+                    for mark in &mut *compactions {
+                        if mark.before > index {
+                            mark.before -= 1;
+                        }
+                    }
+                    *lines_cut = lines_cut.saturating_add(1);
+                    false
+                });
+                let excess = compactions.len().saturating_sub(MAX_TURN_COMPACTIONS);
+                compactions.drain(..excess);
                 let mut turn_bytes: usize = lines.iter().map(DeskTurnLine::bytes).sum();
                 let mut drop = 0;
                 while lines.len() - drop > MAX_TURN_LINES
@@ -730,6 +832,7 @@ impl Conversation {
                 if drop > 0 {
                     lines.drain(..drop);
                     *lines_cut = lines_cut.saturating_add(drop as u32);
+                    line_prefix_gone(compactions, drop);
                 }
                 count += lines.len();
                 bytes += turn_bytes;
@@ -740,7 +843,10 @@ impl Conversation {
                 return;
             }
             let DeskItem::Reply {
-                lines, lines_cut, ..
+                lines,
+                lines_cut,
+                compactions,
+                ..
             } = item
             else {
                 continue;
@@ -754,6 +860,7 @@ impl Conversation {
             }
             lines.drain(..drop);
             *lines_cut = lines_cut.saturating_add(drop as u32);
+            line_prefix_gone(compactions, drop);
         }
     }
 
@@ -2206,7 +2313,7 @@ mod tests {
             "content": [{"type": "content", "content": {"type": "text", "text": answer}}],
             "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended", "kind": "subagent",
                 "duration_ms": 1200, "tool_uses": 3, "description": "Review", "call": "toolu_9"}}}});
-        let kept = kept_background(&end).unwrap();
+        let kept = kept_mark(&end).unwrap();
         assert_eq!(kept["_meta"], end["_meta"]);
         assert_eq!(kept.get("rawOutput"), None);
         let block = &kept["content"][0]["content"];
@@ -2215,7 +2322,7 @@ mod tests {
         assert!(answer.starts_with(text.trim_end_matches('…')));
         let line = DeskTurnLine::Tool { at: 0, call: kept };
         assert!(line.bytes() <= MAX_LINE_BYTES);
-        assert_eq!(kept_background(&call(1)), None);
+        assert_eq!(kept_mark(&call(1)), None);
     }
 
     /// Where background work ended stands where the turn stood when the
@@ -2229,7 +2336,7 @@ mod tests {
             if let Some(at_ms) = at_ms {
                 hide["at_ms"] = at_ms.into();
             }
-            kept_background(&serde_json::json!({"sessionUpdate": "tool_call",
+            kept_mark(&serde_json::json!({"sessionUpdate": "tool_call",
                 "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}}))
             .unwrap()
         };
@@ -2276,6 +2383,97 @@ mod tests {
         );
     }
 
+    fn compaction_mark(at_ms: Option<u64>) -> serde_json::Value {
+        let mut hide = serde_json::json!({"compaction": true});
+        if let Some(at_ms) = at_ms {
+            hide["at_ms"] = at_ms.into();
+        }
+        kept_mark(&serde_json::json!({"sessionUpdate": "tool_call_update",
+            "toolCallId": format!("compaction:{}", at_ms.unwrap_or(0)), "_meta": {"hide": hide}}))
+        .unwrap()
+    }
+
+    fn seen_call(id: &str, at_ms: u64) -> serde_json::Value {
+        kept_call(
+            &serde_json::json!({"toolCallId": id, "title": "Bash", "kind": "execute", "status": "completed"}),
+            at_ms,
+        )
+    }
+
+    /// Where the agent compacted stays beside the turn's lines, never among
+    /// them, so an older screen draws the turn as before; it stands where
+    /// the turn stood when the record wrote it, after the calls Desk saw
+    /// before then at the same place in the words and before the ones it saw
+    /// after, and a mark read later keeps that order around it.
+    #[test]
+    fn a_compaction_stands_beside_the_lines_in_the_order_the_turn_saw_them() {
+        let mut turn = TurnLines::default();
+        turn.words(100, 0, false);
+        turn.call(10, seen_call("c1", 150));
+        turn.words(200, 10, false);
+        turn.call(20, seen_call("c2", 260));
+        assert!(turn.background(compaction_mark(Some(250)), 20));
+        turn.call(20, seen_call("c3", 300));
+        assert_eq!(turn.lines.len(), 3);
+        assert_eq!(
+            turn.compactions,
+            [DeskCompaction {
+                at: 20,
+                before: 1,
+                at_ms: Some(250)
+            }]
+        );
+        // A background end written before the compaction, at its place in
+        // the words, goes before it; one written after it goes after.
+        let end = |task: &str, at_ms: u64| {
+            kept_mark(&serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"),
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        };
+        assert!(turn.background(end("early", 240), 20));
+        assert!(turn.background(end("late", 255), 20));
+        let order: Vec<&str> = turn
+            .lines
+            .iter()
+            .map(|line| match line {
+                DeskTurnLine::Tool { call, .. } => call["toolCallId"].as_str().unwrap(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(order, ["c1", "bg:early", "bg:late", "c2", "c3"]);
+        assert_eq!(turn.compactions[0].before, 2);
+        // The same mark read again changes nothing.
+        assert!(!turn.background(compaction_mark(Some(250)), 20));
+        assert_eq!(turn.compactions.len(), 1);
+    }
+
+    /// Past [`MAX_TURN_COMPACTIONS`] the one standing first goes without
+    /// changing the activity count. Lines a cap drops from the front move every
+    /// compaction's place with them.
+    #[test]
+    fn a_turn_caps_compactions_without_changing_the_activity_cut() {
+        let mut turn = TurnLines::default();
+        for at in 0..=MAX_TURN_COMPACTIONS as u64 {
+            assert!(turn.background(compaction_mark(Some(at)), 0));
+        }
+        assert_eq!(turn.compactions.len(), MAX_TURN_COMPACTIONS);
+        assert_eq!(turn.compactions[0].at_ms, Some(1));
+        assert_eq!(turn.cut, 0);
+
+        let mut turn = TurnLines::default();
+        for id in 0..10 {
+            turn.call(0, seen_call(&format!("c{id}"), 1));
+        }
+        assert!(turn.background(compaction_mark(None), 0));
+        assert_eq!(turn.compactions[0].before, 10);
+        for id in 10..MAX_TURN_LINES + 3 {
+            turn.call(0, seen_call(&format!("c{id}"), 1));
+        }
+        let dropped = turn.cut as usize;
+        assert!(dropped > 0);
+        assert_eq!(turn.compactions[0].before, 10 - dropped.min(10));
+    }
+
     /// Past [`MAX_WORD_STARTS`] the oldest piece goes, and a mark older
     /// than every piece kept stands before the oldest kept.
     #[test]
@@ -2285,7 +2483,7 @@ mod tests {
             turn.words(10 + 10 * piece as u64, piece, true);
         }
         assert_eq!(turn.word_starts().len(), MAX_WORD_STARTS);
-        let mark = kept_background(
+        let mark = kept_mark(
             &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a",
             "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended"}}}}),
         )
@@ -2295,10 +2493,11 @@ mod tests {
     }
 
     /// What Desk keeps of the reader's own output for a real Claude Code
-    /// record (hide-session's sample, cut from real records): each mark
-    /// with every fact the reader wrote, its time and a subagent's answer,
-    /// and nothing of any other update; a fact the reader adds or renames
-    /// fails here before Desk alone draws it blank.
+    /// record (hide-session's sample, cut from real records, with the summary
+    /// a compaction writes after it): each mark with every fact the reader
+    /// wrote, its time and a subagent's answer, the compaction whole, and
+    /// nothing of any other update; a fact the reader adds or renames fails
+    /// here before Desk alone draws it blank.
     #[test]
     fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
         let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
@@ -2311,11 +2510,14 @@ mod tests {
         std::fs::create_dir(&cwd).unwrap();
         let path = root.join(format!(".claude/projects/-work-app/{id}.jsonl"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let compaction = serde_json::json!({"type": "user", "uuid": "c1", "isCompactSummary": true,
+            "timestamp": "2026-11-01T00:00:00.000Z", "message": {"role": "user", "content": "요약"}});
         std::fs::write(
             &path,
             std::fs::read_to_string(sample)
                 .unwrap()
-                .replace("/work/app", cwd.to_str().unwrap()),
+                .replace("/work/app", cwd.to_str().unwrap())
+                + &format!("{compaction}\n"),
         )
         .unwrap();
         let page = hide_session::thread::read_thread(
@@ -2330,13 +2532,19 @@ mod tests {
         )
         .unwrap();
         let mut ends = 0;
+        let mut compactions = 0;
         for update in &page.updates {
             let update = serde_json::to_value(update).unwrap();
             let hide = &update["_meta"]["hide"];
+            if hide.get("compaction").is_some() {
+                assert_eq!(kept_mark(&update).as_ref(), Some(&update));
+                compactions += 1;
+                continue;
+            }
             let mark = ["background_end", "background_start"]
                 .into_iter()
                 .find(|mark| hide.get(*mark).is_some());
-            let kept = kept_background(&update);
+            let kept = kept_mark(&update);
             let Some(mark) = mark else {
                 assert_eq!(kept, None, "{update}");
                 continue;
@@ -2352,6 +2560,7 @@ mod tests {
             ends += usize::from(mark == "background_end");
         }
         assert_eq!(ends, 5);
+        assert_eq!(compactions, 1);
     }
 
     fn call(id: usize) -> serde_json::Value {
@@ -2372,6 +2581,7 @@ mod tests {
             thought_ms: None,
             lines,
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -2595,6 +2805,7 @@ mod tests {
                 text: "look".into(),
             }],
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -2631,6 +2842,7 @@ mod tests {
                 },
             ],
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
@@ -2667,6 +2879,7 @@ mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),

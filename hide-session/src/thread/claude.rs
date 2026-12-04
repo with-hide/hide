@@ -42,6 +42,12 @@ fn record(record: &Value, thread: &mut Thread) {
         thread.skip("sidechain");
         return;
     }
+    // The summary Claude Code writes when it compacts is where it compacted;
+    // its words are the agent's own and stay out.
+    if crate::claude_compact_summary(record) {
+        thread.compacted();
+        return;
+    }
     let message = &record["message"];
     // Each reply names the model that wrote it and the effort it ran at; a
     // reply Claude Code writes itself (an error, a cancel) names

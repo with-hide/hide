@@ -1044,6 +1044,11 @@ pub enum DeskItem {
         /// (`crate::desk::MAX_TURN_LINES`, `crate::desk::MAX_RECORD_LINES`).
         #[serde(default, skip_serializing_if = "is_zero")]
         lines_cut: u32,
+        /// Where the agent compacted during the turn, beside its lines; a
+        /// reply kept before them has none, and an older build reads past
+        /// them. Compactions do not count as activity lines.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        compactions: Vec<DeskCompaction>,
         /// Written for a screen from before `lines`, read by nothing now.
         #[serde(default, skip_deserializing)]
         steps: OldSteps,
@@ -1661,6 +1666,21 @@ impl From<hide_desk::permission::Step> for DeskStepKind {
     }
 }
 
+/// Where Desk's agent compacted its conversation during a turn, as the
+/// reader of its record marks it (`_meta.hide.compaction`): `at`, the bytes
+/// of the turn's words written before it, `before`, how many of the turn's
+/// lines stand before it, and `at_ms`, when the record wrote it. It is kept
+/// beside the lines, never among them, so an older screen, which cuts the
+/// words at every line, draws the turn as it did (mission-124
+/// compaction-line).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskCompaction {
+    pub at: usize,
+    pub before: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
 /// One thing Desk's agent did in a turn besides its words, in the order it
 /// came (mockup v3 section 8), with where in the reply's words it came
 /// (`at`, the bytes of `text` written before it): the screen cuts the words
@@ -1674,7 +1694,7 @@ pub enum DeskTurnLine {
     /// line shows (`crate::desk::kept_call`). Or where the agent's
     /// background work started or ended, as its own record says it: the
     /// session reader's `bg:<task>` update, which no ACP stream carries
-    /// (`crate::desk::kept_background`).
+    /// (`crate::desk::kept_mark`).
     Tool { at: usize, call: serde_json::Value },
     /// A thought the agent showed, its pieces joined and cut at
     /// `crate::desk::MAX_THOUGHT_BYTES`.
@@ -2002,6 +2022,8 @@ pub struct DeskLiveTurn {
     pub step: Option<DeskStepKind>,
     pub lines: Arc<Vec<DeskTurnLine>>,
     pub lines_cut: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub compactions: Vec<DeskCompaction>,
     pub mentions: Vec<DeskSessionChip>,
     pub missions: Vec<DeskMissionMention>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
