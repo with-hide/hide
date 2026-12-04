@@ -164,6 +164,28 @@ public class HidePushServiceTest {
         }
     }
 
+    /**
+     * Two computers can name the same line (two missions with one id): a notice closes the notifications its `clear` names
+     * among its own computer's only, which each notification keeps (mission-126).
+     */
+    @Test
+    public void aNoticeClosesOnlyItsOwnComputersNotificationsItNames() throws Exception {
+        PushKeyStore.Key mine = store.readOrCreate(ROOM);
+        PushKeyStore.Key theirs = store.readOrCreate(OTHER);
+        Attached service = new Attached(context);
+        JSONArray none = new JSONArray();
+        service.onMessageReceived(message(seal(NoticeSealer.notice(ROOM).put("tag", "hide:mission|m1").put("device_id", "hide:mission").put("pane_id", "m1").put("clear", none), mine)));
+        shown((list) -> tagged(list, "hide:mission|m1") != null);
+        service.onMessageReceived(message(seal(NoticeSealer.notice(OTHER).put("tag", "theirs").put("clear", new JSONArray().put("hide:mission|m1")), theirs)));
+        List<StatusBarNotification> active = shown((list) -> tagged(list, "theirs") != null);
+        assertTrue("another computer's clear leaves it: " + tags(active), tagged(active, "hide:mission|m1") != null);
+        boolean listed = false;
+        for (NoticeCleanup.Shown one : Notices.shown(context)) listed |= "hide:mission|m1".equals(one.tag) && ROOM.equals(one.room);
+        assertTrue("the notification keeps its computer", listed);
+        service.onMessageReceived(message(seal(NoticeSealer.notice(ROOM).put("tag", "mine").put("clear", new JSONArray().put("hide:mission|m1")), mine)));
+        shown((list) -> tagged(list, "mine") != null && tagged(list, "hide:mission|m1") == null);
+    }
+
     @Test
     public void aBodyNoKeyOpensShowsTheFixedTextOnce() throws Exception {
         PushKeyStore.Key gone = store.readOrCreate(ROOM);
