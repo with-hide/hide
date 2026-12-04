@@ -101,9 +101,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
     >
       {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
-        <span aria-hidden="true" className="relative flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
-      ) : <MyFace className="relative" />}
-      <div className="relative flex min-w-0 flex-col">
+        <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
+      ) : <MyFace />}
+      <div className="flex min-w-0 flex-col">
         {grouped ? null : (
           <div className="flex items-baseline gap-sm">
             <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
@@ -151,7 +151,7 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
   const projects = row.projects ?? [];
   return (
     <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
-      <RowOverlayButton aria-label={row.title} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
+      <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <span className="relative flex shrink-0">
           <BotFace bot={bot} size="bar" />

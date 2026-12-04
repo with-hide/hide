@@ -94,6 +94,13 @@ it("opens a thread from its reply bar alone, a button the keyboard reaches, and 
   expect(opened).toEqual(["open"]);
 });
 
+// A post of files alone has no title, and its bar is still the row's one way in.
+it("names the bar of a post with no title by what it does", async () => {
+  overflow = 0;
+  await render({ ...post(""), files: 1, attachments: [{ name: "계약서.pdf", bytes: 10, path: "/state/desk-attachments/계약서.pdf" }] });
+  expect(document.querySelector("[data-desk-thread-open]")!.getAttribute("aria-label")).toBe("Open thread");
+});
+
 // Doop `가독성 (Slack처럼) 12-03` (RoomPost `cont`, FeedDivider `new`): my posts minutes apart read as one group, the
 // later dropping its face and head, and `새 글 N` stands over the first post with an unread reply, which starts a group
 // of its own; a press on a post's reply bar opens its thread.

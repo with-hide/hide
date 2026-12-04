@@ -115,10 +115,12 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
 
 // PRD hide-bot-threads D-30, D-31, B7, B8, B10 (mockups row-polish-v2 U1, row-files F1): the thread's row reads Hide
 // AI's line as its last reply after the agent's mark, carries an unread question's warning dot, and shows
-// the post's picture, read back from the core's machine as a conversation reads it, and its PDF by name. Opening the
+// the post's picture, read back from the core's machine as a conversation reads it, and its PDF by name. The post's
+// words can be dragged over and copied and only the reply bar opens the thread, by the keyboard too (operator
+// 2026-12-04), which needs a browser: hit testing and a real selection. Opening the
 // thread reads it: the dot goes in the same moment the 내 차례 line does, the question stays, and the first
 // post's files stand in the thread's head while the post is folded.
-test("a thread's row shows Hide AI's line, an unread question's dot and its post's files, and reading it takes the dot away @platform", async ({ page }) => {
+test("a thread's row shows Hide AI's line, its dot and files, lets its words be copied, opens from its reply bar alone, and reading it takes the dot away @platform", async ({ page }) => {
   // Two daemon starts before the first look, as the test above: the fixture engine's project, then a restart over the
   // seeded thread files the core reads at start; with the picture's read back over the core's sent-file channel, more
   // than the default 30 s budget on a slow lane's cold start. Locally the whole test takes about 7 s.
