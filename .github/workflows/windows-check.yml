@@ -8,10 +8,10 @@
 # `@platform` tests are `windows-e2e`, so a change that needs the compile does
 # not also wait for a browser, and the reverse.
 #
-# Three jobs start together and none waits on another: `compile` checks every
-# target of the workspace, `tests` builds the Rust test binaries and runs the
-# Windows tests on them, and `web` runs the web and desktop unit suites in two
-# shards on two runners. One job held all three in a row, 26.7 minutes on pull
+# Three jobs start together on three runners and none waits on another:
+# `compile` checks every target of the workspace, `tests` builds the Rust test
+# binaries and runs the Windows tests on them, and `web` runs the web and
+# desktop unit suites. One job held all three in a row, 26.7 minutes on pull
 # request run 44962109854 (4.2 of compile, 7.6 of test build, 7.2 of tests, 5.7
 # of the web suite) and 17.5 on main's warm cache (run 44964698382), the last
 # line of every run that planned it; split, the lane ends with its longest job,
@@ -401,22 +401,11 @@ jobs:
           GH_TOKEN: ${{ steps.issues-token.outputs.token }}
         run: python3 scripts/ci-flaky-report.py --suite rust --junit target/nextest/ci/junit*.xml
 
-  # The web suite took 6.0 to 10.1 minutes in one step on main's push runs of
-  # 2026-12-03 and 04, and half of those runs met the step's 10-minute limit
-  # with no failed test (#3458): 470 files, 3 Vitest workers on a runner, and
-  # a runner as much as 1.7 times slower than another. Vitest's own `--shard`
-  # deals the files of each suite to two runners by a hash of their paths,
-  # and each shard keeps the 10-minute limit, which is the guard against a
-  # hung test, not a budget a slow runner may use up (docs/TESTING.md,
-  # "Where the Windows runners went").
   web:
-    name: web unit ${{ matrix.shard }}/2
+    name: web unit
     runs-on: windows-latest
+    # The web suite took 3.2 to 5.7 minutes, the relay WebAssembly build in it.
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - name: Keep line endings as committed
         # The runner converts to CRLF by default, which would make the unit
@@ -448,24 +437,13 @@ jobs:
       - uses: ./.github/actions/relay-tools
         with:
           save: false
-      - name: Build the relay WebAssembly the unit tests import
-        # `web`'s `test` script builds it too, through `prepare:relay`, and
-        # finds it up to date; built here, its minute of compiling is outside
-        # the suite's 10-minute limit.
-        if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
-        timeout-minutes: 10
-        run: bash scripts/build-relay-wasm.sh
       - name: Web shell unit suite
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
         timeout-minutes: 10
-        env:
-          SHARD: ${{ matrix.shard }}/2
         # Typecheck and lint are OS-independent and run in Linux `checks`.
         # Vitest stays here: its platform and process tests must run on Windows.
-        run: bash scripts/verify-web.sh web test --shard="$SHARD"
+        run: bash scripts/verify-web.sh web test
       - name: Desktop app unit suite
         if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
         timeout-minutes: 10
-        env:
-          SHARD: ${{ matrix.shard }}/2
-        run: bash scripts/verify-web.sh desktop test --shard="$SHARD"
+        run: bash scripts/verify-web.sh desktop test

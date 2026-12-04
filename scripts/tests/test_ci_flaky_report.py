@@ -527,10 +527,7 @@ class NightlyFailures(unittest.TestCase):
         old = "verify / windows check"
         for current, step in (("verify / windows check / compile", "Compile the workspace for Windows"),
                               ("verify / windows check / rust tests", "Install kit, its Windows command shim and its pieces in profile accounts"),
-                              ("verify / windows check / web unit", "Web shell unit suite"),
-                              # The unit suites' shards (#3458) are the same lane.
-                              ("verify / windows check / web unit 1/2", "Web shell unit suite"),
-                              ("verify / windows check / web unit 2/2", "Desktop app unit suite")):
+                              ("verify / windows check / web unit", "Web shell unit suite")):
             with self.subTest(current=current):
                 issue = {"number": 5, "body": f"<!-- nightly-failure:{old}:step {step} -->"}
                 github = nightly(FakeGitHub([job(1, current, "failure", [(step, "failure")])],
@@ -540,7 +537,7 @@ class NightlyFailures(unittest.TestCase):
     def test_the_windows_lanes_old_issue_closes_only_when_its_three_jobs_pass(self):
         lane = "verify / windows check"
         issue = {"number": 5, "body": f"<!-- nightly-failure:{lane}:hide-core runtime::tests::x -->"}
-        names = [f"{lane} / compile", f"{lane} / rust tests", f"{lane} / web unit 1/2", f"{lane} / web unit 2/2"]
+        names = [f"{lane} / compile", f"{lane} / rust tests", f"{lane} / web unit"]
         for index in range(len(names)):
             for conclusion in ("success", "failure", "cancelled", "skipped"):
                 with self.subTest(job=names[index], conclusion=conclusion):
