@@ -66,26 +66,25 @@ describe("a bot's settings as a save sends them", () => {
 });
 
 describe("the bot that handed a session its task", () => {
-  const card = (pane: string, bot: string | null) => ({ id: `job-${pane}`, pane_id: pane, bot }) as unknown as DeskJob;
+  const card = (pane: string, bot: string | null, thread: number | null = null) => ({ id: `job-${pane}`, pane_id: pane, bot, thread }) as unknown as DeskJob;
+  const jobs = (one: DeskJob[], named: DeskJob[] = []) => ({ jobs: one, named });
   it("is named by the session's card, the snapshot's before its thread page's, else by its thread's row, and by nothing else", () => {
     const thread = { cards: [card("p1", "b2"), card("p2", "b3")], row: row(9, "b4") };
-    expect(handingCard("p1", [card("p1", "b1")], thread)?.bot).toBe("b1");
+    expect(handingCard("p1", jobs([card("p1", "b1")]), thread)?.bot).toBe("b1");
     // Past the snapshot's newest cards, the thread page still carries it; an ended session's tab reads its thread's row.
-    expect(handingCard("p2", [], thread)?.bot).toBe("b3");
-    expect(handingCard("p3", [], thread)?.bot).toBe("b4");
+    expect(handingCard("p2", jobs([]), thread)?.bot).toBe("b3");
+    expect(handingCard("p3", jobs([]), thread)?.bot).toBe("b4");
     // Outside any thread, a session no card names was handed by no bot this window can name.
-    expect(handingCard("p3", [card("p1", "b1")], null)).toBeNull();
-    expect(handingCard(null, [card("p1", "b1")], thread)).toBeNull();
+    expect(handingCard("p3", jobs([card("p1", "b1")]), null)).toBeNull();
+    expect(handingCard(null, jobs([card("p1", "b1")]), thread)).toBeNull();
   });
 
-  it("past the cards and outside its thread, is the thread its row says started it, and never for a session delegated below one or an ordinary one", () => {
-    const threads = { rows: [row(9, "b4")], live_rows: [] };
-    // A session the thread started itself is a lineage root carrying its thread (`bot_thread`).
-    expect(handingCard("p4", [card("p1", "b1")], null, { bot_thread: 9, lineage_parent_pane_id: null }, threads)?.bot).toBe("b4");
-    // One delegated below it was handed its task by the session above it.
-    expect(handingCard("p5", [], null, { bot_thread: 9, lineage_parent_pane_id: "p4" }, threads)).toBeNull();
-    // An ordinary session, and a thread this window does not list, name no bot: never Hide's by default.
-    expect(handingCard("p6", [], null, { bot_thread: null, lineage_parent_pane_id: null }, threads)).toBeNull();
-    expect(handingCard("p4", [], null, { bot_thread: 12, lineage_parent_pane_id: null }, threads)).toBeNull();
+  it("past every cap and outside its thread, is the open session's card when the core names the thread that started it, never an ordinary session's", () => {
+    // The core reads the thread from its line for the open conversation's session, past the cards and the thread rows.
+    expect(handingCard("p4", jobs([card("p1", "b1")], [card("p4", "b4", 9)]), null)?.bot).toBe("b4");
+    // A thread of Hide's own bot names no bot id: the default bot's.
+    expect(handingCard("p4", jobs([], [card("p4", null, 9)]), null)).toEqual(expect.objectContaining({ bot: null, thread: 9 }));
+    // An ordinary session's card names no thread: no bot, never Hide's by default.
+    expect(handingCard("p5", jobs([], [card("p5", null)]), null)).toBeNull();
   });
 });
