@@ -1038,7 +1038,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const linkPlace = (): LinkPlace => {
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
-    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest()) };
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThread(ui().deskRoom)) };
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
