@@ -120,9 +120,8 @@ async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool 
     }
 }
 
-/// What a notice registration says the phone's app opens beyond an agent's
-/// line (`opens: ["own", "list"]`): a line no agent row carries, and a batch
-/// that opens 내 차례; an older app's says nothing.
+/// What a phone registration reads: lines beyond an agent row (`own`),
+/// batches (`list`), and the standing tags (`notice_state`).
 fn opens(message: &Value) -> super::store::Opens {
     let says = |word: &str| {
         message
@@ -133,6 +132,7 @@ fn opens(message: &Value) -> super::store::Opens {
     super::store::Opens {
         own: says("own"),
         list: says("list"),
+        notice_state: says("notice_state"),
     }
 }
 
@@ -1169,6 +1169,9 @@ async fn run(
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
     let mut meta = mobile.subscribe_meta();
+    let mut notice_moves = mobile.subscribe_notice_moves();
+    notice_moves.mark_changed();
+    let mut last_notice_state = None;
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
     let mut open = Open::default();
     let mut catalog = mobile.subscribe_catalog();
@@ -1255,6 +1258,18 @@ async fn run(
                 let reason = if mobile.phone(phone_id).is_some() { "mobile_off" } else { "revoked" };
                 refuse(socket, reason).await;
                 return;
+            }
+            changed = notice_moves.changed() => {
+                if changed.is_err() { return; }
+                let state = mobile.phone_notice_state(phone_id);
+                if state != last_notice_state {
+                    if let Some(frame) = &state
+                        && !send_frame(socket, frame, phone_id).await
+                    {
+                        return;
+                    }
+                    last_notice_state = state;
+                }
             }
             changed = projection.changed() => {
                 if changed.is_err() { return; }

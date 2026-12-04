@@ -280,8 +280,7 @@ fn every_kind_of_line_rings_once_and_is_withdrawn_when_it_leaves() {
                     computer: false,
                     phone: true,
                 },
-                lead: None,
-                restored: false,
+                legacy: Default::default(),
             }],
             "{name}: withdrawn where it went"
         );
@@ -373,7 +372,6 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
     );
     assert_eq!(sent_record("desktop", ring)["batch"], 3);
     let batch = ring.notice.key.clone();
-    let lead = ring.lead.key.clone();
     notices.went(
         &batch,
         Went {
@@ -406,8 +404,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
                 computer: true,
                 phone: false,
             },
-            lead: Some(lead),
-            restored: false,
+            legacy: Default::default(),
         }]
     );
 
@@ -577,7 +574,7 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         .map(|index| format!("ask-{index}"))
         .collect();
     rung.extend(&asks);
-    rung.drop_finished(0, &HashSet::from(["ask-0"]));
+    rung.drop_finished(0, &HashSet::from(["ask-0".to_owned()]));
     assert_eq!(rung.len(), RUNG_CAP);
     assert!(rung.contains("ask-0"), "a standing ask is kept");
     assert!(
@@ -585,9 +582,9 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         "the oldest finished go"
     );
     assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
-    let full = rung.save(Vec::new()).unwrap();
+    let full = rung.save(Vec::new(), HashSet::new()).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save(Vec::new()).unwrap();
+    let later = rung.save(Vec::new(), HashSet::new()).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);
@@ -678,6 +675,11 @@ fn a_standing_ask_survives_the_ledgers_cap_and_never_rings_again() {
     assert_eq!(notices.observe(&alone, at + SETTLE, MS).rings.len(), 1);
 
     // More lines than the ledger keeps come while the first still stands.
+    // Answered: listed, waiting on no one.
+    let answered: Vec<Value> = std::iter::once(standing.clone())
+        .chain((0..RUNG_CAP + 8).map(|index| agent(&format!("w2:p{index}"), false, 10)))
+        .collect();
+    let answered = list(&answered);
     let crowded: Vec<Value> = std::iter::once(standing.clone()).chain(others).collect();
     let crowded = list(&crowded);
     notices.observe(&crowded, at + SETTLE, MS);
@@ -708,8 +710,8 @@ fn a_standing_ask_survives_the_ledgers_cap_and_never_rings_again() {
     );
     assert!(notices.out.len() <= 2);
 
-    // They leave; the first stands on, its ask kept, and rings nothing.
-    let pass = notices.observe(&alone, at + SETTLE * 5, MS);
+    // They are answered; the first stands on, its ask kept, and rings nothing.
+    let pass = notices.observe(&answered, at + SETTLE * 5, MS);
     assert!(pass.rings.is_empty());
     assert_eq!(notices.rung.len(), RUNG_CAP);
     assert_eq!(
@@ -797,10 +799,6 @@ fn a_notice_shown_before_a_restart_is_withdrawn_under_its_own_tag_after_it() {
             )],
             "the batch's own tag, where it went (restored late: {restored_late})"
         );
-        assert!(
-            pass.withdrawn[0].restored && pass.withdrawn[0].lead.is_some(),
-            "kept from before the restart, with the first line an older computer showed"
-        );
     }
 
     // A line's own notice, its pane brought back after the first read.
@@ -884,4 +882,289 @@ fn notices_that_stand_stay_as_few_as_the_lines_listed() {
     }
     assert_eq!(withdrawn, 19, "each older batch was withdrawn");
     assert_eq!(notices.out.len(), 1);
+}
+
+/// Rule 4 at the cap for a line that is away: an ask of a line in its
+/// grace, restored from the file or vanished in this run, is in use like a
+/// listed one, so filling the ledger with new work never drops it, and the
+/// line back in its grace rings nothing (review of #3528, R1).
+#[test]
+fn an_ask_of_a_line_in_its_grace_survives_the_cap() {
+    let at = Instant::now();
+    let first = agent("w1:p1", true, 5);
+    let crowd = |waits: bool, at: u64, count: usize| -> Vec<Value> {
+        (0..count)
+            .map(|index| agent(&format!("w2:p{index}"), waits, at))
+            .collect()
+    };
+    for restart in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&list(&[]), at, MS);
+        let alone = list(std::slice::from_ref(&first));
+        notices.observe(&alone, at, MS);
+        assert_eq!(notices.observe(&alone, at + SETTLE, MS).rings.len(), 1);
+        // The ledger fills with others that are answered after; the first's
+        // ask is the oldest of it.
+        let waiting: Vec<Value> = std::iter::once(first.clone())
+            .chain(crowd(true, 9, RUNG_CAP - 1))
+            .collect();
+        notices.observe(&list(&waiting), at + SETTLE, MS);
+        assert_eq!(
+            notices
+                .observe(&list(&waiting), at + SETTLE * 2, MS)
+                .rings
+                .len(),
+            1
+        );
+        let answered: Vec<Value> = std::iter::once(first.clone())
+            .chain(crowd(false, 10, RUNG_CAP - 1))
+            .collect();
+        notices.observe(&list(&answered), at + SETTLE * 3, MS);
+        assert_eq!(notices.rung.len(), RUNG_CAP);
+        // The first goes away (its device dropped), and new work comes.
+        let newcomer = agent("w3:p1", true, 11);
+        let mut notices = if restart {
+            notices.save().expect("a write owed").run();
+            let mut restarted = Notifier::new(Rung::load(state));
+            restarted.observe(&list(std::slice::from_ref(&newcomer)), at, MS);
+            restarted
+        } else {
+            let away = list(std::slice::from_ref(&newcomer));
+            notices.observe(&away, at + SETTLE * 4, MS);
+            assert_eq!(
+                notices.observe(&away, at + SETTLE * 5, MS).rings.len(),
+                1,
+                "the new work rings"
+            );
+            notices
+        };
+        assert_eq!(notices.rung.len(), RUNG_CAP, "restart: {restart}");
+        // Back within the grace: the same line, rung already.
+        let back = list(&[first.clone(), newcomer.clone()]);
+        notices.observe(&back, at + SETTLE * 6, MS);
+        assert!(
+            notices.observe(&back, at + SETTLE * 8, MS).rings.is_empty(),
+            "restart: {restart}: the first rings nothing"
+        );
+    }
+}
+
+/// A batch whose line ended before a restart is written without it, so
+/// after the restart its last line's end withdraws it at once, not after
+/// the ended line's grace (review of #3528, R2).
+#[test]
+fn a_batch_written_after_one_of_its_lines_ended_ends_with_its_last() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let asking =
+        |asks: &[&str]| TurnList::of(&Projection::default(), &bots(asks), &OwnAsks::default());
+    let batch = {
+        let mut notices = Notifier::new(Rung::load(state));
+        notices.observe(&asking(&[]), at, MS);
+        notices.observe(&asking(&["desk:12:1", "desk:12:2"]), at, MS);
+        let pass = notices.observe(&asking(&["desk:12:1", "desk:12:2"]), at + SETTLE, MS);
+        assert_eq!(pass.rings.len(), 1);
+        notices.save().expect("a write owed").run();
+        // One question answered: the batch now stands for the other alone.
+        assert!(
+            notices
+                .observe(&asking(&["desk:12:2"]), at + SETTLE * 2, MS)
+                .withdrawn
+                .is_empty()
+        );
+        notices.save().expect("the batch's change is written").run();
+        pass.rings[0].notice.key.clone()
+    };
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&asking(&["desk:12:2"]), at, MS);
+    let pass = restarted.observe(&asking(&[]), at + SETTLE, MS);
+    assert_eq!(
+        pass.withdrawn
+            .iter()
+            .map(|withdrawn| &withdrawn.key)
+            .collect::<Vec<_>>(),
+        [&batch]
+    );
+}
+
+/// The notices that stand never pass the cap, a first read after a restart
+/// included, and a file at the cap is read back whole (review of #3528, R7).
+#[test]
+fn the_notices_that_stand_stay_within_the_cap_through_a_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let at = Instant::now();
+    let rows: Vec<Value> = (0..RUNG_CAP + 4)
+        .map(|index| agent(&format!("w1:p{index}"), true, 5))
+        .collect();
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&rows[..RUNG_CAP / 2]), at, MS);
+    notices.save().expect("a write owed").run();
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&list(&rows), at, MS);
+    assert!(restarted.out.len() <= RUNG_CAP, "{}", restarted.out.len());
+    restarted.save().expect("a write owed").run();
+    let again = Notifier::new(Rung::load(state));
+    assert_eq!(again.out.len(), restarted.out.len());
+}
+
+/// Rule 4 for a pane that asks again and again: an answered ask is
+/// finished though its pane asks anew, so past the cap the oldest answered
+/// asks make room and every new ask rings once, across a restart too
+/// (review of #3528, R14).
+#[test]
+fn a_pane_that_asks_again_past_the_cap_rings_each_new_ask_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let mut at = Instant::now();
+    let turn = |notices: &mut Notifier, stamp: u64, at: &mut Instant| -> usize {
+        let asking = list(&[agent("w1:p1", true, stamp)]);
+        notices.observe(&asking, *at, MS);
+        *at += SETTLE;
+        let rang = notices.observe(&asking, *at, MS).rings.len();
+        *at += SETTLE;
+        notices.observe(&list(&[agent("w1:p1", false, stamp + 1)]), *at, MS);
+        rang
+    };
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, MS);
+    for index in 0..=RUNG_CAP as u64 {
+        assert_eq!(
+            turn(&mut notices, 10 + index * 2, &mut at),
+            1,
+            "turn {index}"
+        );
+        assert!(notices.rung.len() <= RUNG_CAP);
+    }
+    assert_eq!(notices.rung.len(), RUNG_CAP);
+    notices.save().expect("a write owed").run();
+
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&list(&[]), at, MS);
+    let next = 10 + (RUNG_CAP as u64 + 1) * 2;
+    assert_eq!(turn(&mut restarted, next, &mut at), 1);
+    assert_eq!(turn(&mut restarted, next + 2, &mut at), 1);
+    assert_eq!(restarted.rung.len(), RUNG_CAP);
+}
+
+#[test]
+fn notice_state_keeps_the_successor_batch_on_each_recipient_across_a_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let state_dir = directory.path();
+    let at = Instant::now();
+    let no_asks = list(&[
+        agent("w1:p1", false, 1),
+        agent("w1:p2", false, 1),
+        agent("w1:p3", false, 1),
+    ]);
+    let ab = list(&[
+        agent("w1:p1", true, 5),
+        agent("w1:p2", true, 5),
+        agent("w1:p3", false, 1),
+    ]);
+    let ac_and_b = list(&[
+        agent("w1:p1", true, 8),
+        agent("w1:p2", true, 5),
+        agent("w1:p3", true, 8),
+    ]);
+    let ac = list(&[
+        agent("w1:p1", true, 8),
+        agent("w1:p2", false, 9),
+        agent("w1:p3", true, 8),
+    ]);
+    let peer = Recipient::Peer("macbook".into());
+    let phone = Recipient::Phone("phone".into());
+    let other_phone = Recipient::Phone("other".into());
+    let first_line_phone = Recipient::Phone("first-line".into());
+    let mut notifier = Notifier::new(Rung::load(state_dir));
+    notifier.observe(&no_asks, at, MS);
+    notifier.observe(&ab, at, MS);
+    let first = notifier.observe(&ab, at + SETTLE, MS).rings.remove(0);
+    notifier.observe(&ac_and_b, at + SETTLE * 2, MS);
+    let second = notifier
+        .observe(&ac_and_b, at + SETTLE * 3, MS)
+        .rings
+        .remove(0);
+    assert_eq!(first.lead.key, second.lead.key);
+    assert_eq!(first.rows[1].pane_id, "w1:p2");
+    assert_eq!(second.rows[1].pane_id, "w1:p3");
+    for recipient in [&peer, &phone] {
+        for ring in [&first, &second] {
+            notifier.delivered(
+                &ring.notice.key,
+                recipient.clone(),
+                ring.notice.key.tag(),
+                true,
+            );
+        }
+        let tags = notifier.tags_for(recipient);
+        assert_eq!(tags.len(), 2);
+        assert!(tags.contains(&first.notice.key.tag()));
+        assert!(tags.contains(&second.notice.key.tag()));
+    }
+    // This phone has only ever seen the newer batch.
+    notifier.delivered(
+        &second.notice.key,
+        other_phone.clone(),
+        second.notice.key.tag(),
+        true,
+    );
+    assert_eq!(notifier.tags_for(&other_phone), [second.notice.key.tag()]);
+    let lead = first.lead.key.tag();
+    for ring in [&first, &second] {
+        notifier.delivered(
+            &ring.notice.key,
+            first_line_phone.clone(),
+            lead.clone(),
+            true,
+        );
+    }
+    assert_eq!(notifier.tags_for(&first_line_phone), [lead.as_str()]);
+    notifier.save().unwrap().run();
+
+    // Older ledger fields, if present, are ignored on read and absent when rewritten.
+    let path = notifier.rung.file.as_ref().unwrap().path.clone();
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["owed"] = json!(["ignore this old field"]);
+    file["out"][0][1]["handed"] = json!(["ignore this old field"]);
+    file["out"][0][1]["lead"] = json!("ignore this old field");
+    std::fs::write(&path, file.to_string()).unwrap();
+    let mut notifier = Notifier::new(Rung::load(state_dir));
+    assert_eq!(notifier.tags_for(&peer).len(), 2);
+    assert_eq!(notifier.tags_for(&phone).len(), 2);
+    assert!(notifier.observe(&ac_and_b, at, MS).rings.is_empty());
+    let expired = notifier.observe(&ac, at + SETTLE, MS).withdrawn;
+    assert_eq!(
+        expired.iter().map(|notice| &notice.key).collect::<Vec<_>>(),
+        [&first.notice.key]
+    );
+    for recipient in [&peer, &phone, &other_phone] {
+        assert_eq!(notifier.tags_for(recipient), [second.notice.key.tag()]);
+    }
+    assert_eq!(notifier.tags_for(&first_line_phone), [lead]);
+    notifier.save().unwrap().run();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(saved.get("owed").is_none());
+    assert!(saved["out"][0][1].get("lead").is_none());
+    assert!(saved["out"][0][1].get("handed").is_none());
+}
+
+#[test]
+fn notice_state_at_the_standing_cap_is_whole_and_a_byte_cut_is_incomplete() {
+    let tags: Vec<_> = (0..RUNG_CAP).map(|n| format!("hide:list|{n}")).collect();
+    let whole = notice_state(
+        tags.clone(),
+        hide_peer::protocol::core::MAX_NOTICE_STATE_BYTES,
+    );
+    assert!(whole.complete);
+    assert_eq!(whole.tags, tags);
+    let cut = notice_state(tags, 1024);
+    assert!(!cut.complete);
+    assert!(
+        cut.tags.is_empty(),
+        "the device must make no absence-based withdrawal"
+    );
 }

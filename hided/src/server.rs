@@ -1023,7 +1023,22 @@ async fn screen_loop(
     // A desktop window shows the agent notifications (`agent_notice`); a
     // browser tab never does (PRD first-run-onboarding D-14), so it keeps no
     // receiver that would hold frames it never reads.
-    let mut agent_notices = desktop.then(|| state.desktop_notices.subscribe());
+    let mut agent_notices = if desktop {
+        let (notices, peer_states) = state.desktop_notices.subscribe_peer_states();
+        for frame in peer_states {
+            if socket
+                .send(Message::Text(frame.as_ref().into()))
+                .await
+                .is_err()
+            {
+                client_gone(&state, connection, renderer, desktop);
+                return;
+            }
+        }
+        Some(notices)
+    } else {
+        None
+    };
     // Settings › Devices reads one `mobile` frame, sent now and on each change.
     let mut mobile_frames = state.mobile.subscribe_frame();
     // A linked node's screen and another machine's view are both a screen
@@ -1105,7 +1120,7 @@ async fn screen_loop(
     let link = relay.as_ref().map(|relay| relay.link.clone());
     let mut role_ended = state.role_ended.clone();
     let mut ended_with_role = false;
-    loop {
+    'screen: loop {
         tokio::select! {
             answer = async {
                 match thread_input.as_mut() {
@@ -1249,13 +1264,19 @@ async fn screen_loop(
                             break;
                         }
                     }
-                    // A window that fell behind misses those notifications;
-                    // the next change is announced as usual.
+                    // An old ring is gone, but the current withdrawal state is replayable.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         hide_core::diagnostic!(json!({
                             "component": "desktop_notices", "kind": "agent_notice.lagged",
                             "connection": connection, "missed": missed,
                         }));
+                        let (notices, peer_states) = state.desktop_notices.subscribe_peer_states();
+                        agent_notices = Some(notices);
+                        for frame in peer_states {
+                            if socket.send(Message::Text(frame.as_ref().into())).await.is_err() {
+                                break 'screen;
+                            }
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
                 }

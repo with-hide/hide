@@ -13,8 +13,8 @@
 //! 4. a line never rings again for an ask already rung, across a restart
 //!    too: the asks rung and the notices that stand are kept in a file named
 //!    in `hide_kit::layout` (`Rung`), written off every lock and capped with
-//!    the oldest finished ask dropped first, never one a line still stands
-//!    for;
+//!    the oldest finished ask dropped first, never one a line still asks
+//!    or may ask again from its grace;
 //! 5. every send and every withdrawal is one structured diagnostic with no
 //!    user text: channel, line kind, an opaque id, the line's age and the
 //!    batch's size.
@@ -51,14 +51,15 @@ pub const SETTLE: Duration = Duration::from_secs(3);
 pub const VANISHED_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// The asks the rung ledger keeps, and the notices that may stand at once.
-/// To make room the ask rung first that no listed line stands for is
-/// dropped first; 내 차례 holds far fewer lines than this at once, so an ask
-/// dropped is one long answered. When every ask kept still stands, a line
+/// To make room the ask rung first that no line asks any more is dropped
+/// first, an answered ask of a line that asks anew included; 내 차례 holds
+/// far fewer lines than this at once, so an ask dropped is one long
+/// answered. When every ask kept is still asked, a line
 /// that would add one is refused and rings nothing (`notice.rung_full`,
 /// once until there is room again): dropping a standing ask would ring it
 /// a second time, and ringing without keeping it could not be withdrawn
 /// or told apart from a repeat.
-pub const RUNG_CAP: usize = 4096;
+pub const RUNG_CAP: usize = hide_peer::protocol::core::MAX_NOTICE_STATE_TAGS;
 
 /// What one ring says and stands for.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -87,12 +88,36 @@ pub struct Withdrawn {
     pub key: AgentKey,
     pub kind: LineKind,
     pub went: Went,
-    /// A batch's first line, whose own notice a receiver that reads no batch
-    /// was sent in its place.
-    pub lead: Option<AgentKey>,
-    /// Kept from before a restart: which other computer was handed it, and
-    /// under which tag, is not known to this run.
-    pub restored: bool,
+    /// Legacy tags from this pass alone, eligible for a best-effort clear.
+    pub legacy: BTreeMap<Recipient, String>,
+}
+
+/// A device to which a standing notice was routed.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum Recipient {
+    Peer(String),
+    Phone(String),
+}
+
+impl Recipient {
+    fn same_kind(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// The whole set within a transport's budget, or an explicit incomplete
+/// state. An incomplete state carries no absence information.
+pub fn notice_state(tags: Vec<String>, budget: usize) -> hide_peer::protocol::core::NoticeState {
+    use hide_peer::protocol::core::NoticeState;
+    let mut state = NoticeState {
+        tags,
+        complete: true,
+    };
+    if !state.valid() || serde_json::to_vec(&state).is_ok_and(|body| body.len() > budget) {
+        state.tags.clear();
+        state.complete = false;
+    }
+    state
 }
 
 /// Where a notice went: the follower says it once routed.
@@ -103,20 +128,25 @@ pub struct Went {
     pub phone: bool,
 }
 
-/// A notice that stands, by its key. Kept with the rung asks, so a notice
-/// shown before a restart is still withdrawn under its own tag after it.
+/// A standing notice and the devices where it belongs. Older ledger
+/// entries decode without recipients; legacy aliases live in memory only.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct Out {
-    /// Read back from the file at a start: where it went beside this
-    /// machine is not known to this run (`Withdrawn::restored`).
-    #[serde(skip)]
-    restored: bool,
     kind: LineKind,
-    /// A batch's first line (`Withdrawn::lead`).
-    lead: Option<AgentKey>,
-    /// The lines it stands for that have not left the list.
     rows: BTreeSet<AgentKey>,
     went: Went,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recipients: Vec<(Recipient, String)>,
+    #[serde(skip)]
+    legacy: BTreeMap<Recipient, String>,
+}
+
+/// An agent line whose root left the projection: since when, and the asks
+/// it had then, which it keeps rung through its grace.
+#[derive(Debug)]
+struct Gone {
+    since: Instant,
+    asks: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -134,15 +164,19 @@ pub struct Notifier {
     listed: Option<BTreeMap<AgentKey, TurnRow>>,
     pending: Option<Batch>,
     out: BTreeMap<AgentKey, Out>,
-    /// Agent lines whose root left the projection, since when.
-    gone: BTreeMap<AgentKey, Instant>,
+    /// Agent lines whose root left the projection.
+    gone: BTreeMap<AgentKey, Gone>,
     /// Counts batches, so each has a tag of its own.
     batches: u64,
+    /// The asks lines still asked when the file was written, for a line
+    /// restored into its grace at the first pass (`seed`).
+    asked: HashSet<String>,
 }
 
 impl Notifier {
     pub fn new(mut rung: Rung) -> Self {
         let out = std::mem::take(&mut rung.restored).into_iter().collect();
+        let asked = std::mem::take(&mut rung.asked).into_iter().collect();
         Self {
             rung,
             listed: None,
@@ -150,6 +184,7 @@ impl Notifier {
             out,
             gone: BTreeMap::new(),
             batches: 0,
+            asked,
         }
     }
 
@@ -174,7 +209,11 @@ impl Notifier {
     /// pending batch's moment, or the end of the earliest vanished line's
     /// grace, whichever comes first.
     pub fn next_due(&self) -> Option<Instant> {
-        let grace = self.gone.values().map(|since| *since + VANISHED_TTL).min();
+        let grace = self
+            .gone
+            .values()
+            .map(|gone| gone.since + VANISHED_TTL)
+            .min();
         self.pending
             .as_ref()
             .map(|batch| batch.due)
@@ -187,6 +226,100 @@ impl Notifier {
     /// as last read: one withdrawn, or never rung, does not.
     pub fn stands(&self, key: &AgentKey) -> bool {
         self.out.contains_key(key)
+    }
+
+    /// A standing notice can name at most the corresponding live device
+    /// cap per channel. Check before admission; an existing route can be
+    /// reused at capacity and a live route is never dropped to make room.
+    pub fn can_deliver(&self, key: &AgentKey, to: &Recipient, cap: usize) -> bool {
+        self.out.get(key).is_some_and(|out| {
+            out.recipients.iter().any(|(recipient, _)| recipient == to)
+                || out.legacy.contains_key(to)
+                || out
+                    .recipients
+                    .iter()
+                    .map(|(recipient, _)| recipient)
+                    .chain(
+                        out.legacy
+                            .keys()
+                            .filter(|peer| !out.recipients.iter().any(|(to, _)| to == *peer)),
+                    )
+                    .filter(|other| to.same_kind(other))
+                    .take(cap)
+                    .count()
+                    < cap
+        })
+    }
+
+    pub fn delivered(&mut self, key: &AgentKey, to: Recipient, tag: String, reads_state: bool) {
+        let Some(out) = self.out.get_mut(key) else {
+            return;
+        };
+        if !reads_state {
+            out.legacy.insert(to, tag);
+            return;
+        }
+        if let Some((_, current)) = out
+            .recipients
+            .iter_mut()
+            .find(|(recipient, _)| *recipient == to)
+        {
+            if *current == tag {
+                return;
+            }
+            *current = tag;
+        } else {
+            out.recipients.push((to, tag));
+        }
+        self.rung.touch();
+    }
+
+    pub fn standing_tags(&self) -> BTreeMap<Recipient, Vec<String>> {
+        let mut sets = BTreeMap::<_, BTreeSet<_>>::new();
+        for out in self.out.values() {
+            for (to, tag) in &out.recipients {
+                sets.entry(to.clone()).or_default().insert(tag.clone());
+            }
+        }
+        sets.into_iter()
+            .map(|(to, tags)| (to, tags.into_iter().collect()))
+            .collect()
+    }
+
+    pub fn tags_for(&self, to: &Recipient) -> Vec<String> {
+        self.out
+            .values()
+            .flat_map(|out| &out.recipients)
+            .filter(|(recipient, _)| recipient == to)
+            .map(|(_, tag)| tag.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub fn has_recipients(&self) -> bool {
+        self.out.values().any(|out| !out.recipients.is_empty())
+    }
+
+    /// A legacy tag is eligible for a clear only when no standing notice
+    /// on that same receiver still uses it. There is no later retry.
+    pub fn legacy_stands(&self, to: &Recipient, tag: &str) -> bool {
+        self.out
+            .values()
+            .any(|out| out.legacy.get(to).is_some_and(|current| current == tag))
+    }
+
+    pub fn forget_recipient(&mut self, to: &Recipient) {
+        let mut changed = false;
+        for out in self.out.values_mut() {
+            let before = out.recipients.len();
+            out.recipients.retain(|(recipient, _)| recipient != to);
+            changed |= out.recipients.len() != before;
+            out.legacy.remove(to);
+        }
+        if changed {
+            self.rung.touch();
+        }
     }
 
     /// Records where a ring went, for its withdrawal.
@@ -209,23 +342,33 @@ impl Notifier {
             .iter()
             .map(|(key, out)| (key.clone(), out.clone()))
             .collect();
-        self.rung.save(out)
+        let asked = self.asked_now();
+        self.rung.save(out, asked)
+    }
+
+    /// The asks a line still asks, or may ask again from its grace: never
+    /// dropped to make room.
+    fn asked_now(&self) -> HashSet<String> {
+        self.listed
+            .iter()
+            .flat_map(BTreeMap::values)
+            .flat_map(|row| &row.asks)
+            .chain(self.gone.values().flat_map(|gone| &gone.asks))
+            .filter(|ask| self.rung.contains(ask))
+            .cloned()
+            .collect()
     }
 
     /// Keeps `asks` rung if they fit under [`RUNG_CAP`], after dropping the
-    /// oldest asks no listed line stands for; false, reported once, when
-    /// they do not.
+    /// oldest asks no line asks any more; false, reported once, when they do
+    /// not. An ask a listed line asks, or one a line in its grace had (one
+    /// restored from the file included), is never dropped, since it would
+    /// ring again; an older ask of the same line that was answered is.
     fn admit(&mut self, asks: &[String]) -> bool {
         let needed = asks.iter().filter(|ask| !self.rung.contains(ask)).count();
         if self.rung.order.len() + needed > RUNG_CAP {
-            let standing: HashSet<&str> = self
-                .listed
-                .iter()
-                .flat_map(BTreeMap::values)
-                .flat_map(|row| &row.asks)
-                .map(String::as_str)
-                .collect();
-            self.rung.drop_finished(needed, &standing);
+            let asked = self.asked_now();
+            self.rung.drop_finished(needed, &asked);
         }
         if self.rung.order.len() + needed > RUNG_CAP {
             self.rung.refused();
@@ -257,12 +400,15 @@ impl Notifier {
             // An agent line whose root left the projection keeps its notice
             // through the grace; any other has left.
             if !is_own(key) && !list.lists_root(key) {
-                self.gone.entry(key.clone()).or_insert(at);
+                self.gone.entry(key.clone()).or_insert_with(|| Gone {
+                    since: at,
+                    asks: last[key].asks.clone(),
+                });
             } else {
                 left.insert(key.clone());
             }
         }
-        self.gone.retain(|key, since| {
+        self.gone.retain(|key, gone| {
             if list.get(key).is_some() || list.lists_root(key) {
                 // Back, or listed without asking any more: the latter left.
                 if list.get(key).is_none() {
@@ -270,7 +416,7 @@ impl Notifier {
                 }
                 return false;
             }
-            let expired = at.saturating_duration_since(*since) >= VANISHED_TTL;
+            let expired = at.saturating_duration_since(gone.since) >= VANISHED_TTL;
             if expired {
                 left.insert(key.clone());
             }
@@ -328,8 +474,17 @@ impl Notifier {
             .values()
             .flat_map(|out| out.rows.iter().cloned())
             .collect();
+        let asked = std::mem::take(&mut self.asked);
         for key in kept.iter().filter(|key| list.get(key).is_none()) {
-            self.gone.entry(key.clone()).or_insert(at);
+            let line = key.tag();
+            let asks = asked
+                .iter()
+                .filter(|ask| ask.split_once('#').is_some_and(|(tag, _)| tag == line))
+                .cloned()
+                .collect();
+            self.gone
+                .entry(key.clone())
+                .or_insert(Gone { since: at, asks });
         }
         for row in list.rows() {
             // A line past the cap is not taken as rung: it rings once there
@@ -337,17 +492,23 @@ impl Notifier {
             if !self.admit(&row.asks) || kept.contains(row.key()) {
                 continue;
             }
+            if self.out.len() >= RUNG_CAP {
+                // As many notices stand as the cap: this line's leaving
+                // withdraws nothing it may have shown before.
+                self.rung.refused();
+                continue;
+            }
             self.out.insert(
                 row.key().clone(),
                 Out {
-                    restored: false,
                     kind: row.notice.kind,
-                    lead: None,
                     rows: BTreeSet::from([row.key().clone()]),
                     went: Went {
                         computer: true,
                         phone: true,
                     },
+                    recipients: Vec::new(),
+                    legacy: BTreeMap::new(),
                 },
             );
             self.rung.touch();
@@ -419,24 +580,19 @@ impl Notifier {
         // still stands wherever the earlier one went; each line belongs to
         // this notice from now, so an older one left standing for none of
         // its lines is withdrawn.
-        let (went, restored) = self
-            .out
-            .get(&notice.key)
-            .map(|out| (out.went, out.restored))
-            .unwrap_or_default();
+        let previous = self.out.remove(&notice.key);
         let joined: BTreeSet<AgentKey> = keys.iter().cloned().collect();
         self.withdraw(&joined, Some(&notice.key), pass);
+        let mut out = previous.unwrap_or_else(|| Out {
+            kind: notice.kind,
+            rows: BTreeSet::new(),
+            went: Went::default(),
+            recipients: Vec::new(),
+            legacy: BTreeMap::new(),
+        });
+        out.rows = joined;
         self.rung.touch();
-        self.out.insert(
-            notice.key.clone(),
-            Out {
-                restored,
-                kind: notice.kind,
-                lead: (notice.kind == LineKind::List).then(|| lead.key.clone()),
-                rows: keys.iter().cloned().collect(),
-                went,
-            },
-        );
+        self.out.insert(notice.key.clone(), out);
         pass.rings.push(Ring {
             notice,
             rows: keys,
@@ -446,20 +602,24 @@ impl Notifier {
     }
 
     /// Takes the lines of `left` out of every notice that stands for them
-    /// but `keep`; a notice none of whose lines stands is withdrawn.
+    /// but `keep`; a notice none of whose lines stands is withdrawn. Every
+    /// change of a notice's lines is written, so a restart reads them as
+    /// they are.
     fn withdraw(&mut self, left: &BTreeSet<AgentKey>, keep: Option<&AgentKey>, pass: &mut Pass) {
         let mut over = Vec::new();
+        let mut moved = false;
         for (key, out) in &mut self.out {
             if Some(key) == keep {
                 continue;
             }
             let before = out.rows.len();
             out.rows.retain(|row| !left.contains(row));
+            moved |= out.rows.len() != before;
             if out.rows.is_empty() && before > 0 {
                 over.push(key.clone());
             }
         }
-        if !over.is_empty() {
+        if moved {
             self.rung.touch();
         }
         for key in over {
@@ -468,8 +628,7 @@ impl Notifier {
                     key,
                     kind: out.kind,
                     went: out.went,
-                    lead: out.lead,
-                    restored: out.restored,
+                    legacy: out.legacy,
                 });
             }
         }
@@ -540,9 +699,9 @@ fn withdrawn_record(withdrawn: &Withdrawn) -> serde_json::Value {
 pub struct Rung {
     order: VecDeque<String>,
     set: HashSet<String>,
-    /// The notices that stood when the file was written, for the notifier
-    /// that takes this ledger (`Notifier::new`).
+    /// The notices that stood when the file was written.
     restored: Vec<(AgentKey, Out)>,
+    asked: Vec<String>,
     /// Whether `notice.rung_full` was said for the ledger as it is.
     full: bool,
     file: Option<Arc<RungFile>>,
@@ -564,6 +723,7 @@ pub struct RungSave {
     generation: u64,
     asks: Vec<String>,
     out: Vec<(AgentKey, Out)>,
+    asked: Vec<String>,
 }
 
 impl RungSave {
@@ -580,6 +740,7 @@ impl RungSave {
         let store = RungStore {
             asks: self.asks,
             out: self.out,
+            asked: self.asked,
         };
         if crate::mobile::store::write_logged(&self.file.path, &store) {
             *written = self.generation;
@@ -595,6 +756,10 @@ struct RungStore {
     /// it went; absent in a file from before they were kept.
     #[serde(default)]
     out: Vec<(AgentKey, Out)>,
+    /// The asks a line still asked or might ask again from its grace, never
+    /// dropped to make room.
+    #[serde(default)]
+    asked: Vec<String>,
 }
 
 impl Rung {
@@ -604,6 +769,7 @@ impl Rung {
             order: VecDeque::new(),
             set: HashSet::new(),
             restored: Vec::new(),
+            asked: Vec::new(),
             full: false,
             file: None,
             generation: 0,
@@ -622,9 +788,8 @@ impl Rung {
         rung.extend(&stored.asks[skip..]);
         rung.restored = stored.out;
         rung.restored.truncate(RUNG_CAP);
-        for (_, out) in &mut rung.restored {
-            out.restored = true;
-        }
+        rung.asked = stored.asked;
+        rung.asked.retain(|ask| rung.set.contains(ask));
         rung.generation = 0;
         rung.saved = 0;
         rung.file = Some(Arc::new(RungFile {
@@ -665,13 +830,13 @@ impl Rung {
         self.generation += 1;
     }
 
-    /// Drops the oldest asks not `standing`, as many as `needed` more asks
-    /// need to fit under [`RUNG_CAP`].
-    fn drop_finished(&mut self, needed: usize, standing: &HashSet<&str>) {
+    /// Drops the oldest asks not `asked` any more, as many as `needed`
+    /// more asks need to fit under [`RUNG_CAP`].
+    fn drop_finished(&mut self, needed: usize, asked: &HashSet<String>) {
         let mut over = (self.order.len() + needed).saturating_sub(RUNG_CAP);
         let mut dropped = Vec::new();
         self.order.retain(|ask| {
-            if over == 0 || standing.contains(ask.as_str()) {
+            if over == 0 || asked.contains(ask) {
                 return true;
             }
             over -= 1;
@@ -697,7 +862,7 @@ impl Rung {
         self.full = true;
     }
 
-    fn save(&mut self, out: Vec<(AgentKey, Out)>) -> Option<RungSave> {
+    fn save(&mut self, out: Vec<(AgentKey, Out)>, asked: HashSet<String>) -> Option<RungSave> {
         let file = self.file.as_ref()?;
         if self.saved == self.generation {
             return None;
@@ -708,6 +873,11 @@ impl Rung {
             generation: self.generation,
             asks: self.order.iter().cloned().collect(),
             out,
+            asked: {
+                let mut asked: Vec<String> = asked.into_iter().collect();
+                asked.sort_unstable();
+                asked
+            },
         })
     }
 }

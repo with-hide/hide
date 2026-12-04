@@ -174,6 +174,21 @@ export class KeptNotifications<T> {
     if (index >= 0) this.kept.splice(index, 1);
   }
 
+  /** The retained turn notifications of one peer absent from its complete set. */
+  endedByPeerState(value: unknown): string[] | { refused: "shape" | "length" } {
+    if (typeof value !== "object" || value === null) return { refused: "shape" };
+    const { peer, kept } = value as Record<string, unknown>;
+    if (typeof peer !== "string" || !/^[0-9a-f]{64}$/.test(peer) || !Array.isArray(kept)) return { refused: "shape" };
+    const prefix = `peer:${peer}|`;
+    // Same count and tag bounds as the peer contract, plus the peer prefix.
+    if (kept.length > 4096 || kept.some((tag: unknown) => typeof tag !== "string" || !tag.startsWith(prefix) || tag.length > prefix.length + 600)) {
+      return { refused: "length" };
+    }
+    const standing = new Set(kept.map((tag: string) => `agent:${tag}`));
+    const scope = `agent:${prefix}`;
+    return this.kept.filter(({ id }) => id.startsWith(scope) && !id.startsWith(`${scope}phone|`) && !standing.has(id)).map(({ id }) => id);
+  }
+
   get size(): number {
     return this.kept.length;
   }

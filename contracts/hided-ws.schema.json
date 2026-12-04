@@ -886,6 +886,16 @@
           }
         },
         "clear": { "type": "array", "items": { "type": "string" } },
+        "peer_notice_state": {
+          "description": "A complete set of turn notification tags that stand for one connected computer. The desktop host closes only that computer's other turn notifications.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["peer", "kept"],
+          "properties": {
+            "peer": { "type": "string" },
+            "kept": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "phones": {
           "description": "Phones newly paired with a machine this computer may open, each told once: `peer` is that machine's connection id (`navigator.peers[].key`), `phone` the name it gave the phone (at most 64 characters), and `tag` the notification's tag, of the form `peer:<connection id>|phone|<name>`. Absent when there are none.",
           "type": "array",

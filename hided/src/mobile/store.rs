@@ -221,6 +221,8 @@ pub struct PhoneRecord {
     /// reads past it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens_list: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_notice_state: bool,
 }
 
 impl PhoneRecord {
@@ -229,6 +231,7 @@ impl PhoneRecord {
         Opens {
             own: self.opens_own,
             list: self.opens_list,
+            notice_state: self.reads_notice_state,
         }
     }
 }
@@ -241,6 +244,7 @@ impl PhoneRecord {
 pub struct Opens {
     pub own: bool,
     pub list: bool,
+    pub notice_state: bool,
 }
 
 impl PhoneRecord {
@@ -371,6 +375,7 @@ mod tests {
                 origin: PhoneOrigin::Relay,
                 opens_own: true,
                 opens_list: false,
+                reads_notice_state: false,
             }],
         };
         write(&path, &file).unwrap();

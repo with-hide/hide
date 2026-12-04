@@ -118,6 +118,8 @@ const listeners = new Set<Listener>();
 
 /** One `agent_notice` frame from hided; nothing listening is no notification, which is the answer. */
 export function receiveAgentNotice(payload: AgentNotice): void {
+  const state = payload.peer_notice_state;
+  if (state) hostBridge()?.reconcilePeerNotices?.(state.peer, state.kept);
   for (const listener of listeners) listener(payload);
 }
 

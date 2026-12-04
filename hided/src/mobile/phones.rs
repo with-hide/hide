@@ -195,6 +195,7 @@ impl Phones {
             origin: PhoneOrigin::Relay,
             opens_own: false,
             opens_list: false,
+            reads_notice_state: false,
         };
         self.file.phones.push(record.clone());
         self.save();
@@ -313,6 +314,7 @@ impl Phones {
         phone.notifications = Notifications::On;
         phone.opens_own = opens.own;
         phone.opens_list = opens.list;
+        phone.reads_notice_state = opens.notice_state;
         self.save();
         true
     }

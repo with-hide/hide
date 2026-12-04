@@ -944,6 +944,13 @@ export interface AgentNotice {
   }[];
   clear: string[];
   /**
+   * A complete set of turn notification tags that stand for one connected computer. The desktop host closes only that computer's other turn notifications.
+   */
+  peer_notice_state?: {
+    peer: string;
+    kept: string[];
+  };
+  /**
    * Phones newly paired with a machine this computer may open, each told once: `peer` is that machine's connection id (`navigator.peers[].key`), `phone` the name it gave the phone (at most 64 characters), and `tag` the notification's tag, of the form `peer:<connection id>|phone|<name>`. Absent when there are none.
    */
   phones?: {
