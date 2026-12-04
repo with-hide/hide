@@ -119,14 +119,13 @@ describe("markdown live links", () => {
     }
   });
 
-  it("makes a read-only text's link a tab stop named by its words that Enter opens, the editor's none", () => {
+  it("reads a read-only text's link as a link named by its words, which a screen reader's activation opens, the editor's as words", () => {
     for (const doc of Object.values(forms)) {
       const { view, opened } = text(doc, true);
       const link = view.contentDOM.querySelector(".cm-md-link")!;
-      expect([link.getAttribute("role"), link.getAttribute("tabindex"), link.textContent]).toEqual(["link", "0", address]);
-      const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-      link.dispatchEvent(enter);
-      expect(enter.defaultPrevented).toBe(true);
+      expect([link.getAttribute("role"), link.textContent]).toEqual(["link", address]);
+      // An assistive activation is a click with no press before it.
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 0 }));
       expect(opened).toEqual([address]);
     }
     const editor = text(forms.words, false).view.contentDOM.querySelector(".cm-md-link");

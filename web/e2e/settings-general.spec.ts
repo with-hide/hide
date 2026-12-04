@@ -62,7 +62,14 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
     const appearance = sheet.locator('[data-settings-group="appearance"]');
     expect(await sheet.locator("[data-settings-page] [data-settings-group]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-settings-group")))).toEqual(["appearance", "opening"]);
     // A store that never chose opens a clicked link in Hide.
-    await expect(sheet.locator('[data-settings-group="opening"] [data-link-open-choice]')).toHaveAttribute("data-link-open-choice", "hide");
+    const opening = sheet.locator('[data-settings-group="opening"] [data-link-open-choice]');
+    await expect(opening).toHaveAttribute("data-link-open-choice", "hide");
+    // The choice is the core's: it comes back from the daemon, and a click's swap reads it
+    // (desktop/e2e/conversation-links.spec.ts clicks under each).
+    await sheet.locator('[data-link-open-option="browser"]').click();
+    await expect(opening).toHaveAttribute("data-link-open-choice", "browser");
+    await sheet.locator('[data-link-open-option="hide"]').click();
+    await expect(opening).toHaveAttribute("data-link-open-choice", "hide");
     await expect(sheet.locator("[data-product-analytics]")).toHaveCount(0);
     await expect(appearance.locator("[data-interface-language]")).toBeVisible();
     await expect(appearance.locator("[data-theme-choice]")).toBeVisible();

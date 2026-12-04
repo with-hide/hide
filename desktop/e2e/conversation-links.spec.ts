@@ -17,6 +17,8 @@ import { finishNative } from "./native-teardown";
 const ADDRESS = "https://mail.naver.com/v2/read/0/108577";
 /** An address a plain click opens inside Hide: loopback, where nothing listens, so the page loads nothing from outside. */
 const INSIDE = "http://127.0.0.1:9/plain";
+/** A second such address, which the modifier opens inside Hide once the default browser is chosen. */
+const SWAPPED = "http://127.0.0.1:9/swapped";
 
 /** One more finished turn of the fixture's Claude session: the operator's words and the agent's answer in Markdown. */
 function appendTurn(fixture: FixtureRoot, sessionId: string, ask: string, answer: string): void {
@@ -36,7 +38,7 @@ test("a conversation's links open in Hide on a plain click and in the browser on
   try {
     const { fixture, run, daemon } = stack;
     const paneId = fixture.panes[0]!;
-    appendTurn(fixture, "fixture-one", "메일 링크 보여줘", ["메일 세 통을 찾았습니다.", "", `- 주소만: ${ADDRESS}?bare`, `- 꺾쇠: <${ADDRESS}?angle>`, `- 글: [${ADDRESS}?words](${ADDRESS}?words)`, `- 굵게: [**${ADDRESS}?shown**](${ADDRESS}?target)`, "- 참조: [보낸 메일][sent]", "- www: www.example.com/w", "- 메일: mail.naver@example.com", `- 로컬: ${INSIDE}`, "", `[sent]: ${ADDRESS}?reference`].join("\n"));
+    appendTurn(fixture, "fixture-one", "메일 링크 보여줘", ["메일 세 통을 찾았습니다.", "", `- 주소만: ${ADDRESS}?bare`, `- 꺾쇠: <${ADDRESS}?angle>`, `- 글: [${ADDRESS}?words](${ADDRESS}?words)`, `- 굵게: [**${ADDRESS}?shown**](${ADDRESS}?target)`, "- 참조: [보낸 메일][sent]", "- www: www.example.com/w", "- 메일: mail.naver@example.com", `- 로컬: ${INSIDE}`, `- 바꿈: ${SWAPPED}`, "", `[sent]: ${ADDRESS}?reference`].join("\n"));
     await withControl(daemon, (control) => control.until((rest) => agentIn(rest, paneId)?.session_id === "fixture-one" || undefined, "a ready thread reader"));
     const shell = await launchShell(run.env);
     app = shell.app;
@@ -103,6 +105,26 @@ test("a conversation's links open in Hide on a plain click and in the browser on
     await expect(page.locator("[data-browser-address]")).toHaveValue(INSIDE.replace(/^https?:\/\//, ""));
     await expect(page.locator("[data-browser-display]")).toHaveCount(1);
     expect(await opened()).toEqual(want);
+
+    // A mail address goes to the system's mail app on a plain click too: no View shows it.
+    await cover.locator(".cm-md-link", { hasText: "mail.naver@example.com" }).click();
+    want.push("mailto:mail.naver@example.com");
+    await expect.poll(opened).toEqual(want);
+
+    // Settings > General > Opening on the default browser swaps the two for a web address: a plain click goes to the
+    // system's browser, and the modifier opens it in Hide; a mail address still goes to the mail app.
+    await sendEvent(page, daemon, "link_open_set", { link_open: "browser" });
+    await link("words").click();
+    want.push(`${ADDRESS}?words`);
+    await expect.poll(opened).toEqual(want);
+    await cover.locator(".cm-md-link", { hasText: "mail.naver@example.com" }).click({ modifiers: ["ControlOrMeta"] });
+    want.push("mailto:mail.naver@example.com");
+    await expect.poll(opened).toEqual(want);
+    await cover.locator(".cm-md-link", { hasText: SWAPPED }).click({ modifiers: ["ControlOrMeta"] });
+    await expect(page.locator("[data-browser-address]")).toHaveValue(SWAPPED.replace(/^https?:\/\//, ""));
+    await expect(page.locator("[data-browser-display]")).toHaveCount(1);
+    expect(await opened()).toEqual(want);
+    await sendEvent(page, daemon, "link_open_set", { link_open: "hide" });
 
     const facts = { paneId, home: run.env.HOME, state: run.env.HIDE_STATE_DIR, opened: want, provider: "synthetic Claude record" };
     for (const theme of ["light", "dark"] as const) {
