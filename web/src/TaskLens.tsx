@@ -342,7 +342,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
     : own.kind === "automation"
       ? <SidebarAutomationRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
       : own.kind === "desk"
-        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} rest={own.group === null} slot inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} rest={own.group === null} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
         : <SidebarAutomationLookRow key={ownAskKey(own)} motionKey={askMotion(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
   const drawRows = (drawnRows: DrawnRow[]) => drawnRows.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
   // In 상태별 a section draws no box of its own, so its head sticks beside the

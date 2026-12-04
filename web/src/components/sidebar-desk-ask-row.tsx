@@ -60,11 +60,11 @@ export function AskFace({ bot }: { bot: DeskBot | null }) {
  * The line, drawn as a session's 내 차례 row is and with its moves (operator 2026-12-04, one interface for every
  * 내 차례 line): the same row body, a press that goes where it asks (its thread's replies, keyboard in the reply box),
  * and a right-click that opens the thread's one menu (`threadRowMenu`), whose `읽음으로 표시` is its 무시하기 and
- * `안 읽음으로 표시` its undo. In the 태스크 list (`slot`) the time gives way to `⋯` under the pointer, as a session
- * row's does (`RowTimeSlot`); a line read (`rest`) stands in 쉬는 중 with its turn mark dimmed and its line in a
+ * `안 읽음으로 표시` its undo. In the 태스크 list (`task`) it takes a 태스크 row's type, and the time gives way to `⋯` under the
+ * pointer, as a session row's does (`RowTimeSlot`); a line read (`rest`) stands in 쉬는 중 with its turn mark dimmed and its line in a
  * resting row's grey. `motionKey` names the row for a list that slides its rows (`ListMotion`).
  */
-export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, rest = false, slot = false, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string; rest?: boolean; slot?: boolean } & Record<`data-${string}`, string>) {
+export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, rest = false, task = false, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string; rest?: boolean; task?: boolean } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   // The thread's row, which its menu reads; a line whose row the section no longer carries has no menu.
@@ -94,8 +94,8 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           <AskFace bot={bot} />
         </>}
         head={<>
-          <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.title}</span>
-          {slot && row ? (
+          <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{ask.title}</span>
+          {task && row ? (
             <RowTimeSlot since={ask.since_unix_ms} label={label} title={ask.title} items={items} onSelect={select}
               elapsed={{ "data-desk-ask-elapsed": "true" }} menu={{ "data-desk-ask-menu": String(ask.thread) }} more={{ "data-desk-ask-more": String(ask.thread) }} />
           ) : (
@@ -105,7 +105,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
         </>}
       >
         <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline leading-(--size-sidebar-line-detail)">
-          <span className={cn("min-w-0 truncate text-caption", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{line}</span>
+          <span className={cn("min-w-0 truncate", task ? "text-micro" : "text-caption", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{line}</span>
         </span>
       </SessionRowBody>
     </li>

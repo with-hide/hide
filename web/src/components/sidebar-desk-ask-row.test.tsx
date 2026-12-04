@@ -63,7 +63,7 @@ it("opens its thread asking for the reply box's keyboard", async () => {
 const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1 });
 const threadsWith = (row: DeskThreadRow): DeskThreadsSection => ({ rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, active: 0 }, asking: [7], active: [], unread: row.unread, asks: [], unreadable: false });
 
-async function renderLine(one: DeskAsk, row: DeskThreadRow, props: { rest?: boolean; slot?: boolean }, send: (event: { kind: string; payload: unknown }) => boolean) {
+async function renderLine(one: DeskAsk, row: DeskThreadRow, props: { rest?: boolean; task?: boolean }, send: (event: { kind: string; payload: unknown }) => boolean) {
   await act(async () => {
     useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection, deskThreads: threadsWith(row) });
     root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={one} inset="0" actions={createActions(send as never)} {...props} /></ul></TooltipProvider>);
@@ -87,7 +87,7 @@ it("opens the thread's one menu on a right-click, whose 읽음으로 표시 read
 // mark dimmed and its line in a resting row's grey, where 안 읽음으로 표시 brings it back.
 it("draws the 태스크 row's time slot, and rests read with the turn mark dimmed and 안 읽음으로 표시 to undo", async () => {
   const sent: { kind: string; payload: unknown }[] = [];
-  await renderLine(ask("b2"), threadRowOf(false), { slot: true, rest: true }, (event) => { sent.push(event); return true; });
+  await renderLine(ask("b2"), threadRowOf(false), { task: true, rest: true }, (event) => { sent.push(event); return true; });
   expect(document.querySelector("[data-desk-ask-more='7']")).not.toBeNull();
   expect(document.querySelector("[data-desk-ask-rest='true'] [data-mark='turn']")?.getAttribute("data-mark-read")).toBe("true");
   expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-subtle-foreground");
