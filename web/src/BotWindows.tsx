@@ -54,7 +54,7 @@ export function BotSettingsPanel({ open, actions }: { open: BotSettingsOpen; act
   const [makeKey] = useState(resendKey);
   const words = useRefusalWords();
   // Only these settings close: a save answered after the operator moved on leaves where they went.
-  const close = () => useUiStore.getState().setDeskRoom((room) => (room.settings === open ? { ...room, settings: null } : room));
+  const close = () => actions.closeBotSettings(open);
   // The bot this window edits was deleted elsewhere: the window has nothing to edit.
   const gone = open.kind === "edit" && bot === null;
   useEffect(() => {
@@ -88,6 +88,9 @@ export function BotSettingsPanel({ open, actions }: { open: BotSettingsOpen; act
         return setError(words(answer.code));
       }
       makeKey.taken();
+      // The answer moves the room only while these settings still stand: once the operator went to a thread, another
+      // room or other settings, the made bot waits in the sidebar (review round 1, S3).
+      if (useUiStore.getState().deskRoom.settings !== open) return;
       close();
       // A new bot's room comes forward, as the press that made it asked for it (B4, B7).
       if (!bot) actions.openDeskBot(answer.value.bot);

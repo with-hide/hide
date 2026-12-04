@@ -19,7 +19,11 @@ const pending = new Map<number, { callback: () => void; delay: number }>();
 let now: number;
 let sequence: number;
 let remove: (() => void) | undefined;
-const actions = createActions(() => true);
+const sentEvents: { kind: string; payload: unknown }[] = [];
+const actions = createActions((event) => {
+  sentEvents.push(event as { kind: string; payload: unknown });
+  return true;
+});
 
 function emit(type: string, key: string, modifiers: { metaKey?: boolean; altKey?: boolean; ctrlKey?: boolean } = {}, target: unknown = null) {
   const event = { key, code: key === "Alt" ? "AltLeft" : key, metaKey: modifiers.metaKey ?? false, altKey: modifiers.altKey ?? false, ctrlKey: modifiers.ctrlKey ?? false, shiftKey: false, isComposing: false, keyCode: 0, target, preventDefault() {}, stopPropagation() {} } as unknown as KeyboardEvent;
@@ -86,6 +90,18 @@ describe("Desk with a session open beside it", () => {
     expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
     emit("keydown", "Escape");
     expect(useUiStore.getState().deskRoom.session).toBeNull();
+  });
+
+  // Review round 1, S2: Escape in the bot settings is their `‹ 개요`, from any of their fields: they go and 개요 stands
+  // there again, unfolded when ⚙ was pressed over a folded 개요.
+  it("takes the bot settings back to 개요, unfolded, from a field holding words", () => {
+    sentEvents.length = 0;
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: { glance_folded: true } } as unknown as DeskSection });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, settings: { kind: "edit", id: "hide" } } });
+    const field = Object.assign(new HTMLInputElement(), { value: "크리에이터", closest: (selector: string) => (selector === "[data-bot-settings]" ? {} : null) });
+    emit("keydown", "Escape", {}, field);
+    expect(useUiStore.getState().deskRoom.settings).toBeNull();
+    expect(sentEvents).toEqual([expect.objectContaining({ kind: "desk_lane", payload: { glance_folded: false } })]);
   });
 
   // PRD hide-bot-threads B11, review round 1: in a thread, Escape steps back once: from a session tab to the thread's

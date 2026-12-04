@@ -287,6 +287,8 @@ describe("a thread at the right", () => {
     expect(rightSide(edit, true), "a folded 개요 does not hide them").toBe("settings");
     expect(openSettings(thread, { kind: "create" }), "a new bot's stand in the room in front").toMatchObject({ bot: "b1", settings: { kind: "create" } });
     expect(stepBack(edit)).toMatchObject({ bot: "b2", settings: null });
+    // Over a folded 개요 nothing stands once they close: their way out (`actions.closeBotSettings`) unfolds it too.
+    expect(rightSide(stepBack(edit), true)).toBeNull();
     expect(rightSide(stepBack(edit), false)).toBe("glance");
     for (const moved of [openThread(edit, 3), openSession(edit, "p4"), openBot(edit, "b1"), closeSession(edit), leaveRoom(edit)]) expect(moved.settings).toBeNull();
   });

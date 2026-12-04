@@ -435,6 +435,47 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-glance-project='w-repo']")).not.toBeNull();
   });
 
+  // Review round 1, S2: the settings' `‹ 개요` and a save the core took bring 개요 back unfolded, as `‹ 개요` above a
+  // session does, when ⚙ was pressed with 개요 folded.
+  it("brings 개요 back unfolded when the settings opened over a folded 개요 go back or save", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots({ glance_folded: true }));
+    const unfolds = () => sent("desk_lane").filter((payload) => JSON.stringify(payload) === JSON.stringify({ glance_folded: false })).length;
+    await press("[data-desk-head-settings]");
+    expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
+    await press("[data-desk-glance-back]");
+    expect([useUiStore.getState().deskRoom.settings, unfolds()]).toEqual([null, 1]);
+    threadCalls.answer = (call) => ("bot_edit" in (call as DeskThreadCall) ? { ok: true, value: { bot: "hide" } } : call);
+    await press("[data-desk-head-settings]");
+    await press("[data-bot-settings-save]");
+    await settle();
+    expect([useUiStore.getState().deskRoom.settings, unfolds()]).toEqual([null, 2]);
+  });
+
+  // Review round 1, S3: the settings cover nothing, so the operator can leave them while a new bot's save waits; its
+  // answer then moves nothing, and the made bot waits in the sidebar.
+  it("leaves the thread the operator opened in front when a new bot's save is answered after they left the settings", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots({ glance_folded: true }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    let give: (answer: unknown) => void = () => undefined;
+    threadCalls.answer = (call) => ("bot_create" in (call as DeskThreadCall) ? new Promise((resolve) => { give = resolve; }) : call);
+    await act(async () => actions.openBotSettings({ kind: "create" }));
+    await act(async () => {
+      const name = document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "크리에이터");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("[data-bot-settings-save]");
+    await press("[data-desk-thread-open='1']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 1, settings: null });
+    const before = sent("desk_lane").length;
+    await act(async () => give({ ok: true, value: { bot: "b-new" } }));
+    await settle();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 1, settings: null });
+    expect(sent("desk_lane")).toHaveLength(before);
+  });
+
   it("holds drawing ③'s menu on a thread row, whose 대화창에 @로 넣기 puts the thread's chip at the end of the box written last (B12, B13)", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots());

@@ -638,7 +638,8 @@ export function installKeyboard(actions: Actions): () => void {
       // The bot settings go back to 개요 from any of their fields, as a closed window would (drawing ⑪).
       const inSettings = field?.closest("[data-bot-settings]") != null;
       if (ui().screen?.kind === "desk" && (room.session !== null || room.thread !== null || room.settings !== null) && (!field?.value || inSettings) && !inTerminal) {
-        actions.deskStepBack();
+        if (room.settings !== null) actions.closeBotSettings(room.settings);
+        else actions.deskStepBack();
         consume();
       }
       return;

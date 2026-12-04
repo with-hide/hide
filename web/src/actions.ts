@@ -3145,6 +3145,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((room) => openDeskSettings(room, open));
     },
 
+    /**
+     * The bot settings' `‹ 개요`, Escape in them, or a save the core took (drawing ⑪; review round 1, S2): only while
+     * `open` still stands at the room's right, they go and 개요 stands there again, unfolded, as `‹ 개요` above a
+     * session brings it; settings the operator already left move nothing.
+     */
+    closeBotSettings(open: BotSettingsOpen) {
+      if (ui().deskRoom.settings !== open) return;
+      this.deskGlanceBack();
+    },
+
     /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */
     deskCloseSession() {
       ui().setDeskRoom(closeDeskSession);
