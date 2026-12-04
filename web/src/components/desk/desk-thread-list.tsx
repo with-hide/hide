@@ -219,10 +219,6 @@ function RowPost({ thread, text, cut, unread }: { thread: number; text: string; 
   );
 }
 
-/**
- * Where a thread's sessions went (PRD Hide Bot 2 D-14, B10): the first registered project's name with `+n` for the
- * rest, after the counts; a press shows that project's threads alone (B11), the rest in its hint.
- */
 /** What a thread row's bar names of its projects: those other than its bot's start folder (drawing ⑫). */
 type RowNames = { add: boolean; projects: readonly NamedProject[] };
 

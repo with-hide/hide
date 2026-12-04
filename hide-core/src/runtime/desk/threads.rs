@@ -37,7 +37,6 @@ pub(super) const TITLE_CHARS: usize = 120;
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
 
-/// Every thread, by number, oldest first.
 /// The catalog's project ids at one record, read by [`GoneProjects::holds`].
 pub(super) struct GoneProjects {
     listed: HashSet<String>,
@@ -47,10 +46,11 @@ impl GoneProjects {
     /// Whether project `id` is one of this machine's the catalog no longer
     /// lists; a device's never is.
     pub(super) fn holds(&self, id: &str) -> bool {
-        !id.starts_with("remote:") && !self.listed.contains(id)
+        !crate::address::is_device_scoped(id) && !self.listed.contains(id)
     }
 }
 
+/// Every thread, by number, oldest first.
 pub(super) struct Threads {
     store: Option<ThreadStore>,
     next_number: u64,
@@ -1237,6 +1237,15 @@ impl Runtime {
     /// The newest threads but `thread`, which a new session of it is told
     /// of (D-04): each one's state, title and last reply's line, cut by the
     /// guide.
+    /// Whether one of bot `bot`'s threads records project `id`, the record
+    /// being the one owner of where a thread worked, a removed project too.
+    pub(super) fn desk_bot_records_project(&self, bot: &str, id: &str) -> bool {
+        self.desk
+            .threads
+            .lines()
+            .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
+    }
+
     pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();

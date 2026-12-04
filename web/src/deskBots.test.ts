@@ -97,7 +97,7 @@ describe("a bot's projects, case by case", () => {
     const named = rowProjectNames(row(0, "b1", projects), working, listed);
     return `${named.add ? "+ " : ""}${named.projects.map((one) => (one.gone ? `(${one.label})` : one.label)).join(", ")}`;
   };
-  const overview = (rows: DeskThreadRow[], working: { id: string; name: string } | null, listed: ReadonlyMap<string, string> = BOTH) => {
+  const overview = (rows: DeskThreadRow[], working: { id: string; name: string; gone: boolean } | null, listed: ReadonlyMap<string, string> = BOTH) => {
     const { projects, none } = roomProjects(rows, "b1", working, listed);
     return [...projects.map((one) => `${one.gone ? "(" : ""}${one.label}${one.working ? " 일하는 곳" : ""} ${one.count}${one.gone ? ")" : ""}`), ...(none > 0 ? [`없음 ${none}`] : [])];
   };
@@ -105,7 +105,7 @@ describe("a bot's projects, case by case", () => {
   it("1: working in creator, a row names hide-app alone with +, and 개요 lists creator first", () => {
     const rows = [row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR, APP]), row(4, "b1", [CREATOR])];
     expect(rows.map((one) => names(one.projects!, CREATOR.id))).toEqual(["", "", "+ hide-app", ""]);
-    expect(overview(rows, { id: CREATOR.id, name: "creator" })).toEqual(["creator 일하는 곳 4", "hide-app 1"]);
+    expect(overview(rows, { id: CREATOR.id, name: "creator", gone: false })).toEqual(["creator 일하는 곳 4", "hide-app 1"]);
   });
 
   it("2: with no working project, a row names every project it worked in, none for one that worked nowhere", () => {
@@ -117,8 +117,8 @@ describe("a bot's projects, case by case", () => {
   it("3: moved from creator to hide-app, old threads keep creator and name it, + only where they also worked in hide-app", () => {
     const rows = [row(5, "b1", [APP]), row(1, "b1", [CREATOR]), row(3, "b1", [CREATOR, APP]), row(2, "b1", [CREATOR])];
     expect(rows.map((one) => names(one.projects!, APP.id))).toEqual(["", "creator", "+ creator", "creator"]);
-    expect(overview(rows, { id: APP.id, name: "hide-app" })).toEqual(["hide-app 일하는 곳 2", "creator 3"]);
-    expect(overview([], { id: APP.id, name: "hide-app" }), "even with no thread").toEqual(["hide-app 일하는 곳 0"]);
+    expect(overview(rows, { id: APP.id, name: "hide-app", gone: false })).toEqual(["hide-app 일하는 곳 2", "creator 3"]);
+    expect(overview([], { id: APP.id, name: "hide-app", gone: false }), "even with no thread").toEqual(["hide-app 일하는 곳 0"]);
   });
 
   it("4: creator removed from Hide stays recorded, dimmed in 개요 and on a row that names it", () => {
@@ -126,6 +126,6 @@ describe("a bot's projects, case by case", () => {
     const rows = [row(6, "b1"), row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR]), row(4, "b1", [CREATOR])];
     expect(names([CREATOR], CREATOR.id, gone), "its own working project, gone or not, is never named").toBe("");
     expect(names([CREATOR], APP.id, gone)).toBe("(creator)");
-    expect(overview(rows, { id: CREATOR.id, name: "creator" }, gone)).toEqual(["(creator 일하는 곳 4)", "없음 1"]);
+    expect(overview(rows, { id: CREATOR.id, name: "creator", gone: true }, gone)).toEqual(["(creator 일하는 곳 4)", "없음 1"]);
   });
 });

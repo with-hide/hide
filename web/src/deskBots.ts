@@ -123,7 +123,7 @@ export type RoomProject = NamedProject & { count: number; working: boolean };
 export function roomProjects(
   rows: readonly DeskThreadRow[],
   bot: string,
-  working: { id: string; name: string } | null,
+  working: { id: string; name: string; gone: boolean } | null,
   listed: ListedProjects,
   picked: string | null = null,
 ): { projects: RoomProject[]; none: number } {
@@ -133,7 +133,8 @@ export function roomProjects(
     if (known) known.count += count;
     else counts.set(project.id, { ...named(project, listed), count, working: project.id === working?.id });
   };
-  if (working) add({ id: working.id, label: working.name }, 0);
+  // The start folder is gone as the core says, where a new thread starts in no project (review round 3).
+  if (working) counts.set(working.id, { ...named({ id: working.id, label: working.name }, listed), gone: working.gone, count: 0, working: true });
   let none = 0;
   for (const row of rows) {
     if (rowBot(row) !== bot) continue;
@@ -166,7 +167,7 @@ export type RoomGroup<Card, File> = { project: RoomProject | null; threads: Desk
 export function roomGroups<Card extends Pick<DeskJob, "project">, File>(
   rows: readonly DeskThreadRow[],
   bot: string,
-  working: { id: string; name: string } | null,
+  working: { id: string; name: string; gone: boolean } | null,
   listed: ListedProjects,
   picked: string | null,
   glance: { sessions: readonly Card[]; missions: readonly Card[]; files: readonly File[] },

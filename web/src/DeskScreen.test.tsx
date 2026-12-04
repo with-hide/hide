@@ -418,7 +418,11 @@ describe("Hide Bot's room", () => {
     const rows = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-project]")].map((row) => `${row.dataset.deskGlanceProject}${row.hasAttribute("data-desk-glance-project-gone") ? " gone" : ""}`);
     expect(rows(), "one thread each, by name").toEqual(["w-api gone", "w-repo"]);
     expect(document.body.querySelector("[data-desk-glance-project-files='w-api']")?.hasAttribute("disabled")).toBe(true);
-    await press("[data-desk-glance-project='w-repo'] button[aria-pressed]");
+    // Review round 3: a removed project's head still filters the room to its threads, which the core takes for a
+    // project one of the bot's threads records.
+    await press("[data-desk-glance-project-filter='w-api']");
+    expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: { kind: "project", id: "w-api" } } });
+    await press("[data-desk-glance-project-filter='w-repo']");
     expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: { kind: "project", id: "w-repo" } } });
     await show(withBots({ bot_filters: { hide: { kind: "project", id: "w-repo" } } }));
     expect(document.body.querySelector("[data-desk-head-filter]")?.textContent).toBe("repo");

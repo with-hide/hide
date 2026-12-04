@@ -131,7 +131,7 @@ it("stands one part per project, the start folder first, then by threads, then í
   const filters: (DeskBotFilter | null)[] = [];
   const files_: string[] = [];
   const threads: number[] = [];
-  const groups = roomGroups(rows, "b2", { id: "w-start", name: "start" }, listed, null, gathered, (one) => (one.checkout === "/app" ? "w-app" : null));
+  const groups = roomGroups(rows, "b2", { id: "w-start", name: "start", gone: false }, listed, null, gathered, (one) => (one.checkout === "/app" ? "w-app" : null));
   const projects = (filter: DeskBotFilter | null): GlanceProjects => ({ groups, filter, shown: null, opens: (id) => listed.has(id), onFilter: (next) => filters.push(next), onFiles: (id) => files_.push(id) });
   await render(panel(gathered, projects(null), { thread: (number) => threads.push(number) }));
   const heads = all("[data-desk-glance-project]");
@@ -158,15 +158,30 @@ it("stands one part per project, the start folder first, then by threads, then í
   const button = document.querySelector<HTMLElement>("[data-desk-glance-project-files='w-app']")!;
   expect(button.textContent).toBe("Files");
   await act(async () => button.click());
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-project='w-app'] [aria-pressed='false']")!.click());
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-project-filter='w-app']")!.click());
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-recent='4']")!.click());
   expect([files_, filters, threads]).toEqual([["w-app"], [{ kind: "project", id: "w-app" }], [4]]);
   // Filtered, only that project's part stands, pressed; its press clears the filter.
   document.body.innerHTML = "";
   await render(panel(gathered, projects({ kind: "no_project" })));
   expect(all("[data-desk-glance-project]").map((head) => [head.dataset.deskGlanceProject, head.dataset.deskGlanceProjectSelected])).toEqual([["none", "true"]]);
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-project='none'] [aria-pressed='true']")!.click());
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-project-filter='none']")!.click());
   expect(filters.at(-1)).toBeNull();
+});
+
+// Review round 3: a start folder Hide no longer lists (the core's `gone`) starts nothing there, so it does not say so.
+it("says nothing of starting in a start folder Hide no longer lists, where a new thread starts in no project", async () => {
+  const gathered = botGlance({ sessions: [], files: [], files_more: 0 }, [], "b2");
+  const start = (gone: boolean) => roomGroups([], "b2", { id: "w-start", name: "start", gone }, new Map(gone ? [] : [["w-start", "start"]]), null, gathered, () => null);
+  const quiet = (gone: boolean): GlanceProjects => ({ groups: start(gone), filter: null, shown: null, opens: () => !gone, onFilter: null, onFiles: () => undefined });
+  await render(panel(gathered, quiet(true)));
+  const head = document.querySelector<HTMLElement>("[data-desk-glance-project='w-start']")!;
+  expect(head.dataset.deskGlanceProjectGone).toBe("true");
+  expect(head.querySelector("[data-desk-glance-project-working]")).not.toBeNull();
+  expect(head.querySelector("[data-desk-glance-start]")).toBeNull();
+  document.body.innerHTML = "";
+  await render(panel(gathered, quiet(false)));
+  expect(document.querySelector("[data-desk-glance-project='w-start'] [data-desk-glance-start]")).not.toBeNull();
 });
 
 // Review round 2: the core keeps a file once per thread that opened it, so each thread's chips keep it.

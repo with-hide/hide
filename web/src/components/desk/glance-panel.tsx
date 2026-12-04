@@ -146,11 +146,12 @@ function ProjectPart({ group, projects, selected, names, threadLabel, onThread, 
   const label = project?.label ?? t("deskBots.filter.none");
   const gone = project?.gone ?? false;
   const press = onFilter ? () => onFilter(selected ? null : project ? { kind: "project", id: project.id } : { kind: "no_project" }) : null;
-  const waiting = project?.working && threads.length + sessions.length + missions.length + files.length === 0;
+  // A start folder Hide no longer lists starts nothing there: a new thread starts in no project (review round 3).
+  const waiting = project?.working && !gone && threads.length + sessions.length + missions.length + files.length === 0;
   return (
     <section className="border-b border-border px-xs pb-sm pt-xs" aria-label={label} data-desk-glance-project={id || "none"} data-desk-glance-project-selected={selected ? "true" : undefined} data-desk-glance-project-gone={gone ? "true" : undefined}>
       <div className={cn("relative flex h-(--size-control) items-center gap-xs rounded-sm px-xs text-body", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : press && "hover:bg-accent")}>
-        {press ? <RowOverlayButton aria-label={t("deskBots.project.filter", { name: label })} aria-pressed={selected} hover={false} className="rounded-sm" onClick={press} /> : null}
+        {press ? <RowOverlayButton aria-label={t("deskBots.project.filter", { name: label })} aria-pressed={selected} hover={false} className="rounded-sm" data-desk-glance-project-filter={id || "none"} onClick={press} /> : null}
         <span className={cn("pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs font-semibold", project ? "text-foreground" : "text-muted-foreground", gone && "text-muted-foreground opacity-(--opacity-dimmed)")}>
           <span className="min-w-0 truncate">{label}</span>
           {project?.working ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-project-working="true">{t("desk.glance.working")}</Badge> : null}

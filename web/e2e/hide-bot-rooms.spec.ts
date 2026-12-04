@@ -188,7 +188,7 @@ test("filters the room's threads by a project in 개요 through the core and lis
     await expect(page.locator("[data-desk-glance-project='none'] [data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "2");
     await screenshot(page, "hide-bot-rooms-projects");
 
-    await fixture.locator("[aria-pressed='false']").first().click();
+    await fixture.locator("[data-desk-glance-project-filter]").click();
     await expect(rows).toHaveCount(1);
     await expect(rows).toHaveAttribute("data-desk-thread-row", "1");
     await expect(page.locator("[data-desk-head-filter]")).toContainText("fixture");

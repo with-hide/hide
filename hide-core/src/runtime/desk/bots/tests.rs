@@ -1722,8 +1722,9 @@ fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
 
 /// PRD Hide Bot 2 B3, B11: the sidebar's bot section's fold and each
 /// room's project filter are the lane's, the same in every window and
-/// after a restart; a filter names a live bot and a registered project, a
-/// `null` clears it, and a bot's delete takes its filter with it.
+/// after a restart; a filter names a live bot and a registered project or one
+/// the bot's threads record, a `null` clears it, and a bot's delete takes its
+/// filter with it.
 #[test]
 fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     let root = tempfile::tempdir().unwrap();
@@ -1759,6 +1760,30 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         "desk_lane",
         filter("b1", json!({"kind": "project", "id": "ws-none"}))
     ));
+    // A project the catalog no longer lists that one of the bot's threads
+    // records is still its threads' filter; another bot's room refuses it.
+    let thread = post(&mut runtime, Some("b1"), "옛 일").unwrap()["thread"]
+        .as_u64()
+        .unwrap();
+    let gone = crate::desk::thread_store::ThreadProject {
+        id: "ws-gone".into(),
+        label: "gone".into(),
+    };
+    assert!(runtime.desk.threads.record_project(thread, gone, |_| false));
+    let removed = json!({"kind": "project", "id": "ws-gone"});
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", removed.clone())
+    ));
+    assert!(event(&mut runtime, "desk_lane", filter("b1", removed)));
+    assert_eq!(
+        runtime.desk.stored.lane.bot_filters.get("b1"),
+        Some(&crate::model::DeskBotFilter::Project {
+            id: "ws-gone".into()
+        })
+    );
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
     let lane = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
     };
