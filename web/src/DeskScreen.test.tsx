@@ -505,10 +505,11 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-thread-delete='1']"), "its own answer closes it").toBeNull();
   });
 
-  // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the head names the bot, its agent and model once;
-  // the first post stands whole with `답글 N` under it; every message stands at the left with its face, a writer's
-  // messages under five minutes apart grouped, and a model change is a line between messages that ends a group.
-  it("names the agent once in the head, and draws the replies as grouped messages under the first post", async () => {
+  // Doop `가독성 (Slack처럼) 12-03` (ThreadMsg, FeedDivider `count`): the first post stands whole with `답글 N` under it;
+  // every message stands at the left with its face, a writer's messages under five minutes apart grouped, and a model
+  // change is a line between messages that ends a group. Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦: no line over the
+  // tabs names the bot, its agent or its model; the reply box's agent bar names the agent.
+  it("names the agent in the reply box's bar, not over the tabs, and draws the replies as grouped messages under the first post", async () => {
     const at = new Date(2026, 11, 3, 9, 0).getTime();
     const minute = 60_000;
     const reply = (id: number, ms: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: `reply ${id}`, at_ms: ms, state: "done", thought_ms: null, mentions: [], missions: [] });
@@ -520,8 +521,10 @@ describe("Hide Bot's room", () => {
       reply(6, at + 21 * minute),
     ];
     await render(desk(), undefined, thread(items, { row: { replies: 3 } }));
-    const head = document.body.querySelector(`${OPEN} [data-desk-thread-head]`)!;
-    expect(head.querySelector("[data-desk-thread-agent='claude']")?.textContent).toContain("Claude Code");
+    const top = document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-top]`)!;
+    expect(top.previousElementSibling, "the tab strip is the thread's top").toBeNull();
+    expect(top.textContent).not.toContain("Claude");
+    expect(document.body.querySelector(`${OPEN} [data-desk-agent-bar] [data-desk-bar='agent']`)?.textContent).toContain("Claude Code");
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-count]`)?.textContent).toBe("3 replies");
     const messages = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message]`)].map((one) => `${one.dataset.deskMessage}${one.dataset.deskMessageGrouped ? "+" : ""}`);
     expect(messages, "first post, two replies a minute apart, my reply, then a reply past the model line").toEqual(["me", "bot", "bot+", "me", "bot"]);

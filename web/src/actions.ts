@@ -1,5 +1,5 @@
 import { checkoutAtRoot } from "./snapshot";
-import { projectCheckout } from "./projects";
+import { projectCheckout, projectPlace } from "./projects";
 import type { PhoneAsk } from "./mobile/protocol";
 import { deviceConnected, readsHere } from "./devices";
 import { samePull } from "./codeHost";
@@ -103,7 +103,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -3107,10 +3107,24 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskToggleExplorer() {
       const room = ui().deskRoom;
+      // On a thread's replies tab it is that tab's `파일`, which knows the thread's projects (Doop 12-04 ⑨, 3).
+      if (ui().screen?.kind === "desk" && !room.session && room.thread !== null) return ui().requestDeskFiles();
       if (ui().screen?.kind !== "desk" || !room.session) return diagnostic("desk explorer: no session open beside Desk");
       if (!room.explorer && !checkoutOfPane(rest(), room.session)) return diagnostic("desk explorer: the session's checkout is not listed");
       const tabs = deskTabCount(deskViewOf(rest()));
       ui().setDeskRoom((now) => toggleDeskExplorer(now, tabs));
+    },
+
+    /**
+     * The replies tab's `파일` (Doop 12-04 ⑨, 3): the Explorer of `project`'s own folder, one the thread's sessions went
+     * to, in the desk's tool column, or that column closed. A project the catalog no longer lists opens nothing.
+     */
+    deskToggleThreadFiles(project: string) {
+      const room = ui().deskRoom;
+      if (ui().screen?.kind !== "desk" || room.session || room.thread === null) return diagnostic("desk files: no thread's replies open beside Desk");
+      if (room.folder !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the thread's project is not listed");
+      const tabs = deskTabCount(deskViewOf(rest()));
+      ui().setDeskRoom((now) => toggleThreadFiles(now, project, tabs));
     },
 
     /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */

@@ -16,6 +16,24 @@ vi.mock("./PaneConversation", () => ({ PaneConversation: ({ paneId }: { paneId: 
 vi.mock("./terminals", async (original) => ({ ...await original<typeof import("./terminals")>(), attachTerminal: () => () => {}, setTextScale: () => {}, requestView: () => {} }));
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
+// What the session made is drawn by its own parts, each tested beside it; the order test stands each in as a marker.
+const made = vi.hoisted(() => ({ on: false }));
+vi.mock("./ViewComments", async (original) => {
+  const real = await original<typeof import("./ViewComments")>();
+  return {
+    ...real,
+    usePaneViewRows: (paneId: string) => { const rows = real.usePaneViewRows(paneId); return made.on ? [{} as never] : rows; },
+    PaneViews: (props: Parameters<typeof real.PaneViews>[0]) => (made.on ? <span data-made="views" /> : <real.PaneViews {...props} />),
+  };
+});
+vi.mock("./PaneMissionChip", async (original) => {
+  const real = await original<typeof import("./PaneMissionChip")>();
+  return { ...real, PaneWorkChip: (props: Parameters<typeof real.PaneWorkChip>[0]) => (made.on ? <span data-made="work" /> : <real.PaneWorkChip {...props} />) };
+});
+vi.mock("./PaneHeaderBand", async (original) => {
+  const real = await original<typeof import("./PaneHeaderBand")>();
+  return { ...real, PanePrChip: (props: Parameters<typeof real.PanePrChip>[0]) => (made.on ? <span data-made="pr" /> : <real.PanePrChip {...props} />) };
+});
 const savedShell = useShellStore.getState();
 const savedUi = useUiStore.getState();
 afterEach(() => {
@@ -98,4 +116,17 @@ it("stacks the turn row in two lines over the conversation as over the terminal"
     await conversation(true);
     expect(rows(container)[0]?.getAttribute("data-pane-turn-row-mode")).toBe("two_lines");
   } finally { await unmount(); }
+});
+
+// Operator decision 2026-12-04 (Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦): the pane head reads what its session
+// made in the order a Hide Bot thread's rows draw it.
+it("draws what the session made in one order: its views, then its work chip, then its PR mark", async () => {
+  made.on = true;
+  const { container, unmount } = await mount("off");
+  try {
+    expect([...container.querySelectorAll<HTMLElement>("[data-made]")].map((part) => part.dataset.made)).toEqual(["views", "work", "pr"]);
+  } finally {
+    made.on = false;
+    await unmount();
+  }
 });
