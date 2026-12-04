@@ -1720,7 +1720,8 @@ fn projected_agent(
             agents::definition(catalog, &agent.kind)
                 .map_or_else(|| agent.kind.clone(), agents::kind_name),
         ),
-        agent_status: agent.live.screen(),
+        agent_status: agent.live.status.screen(),
+        inferred_blocker: agent.live.inferred_blocker,
         agent_session: agent
             .session
             .as_ref()

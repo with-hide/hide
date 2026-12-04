@@ -41,10 +41,7 @@ use hide_node_link::panes::HookTurn;
 /// [`Screen::takes_keys`]); a place that needs to know whether the agent
 /// works reads the turn instead.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Screen {
-    status: Option<String>,
-    inferred_blocker: bool,
-}
+pub struct Screen(Option<String>);
 
 /// Kept as the engine named it, and as `unknown` where it named nothing, in
 /// a watch saved to the ledger (`delivery::watch::Watch::last_status`).
@@ -79,23 +76,11 @@ impl Screen {
     /// The state the engine reported, as it reported it: made only where
     /// the engine's answer enters the core.
     pub(crate) fn reported(status: Option<String>) -> Self {
-        Self {
-            status: status.filter(|status| status != "unknown"),
-            inferred_blocker: false,
-        }
-    }
-
-    /// A blocked status from a fallback rule without a visible blocker.
-    /// Input safety still treats the screen as blocked.
-    pub(crate) fn inferred_blocker() -> Self {
-        Self {
-            status: Some("blocked".to_owned()),
-            inferred_blocker: true,
-        }
+        Self(status.filter(|status| status != "unknown"))
     }
 
     fn named(&self) -> Option<&str> {
-        self.status.as_deref()
+        self.0.as_deref()
     }
 
     /// The engine reads the agent working.
@@ -347,7 +332,7 @@ pub(crate) fn screen_for_record_reader(_: RecordReader, screen: &Screen) -> Scre
 /// session's native state (`hide session show`'s `native_state`, a CLI
 /// contract), for the record's reader that writes it.
 pub(crate) fn screen_word_for_ledger(_: RecordReader, screen: &Screen) -> Option<String> {
-    screen.status.clone()
+    screen.0.clone()
 }
 
 /// Whether a pane beside the ones a close takes may still be closed with
@@ -815,7 +800,7 @@ pub(super) fn background_pending(hook: &Hook, facts: Option<&RowFacts>) -> bool 
 
 /// Whether a stopped turn's background work outranks an inferred blocker.
 fn background_beats_inference(agent: &SessionAgentPayload) -> bool {
-    if !screen(agent).inferred_blocker {
+    if !agent.inferred_blocker {
         return false;
     }
     let stopped = match hook_turn(agent) {

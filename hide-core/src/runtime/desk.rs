@@ -3670,33 +3670,22 @@ mod tests {
 
     #[test]
     fn background_work_quiets_an_inferred_blocker_and_preserves_real_asks_to_both_parents() {
-        use crate::agent_state::agent_turn::Screen;
         use hide_node_link::panes::HookTurn;
 
-        for (screen, hook, session_ask, tells_parent) in [
-            (
-                Screen::inferred_blocker(),
-                Some(HookTurn::Done),
-                false,
-                false,
-            ),
-            (Screen::inferred_blocker(), None, false, false),
-            (
-                Screen::inferred_blocker(),
-                Some(HookTurn::Waiting),
-                false,
-                true,
-            ),
-            (Screen::inferred_blocker(), Some(HookTurn::Done), true, true),
-            ("blocked".into(), Some(HookTurn::Done), false, true),
-            ("blocked".into(), None, false, true),
+        for (inferred, hook, session_ask, tells_parent) in [
+            (true, Some(HookTurn::Done), false, false),
+            (true, None, false, false),
+            (true, Some(HookTurn::Waiting), false, true),
+            (true, Some(HookTurn::Done), true, true),
+            (false, Some(HookTurn::Done), false, true),
+            (false, None, false, true),
         ] {
-            assert_background_wait_notice(screen, hook, session_ask, tells_parent);
+            assert_background_wait_notice(inferred, hook, session_ask, tells_parent);
         }
     }
 
     fn assert_background_wait_notice(
-        screen: crate::agent_state::agent_turn::Screen,
+        inferred: bool,
         hook: Option<hide_node_link::panes::HookTurn>,
         session_ask: bool,
         tells_parent: bool,
@@ -3716,7 +3705,7 @@ mod tests {
         .unwrap();
         runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
         let mut child = payload.agents[1].clone();
-        child.agent_status = screen;
+        child.inferred_blocker = inferred;
         child.hook = Hook::reported(hook, false);
         let record = Record::read(
             Some(2),

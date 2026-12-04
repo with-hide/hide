@@ -380,7 +380,7 @@ pub(super) struct Live {
     pub(super) status: Status,
     /// Blocked by a fallback rule without a visible prompt or a program report.
     pub(super) inferred_blocker: bool,
-    /// One more each time its status changed, from the engine's own count.
+    /// One more each time its state or blocker evidence changed.
     pub(super) seq: u64,
     /// The sequence its current stop finished work at, while it rests after
     /// working.
@@ -390,16 +390,6 @@ pub(super) struct Live {
     /// came with them. What a report of another session is judged by
     /// ([`runs_inside`]).
     pub(super) reporter: Option<Vec<ExecProcess>>,
-}
-
-impl Live {
-    pub(super) fn screen(&self) -> crate::agent_state::agent_turn::Screen {
-        if self.inferred_blocker {
-            crate::agent_state::agent_turn::Screen::inferred_blocker()
-        } else {
-            self.status.screen()
-        }
-    }
 }
 
 impl PaneAgent {
@@ -1340,8 +1330,6 @@ mod tests {
 
     #[test]
     fn a_visible_dialog_or_program_report_replaces_an_inferred_blocker() {
-        use crate::agent_state::agent_turn::Screen;
-
         let catalog = catalog();
         let definition = definition(&catalog, "claude-code").unwrap();
         let rules = &definition.screen.as_ref().unwrap().rules;
@@ -1378,15 +1366,13 @@ mod tests {
             let mut pane = Pane::new();
             pane.facts(facts(earlier_output, None));
             let agent = pane.agent.as_ref().unwrap();
-            assert_eq!(agent.live.screen(), Screen::inferred_blocker());
+            assert!(agent.live.inferred_blocker);
             let inferred_at = agent.live.seq;
 
             assert!(pane.facts(confirmed).changed);
             let agent = pane.agent.as_ref().unwrap();
-            assert_eq!(
-                agent.live.screen(),
-                Screen::reported(Some("blocked".into()))
-            );
+            assert!(!agent.live.inferred_blocker);
+            assert_eq!(agent.live.status, Status::Blocked);
             assert!(agent.live.seq > inferred_at);
         }
     }
