@@ -1,6 +1,6 @@
 # Pane commands, worktree removal and verification
 
-- Code: `hide-core/src/pane_command.rs`, `hide-core/src/runtime/pane_command.rs`, `hide-core/src/worktree_command.rs`, `hide-core/src/coordination/identity_wait.rs`, `hided/src/pane_cli.rs`
+- Code: `hide-core/src/pane_command.rs`, `hide-core/src/runtime/pane_command.rs`, `hide-core/src/worktree_command.rs`, `hide-core/src/coordination/identity_wait.rs`, `hided/src/pane_cli.rs`, `hide-agent-adapter/src/composer.rs`
 - Index: [delivery.md](../delivery.md)
 
 ### A registration that waits for its agent's session
@@ -41,6 +41,9 @@ The daemon admits the caller's pane and checkout on the core's owner thread (`Ru
 
 - They reach the pane the id names: a bare pane id is a pane of the caller's machine, `remote:<device>:pane:<id>` a pane this core runs on a device, and `core:<device>:pane:<id>` or `core:<device>:agent:<id>` one another machine's own core keeps, which is read by that core and never typed into ([Another machine's agents](ps-and-machines.md#another-machines-agents)); `hide ps` and `hide agent list` print each pane in the form that reaches it, to pass as written; an agent is named as a letter's target is, by its name, registration id or pane, and two agents of one name are `target_ambiguous`.
 - A read prints the pane's last 120 lines unwrapped and without styling (`recent_unwrapped`), at most 2,000 (`lines_out_of_range` past it); `--json` prints the answer line `{"ok":true,"value":{"pane","text","truncated"}}` instead.
+  Plain text drops the style that tells what an agent drew in its own empty input box, the next prompt Claude Code suggests (dim) or Grok predicts (italic) and Codex's `Ask Codex to do anything`, from words someone typed, and an agent that read such a suggestion as the operator's typing told the operator so (operator report 2026-12-04).
+  So a read of an agent's pane, `hide agent read` too, judges its visible screen by the agent's composer declaration, the one that reads a composer empty for a letter's bell ([Reading the composer](bell-and-composer.md#reading-the-composer)), and names that text apart as `suggestion` (`Composer::drawn`), leaving `text` as the screen shows it; the plain read prints the text and then `[hide] The input box is empty: the agent drew "<suggestion>" in it itself; nobody typed it.`
+  A composer that holds anything typed, pasted or taken, an agent with no composer declaration, and a screen that could not be read whole name none; the read answers without it.
   `hide pane read <pane> --source visible --format ansi [--json]` reads the whole visible screen with its physical rows and styling through the engine's existing `read_screen` operation, without taking over its terminal connection.
   Both options are required together, and this whole-screen form refuses `--lines`; the ordinary read and `hide agent read` keep their defaults.
 - `hide pane send` types the text, then presses the keys in order, then Enter, and answers `{"pane","text_sent","keys_sent","enter_sent"}`: what the engine took, never what the agent did with it (`enter_sent` is an Enter written, not a prompt taken).

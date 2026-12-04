@@ -1,6 +1,6 @@
 # Notices, persistence and watches
 
-- Code: `hide-core/src/runtime/status_cells.rs`, `hide-core/src/runtime/child_ends.rs`, `hide-core/src/delivery/store.rs`, `hide-core/src/delivery/ledger.rs`, `hide-core/src/delivery/watch.rs`, `hide-core/src/delivery/worker.rs`
+- Code: `hide-core/src/runtime/status_cells.rs`, `hide-core/src/runtime/child_ends.rs`, `hide-core/src/agent_state/turn.rs`, `hide-core/src/delivery/store.rs`, `hide-core/src/delivery/ledger.rs`, `hide-core/src/delivery/watch.rs`, `hide-core/src/delivery/worker.rs`
 - Index: [delivery.md](../delivery.md)
 
 ## Hide's notices are status cells
@@ -30,7 +30,9 @@ Known limit: the cells of the notices judged in memory (a blocked child, an unco
 
 ## A child that ends without a word
 
-A delegated child whose turn finished or stopped with nothing of its own still running (`agent_state::turn::turn_end`, over the rest rule `rests_on_nothing` a mission's stopped worker shares), and that sent its parent no report, request, block or reply during that turn (`Letter::rings`), is told to its parent once per turn (`hide-core/src/runtime/child_ends.rs`, operator decision 2026-12-03); the watch's quiet warning twenty minutes on stays as it is.
+A delegated child whose turn finished or stopped with nothing of its own still running (`agent_state::turn::turn_end`, over `turn::turn_over`, the rest rule `rests_on_nothing` a mission's stopped worker reads but for a question read from the turn's words, below), and that sent its parent no report, request, block or reply during that turn (`Letter::rings`), is told to its parent once per turn (`hide-core/src/runtime/child_ends.rs`, operator decision 2026-12-03); the watch's quiet warning twenty minutes on stays as it is.
+A question Hide read from the words of a turn that ended, Hide AI's end judged a question or a question of the session's record the core laid on its resting row (`turn::asked_in_words`), is what that turn said, not a prompt the child holds: it neither holds the end nor wakes the parent again, so a parent, a Hide Bot thread or an agent in a pane alike, hears each turn once, by the child's own letter in it or else by this end, whether the reading lands before the end is seen or after (mission-130 child-rewake, operator report 2026-12-04: a thread's session that reported its turn woke the thread again as blocked at a prompt for the two decisions Hide AI read in its last words).
+A question the agent asks with its own prompt holds its turn open (`TurnPhase::Asking`) and reaches the parent as a blocked child does, and a plan review the core lays is its own question and still holds the end.
 A program that ended mid-turn counts too: a pane that goes, or that the operator closes though Reopen closed keeps its registration, while its row still works and asks nothing (`turn::exited_mid_turn`) is an end told as exited.
 A rest while input Hide sent the child waits for the child's own record of it (its brief or a letter's bell, `delivery::typed::awaits_record`) is no end: an agent can show its last turn's end for a moment after the input arrived and before it set to work (Codex CLI, verified twice).
 An end waits while anything below the child in the registrations' lineage still works or asks, an ended registration in the middle included; a registration with no row counts as at rest only when a read of its machine shows the pane went, or when this core saw its agent there and a later read shows a shell or a different identified session.
