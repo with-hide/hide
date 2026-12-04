@@ -667,7 +667,7 @@ class Scenario:
     def thread_desk(self):
         """A Hide Bot thread's own desk holding a page of dev-proj's HTML file
         on mini, as the operator's press in that thread opens one
-        (`desk_view_open` naming its `thread`): the desk store keeps it under
+        (`desk_view_open` of the file, naming its `thread`): the desk store keeps it under
         the thread (`thread_views[].views`), the page's `origin.device_id`
         naming the device that serves it. Desk is switched on first, as its
         settings switch does, and the thread is a post to Hide Bot; the press
@@ -688,7 +688,8 @@ class Scenario:
         subprocess.run(["ssh", ALIAS, f"printf '<title>release state</title>\\n' > {DEVICE_REPO}/report.html"], check=True)
         workspace, checkout = self.checkout(self.daemon.snapshot(), True, DEVICE_REPO)
         self.send("desk_front", {"thread": thread})
-        self.send("desk_view_open", {"thread": thread, "kind": "page", "workspace_id": workspace["id"],
+        # An HTML file pressed opens as its page, loading from its checkout on mini.
+        self.send("desk_view_open", {"thread": thread, "kind": "file", "workspace_id": workspace["id"],
                                      "checkout_id": checkout["id"], "path": f"{DEVICE_REPO}/report.html",
                                      "device_id": self.device})
 
