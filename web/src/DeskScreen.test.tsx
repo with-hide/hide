@@ -459,7 +459,7 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-glance-project='w-repo']")).not.toBeNull();
   });
 
-  // #3553 review round 3, 3: a quiet bot whose threads all fell out of the section's newest rows still stands every
+  // PR 3553 review round 3, 3: a quiet bot whose threads all fell out of the section's newest rows still stands every
   // project in its 개요, with the core's counts, and its start folder says nothing of starting there.
   it("stands a quiet bot's projects in 개요 from the core's parts though none of its threads is among the rows", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));

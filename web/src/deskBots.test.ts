@@ -112,7 +112,7 @@ describe("a bot's projects, case by case", () => {
   });
 });
 
-// #3553 review round 3, 3: 개요 is the core's parts of the bot as they come (`desk_threads.bots[].parts`), then a
+// PR 3553 review round 3, 3: 개요 is the core's parts of the bot as they come (`desk_threads.bots[].parts`), then a
 // project only a session, a mission or a file lies in, then 프로젝트 없음.
 describe("개요's groups", () => {
   const part = (project: DeskThreadProject | null, start: boolean, threads: number, recent: number[] = []): DeskBotPart => ({

@@ -184,7 +184,7 @@ it("says nothing of starting in a start folder Hide no longer lists, where a new
   expect(document.querySelector("[data-desk-glance-project='w-start'] [data-desk-glance-start]")).not.toBeNull();
 });
 
-// #3553 review round 3, 3: 개요 draws a project's threads as the core counts them over every thread of the bot, not
+// PR 3553 review round 3, 3: 개요 draws a project's threads as the core counts them over every thread of the bot, not
 // over the rows a window holds: a quiet bot whose threads are older than the section's rows keeps its projects, its
 // counts and its start folder's threads, and `› n개 더` opens the rest the core lists.
 it("draws each project's threads as the core counts them, past the rows the window holds, and opens the rest it lists", async () => {
