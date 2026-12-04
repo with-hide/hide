@@ -64,7 +64,38 @@ function selectionIn(box: HTMLElement): { start: number; end: number } | null {
   return { start: offsetOf(box, range.startContainer, range.startOffset), end: offsetOf(box, range.endContainer, range.endOffset) };
 }
 
-/** Puts the caret at `caret` in the draft's text: inside a text node, or just before or after a chip. */
+/** Where the caret's line is drawn. A caret on an empty line or beside a chip has no rect of its own, so the node standing after it, or else before it, is measured, whatever kind it is. */
+function caretRect(range: Range): DOMRect | undefined {
+  const own = range.getClientRects()[0];
+  if (own) return own;
+  const { startContainer: container, startOffset: offset } = range;
+  const beside = range.cloneRange();
+  if (container instanceof Text && offset < container.length) {
+    beside.setEnd(container, offset + 1);
+    return beside.getClientRects()[0];
+  }
+  const after = container instanceof Text ? container.nextSibling : container.childNodes[offset];
+  const node = after ?? (container instanceof Text ? container.previousSibling : container.childNodes[offset - 1]);
+  if (!node) return undefined;
+  beside.selectNode(node);
+  const rects = beside.getClientRects();
+  return after ? rects[0] : rects[rects.length - 1];
+}
+
+/** Scrolls the box, and nothing around it, just enough to show the caret's line: the browser does so for its own typing, never for a caret placed from code. */
+function revealCaret(box: HTMLElement, range: Range) {
+  if (box.scrollHeight <= box.clientHeight) return;
+  const caret = caretRect(range);
+  if (!caret) return;
+  const view = box.getBoundingClientRect();
+  const { paddingTop, paddingBottom } = getComputedStyle(box);
+  const under = caret.bottom - (view.bottom - parseFloat(paddingBottom));
+  const over = view.top + parseFloat(paddingTop) - caret.top;
+  if (under > 0) box.scrollTop += under;
+  else if (over > 0) box.scrollTop -= over;
+}
+
+/** Puts the caret at `caret` in the draft's text: inside a text node, or just before or after a chip, and shows its line. */
 function placeCaret(box: HTMLElement, caret: number) {
   const selection = document.getSelection();
   if (!selection) return;
@@ -106,6 +137,7 @@ function placeCaret(box: HTMLElement, caret: number) {
   range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);
+  revealCaret(box, range);
 }
 
 /**

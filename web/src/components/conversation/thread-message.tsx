@@ -87,7 +87,8 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
  * the message lights unbroken, and its time in the face column on hover only when `timed`. `lit`, the pointer is
  * somewhere in its message (`useMessageHover`), which `onHover` tells. `ends`, the next row does not join it, so the message keeps its room below:
  * a message has room above and below, and two messages stand that room twice apart (Doop ThreadMsg; operator
- * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights.
+ * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights, at half a
+ * row's hover (`--message-hover`), since it lights many lines at once.
  */
 export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, children, ...data }: {
   face: ReactNode;
@@ -105,7 +106,7 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
 } & Record<`data-${string}`, string | undefined>) {
   return (
     <div
-      className={cn("group/message relative data-[lit=true]:bg-accent", MESSAGE_GRID, grouped ? room : "pt-sm", ends && "pb-sm")}
+      className={cn("group/message relative data-[lit=true]:bg-message-hover", MESSAGE_GRID, grouped ? room : "pt-sm", ends && "pb-sm")}
       data-lit={lit ? "true" : undefined}
       onPointerEnter={onHover ? () => onHover(true) : undefined}
       onPointerLeave={onHover ? () => onHover(false) : undefined}

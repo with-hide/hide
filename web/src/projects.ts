@@ -13,7 +13,7 @@ import type { TFunction } from "i18next";
 import { githubFailureText } from "./githubFailure";
 import { agentGroupTitle, type AgentGroup, type ListedAgent } from "./navigation";
 import { badgeWord, checksWord, PR_LOOK, reviewWord, settled, staleness } from "./prMark";
-import type { Checkout, MarkCounts, PrState, PullRequest, RecentCheckout, SnapshotRest, Workspace } from "./snapshot";
+import { catalogWorkspaces, type CheckoutPlace, type Checkout, type MarkCounts, type PrState, type PullRequest, type RecentCheckout, type SnapshotRest, type Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
 
 /** Return to this device's last usable checkout, then its primary, then row order. */
@@ -25,6 +25,17 @@ export function projectCheckout(workspace: Workspace, recent: readonly RecentChe
     if (checkout) return checkout;
   }
   return usable.find((checkout) => checkout.is_primary) ?? usable[0] ?? null;
+}
+
+/**
+ * The project of catalog id `workspaceId` at its home checkout (`projectCheckout` with no visit), with its machine: the
+ * folder a Hide Bot thread's replies tab lists for a project its sessions went to (Doop 12-04 ⑨, 3). Null when the
+ * catalog does not list the project or it has no checkout on disk.
+ */
+export function projectPlace(rest: SnapshotRest | null, workspaceId: string): CheckoutPlace | null {
+  const workspace = catalogWorkspaces(rest).find((one) => one.id === workspaceId);
+  const checkout = workspace ? projectCheckout(workspace) : null;
+  return workspace && checkout ? { device: workspace.device_id, workspace: workspace.id, checkout } : null;
 }
 
 export type ProjectRow =

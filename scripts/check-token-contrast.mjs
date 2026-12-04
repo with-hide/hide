@@ -118,6 +118,7 @@ const FILL_STEPS = [
   ['--secondary', 1.12, 1.08],
   ['--accent', 1.1, 1.07],
   ['--code-block', 1.05, 1.04],
+  ['--message-hover', 1.04, 1.03],
   ['--keycap-line', 1.4, 1.3],
   ['--hairline', 1.15, 1.1],
 ];
