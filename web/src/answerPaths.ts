@@ -25,10 +25,12 @@
 import { requestFileBytesWithTotal } from "./fileBytes";
 import { hostBridge } from "./host";
 import { windowDeviceId } from "./screenMachine";
-import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
+import type { DeskOutput } from "./desk";
+import { projectPlace } from "./projects";
+import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
-import { absolutePathRoot, longestRoot, normalize, parseToken } from "./terminalLinks";
+import { absolutePathRoot, longestRoot, normalize, parseToken, pathBelow, underFolder } from "./terminalLinks";
 
 /** Paths one answer looks up; the rest stay words. */
 export const MAX_PATHS = 32;
@@ -49,8 +51,19 @@ export type FoundAnswerPath =
   | { kind: "project"; path: string; device: string; root: string }
   | { kind: "outside"; path: string };
 
-/** Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project). */
-export type AnswerPlace = { device: string; cwd: string | null };
+/** A project a Hide Bot thread worked in, by the catalog's id and its name (`DeskThreadRow.projects`). */
+export type ThreadProject = { id: string; label: string };
+
+/** A project's folder on its machine, under which a relative path of a Hide Bot thread's own words is read. */
+export type AnswerFolder = { device: string; cwd: string };
+
+/**
+ * Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project).
+ * `folders`, a Hide Bot thread's projects at their home checkouts (`DeskThreadRow.projects`, operator 2026-12-04): a
+ * relative path is read under each after `cwd`, in their order, the first that holds the file winning; an absolute or
+ * `~/` path is read on `device` alone, as before.
+ */
+export type AnswerPlace = { device: string; cwd: string | null; folders?: readonly AnswerFolder[] };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
@@ -124,6 +137,71 @@ function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): 
   return longestRoot(path, roots)?.owner ?? null;
 }
 
+/** Folders a Hide Bot thread's own words read a relative path under; past it the rest are not read. */
+export const MAX_THREAD_FOLDERS = 8;
+
+/**
+ * Where a Hide Bot thread's own words read a relative path, and the projects its replies tab's `파일` lists (operator
+ * 2026-12-04): first each file the bot itself opened in the thread (`opened`, the thread's own Views), its own folder and
+ * each above it up to the checkout that holds it, nearest first, since the bot's relative path is relative to where it
+ * worked; then the projects its sessions went to, at their home checkouts. Every checkout root is kept before any folder
+ * between a file and its root (`MAX_THREAD_FOLDERS` counts both), so a file opened deep inside a checkout never pushes a
+ * root out; a file no listed checkout holds, or one not written as an absolute path, adds nothing.
+ */
+export function threadPlaces(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): { projects: ThreadProject[]; folders: AnswerFolder[] } {
+  const listed: ThreadProject[] = [...projects];
+  const chains: { device: string; between: string[]; root: string }[] = [];
+  for (const file of opened) {
+    if (file.path === null || !absolutePathRoot(file.path)) continue;
+    const device = file.device_id ?? localDeviceId(rest);
+    const path = normalize(file.path);
+    // A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on Hide Bot's desk, the
+    // desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then read from its path.
+    const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
+    const owner = listedRoot ? null : lexicalOwner(rest, device, path);
+    const place = listedRoot ?? (owner ? checkoutAtRoot(rest, device, owner) : null);
+    if (!place) continue;
+    const top = place.checkout.path.replace(/\/+$/u, "");
+    // The folders between the file and its root, by the rule that found the root (`pathBelow`), so a Windows path
+    // written in another case than its checkout still gives them; each is spelled from the root as registered.
+    const below = pathBelow(path, top);
+    if (below === null) continue;
+    const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
+    if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });
+    const steps = below.split("/").slice(0, -1);
+    const between = steps.map((_, at) => `${top}/${steps.slice(0, steps.length - at).join("/")}`);
+    chains.push({ device, between, root: top });
+  }
+  const homes = projects.flatMap((project) => {
+    const place = projectPlace(rest, project.id);
+    return place ? [{ device: place.device, cwd: place.checkout.path }] : [];
+  });
+  const same = (a: AnswerFolder, b: AnswerFolder) => a.device === b.device && a.cwd === b.cwd;
+  const roots: AnswerFolder[] = [];
+  for (const root of [...chains.map((chain) => ({ device: chain.device, cwd: chain.root })), ...homes]) if (!roots.some((one) => same(one, root))) roots.push(root);
+  let room = Math.max(0, MAX_THREAD_FOLDERS - roots.length);
+  const folders: AnswerFolder[] = [];
+  const add = (folder: AnswerFolder) => {
+    if (!folders.some((one) => same(one, folder))) folders.push(folder);
+  };
+  for (const chain of chains) {
+    for (const cwd of chain.between) {
+      if (room === 0) break;
+      if (folders.some((one) => same(one, { device: chain.device, cwd }))) continue;
+      add({ device: chain.device, cwd });
+      room -= 1;
+    }
+    add({ device: chain.device, cwd: chain.root });
+  }
+  for (const home of homes) add(home);
+  return { projects: listed, folders: folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0)) };
+}
+
+/** The places' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
+export function threadPlacesKey(places: { projects: readonly ThreadProject[]; folders: readonly AnswerFolder[] }): string {
+  return [...places.projects.map((project) => `p\t${project.id}\t${project.label}`), ...places.folders.map((folder) => `f\t${folder.device}\t${folder.cwd}`)].join("\n");
+}
+
 type Check = { exists: boolean; at: number };
 const checks = new Map<string, Check>();
 /** Checks being read now, so a second answer naming the same file waits on the same read. */
@@ -193,11 +271,16 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
   await Promise.all(spellings.map(async (spelling) => {
     // A `~/` path names the home of the machine that reads it; only this computer's host can say which file that is.
     const lookups = spelling.startsWith("~/") ? [spelling] : pathLookups(spelling, place.cwd, null);
-    for (const path of lookups) {
+    const relative = !spelling.startsWith("~/") && !absolutePathRoot(spelling);
+    const tries = [
+      ...lookups.map((path) => ({ device: place.device, path })),
+      ...(relative ? (place.folders ?? []).map((folder) => ({ device: folder.device, path: underFolder(folder.cwd, spelling) })) : []),
+    ];
+    for (const { device, path } of tries) {
       if (!absolutePathRoot(path)) continue;
-      const root = lexicalOwner(rest, place.device, normalize(path));
-      if (root && await projectFileExists(path, place.device, root, here, now)) {
-        found.set(spelling, { kind: "project", path, device: place.device, root });
+      const root = lexicalOwner(rest, device, normalize(path));
+      if (root && await projectFileExists(path, device, root, here, now)) {
+        found.set(spelling, { kind: "project", path, device, root });
         return;
       }
     }

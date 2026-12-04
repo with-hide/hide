@@ -443,6 +443,8 @@ type UiStore = {
   explorerSelection: string | null;
   /** Bumped by ⌘F while a document shows; the editor of `editorFindDisplay` opens its find panel. */
   editorFindRequest: number;
+  /** ⇧⌘E on a Hide Bot thread's replies tab: its `파일` takes it, toggling its one project's folder or opening the menu of several (Doop 12-04 ⑨, 3). */
+  deskFilesRequest: number;
   /** The display the latest ⌘F is for; one display answers it, whichever else shows the document. */
   editorFindDisplay: string | null;
   /** The `pane_find_open` whose answer ⌘F waits for, until the find bar or the agent's own search takes it, with where the keyboard was when ⌘F was pressed. */
@@ -585,6 +587,7 @@ type UiStore = {
   toggleTaskFold: (key: string) => void;
   setExplorerSelection: (path: string | null) => void;
   requestEditorFind: (displayId: string | null) => void;
+  requestDeskFiles: () => void;
   setAgentFindRequest: (request: { id: string; owner: KeyboardOwner } | null) => void;
   setViewFocusRequest: (request: ViewFocusRequest | null) => void;
   setPageWiden: (workspace: string | null) => void;
@@ -758,6 +761,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   taskFoldsOpen: [],
   explorerSelection: null,
   editorFindRequest: 0,
+  deskFilesRequest: 0,
   editorFindDisplay: null,
   agentFindRequest: null,
   viewFocusRequest: null,
@@ -828,6 +832,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   setExplorerSelection: (explorerSelection) => set({ explorerSelection }),
   requestEditorFind: (displayId) => set({ editorFindRequest: get().editorFindRequest + 1, editorFindDisplay: displayId }),
+  requestDeskFiles: () => set({ deskFilesRequest: get().deskFilesRequest + 1 }),
   setAgentFindRequest: (agentFindRequest) => set({ agentFindRequest }),
   setViewFocusRequest: (viewFocusRequest) => set({ viewFocusRequest }),
   setPageWiden: (pageWiden) => {

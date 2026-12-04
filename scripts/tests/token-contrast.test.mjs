@@ -87,6 +87,7 @@ function layered() {
     '--hairline': fill(0.08, 0.07),
     '--keycap-line': fill(0.16, 0.15),
     '--code-block': fill(0.035, 0.025),
+    '--message-hover': fill(0.025, 0.02),
     '--segment-on': {type: 'fill', value: {step: '--white', alpha: 0.16}, light: {step: '--white', alpha: 1}},
   };
 }
