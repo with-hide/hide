@@ -879,8 +879,12 @@ impl Runtime {
         if let Some(bot) = self.desk.bots.list.get_mut(&delete.id) {
             *bot = marked;
         }
-        // Its room's filter goes with it (B11); `desk_changed` saves it.
+        // Its room's filter (B11) and right side go with it, which
+        // `desk_changed` saves, and so does its room's place in the recent
+        // order.
         self.desk.stored.lane.bot_filters.remove(&delete.id);
+        self.desk.stored.lane.bot_sides.remove(&delete.id);
+        self.forget_bot_place(&delete.id);
         self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
@@ -969,6 +973,101 @@ impl Runtime {
             self.refresh_agent_lineage();
         }
         Some(waits)
+    }
+
+    /// Whether `id` names a bot this machine keeps.
+    pub(in crate::runtime) fn desk_bot_live(&self, id: &str) -> bool {
+        self.desk.bots.live(Some(id)).is_ok()
+    }
+
+    /// Keeps what the window's room shows (`desk_front`) as its bot's right
+    /// side (operator 2026-12-04). A side that shows a thread is that
+    /// thread's bot's, whichever room the window named: a window that could
+    /// not tell the thread's bot yet drew it in the room in front, and the
+    /// side goes to the room the thread opens in (logged). A bot no longer
+    /// kept keeps none. Saves and publishes the lane when it changed, and
+    /// returns whether it did.
+    pub(in crate::runtime) fn desk_bot_side_keep(
+        &mut self,
+        room: super::views::FrontPayload,
+    ) -> bool {
+        let super::views::FrontPayload {
+            bot: named,
+            thread,
+            session,
+            from,
+        } = room;
+        let shown = thread.or(from);
+        let bot = shown
+            .and_then(|number| self.desk.threads.line(number))
+            .map_or(named.as_str(), |line| {
+                self.desk.bots.owner(line.bot.as_deref())
+            })
+            .to_owned();
+        if bot != named {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.side_bot_moved",
+                "named": named, "bot": bot, "thread": shown,
+            }));
+        }
+        if let Err(code) = self.desk.bots.live(Some(&bot)) {
+            return super::refused(code);
+        }
+        let lane = &mut self.desk.stored.lane;
+        let before = lane.bot_sides.get(&bot).cloned();
+        lane.change_side(bot.clone(), |side| {
+            side.thread = thread;
+            side.session = session;
+            side.from = from;
+        });
+        if lane.bot_sides.get(&bot) == before.as_ref() {
+            return false;
+        }
+        self.save_desk();
+        self.compose_desk();
+        true
+    }
+
+    /// At the start, once the bots and the threads are read: the side of a
+    /// bot this machine no longer keeps (one an older Hide deleted, or the
+    /// read of the bots dropped) goes, so there are never more sides than
+    /// live bots, and so does a thread that left while Hide was stopped. A
+    /// list of bots that could not be read lets none go.
+    pub(in crate::runtime) fn desk_sides_settle(&mut self) {
+        if self.desk.bots.unreadable.is_some() {
+            return;
+        }
+        let bots = &self.desk.bots;
+        let sides = &mut self.desk.stored.lane.bot_sides;
+        let before = sides.len();
+        sides.retain(|bot, _| bots.live(Some(bot)).is_ok());
+        let gone = before - sides.len();
+        if gone > 0 {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.sides_of_gone_bots",
+                "dropped": gone,
+            }));
+            self.save_desk();
+        }
+        self.desk_sides_drop_gone_threads();
+    }
+
+    /// A thread that left (deleted, cancelled or swept) leaves every bot
+    /// room's right side with it, as it takes its desk
+    /// (`drop_left_thread_desks`, which runs this).
+    pub(super) fn desk_sides_drop_gone_threads(&mut self) {
+        if self.desk.threads.unreadable() {
+            return;
+        }
+        let before = self.desk.stored.lane.clone();
+        let threads = &self.desk.threads;
+        self.desk
+            .stored
+            .lane
+            .drop_side_threads(|number| threads.line(number).is_some());
+        if self.desk.stored.lane != before {
+            self.save_desk();
+        }
     }
 
     /// A delete's last step, once its threads, Memory, folder and picture

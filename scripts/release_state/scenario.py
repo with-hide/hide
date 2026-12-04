@@ -59,6 +59,7 @@ class Scenario:
         self.agents = {}
         self.device = None
         self.missions = []
+        self.desk_thread = None
 
     # --- the shell's side -------------------------------------------------
 
@@ -687,8 +688,9 @@ class Scenario:
                                              None), "a Hide Bot thread")
         subprocess.run(["ssh", ALIAS, f"printf '<title>release state</title>\\n' > {DEVICE_REPO}/report.html"], check=True)
         workspace, checkout = self.checkout(self.daemon.snapshot(), True, DEVICE_REPO)
-        self.send("desk_front", {"thread": thread})
-        # An HTML file pressed opens as its page, loading from its checkout on mini.
+        self.desk_thread = thread
+        # An HTML file pressed opens as its page, loading from its checkout on
+        # mini, on the thread's desk, which comes in front.
         self.send("desk_view_open", {"thread": thread, "kind": "file", "workspace_id": workspace["id"],
                                      "checkout_id": checkout["id"], "path": f"{DEVICE_REPO}/report.html",
                                      "device_id": self.device})
@@ -698,6 +700,29 @@ class Scenario:
             return view.get("thread") == thread and "report.html" in json.dumps(view.get("layout")) or None
         self.wait(placed, f"report.html on thread {thread}'s desk")
         return f"thread {thread}'s desk holds dev-proj's report.html as a page from mini"
+
+    def bot_room_side(self):
+        """Hide Bot's room left with dev-a's session beside it, a quick view
+        out of the thread `thread_desk` made, as the window names its room
+        to the core (`desk_front` with the room's bot and its right side):
+        the desk store keeps it as that bot's side
+        (`lane.bot_sides.<bot>.session`), the device's pane id spelling the
+        device. A release before the rooms kept their sides takes a thread
+        alone and refuses the rest of the payload."""
+        if self.desk_thread is None:
+            raise NotInRelease("no Hide Bot thread was made")
+        pane = self.agents["dev-a"]["pane"]
+        seen = ((self.daemon.snapshot() or {}).get("status") or {}).get("last_error") or {}
+        self.send("desk_front", {"bot": "hide", "thread": None, "session": pane, "from": self.desk_thread})
+
+        def kept(rest):
+            error = (rest.get("status") or {}).get("last_error") or {}
+            if error != seen and error.get("kind") == "event.invalid_payload":
+                raise NotInRelease(error.get("message"))
+            side = (((rest.get("desk") or {}).get("lane") or {}).get("bot_sides") or {}).get("hide") or {}
+            return side.get("session") == pane or None
+        self.wait(kept, "Hide Bot's room keeping dev-a's session")
+        return f"Hide Bot's room keeps dev-a's {pane} beside it, a quick view out of thread {self.desk_thread}"
 
     def project_settings(self):
         """Project settings saved for a core and a device project, as the
@@ -838,6 +863,7 @@ class Scenario:
             self.step("remains card beside a device agent", self.remains)
             self.step("pair view of a device agent's tab", self.pair)
             self.step("a Hide Bot thread's desk with a device page", self.thread_desk)
+            self.step("a bot room's device session at its right", self.bot_room_side)
             self.step("sleeping device agent", self.sleep)
             self.step("Pi on the core asleep with its pane closed", self.dormant)
             self.step("agent started from the start panel", self.start_panel)

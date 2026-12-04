@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { SPAWNS, startRooms, type AgentRunner } from "./hide-bot-stack";
+import { held } from "./chords";
 import { screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
@@ -49,6 +50,16 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
     // Hide's tile opens Hide's room, whose list the new bot's posts never join.
     await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-chat-head]")).toContainText("Hide");
+
+    // Each bot's room is a place of its own (operator 2026-12-04): the recent chord lands on the room before, by its name.
+    // areaCycle.test.ts holds the cycle's rule over a made-up order; only here does the page's visit reach a real core,
+    // whose saved order (`place_visit`, a place per bot) the rows are drawn from, through the held chord of this system.
+    const recent = held("recent_area_tab");
+    for (const key of recent.modifiers) await page.keyboard.down(key);
+    await page.keyboard.press(recent.key);
+    await expect(page.locator('[data-cycle="places"] [data-cycle-kind="desk"]')).toHaveText([/Hide/, /Release/]);
+    for (const key of recent.modifiers) await page.keyboard.up(key);
+    await expect(page.locator("[data-desk-chat-head]")).toContainText("Release");
   } finally {
     daemon.stop();
     engine.stop();

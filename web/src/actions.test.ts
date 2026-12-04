@@ -533,7 +533,7 @@ describe("input after a confirmed View close", () => {
     const reportDesk = vi.fn();
     const previousHost = window.hideHost;
     Object.assign(window, { hideHost: { kind: "electron", platform: "darwin", onCommand: (listener: typeof command) => { command = listener; return () => {}; }, reportBindings: vi.fn(), reportLanguage: vi.fn(), reportDesk } });
-    const desk = (enabled: boolean) => ({ settings: { enabled, default_agent: null, location: "desk", cap: 8 } }) as never;
+    const desk = (enabled: boolean) => ({ settings: { enabled, default_agent: null, location: "desk", cap: 8 }, lane: { view_width: null, session_width: null } }) as never;
     useUiStore.setState({ screen: { kind: "workspace" } });
     // Even a pane opened from Desk uses the general in-place conversation command.
     useShellStore.setState({ agents: [{ pane_id: "w1:p1", thread_capability: "ready", thread_identity: "session-one" }] as never, desk: desk(false), deskJobs: { jobs: [{ id: "job-1", pane_id: "w1:p1" }], workers: [] } as never, focusedPaneId: "w1:p1" });
@@ -1095,7 +1095,7 @@ describe("deskMentionInBox", () => {
     const shell = useShellStore.getState();
     const ui = useUiStore.getState();
     const bot = (id: string) => ({ id, name: id, default: id === "hide" });
-    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [bot("hide")] } as never, deskThreads: null });
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: {}, bots: [bot("hide")] } as never, deskThreads: null });
     useUiStore.setState({ deskLastBox: { kind: "post", bot: "gone" }, deskDrafts: {}, deskRoom: { ...ui.deskRoom, bot: "hide" } });
     const mention = { kind: "session" as const, id: "w1:p2", name: "fixer" };
     createActions(() => true).deskMentionInBox(mention);

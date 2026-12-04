@@ -37,6 +37,7 @@ const desk = {
   settings: { enabled: true },
   selection: { agent: null },
   bots: [{ id: "b-deploy", name: "Deploy" }, { id: "hide", name: "Hide", default: true }],
+  lane: {},
 } as unknown as DeskSection;
 
 const thread: DeskThreadRow = {

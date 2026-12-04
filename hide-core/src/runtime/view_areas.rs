@@ -3747,8 +3747,10 @@ impl Runtime {
     pub(super) fn shown_card(&self) -> Option<&crate::model::DetailItem> {
         // While Desk's room is the place in front, the card in front of
         // Desk's desk is the one read (PRD desk-own-desk B4).
-        if self.snapshot.ui_state.recent_places.first() == Some(&crate::model::RecentPlace::Desk)
-            && let Some(card) = self.desk_front_card()
+        if matches!(
+            self.snapshot.ui_state.recent_places.first(),
+            Some(crate::model::RecentPlace::Desk { .. })
+        ) && let Some(card) = self.desk_front_card()
         {
             return Some(card);
         }

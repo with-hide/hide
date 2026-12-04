@@ -8,16 +8,18 @@
 // chat, and its Explorer column, each thread's desk shown or folded as it was
 // left (`kept`), all of which fold every time the room is left, and the
 // session beside Desk, which stays for the return (`leaveRoom`). The core
-// keeps the two panels' widths (`desk.lane`).
+// keeps the two panels' widths and each bot room's right side (`desk.lane`,
+// `deskSides.ts`).
 
 import { livePane } from "./desk";
-import type { DeskMoved, DeskOutput } from "./snapshot";
+import type { DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 export type DeskRoomWindow = {
   /**
    * The bot whose room is in front (PRD Hide Bot 2 D-06, B7): its threads alone stand in the list, its box posts to
-   * it. Kept while the room is left, so coming back is the same room.
+   * it. Kept while the room is left, so coming back is the same room. `thread`, `session` and `from` are that room's
+   * right side, which the core keeps per bot (`desk.lane.bot_sides`).
    */
   bot: string;
   /**
@@ -94,7 +96,8 @@ export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, on its replies or a
  * session tab, or the one a quick view came out of; null for the room's own desk, behind 개요 and a session opened
- * from it. The window names it to the core (`desk_front`), and an open in the room lands on it.
+ * from it. The window names its room to the core, which brings this thread's desk in front (`desk_front`,
+ * `deskSides.ts`), and an open in the room lands on it.
  */
 export function deskThread(room: Pick<DeskRoomWindow, "thread" | "from">): number | null {
   return room.thread ?? room.from;
@@ -117,12 +120,12 @@ function withDesk(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 }
 
 /**
- * A bot's tile pressed (B7): its room, with 개요 at the right; the thread or session open in another bot's room is
- * that room's, so it closes, and the room's own desk is as it was left. The same bot's room stays as it is.
+ * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
+ * was open, with the desk of that side as this window left it. The same bot's room stays as it is.
  */
-export function openBot(room: DeskRoomWindow, bot: string): DeskRoomWindow {
+export function openBot(room: DeskRoomWindow, bot: string, side?: DeskBotSide): DeskRoomWindow {
   if (room.bot === bot) return room;
-  return withDesk(room, { ...room, bot, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
+  return withDesk(room, { ...room, bot, thread: side?.thread ?? null, session: side?.session ?? null, from: side?.from ?? null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
 }
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
@@ -205,7 +208,7 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
 
 /**
  * What stands at Desk's right: the session open beside Desk, else 한눈에
- * unless the operator folded it (`desk.lane.glance_folded`, `▯|`), else nothing
+ * unless the operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing
  * and Desk's chat takes the room's width.
  */
 export type RightSide = "settings" | "thread" | "session" | "glance" | null;

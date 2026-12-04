@@ -39,7 +39,8 @@ import { useShellStore } from "./store";
 import { screenShortcuts } from "./shortcutLabels";
 import { coveringLayer, useUiStore, type Cycle } from "./ui";
 import { guestPaneRefuses } from "./guestWork";
-import { installDeskFront, installWindowFocus } from "./windowFocus";
+import { installWindowFocus } from "./windowFocus";
+import { installDeskRoom } from "./deskSides";
 import { drawnViews, installKeyboardOwner, keyboardCommandOwner, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
@@ -204,7 +205,7 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "desk":
       expectPlace(chosen.key);
-      actions.openDesk();
+      actions.openDeskBot(target.bot);
       return true;
     case "screen":
       // Expected like any commit, so an earlier commit still on its way cannot keep this from being the visit.
@@ -262,7 +263,7 @@ export function installKeyboard(actions: Actions): () => void {
   const system = keySystem();
   const removeKeyboardOwner = installKeyboardOwner();
   const removeWindowFocus = installWindowFocus((screen) => actions.noteWindowFocus(screen));
-  const removeDeskFront = installDeskFront((thread) => actions.noteDeskFront(thread));
+  const removeDeskRoom = installDeskRoom((room) => actions.noteDeskFront(room));
   const unsubscribeOwner = subscribeKeyboardOwner(() => {
     const rest = useShellStore.getState().rest;
     const owner = keyboardCommandOwner();
@@ -779,7 +780,7 @@ export function installKeyboard(actions: Actions): () => void {
     endNativeCycle();
     removeKeyboardOwner();
     removeWindowFocus();
-    removeDeskFront();
+    removeDeskRoom();
     unsubscribeBrowser?.();
     unsubscribeOwner();
     unsubscribeMenu?.();

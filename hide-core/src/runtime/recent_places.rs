@@ -1,6 +1,7 @@
 //! The places the operator has been, newest first: the order Ctrl+Tab walks
 //! outside a View area (issue 301): the terminal panes the keyboard has been
-//! in, the missions and automations whose detail was in front, and Desk.
+//! in, the missions and automations whose detail was in front, and each bot's
+//! room in Desk.
 //!
 //! The shell decides what a visit is, because only the page knows where the
 //! keyboard is (moving between a checkout's terminal and its View area
@@ -9,10 +10,11 @@
 //! and saves it with the rest of the UI state, so it outlives a reload, the
 //! app and the daemon.
 //!
-//! A record leaves only past `RECENT_PLACE_LIMIT`, never because its place is
-//! not listed: after a restart the panes and the devices' sessions arrive
-//! after the first frame, so pruning against them would empty the list on
-//! every start. The shell leaves out a place it cannot draw.
+//! A record leaves past `RECENT_PLACE_LIMIT`, and a bot's room when the bot
+//! is deleted (`forget_bot_place`), never because its place is not listed:
+//! after a restart the panes and the devices' sessions arrive after the
+//! first frame, so pruning against them would empty the list on every
+//! start. The shell leaves out a place it cannot draw.
 
 use super::*;
 use crate::model::{RECENT_PLACE_LIMIT, RecentPlace};
@@ -51,13 +53,23 @@ impl Runtime {
         true
     }
 
+    /// A deleted bot's room leaves the recent place order.
+    pub(super) fn forget_bot_place(&mut self, id: &str) {
+        let recent = &mut self.snapshot.ui_state.recent_places;
+        let before = recent.len();
+        recent.retain(|held| !matches!(held, RecentPlace::Desk { bot } if bot == id));
+        if recent.len() != before {
+            self.persist_ui_state();
+        }
+    }
+
     /// Whether the core holds what `place` names now.
     fn place_held(&self, place: &RecentPlace) -> bool {
         match place {
             RecentPlace::Pane { pane_id } => self.pane_listed(pane_id),
             RecentPlace::Mission { mission_id } => self.missions.book.get(mission_id).is_some(),
             RecentPlace::Automation { automation_id } => self.automation_held(automation_id),
-            RecentPlace::Desk => true,
+            RecentPlace::Desk { bot } => self.desk_bot_live(bot),
         }
     }
 
