@@ -650,7 +650,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
 /** A Hide Bot thread's own work: a letter its session sent it, what it typed in that session's prompt, and Hide's line for a session that ended without a word. */
 const BOT_PARENT_ITEMS: DeskItem[] = [
   { kind: "letter", id: 81, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, letter_kind: "request", line: "다크 모드 캡처도 같이 올릴까요?", body: "다크 모드 캡처도 같이 올릴까요?\n라이트만 올리면 리뷰에서 다시 물어볼 것 같아요.", letter_id: "letter-81", at_ms: 0, agent_kind: "codex", mark: SESSIONS.recordNow.mark },
-  { kind: "answered", id: 82, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, sent: "1 Enter", at_ms: 0 },
+  { kind: "answered", id: 82, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, sent: "1. 예, 같이 올려요", answer: "chose", at_ms: 0 },
   { kind: "session_end", id: 83, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, end: "done", turn: 0, at_ms: 0 },
 ];
 

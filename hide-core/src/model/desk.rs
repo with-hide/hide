@@ -1103,8 +1103,9 @@ pub enum DeskItem {
         mark: Option<crate::agent_state::RowMark>,
     },
     /// The thread's agent answered a prompt of one of its sessions in that
-    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed or pressed,
-    /// one line, so what the bot approved stays in the thread.
+    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed, or what the
+    /// keys it pressed chose, one line, so what the bot approved stays in the
+    /// thread; keys that only moved the prompt's highlight leave none.
     Answered {
         id: u64,
         /// The session's registration, none while it was still starting.
@@ -1112,9 +1113,17 @@ pub enum DeskItem {
         agent_id: Option<String>,
         pane_id: String,
         name: String,
-        /// The keys pressed or the text typed, cut at
-        /// `crate::desk::MAX_ANSWERED_BYTES`.
+        /// The text typed, or the words of the choice the keys picked
+        /// (`2. 예, 이번만`) where the session's record lists them; empty
+        /// when neither says it. Cut at `crate::desk::MAX_ANSWERED_BYTES`.
+        /// A line kept before 2026-12-04 holds the keys by their names
+        /// (`[down] [enter]`).
         sent: String,
+        /// What the keys did, where they answered: chose, approved or
+        /// refused (operator 2026-12-04: never a key's name); none for typed
+        /// text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<DeskAnswered>,
         at_ms: u64,
     },
     /// A session the thread started ended its turn without a letter to the
@@ -1474,6 +1483,17 @@ fn stored_permission<'de, D: serde::Deserializer<'de>>(
         }));
         DeskPermission::Agent
     }))
+}
+
+/// What a Hide Bot thread's agent did in one of its sessions' prompts with
+/// the keys it pressed (`DeskItem::Answered`): picked a choice, allowed what
+/// the prompt asked, or refused it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskAnswered {
+    Chose,
+    Approved,
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

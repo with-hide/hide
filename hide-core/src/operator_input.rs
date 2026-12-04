@@ -485,6 +485,50 @@ impl Ask {
     }
 }
 
+/// What an agent that asks waits on that a choice answers, as its record
+/// says it (`user_turn`): its own question of one choice, its plan, or, with
+/// nothing in the record while it waits for an approval, a tool call's
+/// permission. `None` while it asks nothing (`asking`), or asks a question
+/// whose words the record does not hold. The one rule a phone's card and a
+/// Hide Bot thread's answered line read an ask by.
+pub fn ask_of(
+    asking: Option<Asking>,
+    user_turn: Option<&hide_session::turns::UserTurnFact>,
+) -> Option<Ask> {
+    use hide_session::turns::UserTurnKind;
+    let asking = asking?;
+    match user_turn {
+        Some(fact) => match (fact.kind, fact.content.as_ref()) {
+            (UserTurnKind::PlanApproval, _) => Some(Ask::PlanApproval),
+            (UserTurnKind::Question, Some(content)) => Some(Ask::Question(content.choices().len())),
+            // A question whose words the record does not hold is answered
+            // with a reply.
+            (UserTurnKind::Question, None) => None,
+        },
+        None if asking == Asking::Approval => Some(Ask::Permission),
+        None => None,
+    }
+}
+
+/// Which of an agent's demands it waits on, of the two a choice answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Asking {
+    Question,
+    Approval,
+}
+
+/// The choice of `ask` whose keys, by the agent's key table, are exactly
+/// `pressed` (each key by its name), whether or not a screen that is not its
+/// terminal may type it; `None` when no choice's are, or the agent has no
+/// table for that ask. It reads what a send picked, never what to type.
+pub fn chosen(agent_kind: &str, ask: Ask, pressed: &[&str]) -> Option<String> {
+    let answer = answer_table(agent_kind)?;
+    offered(answer, ask).into_iter().find(|choice| {
+        keys_of(answer, ask, choice)
+            .is_some_and(|keys| keys.iter().map(String::as_str).eq(pressed.iter().copied()))
+    })
+}
+
 /// The choices the agent's key table lets a screen that is not its terminal
 /// pick on `ask`, in the order its screen lists them: a question's by place
 /// (`1` for the first), a plan's `approve` and `keep_planning`, a permission's

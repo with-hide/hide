@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIc
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
-import { approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
+import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { splitQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
@@ -524,20 +524,23 @@ function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
 }
 
 /**
- * What the thread's agent typed or pressed in one of its sessions' prompts (B17): a step on the answer's rail that
- * changes no state, the session's chip, which opens it beside the thread, and what was sent, so what the bot approved
- * stays in the thread.
+ * What the thread's agent typed or chose in one of its sessions' prompts (B17): a step on the answer's rail that
+ * changes no state, the session's chip, which opens it beside the thread, and the words typed or chosen, else what its
+ * keys did, never a key's name (operator 2026-12-04), so what the bot approved stays in the thread.
  */
 function DeskAnswered({ item, onOpen, link }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void; link: RailLink }) {
   const { t } = useInterfaceTranslation();
   const session: DeskSessionRef = { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id };
+  const line = answeredLine(item);
+  if (!line) return null;
+  const words = "words" in line ? line.words : t(`desk.answered.${line.answer}`);
   return (
     <RailItem mark="step" link={link} data-desk-item="answered">
       <p className="flex min-w-0 items-baseline gap-xs">
         <span className="min-w-0 max-w-2/5 shrink-0 truncate font-semibold text-subtle-foreground"><SessionChip session={session} look="plain" onPress={() => onOpen(item.pane_id)} /></span>
         <span className="shrink-0">{t("desk.botAnswered")}</span>
         <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate font-mono" title={item.sent}>{item.sent}</span>
+        <span className="min-w-0 truncate" title={words} data-desk-answered={"answer" in line ? line.answer : "words"}>{words}</span>
       </p>
     </RailItem>
   );

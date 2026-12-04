@@ -424,6 +424,39 @@ pub(crate) struct ThreadAnswer {
     pub state_change: Option<u64>,
     pub changed_at_ms: Option<u64>,
     pub asked: Option<String>,
+    /// What the prompt offered as the row showed it, which the thread's
+    /// line reads the keys that answer it by ([`crate::runtime::Runtime::desk_answered_line`]).
+    pub offered: Offered,
+}
+
+/// A prompt's ask and the words of its choices, as the session's row showed
+/// them when a send to it was admitted: the agent's kind, whose key table
+/// reads the keys, the ask (none when the record does not say it), and, for
+/// a question, its choices' words in their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Offered {
+    pub agent_kind: String,
+    pub ask: Option<crate::operator_input::Ask>,
+    pub choices: Vec<String>,
+}
+
+impl Offered {
+    /// What `row` offers now.
+    pub(crate) fn of(row: &crate::model::SidebarAgentSnapshot) -> Self {
+        use crate::agent_state::AgentDemand;
+        use crate::operator_input::Asking;
+        let asking = match crate::agent_state::demand_of(row) {
+            AgentDemand::Question => Some(Asking::Question),
+            AgentDemand::Approval => Some(Asking::Approval),
+            _ => None,
+        };
+        let content = row.user_turn.as_ref().and_then(|fact| fact.content.as_ref());
+        Self {
+            agent_kind: row.agent_kind.clone(),
+            ask: crate::operator_input::ask_of(asking, row.user_turn.as_ref()),
+            choices: content.map(|content| content.choices().to_vec()).unwrap_or_default(),
+        }
+    }
 }
 
 impl ThreadAnswer {
@@ -439,25 +472,6 @@ impl ThreadAnswer {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         runtime.desk_thread_answer_still(self)
     }
-}
-
-/// What a send typed, as a Hide Bot thread's line keeps it: the text, then
-/// each key by its name.
-fn answered_words(
-    text: Option<&str>,
-    keys: &[crate::engine::keys::PaneKey],
-    enter: bool,
-) -> String {
-    let mut words: Vec<String> = text
-        .filter(|text| !text.is_empty())
-        .map(|text| text.to_owned())
-        .into_iter()
-        .collect();
-    words.extend(keys.iter().map(|key| format!("[{}]", key.name())));
-    if enter {
-        words.push("[enter]".to_owned());
-    }
-    words.join(" ")
 }
 
 impl Prepared {
@@ -550,7 +564,12 @@ impl Prepared {
                     "outcome":outcome.as_ref().err().map_or("sent", |(code, _)| code.as_str()),
                     "text_landed":landed.text,"keys_landed":landed.keys})
                 );
-                let typed = answered_words(text.as_deref(), &keys, enter);
+                let pressed: Vec<crate::engine::keys::PaneKey> = keys
+                    .iter()
+                    .copied()
+                    .chain(enter.then_some(crate::engine::keys::PaneKey::Enter))
+                    .collect();
+                let typed = text.clone();
                 let sent = PaneSent {
                     pane,
                     text_sent: landed.text,
@@ -564,12 +583,7 @@ impl Prepared {
                     let mut runtime = runtime
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    runtime.desk_answered_line(
-                        answer.thread,
-                        answer.agent_id.as_deref(),
-                        pane,
-                        &typed,
-                    );
+                    runtime.desk_answered_line(&answer, pane, (typed.as_deref(), &pressed));
                 }
                 match outcome {
                     Ok(_) => serde_json::to_value(sent),

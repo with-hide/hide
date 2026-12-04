@@ -626,14 +626,25 @@ describe("Hide Bot's room", () => {
       { kind: "reply", id: 2, agent: "claude", text: "세션 하나를 띄웠어요", at_ms: minute, state: "done", thought_ms: null, mentions: [], missions: [] },
       { kind: "job", id: 3, job_id: "intent-1" },
       { kind: "letter", id: 4, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", letter_kind: "report", line: "다시 빌드해 서명했어요", letter_id: "letter-1", at_ms: 2 * minute, agent_kind: "claude", mark: null },
+      // What the bot answered in the session's prompts: the choice's words, what its keys did, and lines kept before
+      // 2026-12-04 by their keys' names, of which keys that only moved the highlight are no line.
+      { kind: "answered", id: 7, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down]", at_ms: 2 * minute },
+      { kind: "answered", id: 8, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "2. 예, 이번만", answer: "chose", at_ms: 2 * minute },
+      { kind: "answered", id: 9, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down] [enter]", at_ms: 2 * minute },
+      { kind: "answered", id: 10, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "", answer: "approved", at_ms: 2 * minute },
       { kind: "session_end", id: 5, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", end: "done", turn: 1, at_ms: 3 * minute },
       { kind: "reply", id: 6, agent: "claude", text: "서명이 깨져 있었어요", at_ms: 4 * minute, state: "done", thought_ms: null, mentions: [], missions: [] },
     ]));
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     const bot = Array.from(document.body.querySelectorAll<HTMLElement>('[data-desk-message="bot"]'));
     expect(bot.flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink]))).toEqual([
-      ["agent", "down"], ["letter", "up down"], ["done", "up"],
+      ["agent", "down"], ["letter", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["done", "up"],
     ]);
+    // An answered line says what was chosen, never a key's name.
+    const answered = Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-answered]"));
+    expect(answered.map((line) => line.dataset.deskAnswered)).toEqual(["words", "chose", "approved"]);
+    expect(answered[0]!.textContent).toBe("2. 예, 이번만");
+    expect(answered.map((line) => line.closest("[data-desk-item]")?.textContent ?? "").join(" ")).not.toMatch(/\[|down|enter/);
     // The end stands in the bot's message now, and no line between two rules is left.
     expect(document.body.querySelector('[data-desk-message="bot"] [data-desk-item="session_end"] [data-end-session]')?.textContent).toBe("release-check");
     expect(document.body.querySelector('[data-desk-item="session_end"] [data-conversation-end]')?.getAttribute("data-rail-mark")).toBe("done");

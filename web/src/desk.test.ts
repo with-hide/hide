@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -301,5 +301,20 @@ describe("glanceSessions", () => {
     const cards = [job("a", "done", { pane_id: "p1" }), job("b", "working", { pane_id: "p2" }), job("c", "asking", { pane_id: "p3" }), job("d", "starting", { pane_id: "p4" }), job("e", "sleeping", { pane_id: "p5" })];
     const order = glanceSessions(["p5", "p4", "p3", "gone", "p2", "p1"], cards).map((card) => card.pane_id);
     expect(order).toEqual(["p3", "p4", "p2", "p5", "p1"]);
+  });
+});
+
+describe("answeredLine", () => {
+  // Operator 2026-12-04: what a bot answered in a session's prompt is said in words, never by a key's name.
+  it("says the words typed or chosen, else what the keys did, and reads a line kept by its keys' names the same way", () => {
+    expect(answeredLine({ sent: "2. 예, 이번만", answer: "chose" })).toEqual({ words: "2. 예, 이번만" });
+    expect(answeredLine({ sent: "", answer: "approved" })).toEqual({ answer: "approved" });
+    expect(answeredLine({ sent: "다시 해 줘" })).toEqual({ words: "다시 해 줘" });
+    expect(answeredLine({ sent: "[enter] 키를 눌러 [x]" })).toEqual({ words: "[enter] 키를 눌러 [x]" });
+    expect(answeredLine({ sent: "다시 해 줘 [enter]" })).toEqual({ words: "다시 해 줘" });
+    expect(answeredLine({ sent: "[down] [enter]" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[esc]" })).toEqual({ answer: "refused" });
+    expect(answeredLine({ sent: "[ctrl-c]" })).toEqual({ answer: "refused" });
+    expect(answeredLine({ sent: "[down] [up]" })).toBeNull();
   });
 });
