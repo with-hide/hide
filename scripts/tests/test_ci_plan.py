@@ -1426,10 +1426,12 @@ class WindowsCheckLane(unittest.TestCase):
         for step in test_steps:
             with self.subTest(step=step["name"][:60]):
                 self.assertEqual(step.get("if"), "${{ !cancelled() && steps.tests.outcome == 'success' }}")
+        # The desktop app suite runs in the first of the web job's two shards only (issue #3458).
         for step in self.jobs["web"]["steps"]:
             if "verify-web.sh" in step.get("run", "") and " test" in step["run"]:
                 with self.subTest(step=step["name"]):
-                    self.assertEqual(step.get("if"), "${{ !cancelled() && steps.web-deps.outcome == 'success' }}")
+                    shard = " && matrix.shard == 1" if "desktop test" in step["run"] else ""
+                    self.assertEqual(step.get("if"), "${{ !cancelled() && steps.web-deps.outcome == 'success'" + shard + " }}")
 
 
 def pr_plan(*paths, status="M"):

@@ -29,7 +29,7 @@ import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { agentProductName } from "../../agentAdapters";
 import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
-import { SessionChip, useSessionChipBridge } from "./session-chip";
+import { SessionChip, sessionTarget, useSessionChipBridge, useSessionFacts } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
@@ -588,14 +588,17 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
 }
 
 /**
- * A session Desk started, where its turn started it (the activity rail's option B): a node with its agent's logo, its
- * name and `새 세션`; the name opens it beside Desk once it runs, with the keyboard in its box while it asks (what the
- * card's `답하기` did), and shows its card on hover; while it has no session yet, its state and the one thing to do at
- * the line's end (`StartTrail`).
+ * A session Desk started, where its turn started it (option D of the new-session line): its ＋ node, `새 세션`, the
+ * session's logo and name and its project; a press opens it beside Desk once it runs, with the keyboard in its box while
+ * it asks (what the card's `답하기` did), and the name shows its card on hover; while it has no session yet, its state
+ * and the one thing to do at the line's end (`StartTrail`).
  */
 function DeskStartLine({ job, actions, link }: { job: DeskJob; actions: DeskChatActions; link: RailLink }) {
-  const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id };
-  return <NewSessionLine name={<SessionChip session={session} look="plain" onPress={job.pane_id ? () => (job.activity === "asking" ? actions.onAnswer(job) : actions.onOpen(job)) : undefined} />} agent={job.agent_kind} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
+  const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id, nameIsLabel: true };
+  // The press, its › and where it goes read one pane: the one the screen knows the session by, which an old pane id moved to.
+  const target = sessionTarget(session, useSessionFacts(session));
+  const open = target ? () => (job.activity === "asking" ? actions.onAnswer({ ...job, pane_id: target }) : actions.onOpen({ ...job, pane_id: target })) : undefined;
+  return <NewSessionLine name={<SessionChip session={session} look="marked" onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
 }
 
 /** Whether one of Desk's own items stands on its answer's rail: a letter it sent or got, a session it started or that ended, and what it answered in a session's prompt. */

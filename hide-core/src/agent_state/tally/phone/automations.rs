@@ -53,6 +53,13 @@ pub struct PhoneAutomations {
     /// O-4, operator decision 2026-12-03).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub looks: Vec<String>,
+    /// The core's asks and looks of automations past the caps, which
+    /// `asks` and `looks` cannot name: with them the phone knows 내 차례's
+    /// whole count and that an automation's notice missing from `asks` may
+    /// still stand (mission-126). Always sent, so a phone tells a computer
+    /// that says none from an older one.
+    pub asks_omitted: usize,
+    pub looks_omitted: usize,
     /// The group each own line stands in, the scope's one table, which the
     /// phone places `asks` and `looks` by.
     pub own_groups: OwnGroups,
@@ -156,6 +163,8 @@ impl PhoneAutomations {
         asks: &[String],
         looks: &[String],
     ) -> Self {
+        // No section, no automations: an ask the scope still names is of none
+        // the core runs, so the frame counts none either.
         let Some(section) = section else {
             return Self::default();
         };
@@ -173,8 +182,11 @@ impl PhoneAutomations {
                 .cloned()
                 .collect()
         };
+        let (asks_omitted, looks_omitted) = (asks.len(), looks.len());
         let (asks, looks) = (listed(asks), listed(looks));
         Self {
+            asks_omitted: asks_omitted - asks.len(),
+            looks_omitted: looks_omitted - looks.len(),
             items,
             omitted,
             zone: section.zone.clone(),
@@ -401,6 +413,11 @@ mod tests {
             projected.asks,
             ["b"],
             "an ask names a listed automation only"
+        );
+        assert_eq!(
+            (projected.asks_omitted, projected.looks_omitted),
+            (1, 0),
+            "one past the list is counted, not named"
         );
         assert!(matches!(
             &projected.find("b").unwrap().records[0],

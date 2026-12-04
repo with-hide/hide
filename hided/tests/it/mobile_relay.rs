@@ -476,11 +476,12 @@ async fn phones_paired_the_old_tailscale_way_are_listed_to_scan_again_and_start_
     running.stop();
 }
 
-/// An entry an older build left on 443 (the `/m/` page's) has its record
-/// dropped when no Tailscale command is there to remove it, and the relay
-/// carries the phone on.
+/// An entry an older build left on 443 (the `/m/` page's) keeps its record
+/// while no Tailscale command is there to ask whether it is still there, so
+/// a CLI that comes back can remove it (the `mobile` tests prove that), and
+/// the relay carries the phone on.
 #[tokio::test]
-async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carries_on() {
+async fn a_missing_tailscale_cli_keeps_an_older_serve_record_and_the_relay_carries_on() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("state")).unwrap();
     std::fs::write(
@@ -501,17 +502,11 @@ async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carri
     let _device = accept(&listener).await;
     let shown = state(&mut shell, |s| s["qr"].is_string()).await;
     assert!(shown.get("failure").is_none(), "{shown}");
-    let deadline = std::time::Instant::now() + GUARD;
-    loop {
-        let saved: Value =
-            serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
-                .unwrap();
-        if saved["serve"].is_null() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "{saved}");
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the door's pass runs on the resident loop's tick
-    }
+    running.mobile.reconcile().await;
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["serve"]["port"], 1234, "{saved}");
     running.stop();
 }
 
@@ -1172,5 +1167,52 @@ async fn notices_that_found_no_relay_link_are_sent_once_when_it_comes_up() {
     })
     .await;
     assert!(more.is_err(), "no third request: {more:?}");
+    running.stop();
+}
+
+/// With no phone paired, the QR window closed and opened again at once
+/// shows a new QR, though the relay link the closed window kept up has not
+/// closed yet: the window's asking and the link being open are two facts,
+/// and a link still up issues the new code on it (or, once it is closing,
+/// the next link does), so the window never stays at 연결 중. The two
+/// events run back to back on the test's one thread, so the relay link sees
+/// them only together, as a quick close and reopen does.
+#[tokio::test]
+async fn the_qr_window_closed_and_opened_again_at_once_shows_a_new_qr() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let running = hided::start_daemon(env(dir.path(), listener.local_addr().unwrap().port()))
+        .await
+        .unwrap();
+    let mut shell = shell(&running).await;
+    event(&mut shell, "mobile_show_code", json!({})).await;
+    let device = accept(&listener).await;
+    let first = state(&mut shell, |s| {
+        s["relay"]["state"] == "connected" && s["qr"].is_string()
+    })
+    .await;
+    // A link that does close is answered by the next one, which this relay
+    // admits as it would the first.
+    let relay = tokio::spawn(async move {
+        let mut links = vec![device];
+        loop {
+            links.push(accept(&listener).await);
+        }
+    });
+    let change = |kind: &str| json!({"schema_version": 2, "kind": kind, "payload": {}});
+    running
+        .mobile
+        .handle_event(0, &change("mobile_hide_code"))
+        .unwrap();
+    running
+        .mobile
+        .handle_event(0, &change("mobile_show_code"))
+        .unwrap();
+    let again = state(&mut shell, |s| {
+        s["qr"].is_string() && s["qr"] != first["qr"]
+    })
+    .await;
+    assert_eq!(again["relay"]["state"], "connected");
+    relay.abort();
     running.stop();
 }

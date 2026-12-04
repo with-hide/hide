@@ -77,6 +77,30 @@ it("ends a post the row holds only part of in …, and 더 보기 reads it whole
   expect(opened).toEqual([]);
 });
 
+// Operator 2026-12-04: a press anywhere on a row opened its thread, so no drag could select a post's words.
+it("opens a thread from its reply bar alone, a button the keyboard reaches, and from nothing else on the row", async () => {
+  overflow = 40;
+  const file = { name: "계약서.pdf", bytes: 10, path: "/state/desk-attachments/계약서.pdf" };
+  // No reply yet: the bar is drawn all the same and is still the row's one way in.
+  const opened = await render({ ...post("배포 점검해 줘"), files: 1, attachments: [file] });
+  const row = document.querySelector<HTMLElement>("[data-desk-thread-row]")!;
+  const outside = [row, ...row.querySelectorAll<HTMLElement>("*")].filter((one) => !one.closest("[data-desk-thread-bar]"));
+  for (const one of outside) await act(async () => { one.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(opened).toEqual([]);
+  const open = row.querySelector<HTMLButtonElement>("[data-desk-thread-bar] button[data-desk-thread-open]")!;
+  expect(open.tabIndex).toBe(0);
+  expect(open.getAttribute("aria-label")).toBe("배포 점검해 줘");
+  await act(async () => open.click());
+  expect(opened).toEqual(["open"]);
+});
+
+// A post of files alone has no title, and its bar is still the row's one way in.
+it("names the bar of a post with no title by what it does", async () => {
+  overflow = 0;
+  await render({ ...post(""), files: 1, attachments: [{ name: "계약서.pdf", bytes: 10, path: "/state/desk-attachments/계약서.pdf" }] });
+  expect(document.querySelector("[data-desk-thread-open]")!.getAttribute("aria-label")).toBe("Open thread");
+});
+
 // Doop `가독성 (Slack처럼) 12-03` (RoomPost `cont`, FeedDivider `new`): my posts minutes apart read as one group, the
 // later dropping its face and head, and `새 글 N` stands over the first post with an unread reply, which starts a group
 // of its own; a press on a post's reply bar opens its thread.
@@ -99,6 +123,6 @@ it("groups my posts under five minutes apart, heads the first unread with 새 �
   const fresh = document.querySelector<HTMLElement>("[data-desk-thread-new]")!;
   expect(fresh.textContent).toBe("2 new");
   expect(fresh.nextElementSibling?.querySelector("[data-desk-thread-row]")?.getAttribute("data-desk-thread-row") ?? fresh.nextElementSibling?.getAttribute("data-desk-thread-row")).toBe("3");
-  await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-bar-open='4']")!.click());
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-open='4']")!.click());
   expect(opened).toEqual([4]);
 });

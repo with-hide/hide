@@ -15,7 +15,7 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import type { Automation, AutomationRecord, DeskBot, DeskThreadRow } from "../../snapshot";
 import { BotFace } from "../bot-mark";
 import { GlanceAutomations } from "../desk/glance-automations";
-import { botGlance, GlancePanel } from "../desk/glance-panel";
+import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
 import { DeskThreadRowView } from "../desk/desk-thread-list";
 import { SCENE_CSS, type SceneProps } from "./scene";
 
@@ -88,7 +88,7 @@ export function BotAutomationScene({ at }: SceneProps) {
         </ol>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel glance={glance} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} onNew={noop} />} threadLabel={(thread) => `#${thread}`} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
+        <GlancePanel glance={glance} projects={sceneProjects(glance, BOT_ID)} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} onNew={noop} />} threadLabel={(thread) => `#${thread}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
       </div>
     </div>
   );

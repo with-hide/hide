@@ -165,6 +165,14 @@ impl Drop for Core {
                 );
             }
         }
+        // What each engine has not saved yet (a split, a name, a tab moved
+        // within its settle) is on disk before the process goes: an engine
+        // a worker still holds is not dropped here, so its saver would not
+        // write it. Each waits outside the lock, a few seconds at most.
+        let engines = { lock_recover(&self.runtime).every_engine() };
+        for engine in engines {
+            engine.save_now(std::time::Duration::from_secs(2));
+        }
         // A layout or View tab changed just before quitting is on disk before
         // the process goes (B19).
         let views_worker = { lock_recover(&self.runtime).take_workspace_views_save_worker() };
@@ -1296,14 +1304,17 @@ impl Core {
     /// (`HookCommand::Status`), with the processes from its sender up to the
     /// pane's shell when that machine's kernel could name them. A short
     /// admission that records it in memory; the coordinator it wakes
-    /// publishes what changed.
+    /// publishes what changed. A report that names a new session answers the
+    /// wait for the engine's write of it, which the caller waits on off this
+    /// thread before it answers the hook, so an agent goes on only once its
+    /// session is on disk for the next daemon (#3505).
     pub fn hook_status(
         &self,
         device: &str,
         caller: &str,
         report: &hide_node_link::panes::HookStatusReport,
         lineage: Option<&[hide_agent_hooks::hook_request::ExecProcess]>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<crate::engine::SavedWait>, &'static str> {
         if !check_owner_thread(self, "hook.status") {
             return Err("hook_status_unavailable");
         }
@@ -1324,6 +1335,8 @@ impl Core {
                     let mut runtime = lock_recover(&self.runtime);
                     runtime.take_heal(device, engine.as_ref(), crate::links::now_ms());
                     runtime.hook_after_heal(device, caller, healed);
+                    drop(runtime);
+                    return Ok(engine.saved_wait(&pane));
                 }
                 Err(error) => crate::diagnostic!(serde_json::json!({
                     "component": "agent_hooks", "kind": "hook_session.refused",
@@ -1332,7 +1345,7 @@ impl Core {
                 })),
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// What `hide agent exec` in `caller`'s pane on `device` reported of
@@ -2157,30 +2170,37 @@ impl Core {
         lock_recover(&self.runtime).phone_looks(pane_id)
     }
 
-    /// The account the agent in this machine's pane `pane_id` reads its
-    /// sessions in, by the rule every reader of a pane's account follows
-    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
-    /// alone. `None` while no agent row shows there. One short read under
-    /// the lock.
     /// Where each session a page of a thread names runs now, as the
     /// desktop's thread page places them (`ThreadPage::sessions`): a
     /// letter's addressee, a spawn's new agent and a letter's sender, for
-    /// the phone's conversation. Only the ledger's handle is taken under the
-    /// lock; the names are found in it after the lock is let go.
+    /// the phone's conversation; first each reply whose answer the record
+    /// does not hold is addressed by the letter it sent from `session`, the
+    /// conversation's native session, the same lookup the desktop's page
+    /// reader makes (`address_replies`). The ledger is read outside the lock;
+    /// local bot names use Desk's indexes under a separate short lock.
     pub fn thread_sessions(
         &self,
+        session: &str,
         updates: &[serde_json::Value],
-        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        parts: &mut std::collections::BTreeMap<String, hide_session::thread::HideCall>,
     ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
         if !check_owner_thread(self, "thread_sessions") {
             return std::collections::BTreeMap::new();
         }
         let (ledger, node) = lock_recover(&self.runtime).thread_places();
         ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
-            crate::runtime::page_sessions(updates, parts, &ledger, &node)
+            crate::runtime::address_replies(updates, parts, &ledger, (&node, session));
+            let mut sessions = crate::runtime::page_sessions(updates, parts, &ledger, &node);
+            lock_recover(&self.runtime).name_thread_bots(&mut sessions);
+            sessions
         })
     }
 
+    /// The account the agent in this machine's pane `pane_id` reads its
+    /// sessions in, by the rule every reader of a pane's account follows
+    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
+    /// alone. `None` while no agent row shows there. One short read under
+    /// the lock.
     pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
         if !check_owner_thread(self, "pane_account") {
             return None;

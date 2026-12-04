@@ -208,6 +208,9 @@ pub struct SessionAgentPayload {
     /// only `agent_state::agent_turn` reads.
     #[serde(default)]
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
+    /// The engine's blocked state came from a screen rule without a visible blocker.
+    #[serde(skip)]
+    pub(crate) inferred_blocker: bool,
     /// The engine's record of the conversation this agent is running, when it has
     /// one. `kind` says whether `value` is an id or a path; only an id can be
     /// handed to an agent's own fork command.

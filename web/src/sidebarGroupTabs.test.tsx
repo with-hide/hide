@@ -7,7 +7,7 @@ import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { Sidebar } from "./sidebar";
-import type { Checkout, Device, Workspace } from "./snapshot";
+import type { Checkout, DeskBot, DeskThreadRow, DeskThreadsSection, Device, Tab, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { useGroupFolds } from "./groupTabs";
@@ -56,6 +56,57 @@ it("opens groups and drafts in a checkout with no live tabs or agents, and foldi
     await act(async () => group.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
     await act(async () => group.querySelector<HTMLButtonElement>('[data-sidebar-tab="draft-1"]')!.click());
     expect(events.at(-1)).toMatchObject({ kind: "agent_group", payload: { workspace: { device_id: "local", path: "/fixture" }, action: "select", group_id: "work", tab_id: "draft-1" } });
+  } finally {
+    await act(async () => root.unmount()); container.remove();
+    useShellStore.setState(shell, true); useUiStore.setState(ui, true); useGroupFolds.setState(folds, true); vi.unstubAllGlobals();
+    for (const name of ["--size-sidebar-ideal", "--size-sidebar-min", "--size-sidebar-max"]) document.documentElement.style.removeProperty(name);
+  }
+});
+
+it("draws a bot's group under the operator's own tabs with no ungrouped header, folded while none of its thread tabs holds a session", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const tokens = (JSON.parse(tokensText) as { tokens: Record<string, { value: number }> }).tokens;
+  for (const name of ["--size-sidebar-ideal", "--size-sidebar-min", "--size-sidebar-max"]) document.documentElement.style.setProperty(name, `${tokens[name]?.value}px`);
+  const local: Device = { id: "local", label: "This Mac", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() };
+  const tab = (id: string, number: number, name: string | null): Tab => ({ id, workspace_id: "engine", checkout_id: "checkout", label: name, empty: true, delegated: false, panes: [], sidebar: { manual_name: name, number, named_by_operator: name !== null } });
+  const botGroup = { id: "g1", name: "리뷰 봇", tabs: ["thread-12"], role: "desk" as const, bot: "b1", threads: [{ thread: 12, tab_id: "thread-12" }] };
+  const checkout: Checkout = { id: "checkout", workspace_id: "project", path: "/fixture", label: "Fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "mine", strip: [], next_tab_label: "3", tabs: [tab("mine", 1, "내 탭"), tab("thread-12", 2, null)], agent_scope: emptyScope(), agent_groups: { selected: null, drafts: [], groups: [{ id: null, name: null, tabs: ["mine"] }, botGroup] } };
+  const workspace: Workspace = { id: "project", label: "Fixture", path: "/fixture", device_id: "local", registered: true, temporary: false, pinned: false, is_git: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] };
+  const bot = { id: "b1", name: "리뷰 봇", default: false, look: null, photo: null } as unknown as DeskBot;
+  const thread = { number: 12, bot: "b1", title: "1.3.3 릴리스 점검", mark: "turn", mark_read: false } as unknown as DeskThreadRow;
+  const shell = useShellStore.getState(), ui = useUiStore.getState(), folds = useGroupFolds.getState();
+  const actions = createActions(() => true);
+  const container = document.createElement("div"); document.body.append(container); const root = createRoot(container);
+  try {
+    useGroupFolds.setState({ closed: new Set() });
+    useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
+    useShellStore.setState({ connection: "live", agents: [], desk: { bots: [bot], settings: { enabled: false } } as never, deskThreads: { rows: [thread], live_rows: [] } as unknown as DeskThreadsSection, rest: legacyRest({ navigator: { siblings_shown: 5, devices: [local], workspaces: [workspace], focused_device_id: "local", focused_checkout_id: checkout.id } }, []) });
+    await act(async () => root.render(<TooltipProvider><Sidebar actions={actions} /></TooltipProvider>));
+    // The operator's own tab stays under the checkout: no ungrouped header, since a bot's group is not a named group.
+    expect(container.querySelector('[data-sidebar-group-select="ungrouped"]')).toBeNull();
+    expect(container.querySelector('[data-sidebar-tab="mine"]')?.closest("[data-sidebar-named-group]")).toBeNull();
+    const group = container.querySelector('[data-sidebar-bot-group="b1"]')!;
+    expect(group.querySelector('[data-sidebar-group-select="g1"]')?.textContent).toContain("리뷰 봇");
+    expect(group.querySelector('[data-group-bot="b1"]')).not.toBeNull();
+    // Its thread asks: the folded group's header still says so.
+    expect(group.querySelector('[data-sidebar-bot-group-turn="true"]')).not.toBeNull();
+    expect(group.querySelector('[data-sidebar-thread-tab="12"]')).toBeNull();
+    await act(async () => group.querySelector<HTMLButtonElement>("[aria-expanded]")!.click());
+    const line = group.querySelector('[data-sidebar-thread-tab="12"]')!;
+    expect(line.textContent).toContain("#12");
+    expect(line.textContent).toContain("1.3.3 릴리스 점검");
+    expect(line.querySelector('[data-sidebar-thread-mark="turn"]')).not.toBeNull();
+    // Pushed out of the rows by fifty newer threads, its line keeps the title the core sends with the tab.
+    const rest = useShellStore.getState().rest!;
+    const titled = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [checkout.agent_groups!.groups[0]!, { ...botGroup, threads: [{ thread: 12, tab_id: "thread-12", title: "1.3.3 릴리스 점검" }] }] } };
+    await act(async () => useShellStore.setState({ deskThreads: { rows: [], live_rows: [] } as unknown as DeskThreadsSection, rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...workspace, checkouts: [titled] }] } } }));
+    expect(container.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-tab-name]')?.textContent).toBe("1.3.3 릴리스 점검");
+    // An ordinary group of the operator's brings the ungrouped header back.
+    const grouped = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [...checkout.agent_groups!.groups, { id: "work", name: "작업", tabs: [] }] } };
+    await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, workspaces: [{ ...workspace, checkouts: [grouped] }] } } }));
+    expect(container.querySelector('[data-sidebar-group-select="ungrouped"]')).not.toBeNull();
+    expect(container.querySelector('[data-sidebar-bot-group="b1"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount()); container.remove();
     useShellStore.setState(shell, true); useUiStore.setState(ui, true); useGroupFolds.setState(folds, true); vi.unstubAllGlobals();

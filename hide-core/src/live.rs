@@ -110,6 +110,15 @@ pub enum PaneControlAction {
         workspace_id: String,
         label: String,
     },
+    /// Moves a bot thread's session into the thread's tab, splitting
+    /// `target_pane_id` there, below it when `down` (operator decision
+    /// 2026-12-04).
+    MoveBeside {
+        pane_id: String,
+        tab_id: String,
+        target_pane_id: String,
+        down: bool,
+    },
 }
 
 impl PaneControlAction {
@@ -121,7 +130,7 @@ impl PaneControlAction {
             Self::Resize { .. } => "pane.resize",
             Self::ToggleZoom { .. } => "pane.zoom",
             Self::Close { .. } => "pane.close",
-            Self::MoveToNewTab { .. } => "pane.move",
+            Self::MoveToNewTab { .. } | Self::MoveBeside { .. } => "pane.move",
         }
     }
 
@@ -135,7 +144,8 @@ impl PaneControlAction {
             | Self::Resize { pane_id, .. }
             | Self::ToggleZoom { pane_id }
             | Self::Close { pane_id }
-            | Self::MoveToNewTab { pane_id, .. } => pane_id,
+            | Self::MoveToNewTab { pane_id, .. }
+            | Self::MoveBeside { pane_id, .. } => pane_id,
         }
     }
 }
@@ -339,7 +349,8 @@ pub(crate) fn execute_remote_control(
             // machine's layout alone (PRD D-28, D-49).
             PaneControlAction::Project { .. }
             | PaneControlAction::Resize { .. }
-            | PaneControlAction::MoveToNewTab { .. } => {
+            | PaneControlAction::MoveToNewTab { .. }
+            | PaneControlAction::MoveBeside { .. } => {
                 return Err(ControlFailure::Definite(
                     "unsupported remote pane control action".to_owned(),
                 ));
@@ -506,6 +517,25 @@ fn execute_pane_control(
                 .map_err(mutation_failure("pane.move"))?
                 .created_tab()
                 .map_err(ControlFailure::Ambiguous)?;
+            None
+        }
+        PaneControlAction::MoveBeside {
+            pane_id,
+            tab_id,
+            target_pane_id,
+            down,
+        } => {
+            // A move the engine reports unchanged (a zoomed tab) fails the
+            // action, so it is asked again rather than read as done.
+            let moved = engine
+                .move_pane_beside(CONTROL_WAIT, pane_id, tab_id, target_pane_id, *down)
+                .map_err(mutation_failure("pane.move"))?;
+            if !moved.changed {
+                return Err(ControlFailure::Definite(format!(
+                    "the engine did not move the pane: {:?}",
+                    moved.reason
+                )));
+            }
             None
         }
         PaneControlAction::Project { .. }
@@ -950,7 +980,9 @@ pub fn spawn_pane_control_with_generation(
         }
         PaneControlAction::ToggleZoom { .. } => "hide-core-pane-zoom".to_owned(),
         PaneControlAction::Close { .. } => "hide-core-pane-close".to_owned(),
-        PaneControlAction::MoveToNewTab { .. } => "hide-core-pane-move".to_owned(),
+        PaneControlAction::MoveToNewTab { .. } | PaneControlAction::MoveBeside { .. } => {
+            "hide-core-pane-move".to_owned()
+        }
     };
     thread::Builder::new()
         .name(worker_name)
@@ -1044,7 +1076,9 @@ pub(crate) fn spawn_remote_control_checked(
         RemoteControlAction::Pane(PaneControlAction::Close { .. }) => {
             format!("hide-core-remote-{target_id}-pane-close")
         }
-        RemoteControlAction::Pane(PaneControlAction::MoveToNewTab { .. }) => {
+        RemoteControlAction::Pane(
+            PaneControlAction::MoveToNewTab { .. } | PaneControlAction::MoveBeside { .. },
+        ) => {
             format!("hide-core-remote-{target_id}-pane-move")
         }
         RemoteControlAction::Pane(

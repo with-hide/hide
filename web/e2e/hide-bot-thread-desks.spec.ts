@@ -32,7 +32,7 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     /** Opens thread `number` and waits for the core to put its desk in front. */
     const toThread = async (number: number) => {
       const since = frames.length;
-      await page.locator(`[data-desk-thread-row="${number}"]`).click();
+      await page.locator(`[data-desk-thread-open="${number}"]`).click();
       await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
       await expect.poll(() => frames.slice(since).some((frame) => frame.includes(`"path":"hide:desk/thread/${number}"`))).toBe(true);
     };

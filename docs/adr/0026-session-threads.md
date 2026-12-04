@@ -28,9 +28,21 @@ A find's jump and an older read past four pages detach; a question row's seek re
 The find is its own snapshot section, `session_thread_find`, on its own revision, so a search never re-sends the live page.
 A node that cannot be asked leaves the thread as it was with `connected` false and is asked again 5 s later; a busy file is asked again after 500 ms; a cursor whose file was replaced starts the thread over from the newest page; a refusal after the thread drew keeps what it drew and goes to the diagnostic log.
 Two snapshot sections carry it, each on its own revision and replaced whole: `session_thread`, the state, the pane check, the live page and the input's state, and `session_thread_history`, the kept pages, which change only when a page is read or the live page fills, so a working session re-sends its live page only.
-Each page carries the ACP updates as `hide-session` wrote them and its `parts`: a shell call whose command is a `hide` command that makes a Hide part (`hide task set|node|approve|drop`, `hide agent spawn`, `hide letter send`, `hide browser|file|diff open`, `hide mission ...`) is named by what it made, by its tool call id (`hide_session::thread::hide_call`), and a spawn takes its agent id from the call's output when that arrives, on the same page or a later one (B26); the screen looks each part up in Hide's own state by those names.
-A page's `sessions` places each session a letter, a spawn or a received letter's sender names (a registration id or name, as written) at the pane and machine of the live registration that answers to it, as a letter's target is found (`coordination::registered_record`), so a chip draws that session's row; an ended or unknown name is left out and its chip draws the name alone.
-The read's worker turns the answer into the page the snapshot holds (its JSON updates, parts and sessions) before it takes the lock, from the ledger and the earlier pages' parts it was handed when the read started.
+Each page carries the ACP updates as `hide-session` wrote them and its `parts`: a shell call whose command is a `hide` command that makes a Hide part (`hide task set|node|approve|drop`, `hide agent spawn`, `hide letter send|reply`, `hide browser|file|diff open`, `hide mission ...`) is named by what it made, by its tool call id (`hide_session::thread::hide_call`).
+A spawn takes its agent id and a letter its addressee from the call's output when that arrives, on the same page or a later one (B26).
+When a completed reply's output names no one, the core makes one pass over the delivery ledger for the page (`address_replies`).
+An older desktop page pairs its replies with the matching results on the later pages the thread already holds, including its live page.
+It takes the send-time addressee of the one retained reply matching the sender's device and session, original letter, intent, and written body, filtering by completion time where recorded.
+A refused or ambiguous reply, or one with no matching letter, stays unaddressed.
+The first handoff preserves a reply's send-time addressee in `sent_to`, while `to` and `recipient` follow the delivery handoff.
+The page uses the same address from a whole receipt or its retained reply, so a successor can take a pending letter while the sent line still names its original addressee.
+For a local Bot thread the core names the bot that owns the thread.
+A page's `sessions` places each live session a letter or spawn names at its pane and machine so a chip can draw its row.
+A spawn is placed by the exact registration in its receipt, with its requested name used only as the row's label when no destination is known.
+A known recipient whose session ended or whose bot thread has no pane can supply a name alone.
+The read's worker turns the answer into the page the snapshot holds from the ledger and earlier pages' parts it was handed when the read started.
+It does that work outside the runtime lock.
+When the core takes the page, it resolves any local bot thread names using Desk's existing thread and bot indexes.
 
 The input box's words reach the pane through the one operator write a phone's reply and keys take too (`hide-core/src/operator_input.rs`): the screen stages its files as a terminal attachment's (`attachment_stage`) and sends `thread_input`; hided commits the stages and sends the core `session_thread_input`, an event only hided makes.
 The core sends only to the pane the thread was opened for while that pane still runs the session it was opened for: the same pane, terminal and session reference, else `pane_changed` or `pane_gone`, and one input at a time.

@@ -108,9 +108,10 @@ function bandRows(entries: readonly TaskEntry[], asks: readonly OwnAsk[], device
  * after the device's own in 내 차례 and under their own projects in 프로젝트별
  * (operator decision 2026-11-08); the total leaves them out. `rests` are the
  * automation runs the operator looked at after they came to Needs You or
- * 읽을 것 (`automationRests`), in 쉬는 중 with no project; an automation that
- * stands in either, by a run's row or its own line, rests nowhere else, so
- * the list draws it once.
+ * 읽을 것 (`automationRests`) and the Hide Bot lines the operator read
+ * (`deskRests`), in 쉬는 중 with no project; an automation that stands in
+ * either, by a run's row or its own line, rests nowhere else, so the list
+ * draws it once.
  */
 export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: string, rows: ReadonlyMap<string, AgentRow>, projects: readonly Workspace[], view: TaskView, archivedRows: readonly ArchivedSession[] = [], asks: readonly OwnAsk[] = [], elsewhere: readonly ElsewhereTask[] = [], rests: readonly OwnAsk[] = []): TaskList {
   const byCheckout = new Map(projects.flatMap((project) => project.checkouts.map((checkout) => [checkout.id, project] as const)));
@@ -126,7 +127,10 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
   const cleanup = entries.filter(({ card }) => card.state === "cleanup");
   const archived = archivedRows.map((row) => ({ row, project: archivedProject(row, projects) }));
   const inTurn = new Set([...open.filter(({ card }) => groupOf(card.state) === "needs_you").map(({ agent }) => runAutomationId(agent)), ...asks.map(automationOf)]);
-  const restingItems = rests.filter((own) => !inTurn.has(automationOf(own)));
+  const restingItems = rests.filter((own) => {
+    const automation = automationOf(own);
+    return automation === null || !inTurn.has(automation);
+  });
   if (view === "status") {
     const groups = TASK_GROUPS.map((state) => {
       const entries = inGroup(open, state);

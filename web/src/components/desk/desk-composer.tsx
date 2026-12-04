@@ -20,7 +20,8 @@ import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { Hint } from "../ui/tooltip";
-import { useEscapeLayer } from "../ui/layer";
+import { useUiStore } from "../../ui";
+import { useEscapeLayer, useEscapeStop } from "../ui/layer";
 import { composingKey } from "../../keys";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../ui";
@@ -137,7 +138,7 @@ export function SentAttachments({ files, small = false, more = 0, onOpen, menu }
  */
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -154,8 +155,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
   stopHint?: string;
-  /** Esc in the box stops as stop does, while stop stands: a session's conversation, where Esc stops the turn as it does
-   * in the agent's terminal. Desk's own chat keeps Esc for the room (hiding Desk's desk, closing the session beside it). */
+  /** Escape does what stop does while stop stands; false while the agent asks, where Escape does nothing. */
   escapeStops?: boolean;
   /** Drawn as the keyboard's place, as `답하기` leaves it (B29). */
   focused?: boolean;
@@ -195,11 +195,14 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (!blocked) onSend();
     else if (!empty && held) onHeld?.();
   };
-  // Esc in the box stops what stop stops, while stop stands: an inline Escape layer, so a menu opened over the box and an
-  // input method's composition keep their own Esc, and at rest Escape goes on to what it did before (closing the session
-  // beside Desk).
+  // Escape is ■'s press while ■ stands, and nothing otherwise; a menu over the box and an input method's composition keep
+  // their own Escape. On Hide Bot's screen it reaches ■ from anywhere (`useEscapeStop`); the conversation over a pane
+  // shares its screen with other agents' terminals, so there only the box's own Escape stops, as an inline layer.
+  const onDesk = useUiStore((s) => s.screen?.kind === "desk");
+  const stop = answering && escapeStops ? onStop : undefined;
   const [inside, setInside] = useState(false);
-  useEscapeLayer(escapeStops && inside && onStop !== undefined, () => onStop?.(), false, true);
+  useEscapeStop(onDesk ? stop : undefined);
+  useEscapeLayer(!onDesk && inside && stop !== undefined, () => stop?.(), false, true);
   const over = useFileDropOver();
   // A paste that carries files attaches them; words paste as words.
   const paste = (event: ClipboardEvent<HTMLElement>) => {

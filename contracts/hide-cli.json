@@ -2380,6 +2380,13 @@
                         "sender": {
                             "$ref": "#/definitions/Actor"
                         },
+                        "sent_to": {
+                            "description": "The registration named by a reply's send receipt before its first handoff. An unhanded reply still has that registration in `to`.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
                         "state": {
                             "$ref": "#/definitions/State"
                         },
@@ -2976,6 +2983,13 @@
                 },
                 "sender": {
                     "$ref": "#/definitions/Actor"
+                },
+                "sent_to": {
+                    "description": "The registration named by a reply's send receipt before its first handoff. An unhanded reply still has that registration in `to`.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
                 },
                 "state": {
                     "$ref": "#/definitions/State"
@@ -12848,7 +12862,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:07f7cd782d878d32c3372661134033e21ac6390792bd566c0d15d472bd6891aa",
+    "digest": "sha256:e83d27d88e4bfe03ab27f55804439e139c453ddf0126f7b4b30ba08d9e193219",
     "envelopes": {
         "access": {
             "answer": "value",

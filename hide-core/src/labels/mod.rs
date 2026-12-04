@@ -323,22 +323,65 @@ impl TranscriptSource for NodeTranscripts {
 /// reply ends on a question for the operator (D-11, D-29).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeskReplyRead {
-    pub(crate) line: String,
-    pub(crate) question: bool,
+    /// Only the first batch also judges the reply's row.
+    pub(crate) verdict: Option<(String, bool)>,
+    pub(crate) relayed: Vec<(String, u64)>,
 }
 
-/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
-/// D-30): the turn-end judgment of a root session, over the operator's
-/// message and the reply, keyed `desk/<thread>` so a newer ask of the
-/// thread replaces an older one; `done` gets the judgment's line and
-/// whether it ended on a question for every end, or none for a failure,
-/// Hide AI off included.
-pub(crate) fn desk_reply_job(
+pub(crate) struct DeskReplyQuestion {
+    pub(crate) key: (String, u64),
+    pub(crate) name: String,
+    pub(crate) text: String,
+}
+
+/// Each reply gets one judgment, and every handed question fits across its batches.
+const DESK_RELAY_BATCH: usize =
+    crate::links::ledger::TURN_MISSED_LIMIT - crate::links::ledger::NEW_MISSED_LIMIT;
+
+pub(crate) fn desk_reply_jobs(
     language: hide_ai::OutputLanguage,
     thread: u64,
     reply_item: u64,
     operator: &str,
     reply: &str,
+    questions: &[DeskReplyQuestion],
+    done: impl Fn(Option<DeskReplyRead>) + Send + Clone + 'static,
+) -> Vec<analyzer::AnalysisJob> {
+    // A reply with no child questions still needs its own verdict.
+    questions
+        .is_empty()
+        .then_some(&questions[..0])
+        .into_iter()
+        .chain(questions.chunks(DESK_RELAY_BATCH))
+        .enumerate()
+        .map(move |(batch, questions)| {
+            desk_reply_job(
+                language,
+                thread,
+                reply_item,
+                operator,
+                reply,
+                questions,
+                batch,
+                done.clone(),
+            )
+        })
+        .collect()
+}
+
+/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
+/// D-30): the turn-end judgment of a root session, over the operator's
+/// message and the reply. Each batch reports the questions it identified,
+/// and the first also supplies the thread row's verdict.
+#[allow(clippy::too_many_arguments)]
+fn desk_reply_job(
+    language: hide_ai::OutputLanguage,
+    thread: u64,
+    reply_item: u64,
+    operator: &str,
+    reply: &str,
+    questions: &[DeskReplyQuestion],
+    batch: usize,
     done: impl FnOnce(Option<DeskReplyRead>) + Send + 'static,
 ) -> analyzer::AnalysisJob {
     use hide_session::label_transcript::{LabelEvent, LabelEventKind};
@@ -354,7 +397,7 @@ pub(crate) fn desk_reply_job(
         event(LabelEventKind::Human, operator),
         event(LabelEventKind::Assistant, reply),
     ];
-    let context = format!(
+    let mut context = format!(
         "{}{}",
         context_label::session_role(false),
         analysis::analysis_context(
@@ -364,19 +407,57 @@ pub(crate) fn desk_reply_job(
             0
         )
     );
+    let answer = analysis::turn_answer(&events);
+    let mut question_keys = Vec::with_capacity(questions.len());
+    if !questions.is_empty() {
+        let open: Vec<_> = questions
+            .iter()
+            .enumerate()
+            .map(|(id, question)| {
+                question_keys.push(question.key.clone());
+                serde_json::json!({"id": format!("child-{id}"), "kind": "ask", "text": format!("{}: {}", question.name, question.text)})
+            })
+            .collect();
+        context.push_str(&analysis::redact(&format!(
+            "\n<open-missed>{}</open-missed>",
+            serde_json::Value::Array(open)
+        )));
+        // The summary needs the end of the reply. A relayed question can be
+        // anywhere in it. Use the same masked reply we check the quotes against,
+        // bounded by the Desk reply limit before it reaches the analyzer.
+        context.push_str("\n<complete-reply>");
+        context.push_str(&answer);
+        context.push_str("</complete-reply>");
+    }
+    let mut request = context_label::request(
+        analysis::AnalysisPhase::TurnEnd,
+        language,
+        &format!("desk/{thread}"),
+        format!("desk-{thread}-{reply_item}-{batch}"),
+        &context,
+    );
+    if !question_keys.is_empty() {
+        request.system.push_str(" The open questions are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.");
+    }
     analyzer::AnalysisJob {
         phase: analysis::AnalysisPhase::TurnEnd,
-        request: context_label::request(
-            analysis::AnalysisPhase::TurnEnd,
-            language,
-            &format!("desk/{thread}"),
-            format!("desk-{thread}-{reply_item}"),
-            &context,
-        ),
+        request,
         done: Box::new(move |result| {
-            done(result.ok().map(|(_, analysis)| DeskReplyRead {
-                question: analysis.end == analysis::LabelEnd::Question,
-                line: analysis.line,
+            done(result.ok().map(|(_, analysis)| {
+                let mut relayed: Vec<_> = analysis
+                    .work
+                    .iter()
+                    .flat_map(|work| work.relayed_questions(&answer))
+                    .filter_map(|id| id.strip_prefix("child-")?.parse::<usize>().ok())
+                    .filter_map(|at| question_keys.get(at).cloned())
+                    .collect();
+                relayed.sort_unstable();
+                relayed.dedup();
+                DeskReplyRead {
+                    verdict: (batch == 0)
+                        .then_some((analysis.line, analysis.end == analysis::LabelEnd::Question)),
+                    relayed,
+                }
             }))
         }),
     }

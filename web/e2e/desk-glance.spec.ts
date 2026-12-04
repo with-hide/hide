@@ -14,7 +14,7 @@ import { SPAWNS, startRooms } from "./hide-bot-stack";
 // opened beside the room, and the files they opened under 파일 n with the
 // session and when, an ended session behind `› 끝남 n` opened in place; a
 // session open beside the bot shows `‹ 개요 › <session>` above it, whose `‹`
-// and Escape go back, and its head has no `✕`; the width dragged on 개요's edge
+// goes back (Escape does not), and its head has no `✕`; the width dragged on 개요's edge
 // is the session panel's width too. The lists run on Hide's thread 1 and the
 // session it started (`hide-bot-stack.ts`), whose `hide file open` is a real
 // agent's; the rest on the family fixture.
@@ -141,7 +141,7 @@ test("an ended session waits behind the 끝남 count and opens in place, a sessi
   }
 });
 
-test("a session beside Desk shows the way back to 개요 above it, whose ‹ and Escape go back there, and its head has no ✕ but keeps ↗ @platform", async ({ page }) => {
+test("a session beside Desk shows the way back to 개요 above it, whose ‹ goes back there while Escape closes nothing, and its head has no ✕ but keeps ↗ @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const { engine, daemon } = await startGlance(page, "desk-glance-crumb");
   try {
@@ -159,7 +159,8 @@ test("a session beside Desk shows the way back to 개요 above it, whose ‹ and
     await expect(room(page)).toHaveAttribute("data-desk-room", "session");
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
     await page.keyboard.press("Escape");
-    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    // Escape never closes (operator decision 2026-12-04): the session stays beside the room.
+    await expect(room(page)).toHaveAttribute("data-desk-room", "session");
   } finally {
     daemon.stop();
     engine.stop();

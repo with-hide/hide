@@ -95,6 +95,10 @@ pub struct Letter {
     /// Hide writes, or an older build wrote, went to an agent with none.
     #[serde(default)]
     pub to: Option<String>,
+    /// The registration named by a reply's send receipt before its first
+    /// handoff. An unhanded reply still has that registration in `to`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_to: Option<String>,
     pub kind: String,
     pub body: String,
     /// How many bytes at the start of `body` its sender wrote, when the core
@@ -485,6 +489,9 @@ impl Letter {
     /// agent is another conversation, which no bell rang and no hook handed
     /// anything to: the letter is rung and handed to it as a new letter is.
     pub(crate) fn hand_to(&mut self, to: &str, recipient: Actor) {
+        if self.reply_to.is_some() && self.sent_to.is_none() {
+            self.sent_to.clone_from(&self.to);
+        }
         self.to = Some(to.to_owned());
         self.recipient = recipient;
         self.bell_errors = 0;
