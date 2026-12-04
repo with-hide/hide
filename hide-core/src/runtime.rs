@@ -1552,10 +1552,14 @@ pub struct Runtime {
     attachment_rejection: Option<crate::model::AsyncOperationSnapshot>,
     attachment_worker: Option<thread::JoinHandle<()>>,
     terminal_sizes: HashMap<String, (u16, u16)>,
-    /// Each measured pane's tab, its columns and rows, as the window that
-    /// last measured the pane drew the tab then (`measure_pane_tab`): a split
-    /// made while the tab is off screen changes a pane's share, never the tab.
-    pane_tab_cells: HashMap<String, (f64, f64)>,
+    /// Each measured tab's columns and rows, by tab id, as the window that
+    /// last measured one of its panes drew it then (`measure_pane_tab`): a
+    /// split made while the tab is off screen changes a pane's share, never
+    /// the tab, and a pane that moves to another tab takes no measure there.
+    tab_cells: HashMap<String, (f64, f64)>,
+    /// Until when the operation tick last looked for pane moves whose retry
+    /// interval ended (`tick_relocation_retries`).
+    relocation_retries_looked_ms: u64,
     /// What the window drawing each pane measured with its grid, which the
     /// pane floor judges by (`pane_floor`).
     floor_reports: pane_floor::FloorReports,
@@ -2679,7 +2683,8 @@ impl Runtime {
             attachment_rejection: None,
             attachment_worker: None,
             terminal_sizes: pane_terminal_sizes.into_iter().collect(),
-            pane_tab_cells: HashMap::new(),
+            tab_cells: HashMap::new(),
+            relocation_retries_looked_ms: 0,
             floor_reports: pane_floor::FloorReports::default(),
             wheel_before_attach: HashMap::new(),
             pane_relocations_in_flight: BTreeMap::new(),

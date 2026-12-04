@@ -265,11 +265,12 @@ impl Runtime {
         adopted
     }
 
-    /// A window measured `pane` at `rows` by `columns`: its tab's size, read
-    /// through the pane's share of the tab's layout as it stands now (the
-    /// whole tab while zoomed), is what a later join of that tab is cut by
-    /// ([`halved`]). Measured once per size the window reports, so a drag
-    /// adds one walk of the tab's layout per report.
+    /// A window measured `pane` at `rows` by `columns`: the size of the tab
+    /// holding it, read through the pane's share of the tab's layout as it
+    /// stands now (the whole tab while zoomed), is what a later join of that
+    /// tab is cut by ([`halved`]); it is kept by the tab, so a pane that then
+    /// moves carries no measure into another. Measured once per size the
+    /// window reports, so a drag adds one walk of the tab's layout per report.
     pub(in crate::runtime) fn measure_pane_tab(&mut self, pane: &str, (rows, columns): (u16, u16)) {
         let Some(layout) = self.layout_holding_pane(pane) else {
             return;
@@ -288,10 +289,9 @@ impl Runtime {
         else {
             return;
         };
-        self.pane_tab_cells.insert(
-            pane.to_owned(),
-            (f64::from(columns) / width, f64::from(rows) / height),
-        );
+        let tab = layout.tab_id.clone();
+        self.tab_cells
+            .insert(tab, (f64::from(columns) / width, f64::from(rows) / height));
     }
 
     /// The pane of thread `thread`'s tab `tab` its next session halves, and
@@ -303,17 +303,6 @@ impl Runtime {
             .pane_layouts
             .iter()
             .find(|layout| layout.tab_id == tab)?;
-        let started: Vec<&str> = self
-            .desk
-            .threads
-            .line(thread)
-            .map(|line| {
-                line.spawned
-                    .iter()
-                    .map(|spawned| spawned.intent.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
         let ledger = self.delivery_state().ok();
         let age = |pane: &str| -> Option<usize> {
             let ledger = ledger.as_ref()?;
@@ -327,13 +316,9 @@ impl Runtime {
                 .find(|spawn| spawn.child.as_deref() == Some(agent.id.as_str()))?
                 .intent
                 .as_str();
-            started.iter().position(|started| *started == intent)
+            self.desk.thread_started_at(thread, intent)
         };
-        halved(
-            &layout.root,
-            |pane| self.pane_tab_cells.get(pane).copied(),
-            age,
-        )
+        halved(&layout.root, self.tab_cells.get(tab).copied(), age)
     }
 }
 
@@ -344,21 +329,17 @@ impl Runtime {
 /// side, so downward when it is taller than wide. A terminal cell is about
 /// twice as tall as it is wide, so a pane is wider than tall when its
 /// columns are at least twice its rows. `tab` is the tab's (columns, rows)
-/// as a window measured one of its panes, read through that pane's share at
-/// that time (`Runtime::measure_pane_tab`); a tab whose panes no window
+/// as a window measured one of its panes while in it, read through that
+/// pane's share at that time (`Runtime::measure_pane_tab`); a tab no window
 /// measured is taken at [`UNMEASURED_TAB`].
 fn halved(
     root: &PaneLayoutNodeSnapshot,
-    tab: impl Fn(&str) -> Option<(f64, f64)>,
+    tab: Option<(f64, f64)>,
     age: impl Fn(&str) -> Option<usize>,
 ) -> Option<(String, bool)> {
     let mut leaves = Vec::new();
     shares(root, 1.0, 1.0, &mut leaves);
-    // The tab's columns and rows, from any pane a window measured.
-    let (columns, rows) = leaves
-        .iter()
-        .find_map(|(pane, _, _)| tab(pane))
-        .unwrap_or(UNMEASURED_TAB);
+    let (columns, rows) = tab.unwrap_or(UNMEASURED_TAB);
     let (pane, width, height) = leaves.into_iter().max_by(|a, b| {
         let (left, right) = (a.1 * a.2, b.1 * b.2);
         if (left - right).abs() > 1e-6 {
@@ -432,7 +413,7 @@ mod tests {
         use PaneLayoutDirection::{Down, Right};
         let age = |pane: &str| pane.strip_prefix('s').and_then(|n| n.parse().ok());
         // A window measured the drawing's tab.
-        let measured = |_: &str| Some((160.0, 44.0));
+        let measured = Some((160.0, 44.0));
         let one = pane("s1");
         assert_eq!(halved(&one, measured, age), Some(("s1".into(), false)));
         let two = split(Right, pane("s1"), pane("s2"));
@@ -446,7 +427,7 @@ mod tests {
         );
         assert_eq!(halved(&four, measured, age), Some(("s4".into(), false)));
         // A tab no window measured reads the same at a window's usual shape.
-        let unmeasured = |_: &str| None;
+        let unmeasured = None;
         assert_eq!(halved(&two, unmeasured, age), Some(("s2".into(), true)));
         // A pane the thread did not start is older than every one it did.
         let foreign = split(Right, pane("shell"), pane("s1"));

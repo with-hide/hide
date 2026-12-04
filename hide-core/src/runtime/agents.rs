@@ -2232,6 +2232,12 @@ impl Runtime {
     /// owning split geometry and the PTY size, so the pane is really moved
     /// rather than merely left undrawn (PRD D-15).
     pub(super) fn relocate_delegated_child_panes(&mut self) -> bool {
+        self.relocate_panes_at(unix_milliseconds())
+    }
+
+    /// The placing pass at `now`, the moment each retry interval is judged
+    /// by (`relocate_delegated_child_panes`, `tick_relocation_retries`).
+    fn relocate_panes_at(&mut self, now: u64) -> bool {
         // Where the engine currently holds each pane. The layout is the only place
         // that carries the engine's own workspace and tab ids for a pane.
         let placement = self
@@ -2251,7 +2257,6 @@ impl Runtime {
                     .collect::<Vec<_>>()
             })
             .collect::<BTreeMap<_, _>>();
-        let now = unix_milliseconds();
         // A join answered before the read this pass brings is over: its
         // layout shows the pane in its thread's tab, placed below, or
         // anywhere else (still where it was, or moved on), asked again after
@@ -2336,6 +2341,15 @@ impl Runtime {
             }
             placing.push((pane, work.thread, intent.clone()));
         }
+        // In the order each thread started them (its line's `spawned`), not
+        // the ledger's, which lists registered sessions before ones still
+        // owed their registration: a thread's first session makes its tab
+        // whichever registered first.
+        placing.sort_by_cached_key(|(_, thread, intent)| {
+            self.desk
+                .thread_started_at(*thread, intent)
+                .unwrap_or(usize::MAX)
+        });
         let mut joins = Vec::new();
         let mut retry = Vec::new();
         for (pane_id, thread, intent) in placing {
@@ -2438,10 +2452,17 @@ impl Runtime {
     }
 
     /// Whether a join into or out of `tab` has to wait: the tab's geometry
-    /// line is busy, or a close of it is on its way, which a pane arriving
-    /// would not be part of.
+    /// line is busy, a close of it is on its way, which a pane arriving
+    /// would not be part of, or it is zoomed, which the engine moves nothing
+    /// into or out of (`ZOOMED_TAB`); the layout that ends any of them runs
+    /// the placing step again.
     fn thread_join_waits_for(&self, tab: &str) -> bool {
         self.geometry_tab_busy(tab)
+            || self
+                .snapshot
+                .pane_layouts
+                .iter()
+                .any(|layout| layout.tab_id == tab && layout.zoomed)
             || self.close_operations.values().any(|operation| {
                 operation.scope_id == tab
                     && matches!(
@@ -2449,6 +2470,21 @@ impl Runtime {
                         "preparing" | "capturing" | "transmitting" | "awaiting_topology"
                     )
             })
+    }
+
+    /// A pane move refused, or asked with no layout yet showing it, is asked
+    /// again once its interval ends (`RELOCATION_RETRY_INTERVAL_MS`): any
+    /// placing pass after that asks it, but a quiet machine brings none, so
+    /// the operation tick runs the pass once for each interval that ended
+    /// since it last looked. A move still refused is asked again by that
+    /// pass and looked at once more an interval later, never in between.
+    pub(crate) fn tick_relocation_retries(&mut self, now_unix_ms: u64) -> bool {
+        let since = std::mem::replace(&mut self.relocation_retries_looked_ms, now_unix_ms);
+        let due = self.pane_relocations_in_flight.values().any(|asked| {
+            let at = asked.asked_at.saturating_add(RELOCATION_RETRY_INTERVAL_MS);
+            asked.join.is_none() && since < at && at <= now_unix_ms
+        });
+        due && self.relocate_panes_at(now_unix_ms)
     }
 
     /// Whether a bot thread session's join holds `tab` (`JoinHold`).
@@ -2476,15 +2512,17 @@ impl Runtime {
         }
     }
 
-    /// The engine refused the move of `pane` (a zoomed tab answers that it
-    /// moved nothing), or its worker never started: the tabs its join held go
-    /// on at once, and the pane is asked again after its interval.
+    /// The engine refused the move of `pane`, or its worker never started:
+    /// the tabs its join held go on at once, and the pane is asked again once
+    /// an interval from the refusal ends, which the operation tick looks for
+    /// however late the refusal came, past the end of the ask's own interval
+    /// too (`tick_relocation_retries`).
     pub(super) fn relocation_refused(&mut self, pane: &str) {
-        let Some(join) = self
-            .pane_relocations_in_flight
-            .get_mut(pane)
-            .and_then(|asked| asked.join.take())
-        else {
+        let Some(asked) = self.pane_relocations_in_flight.get_mut(pane) else {
+            return;
+        };
+        asked.asked_at = unix_milliseconds();
+        let Some(join) = asked.join.take() else {
             return;
         };
         self.pump_geometry_queue(&join.into);

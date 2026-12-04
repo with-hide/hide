@@ -174,7 +174,7 @@ fn engine(runtime: &mut Runtime, status: &str, seq: u64) {
 /// notices that snapshot sends.
 fn announced(
     runtime: &mut Runtime,
-    transitions: &mut crate::agent_state::push::Transitions,
+    transitions: &mut crate::agent_state::push::Rings,
 ) -> (
     crate::model::SidebarAgentSnapshot,
     Vec<crate::agent_state::push::Notice>,
@@ -198,7 +198,7 @@ fn a_read_plan_review_counts_behind_a_native_approval_and_stays_read_once_it_is_
     let root = tempfile::tempdir().unwrap();
     let (runtime, sender, _worker) = start(root.path());
     let mut runtime = runtime.lock().unwrap();
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     engine(&mut runtime, "idle", 1);
     announced(&mut runtime, &mut transitions);
     command(&mut runtime, &sender, plan(true)).unwrap();

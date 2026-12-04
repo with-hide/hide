@@ -318,7 +318,13 @@ impl Runtime {
         self.reconcile_attachment_target();
         self.wheel_before_attach.retain(|pane_id, _| keep(pane_id));
         self.terminal_sizes.retain(|pane_id, _| keep(pane_id));
-        self.pane_tab_cells.retain(|pane_id, _| keep(pane_id));
+        let tabs: HashSet<&str> = self
+            .snapshot
+            .pane_layouts
+            .iter()
+            .map(|layout| layout.tab_id.as_str())
+            .collect();
+        self.tab_cells.retain(|tab, _| tabs.contains(tab.as_str()));
         self.floor_reports.retain(&keep);
         let close_held_panes = self
             .close_operations
@@ -1008,8 +1014,8 @@ impl Runtime {
                     Err(error) => {
                         self.relocation_refused(&pane_id);
                         // The request's stamp stays, so the next attempt waits
-                        // out RELOCATION_RETRY_INTERVAL_MS: dropping it here
-                        // re-sent a refused move on every tick.
+                        // out RELOCATION_RETRY_INTERVAL_MS from the refusal:
+                        // dropping it here re-sent a refused move on every tick.
                         // Deliberately not a `pane.` diagnostic: the pane
                         // header reads those, and this failure must not
                         // appear over a child the operator never asked to

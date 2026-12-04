@@ -502,7 +502,13 @@ pub(crate) fn observe(worker: &mut LabelWorker, agent: &ObservedAgent) {
 
 fn observe_at(worker: &mut LabelWorker, agent: &ObservedAgent, now: Instant) {
     let live = HashSet::from([agent.pane_id.clone()]);
-    worker.observe(std::slice::from_ref(agent), Some(&live), now, 1_000);
+    // Each change of state at a time of its own, as on a wall clock.
+    worker.observe(
+        std::slice::from_ref(agent),
+        Some(&live),
+        now,
+        1_000 * (1 + agent.state_change_seq),
+    );
     worker.tick(now);
 }
 

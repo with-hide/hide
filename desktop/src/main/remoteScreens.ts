@@ -262,7 +262,7 @@ export class RemoteScreens {
     this.deps.log.event("remote.work_handed", { device: screen.device, op: work.op });
     if (work.op === "show") {
       if (work.request !== undefined) this.shows.set(screen.device, work.request);
-    } else {
+    } else if (work.op === "start") {
       this.owed.set(work.request, screen.device);
       for (const [request, device] of this.owed) {
         if (this.owed.size <= OWED) break;
@@ -292,9 +292,9 @@ export class RemoteScreens {
     this.answer(device, waiting.work, "not_shown");
   }
 
-  /** Tells the shell a start of its, or a show it asked an answer of, did not reach `device`'s page; nothing for a show without one. */
+  /** Tells the shell a start of its, or a show it asked an answer of, did not reach `device`'s page; nothing for a show without one or an open. */
   private answer(device: string, work: GoRequest["work"], outcome: "not_shown"): void {
-    if (work.request !== undefined) this.toShell(device, { request: work.request, outcome });
+    if (work.op !== "open" && work.request !== undefined) this.toShell(device, { request: work.request, outcome });
   }
 
   /** The starts `device`'s page was following go with the page: each is answered `unconfirmed` (see `OWED`). */

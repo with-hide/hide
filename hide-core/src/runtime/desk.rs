@@ -3515,6 +3515,17 @@ impl Desk {
     pub(in crate::runtime) fn thread_title(&self, number: u64) -> Option<String> {
         self.threads.line(number).map(threads::thread_title)
     }
+
+    /// Where the session started by `intent` stands in the order thread
+    /// `number` started its sessions (its line's `spawned`); none for one it
+    /// did not record.
+    pub(in crate::runtime) fn thread_started_at(&self, number: u64, intent: &str) -> Option<usize> {
+        self.threads
+            .line(number)?
+            .spawned
+            .iter()
+            .position(|spawned| spawned.intent == intent)
+    }
 }
 
 #[cfg(test)]
