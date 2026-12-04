@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GatheredList } from "./Gathered";
+import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneMission } from "./protocol";
 import { patch, usePhone } from "./store";
@@ -50,6 +51,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   usePhone.setState(initial, true);
+  localStorage.clear();
   assign.mockReset();
   vi.unstubAllGlobals();
 });
@@ -112,13 +114,14 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
   expect(container.querySelector('[data-phone-bot-ask="desk:12:40"]')).toBeNull();
 });
 
-// A Mac from before the computer name gives its host name in its hello, and the phone shows it as sent.
-it("shows the name another computer's hello gives, an older Mac's host name as it is", async () => {
+// A Mac from before the computer name gives its host name in its hello, and the phone keeps it as sent; the list on screen reads
+// the saved name (gathered.test.tsx).
+it("keeps the name another computer's hello gives, an older Mac's host name as it is", async () => {
   patch({ groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", device_id: "mac", pane_id: "p1", root_pane_id: "p1", group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: "p1", place: null, device_label: null, changed_at_unix_ms: 1, line: null, status_code: "waiting", demand: "none", emphasized: true, holds_notification: true }] }] });
   await act(async () => root.render(<GatheredList hosts={[MAC, MINI]} activeRoom={MAC.room} dim={false} watch={watchHost} />));
   const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
   await send({ type: "hello", mac_name: "old-mini.local" });
   await send({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", device_id: "mini", pane_id: "p2", root_pane_id: "p2", group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: "p2", place: null, device_label: null, changed_at_unix_ms: 2, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false }] }], devices: [] });
-  const row = container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|mini|p2"]`)!;
-  expect(row.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("old-mini.local");
+  const saved = () => (JSON.parse(localStorage.getItem(HOSTS_KEY) ?? "[]") as { room: string; name: string }[]).find((host) => host.room === MINI.room)?.name;
+  await vi.waitFor(() => expect(saved()).toBe("old-mini.local"));
 });

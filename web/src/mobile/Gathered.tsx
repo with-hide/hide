@@ -5,7 +5,7 @@
 // connection, so one that is slow or out of reach shows its own line and never
 // holds the others back. `gather.ts` holds the rules.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRightIcon, Loader2Icon } from "lucide-react";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
@@ -18,7 +18,7 @@ import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
 import { computerChip, gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredBotAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
 import { openAddress } from "./connection";
-import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type PairedHost } from "./hosts";
+import { automationLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
@@ -34,11 +34,11 @@ const told = (hosts: readonly ConnectableHost[]) => JSON.stringify(hosts.map((ho
 /** The computers this phone keeps that can connect, in the order it keeps them; null while they are read or when they cannot be. */
 export function useConnectableHosts(): ConnectableHost[] | null {
   const [hosts, setHosts] = useState<ConnectableHost[] | null>(null);
-  // Read again for each computer the page opens on, whose name and answers its last hello saved.
+  // Read again for each computer the page opens on and after every change saved since, such as the name a hello gave a computer.
   const room = usePhone((s) => s.room);
   useEffect(() => {
     let live = true;
-    void hostStore().list().then(
+    const read = () => void hostStore().list().then(
       (saved) => {
         if (!live) return;
         const next = saved.filter((host): host is ConnectableHost => host.credential !== null);
@@ -47,7 +47,9 @@ export function useConnectableHosts(): ConnectableHost[] | null {
       },
       () => { if (live) setHosts(null); },
     );
-    return () => { live = false; };
+    read();
+    const stop = onHostsChanged(read);
+    return () => { live = false; stop(); };
   }, [room]);
   return hosts;
 }
@@ -94,13 +96,21 @@ type Chip = (host: GatheredHost) => string | undefined;
 /** How the view watches another computer; the gallery passes values in place of sockets. */
 export type Watch = (host: ConnectableHost, changed: (presence: Presence) => void) => () => void;
 
+/** What a watcher connects with: a change to anything else of a computer, such as its name, keeps its watcher as it is. */
+const linkOf = (host: ConnectableHost) => JSON.stringify([host.room, host.noiseKey, host.credential, host.protocol, host.direct ?? null]);
+
 /**
  * Watches every other computer while the view is on screen and the page is visible, each on its own connection; a computer that
- * refused this phone is dropped from the phone as the device list does, and is not watched again.
+ * refused this phone is dropped from the phone as the device list does, and is not watched again. A computer whose hello gives
+ * it another name is saved by that name, which every list on screen then reads (`onHostsChanged`).
  */
 function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, watch: Watch): Record<string, Presence> {
   const [presence, setPresence] = useState<Record<string, Presence>>({});
+  const latest = useRef(hosts);
+  useEffect(() => { latest.current = hosts; });
+  const links = hosts.map(linkOf).join("\n");
   useEffect(() => {
+    const hosts = latest.current;
     // Another computer is open: what the others last said before it is not what they say now.
     setPresence({});
     let stops: (() => void)[] = [];
@@ -124,7 +134,7 @@ function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, wat
     follow();
     document.addEventListener("visibilitychange", follow);
     return () => { stop(); document.removeEventListener("visibilitychange", follow); };
-  }, [hosts, activeRoom, watch]);
+  }, [links, activeRoom, watch]);
   return presence;
 }
 
@@ -154,8 +164,7 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
   const unreachable = usePhone((s) => s.unreachable);
   const presence = usePresences(hosts, activeRoom, watch);
   const here = hosts.find((host) => host.room === activeRoom);
-  // Another computer goes by the name its own hello gave, before the list is read again with it saved.
-  const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked).map((host) => ({ ...host, name: presence[host.room]?.name ?? host.name }));
+  const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
   const listed = others.filter((host) => presence[host.room]?.gathered);
   const gathered = gatherGroups([
     ...(here && groups ? [{ host: here, here: true, groups }] : []),

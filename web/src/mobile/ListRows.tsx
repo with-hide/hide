@@ -284,7 +284,8 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
   );
 }
 
-export function SleepingRow({ session }: { session: PhoneSleepingSession }) {
+/** `computer` is the gathered view's: the open computer's name, under the row while the list mixes computers (`computerChip`). */
+export function SleepingRow({ session, computer }: { session: PhoneSleepingSession; computer?: string }) {
   const { t } = useInterfaceTranslation();
   const connected = usePhone((state) => state.connected);
   const action = usePhone((state) => state.sleepAction);
@@ -316,6 +317,7 @@ export function SleepingRow({ session }: { session: PhoneSleepingSession }) {
           </Button>
         ) : null}
       </div>
+      {computer ? <span className={ROW_INSET}><DeviceTag label={computer} computer /></span> : null}
     </li>
   );
 }
@@ -328,7 +330,7 @@ export function SleepingRow({ session }: { session: PhoneSleepingSession }) {
  */
 export function GatheredRowItem({ item, dim, computer }: { item: GatheredRow; dim: boolean; computer: string | undefined }) {
   const { row } = item;
-  if (row.kind === "sleeping" && item.here) return <SleepingRow session={row} />;
+  if (row.kind === "sleeping" && item.here) return <SleepingRow session={row} computer={computer} />;
   return (
     <li className={item.here && dim ? "opacity-(--opacity-dimmed)" : undefined} data-phone-gathered={`${item.host.room}|${rowKey(row)}`}>
       {row.kind === "agent" ? <GatheredAgentRow agent={row} item={item} computer={computer} /> : <GatheredSleepingRow session={row} item={item} computer={computer} />}

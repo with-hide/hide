@@ -228,15 +228,33 @@ it("names each row's computer at its foot, under its own lines, only while the l
   expect(container.querySelectorAll("[data-phone-computer]")).toHaveLength(0);
 });
 
+// The open computer's sleeping conversation is a row of the list like any other: named only while the list mixes computers.
+it("names the open computer's sleeping conversation at its foot only while the list mixes computers", async () => {
+  pair(MAC, MINI);
+  patch({ groups: [{ group: "seen", count: 1, rows: [{ kind: "sleeping", sleep_id: "mac|nap", device_id: "mac", agent_kind: "claude", title: "잠든 대화", group: "seen", phase: "sleeping", since_unix_ms: 100, wake_available: true, checking: false, attention: false }] }] });
+  const { watch, tell } = watcher();
+  await render(watch);
+  const sleeping = () => container.querySelector<HTMLElement>('[data-phone-sleeping="mac|nap"]')!;
+  expect(chip(sleeping())).toBeUndefined();
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
+  expect(chip(sleeping())).toBe("MacBook");
+  // Its wake stays on its line, the chip under it.
+  expect(sleeping().lastElementChild!.querySelector("[data-phone-computer]")).not.toBeNull();
+  expect(sleeping().querySelector("[data-phone-sleep-action]")).not.toBeNull();
+});
+
 // A computer's own hello names it (`mac_name`): one that now calls itself otherwise shows that name and is kept by it, with no new scan.
 it("shows and keeps the name another computer's hello gives it", async () => {
   pair(MAC, { ...MINI, name: "mini.local" });
   const { watch, tell } = watcher();
   await render(watch);
   await tell(MINI.room, { online: true, lastSeen: 1, name: "맥미니", gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
-  expect(chip(container.querySelector<HTMLElement>('[data-phone-gathered="' + MINI.room + '|mini|mini-ask"]')!)).toBe("맥미니");
   const saved = () => (JSON.parse(localStorage.getItem(HOSTS_KEY) ?? "[]") as { room: string; name: string }[]).find((host) => host.room === MINI.room)?.name;
   await vi.waitFor(() => expect(saved()).toBe("맥미니"));
+  // The list on screen reads the saved name: the row's chip and the computer row above.
+  await act(async () => { await Promise.resolve(); });
+  expect(chip(container.querySelector<HTMLElement>('[data-phone-gathered="' + MINI.room + '|mini|mini-ask"]')!)).toBe("맥미니");
+  expect(container.querySelector(`[data-phone-computer-choice="${MINI.room}"]`)!.textContent).toBe("맥미니");
 });
 
 // B62, D-69: a page opened on a computer that is off from the start still gathers the others, on that computer's saved answer
