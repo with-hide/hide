@@ -127,6 +127,22 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 1, "a removed computer adds nothing")
     }
 
+    /// A count outlives its computer only until the app next sets the number: those of computers no longer paired are
+    /// removed, past the most one read returns, while the paired computers' stay (mission-126).
+    func testCountsOfComputersNoLongerPairedAreRemovedAndAReadStaysBounded() throws {
+        let counts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup(), service: "me.grab.hide.ios.notice-count.test")
+        let name = { (index: Int) in String(("r\(index)" + String(repeating: "q", count: 43)).prefix(43)) }
+        let paired = [name(0), name(1)]
+        let gone = (2..<(NoticeCounts.maxRecords + 7)).map(name)
+        defer { _ = try? counts.prune(keeping: []); _ = try? counts.prune(keeping: []) }
+        for one in paired + gone { try counts.set(room: one, count: 1) }
+        XCTAssertEqual(try counts.all().count, NoticeCounts.maxRecords, "one read returns at most the bound")
+        var removed = 0
+        while case let went = try counts.prune(keeping: paired), went > 0 { removed += went }
+        XCTAssertEqual(removed, gone.count)
+        XCTAssertEqual(try counts.all(), [name(0): 1, name(1): 1])
+    }
+
     /// Several lines at once are one notice worded as the desktop words it, and a tap opens 내 차례.
     func testSeveralLinesAtOnceAreOneNoticeThatOpensNeedsYou() throws {
         let key = try keychain.create(room: room)

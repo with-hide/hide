@@ -34,6 +34,7 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
     private let token: PushToken
     private let inbox: PushOpenInbox
     private let center: () -> UNUserNotificationCenter
+    private let defaults: UserDefaults
     private var observer: NSObjectProtocol?
 
     public override init() {
@@ -42,15 +43,17 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
         token = .shared
         inbox = .shared
         center = { UNUserNotificationCenter.current() }
+        defaults = .standard
         super.init()
     }
 
-    public init(keychain: PushKeychain, counts: NoticeCounts, token: PushToken, inbox: PushOpenInbox, center: @escaping () -> UNUserNotificationCenter) {
+    public init(keychain: PushKeychain, counts: NoticeCounts, token: PushToken, inbox: PushOpenInbox, center: @escaping () -> UNUserNotificationCenter, defaults: UserDefaults = .standard) {
         self.keychain = keychain
         self.counts = counts
         self.token = token
         self.inbox = inbox
         self.center = center
+        self.defaults = defaults
         super.init()
     }
 
@@ -104,6 +107,8 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             switch settings.authorizationStatus {
             case .notDetermined:
+                // The first question asks for the number with the banner: no later one asks again.
+                self.defaults.set(Self.numberRequest, forKey: Self.numberAsked)
                 center.requestAuthorization(options: Self.options) { granted, _ in proceed(granted) }
             case .denied:
                 proceed(false)
@@ -114,16 +119,24 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// Whether an app that already allowed notifications asks again, for the icon number alone: one that allowed them
-    /// before it asked for the number (alert and sound only) has no number setting at all.
-    static func asksForTheNumber(status: UNAuthorizationStatus, number: UNNotificationSetting) -> Bool {
-        status != .notDetermined && status != .denied && number == .notSupported
+    /// Where the app keeps which request for the icon number it made (`numberRequest`), so an install that allowed
+    /// notifications before the app asked for the number asks once, and a person's later choice is never asked over.
+    static let numberAsked = "me.grab.hide.notice-number-asked"
+    static let numberRequest = 1
+
+    /// Whether an app that already allowed notifications asks again, for the icon number: once (`asked` is the request it
+    /// made last), only while notifications are allowed, and not when the number is on. Whether an alert-only grant reads
+    /// as a number that is off or as none at all is iOS's; both ask.
+    static func asksForTheNumber(status: UNAuthorizationStatus, number: UNNotificationSetting, asked: Int) -> Bool {
+        asked < numberRequest && (status == .authorized || status == .provisional || status == .ephemeral) && number != .enabled
     }
 
-    /// Asks for the number when this app's permission was given without it. iOS shows no question once the person has
-    /// answered one; what it grants is its own, and Settings > Hide > Notifications keeps the person's switch.
+    /// Asks for the number once when this app's permission was given without it, and remembers it asked. iOS shows no
+    /// question once the person has answered one; what it grants is its own, and Settings > Hide > Notifications keeps the
+    /// person's switch.
     private func askForTheNumber(_ settings: UNNotificationSettings, center: UNUserNotificationCenter) {
-        guard Self.asksForTheNumber(status: settings.authorizationStatus, number: settings.badgeSetting) else { return }
+        guard Self.asksForTheNumber(status: settings.authorizationStatus, number: settings.badgeSetting, asked: defaults.integer(forKey: Self.numberAsked)) else { return }
+        defaults.set(Self.numberRequest, forKey: Self.numberAsked)
         center.requestAuthorization(options: Self.options) { _, _ in }
     }
 
@@ -229,14 +242,16 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func settle(_ call: CAPPluginCall) {
         guard let room = room(call) else { return }
         let close = (call.getArray("close") ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty && $0.count <= 768 }
-        guard let count = call.getInt("count"), count >= 0 else { fail(call, "invalid_count"); return }
+        // No count where the page could not count 내 차례: the number keeps what it had.
+        let count = call.getInt("count")
+        if let count, count < 0 { fail(call, "invalid_count"); return }
         let center = center()
         center.getDeliveredNotifications { [weak self] shown in
             guard let self else { return }
             let ids = NoticeCleanup.identifiers(of: shown.map(DeliveredNotice.init), room: room, closing: close)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
             // Only a computer whose notices this phone opens counts.
-            if (try? self.keychain.read(room: room)) != nil { try? self.counts.set(room: room, count: count) }
+            if let count, (try? self.keychain.read(room: room)) != nil { try? self.counts.set(room: room, count: count) }
             self.showNumber()
             call.resolve(["closed": ids.count])
         }
@@ -244,7 +259,10 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Sets the icon number to every computer's 내 차례 count added. With the number not allowed, iOS draws none.
     private func showNumber() {
-        guard let rooms = try? keychain.rooms(), let all = try? counts.all() else { return }
+        guard let rooms = try? keychain.rooms() else { return }
+        // The counts of computers no longer paired go first, so the records stay as few as the computers.
+        _ = try? counts.prune(keeping: rooms)
+        guard let all = try? counts.all() else { return }
         let number = NoticeCounts.total(all, rooms: rooms)
         if #available(iOS 16.0, *) {
             center().setBadgeCount(number) { _ in }

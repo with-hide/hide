@@ -111,15 +111,19 @@ final class PushTests: XCTestCase {
     }
 
     /// The app asks for the icon number with the banner, and an app that was allowed notifications before it asked for the
-    /// number asks again for it; a person's own choice of the number is left as it is (mission-126).
-    func testTheAppAsksForTheIconNumberAndAgainWhenItWasAllowedWithoutIt() {
+    /// number asks for it once more, whichever way iOS reads an alert-only grant, and never again, so the person's own
+    /// choice of the number is left as it is (mission-126).
+    func testTheAppAsksForTheIconNumberAndOnceMoreWhenItWasAllowedWithoutIt() {
         XCTAssertTrue(HidePushPlugin.options.contains(.badge))
         XCTAssertTrue(HidePushPlugin.options.contains(.alert))
-        XCTAssertTrue(HidePushPlugin.asksForTheNumber(status: .authorized, number: .notSupported))
-        XCTAssertTrue(HidePushPlugin.asksForTheNumber(status: .provisional, number: .notSupported))
-        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .authorized, number: .enabled))
-        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .authorized, number: .disabled), "the person turned it off")
-        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .denied, number: .notSupported))
-        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .notDetermined, number: .notSupported), "the first question asks for it")
+        let never = 0
+        for alertOnly: UNNotificationSetting in [.disabled, .notSupported] {
+            XCTAssertTrue(HidePushPlugin.asksForTheNumber(status: .authorized, number: alertOnly, asked: never))
+            XCTAssertTrue(HidePushPlugin.asksForTheNumber(status: .provisional, number: alertOnly, asked: never))
+            XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .authorized, number: alertOnly, asked: HidePushPlugin.numberRequest), "asked once already")
+            XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .denied, number: alertOnly, asked: never))
+            XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .notDetermined, number: alertOnly, asked: never), "the first question asks for it")
+        }
+        XCTAssertFalse(HidePushPlugin.asksForTheNumber(status: .authorized, number: .enabled, asked: never))
     }
 }

@@ -10,6 +10,9 @@ public final class NoticeCounts {
     public static let service = "me.grab.hide.ios.notice-count"
     /// Above any count a person can read on an icon; a larger one from a computer is kept as this.
     static let maxCount = 9999
+    /// The most records one read returns: the paired computers' (`PushKeychain.maxItems`) with room for those a failed
+    /// delete or an extension's write racing a computer's removal left behind, which the app's next `prune` removes.
+    public static let maxRecords = PushKeychain.maxItems * 4
 
     private let accessGroup: String?
     private let itemService: String
@@ -48,12 +51,12 @@ public final class NoticeCounts {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw PushKeychainError.status(status) }
     }
 
-    /// Every computer's count, by room.
+    /// Every computer's count, by room, at most `maxRecords` of them.
     public func all() throws -> [String: Int] {
         var query = base(nil)
         query[kSecReturnAttributes as String] = true
         query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        query[kSecMatchLimit as String] = Self.maxRecords
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return [:] }
@@ -65,6 +68,23 @@ public final class NoticeCounts {
             counts[room] = count
         }
         return counts
+    }
+
+    /// Removes the counts of computers not in `rooms`, those whose notices this phone opens, up to `maxRecords` at a
+    /// time: what a failed delete or a late write left behind goes the next time the app sets the number. Returns how many went.
+    @discardableResult
+    public func prune(keeping rooms: [String]) throws -> Int {
+        var query = base(nil)
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = Self.maxRecords
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return 0 }
+        guard status == errSecSuccess, let rows = result as? [[String: Any]] else { throw PushKeychainError.status(status) }
+        let kept = Set(rooms)
+        let stale = rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter { !kept.contains($0) }
+        for room in stale { try remove(room: room) }
+        return stale.count
     }
 
     /// The icon number: the counts of the computers in `rooms` (those whose notices this phone opens) added; a computer
