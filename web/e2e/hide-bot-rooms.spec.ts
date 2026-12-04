@@ -6,8 +6,9 @@ import { held } from "./chords";
 import { screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
-// and hided: `+` beside 봇 makes a bot whose tile opens its own room, with 개요
-// at the right saying it has gathered nothing (B4, B7, B21); and a thread that
+// and hided: `+` beside 봇 makes a bot, its settings standing at the room's
+// right, whose tile opens its own room, with 개요 at the right saying it has
+// gathered nothing (B4, B7, B21; drawing ⑪); and a thread that
 // started sessions keeps `답글 n` at the strip's left while its session tabs
 // slide under it, the chosen one sliding into sight (B39), gathers what its
 // sessions opened on one line under the replies tab (B47), and opens a chip of
@@ -27,8 +28,10 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
   try {
     await expect(page.locator("[data-sidebar-bot]")).toHaveCount(1);
     await page.locator("[data-sidebar-bots-add]").click();
-    await expect(page.locator("[data-bot-settings]")).toBeVisible();
+    // The settings stand at the room's right, under `‹ 개요`, not over the room (drawing ⑪).
+    await expect(room(page).locator('[data-bot-settings="create"]')).toBeVisible();
     await page.locator("[data-bot-settings-name]").fill("Release");
+    await screenshot(page, "hide-bot-rooms-settings");
     await page.locator("[data-bot-settings-save]").click();
     await expect(page.locator("[data-bot-settings]")).toHaveCount(0);
 
@@ -175,6 +178,46 @@ test("a thread's session that leads a mission wears the mission mark on its tab,
     // The replies tab's row draws the mission as its Conductor's pane head does, its chip named by the mission.
     await thread.locator('[data-desk-thread-tab="replies"]').click();
     await expect(thread.locator("[data-desk-shelf] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
+
+// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①② and the approved 개요 by project): thread 1's sessions ran in
+// the fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one part for
+// each, a project head's press filters the room's list through the core, the head's chip ✕ lifts it, and `📁 파일`
+// lists the project's folder in the Explorer of the room's own desk.
+test("filters the room's threads by a project in 개요 through the core and lists that project's folder on the room's desk @platform", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { daemon, engine } = await startRooms(page, "hide-bot-rooms-projects", true, true);
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    const rows = page.locator("[data-desk-thread-row]");
+    await expect(rows).toHaveCount(2);
+    // The core records the fixture project on thread 1 once its sessions run there; thread 2 is under 프로젝트 없음.
+    const fixture = page.locator("[data-desk-glance-project]:not([data-desk-glance-project='none'])");
+    await expect(fixture).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the core's session pass records the fixture project on thread 1 once it has read this machine's projects
+    await expect(fixture.locator("[data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "1");
+    await expect(page.locator("[data-desk-glance-project='none'] [data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "2");
+    await screenshot(page, "hide-bot-rooms-projects");
+
+    await fixture.locator("[data-desk-glance-project-filter]").click();
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute("data-desk-thread-row", "1");
+    await expect(page.locator("[data-desk-head-filter]")).toContainText("fixture");
+    await expect(page.locator("[data-desk-glance-project]")).toHaveCount(1);
+    await page.locator("[data-desk-head-filter-clear]").click();
+    await expect(rows).toHaveCount(2);
+    await expect(page.locator("[data-desk-head-filter]")).toHaveCount(0);
+
+    // A file of the project's own, which its folder lists once the Explorer opens there.
+    fs.writeFileSync(path.join(engine.root, "fixture", "plan.md"), "# Plan\n");
+    await fixture.locator("[data-desk-glance-project-files]").click();
+    await expect(page.locator('[data-explorer-row$="/plan.md"]')).toBeVisible();
+    await screenshot(page, "hide-bot-rooms-project-files");
   } finally {
     daemon.stop();
     engine.stop();

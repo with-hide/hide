@@ -56,6 +56,7 @@ mod core_letters;
 mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
+mod desk_thread_projects;
 mod desk_views;
 #[path = "tests/detail.rs"]
 mod detail;

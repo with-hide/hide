@@ -1,3 +1,4 @@
+import { useSidebarAsks } from "./useSidebarAsks";
 import { botTiles } from "./deskBots";
 import { useCenterReconnect } from "./centerReconnect";
 import { computerName, shownComputer } from "./computers";
@@ -31,10 +32,10 @@ import { cn } from "./lib/utils";
 import { agentNumber, sidebarAgentNumbers } from "./numbering";
 import { checkoutAgentRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
-import { SidebarMissionRow, useFrontMissionAsks } from "./components/sidebar-mission-row";
-import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskKey, standOwnAsks } from "./ownAsks";
-import { SidebarDeskAskRow, useFrontDeskAsks } from "./components/sidebar-desk-ask-row";
+import { SidebarMissionRow } from "./components/sidebar-mission-row";
+import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sidebar-automation-row";
+import { ownAskKey, standOwnAsks } from "./ownAsks";
+import { SidebarDeskAskRow } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
@@ -326,15 +327,15 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
       off={off}
       onOpen={(bot) => pressBotTile(actions, bot)}
       onFold={(next) => actions.deskBotsFold(next)}
-      onAdd={() => ui().setBotSettings({ kind: "create" })}
+      onAdd={() => actions.openBotSettings({ kind: "create" })}
       onAction={(bot, action) => {
         switch (action) {
           case "open":
             return actions.openDeskBot(bot);
           case "settings":
-            return ui().setBotSettings({ kind: "edit", id: bot });
+            return actions.openBotSettings({ kind: "edit", id: bot });
           case "rename":
-            return ui().setBotSettings({ kind: "edit", id: bot, rename: true });
+            return actions.openBotSettings({ kind: "edit", id: bot, rename: true });
           case "read_all":
             return actions.deskBotSeen(bot);
           case "delete":
@@ -557,13 +558,7 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const catalogLine = catalogState && catalogText ? { state: catalogState, text: catalogText } : null;
   const raisedOpen = useUiStore((s) => s.raisedOpen);
   // Needs You lists what the front device's tile counts (`tileDevices`): another device's turn is its own tile's number.
-  const missionAsks = useFrontMissionAsks(frontId);
-  const automationAsks = useFrontAutomationAsks(frontId);
-  const automationLooks = useFrontAutomationLooks(frontId);
-  // A Hide Bot thread that asks is its own line too (PRD hide-bot-threads D-29, B54).
-  const deskAsked = useFrontDeskAsks(frontId);
-  const ownGroups = useShellStore((s) => deviceScope(s.rest, frontId)?.own_groups);
-  const asks = useMemo(() => [...missionOwnAsks(ownGroups, missionAsks), ...automationOwnAsks(ownGroups, automationAsks, automationLooks), ...deskOwnAsks(ownGroups, deskAsked)], [ownGroups, missionAsks, automationAsks, automationLooks, deskAsked]);
+  const asks = useSidebarAsks(frontId);
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
   // A tool's cell raises nothing: its Needs You and Done would be the operator's (PRD hide-external-control B41).

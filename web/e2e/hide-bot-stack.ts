@@ -7,6 +7,7 @@ import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { toPage } from "../../desktop/src/main/wirePath";
 import { agentPane, reportedMarker } from "./agent-pane";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { seedLedger, startHided, type Daemon } from "./hided-fixture";
@@ -101,7 +102,9 @@ export type Stack = { page: Page; engine: AgentFixture; daemon: Daemon; agent: A
  */
 export async function startRooms(page: Page, name: string, thread: boolean, second = false): Promise<Stack> {
   const engine = await startFixture({ agents: false });
-  const repo = path.join(engine.root, "fixture");
+  // The project's folder as the core spells it, as `openProject` registered it: a spawn the core records holds that
+  // spelling, `/` between names on Windows too, and a session's card finds its project by it.
+  const repo = toPage(fs.realpathSync.native(path.join(engine.root, "fixture")));
   const first = await startHided(engine, name);
   const [other, live] = engine.panes;
   let agent: AgentRunner | null = null;

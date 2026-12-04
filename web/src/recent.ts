@@ -31,7 +31,7 @@ import { translate } from "./i18n/client";
 import { remoteContext, remoteView } from "./remote";
 import { missionProjectLabel } from "./missionList";
 import { machineName, windowDeviceId } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
+import { frontCheckout, listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { Screen } from "./ui";
 import { activeDisplay, areasOf } from "./viewLayout";
@@ -347,6 +347,33 @@ export function expectPlace(key: string | null) {
   expectedPlace = key;
 }
 
+export type PaletteVisit = { id: string; at: number };
+
+/** One record per visited session, branch or bot thread, newest first. Past 50, keep the newest visits, including the current one. */
+const PALETTE_VISIT_LIMIT = 50;
+let paletteVisits: PaletteVisit[] = [];
+let paletteFront: { branch: string | null; place: string | null } = { branch: null, place: null };
+
+export function recentPaletteVisits(): readonly PaletteVisit[] {
+  return paletteVisits;
+}
+
+/** A change to the visible place, from the existing focus observations. It sends no event. */
+export function observePaletteVisit(rest: SnapshotRest | null, screen: Screen | null, room: { thread: number | null; session: string | null }, now = Date.now()) {
+  const checkout = screen?.kind === "workspace" ? frontCheckout(rest) : null;
+  const remote = remoteContext(rest);
+  const pane = !checkout ? null : remote ? remoteView(remote.session, rest?.workspace_view)?.focusedPaneId : rest?.focused?.pane_id;
+  const branch = checkout ? `checkout:${checkout.id}` : null;
+  const place = screen?.kind === "desk"
+    ? room.session ? `agent:${room.session}` : room.thread !== null ? `thread:${room.thread}` : null
+    : pane ? `agent:${pane}` : null;
+  const moved = [branch !== paletteFront.branch ? branch : null, place !== paletteFront.place ? place : null];
+  paletteFront = { branch, place };
+  for (const id of moved) {
+    if (id) paletteVisits = [{ id, at: now }, ...paletteVisits.filter((visit) => visit.id !== id)].slice(0, PALETTE_VISIT_LIMIT);
+  }
+}
+
 /** The places, the one the operator was on last first; a remote pane id is scoped to its device, so one id names one pane. */
 export function recentPlaces(rest: SnapshotRest | null): readonly RecentPlace[] {
   const held = rest?.ui_state?.recent_places ?? [];
@@ -395,6 +422,8 @@ export function recentProjectOrder(existing: readonly string[]): string[] {
 export function resetRecent() {
   entries = [];
   projects = [];
+  paletteVisits = [];
+  paletteFront = { branch: null, place: null };
   reportVisit = () => {};
   reported = null;
   reportedOver = null;

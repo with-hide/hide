@@ -1,14 +1,15 @@
-// The bot settings window and the delete that asks once (PRD Hide Bot 2 B4,
-// B6, B8, B9, B28, B29), opened from the sidebar's bot section, a tile's
-// menu and the settings window itself (`ui.botSettings`, `ui.botDelete`).
-// Each save is one `desk_thread_call` the core answers to this window alone;
-// a refusal is said in the window, which stays until the core takes it.
+// The bot settings at the room's right and the delete that asks once (PRD
+// Hide Bot 2 B4, B6, B8, B9, B28, B29; drawing ⑪), opened from the room's
+// `⚙`, the sidebar's bot section, a tile's menu and the settings themselves
+// (`deskRoom.settings`, `ui.botDelete`). Each save is one `desk_thread_call`
+// the core answers to this window alone; a refusal is said under the fields,
+// which stay until the core takes it.
 
 import { useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import { stageDeskFiles } from "./attachments";
 import { botPhoto, pickPicture } from "./botPhoto";
-import { BotDeleteDialog, BotSettingsDialog } from "./components/desk/bot-settings";
+import { BotDeleteDialog, BotSettings } from "./components/desk/bot-settings";
 import { botDraft, botEditOf, botOf, botsOf, type BotDraft } from "./deskBots";
 import { DEFAULT_BOT } from "./deskRoom";
 import { comeToBot } from "./deskSides";
@@ -17,22 +18,18 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { catalogWorkspaces, localDeviceId } from "./snapshot";
 import { useShellStore } from "./store";
 import { resendKey, STAGE_LOST } from "./resendKey";
-import { useUiStore, type BotSettingsOpen } from "./ui";
+import { useUiStore } from "./ui";
+import type { BotSettingsOpen } from "./deskRoom";
 
 const REFUSALS = new Set([
   "desk_bot_name_empty", "desk_bot_name_long", "desk_bots_full", "desk_bot_photo_size", "desk_bot_photo_type", "desk_bot_project_unknown",
   "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
 ]);
 
-export function BotWindows({ actions }: { actions: Actions }) {
-  const settings = useUiStore((s) => s.botSettings);
+/** The delete that asks once, over whatever screen asked for it (`ui.botDelete`). */
+export function BotWindows() {
   const deleting = useUiStore((s) => s.botDelete);
-  return (
-    <>
-      {settings ? <BotSettingsWindow key={settings.kind === "edit" ? settings.id : "create"} open={settings} actions={actions} /> : null}
-      <BotDeleteWindow id={deleting} />
-    </>
-  );
+  return <BotDeleteWindow id={deleting} />;
 }
 
 function useRefusalWords(): (code: string) => string {
@@ -40,7 +37,12 @@ function useRefusalWords(): (code: string) => string {
   return (code) => (REFUSALS.has(code) ? t(`deskBots.refused.${code}` as "deskBots.refused.other") : t("deskBots.refused.other"));
 }
 
-function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: Actions }) {
+/**
+ * The bot settings standing at the room's right (drawing ⑪): the draft this window edits, kept while they stand, and
+ * the save the core answers; `‹ 개요` lets the draft go (Escape does not, operator decision 2026-12-04), and a save that the core took brings 개요 back, a
+ * new bot's room forward.
+ */
+export function BotSettingsPanel({ open, actions }: { open: BotSettingsOpen; actions: Actions }) {
   const desk = useShellStore((s) => s.desk);
   const rest = useShellStore((s) => s.rest);
   const bot = open.kind === "edit" ? (botsOf(desk).find((one) => one.id === open.id) ?? null) : null;
@@ -53,7 +55,8 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
   // emptied, keeps it and makes no second bot; a draft changed since takes a new one.
   const [makeKey] = useState(resendKey);
   const words = useRefusalWords();
-  const close = () => useUiStore.getState().setBotSettings(null);
+  // Only these settings close: a save answered after the operator moved on leaves where they went.
+  const close = () => actions.closeBotSettings(open);
   // The bot this window edits was deleted elsewhere: the window has nothing to edit.
   const gone = open.kind === "edit" && bot === null;
   useEffect(() => {
@@ -63,7 +66,7 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
     if (draft.photo.kind === "new") URL.revokeObjectURL(draft.photo.url);
   }, [draft.photo]);
   if (!desk || gone) return null;
-  const projects = catalogWorkspaces(rest).filter((workspace) => workspace.device_id === localDeviceId(rest)).map((workspace) => ({ id: workspace.id, name: workspace.label }));
+  const projects = catalogWorkspaces(rest).filter((workspace) => workspace.device_id === localDeviceId(rest)).map((workspace) => ({ id: workspace.id, name: workspace.label, path: workspace.path }));
   const save = (restaged = false) => {
     setError(null);
     let stage: string | null = null;
@@ -87,6 +90,9 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
         return setError(words(answer.code));
       }
       makeKey.taken();
+      // The answer moves the room only while these settings still stand: once the operator went to a thread, another
+      // room or other settings, the made bot waits in the sidebar (review round 1, S3).
+      if (useUiStore.getState().deskRoom.settings !== open) return;
       close();
       // A new bot's room comes forward, as the press that made it asked for it (B4, B7).
       if (!bot) actions.openDeskBot(answer.value.bot);
@@ -106,8 +112,7 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
     });
   };
   return (
-    <BotSettingsDialog
-      open
+    <BotSettings
       bot={bot}
       rename={open.kind === "edit" && open.rename === true}
       draft={draft}
@@ -119,7 +124,7 @@ function BotSettingsWindow({ open, actions }: { open: BotSettingsOpen; actions: 
       onPhoto={choosePhoto}
       onSave={() => save()}
       onDelete={() => bot && useUiStore.getState().setBotDelete(bot.id)}
-      onClose={close}
+      onBack={close}
       onAgentSettings={() => {
         close();
         actions.openSettings("agents");
@@ -149,8 +154,7 @@ function BotDeleteWindow({ id }: { id: string | null }) {
       }
       const ui = useUiStore.getState();
       ui.setBotDelete(null);
-      if (ui.botSettings?.kind === "edit" && ui.botSettings.id === bot.id) ui.setBotSettings(null);
-      // Its room was in front: the default bot's comes forward.
+      // Its room was in front, its settings maybe at the right: the default bot's room comes forward as it was left.
       if (ui.deskRoom.bot === bot.id) ui.setDeskRoom((room) => comeToBot(room, DEFAULT_BOT));
     });
   };

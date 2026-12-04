@@ -691,6 +691,91 @@ async fn an_entry_an_older_build_left_on_443_is_removed_only_when_it_is_hides() 
     }
 }
 
+/// The record of an older build's 443 entry outlives a Tailscale CLI that is
+/// briefly missing: nothing could ask whether the entry is still there, so
+/// the record stays, and the pass after the CLI is back removes the entry.
+#[tokio::test]
+async fn an_older_builds_443_record_survives_a_missing_cli_until_its_entry_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("mobile.json"),
+        json!({"serve": {"dns_name": DNS, "port": 40123, "added_at": 1}}).to_string(),
+    )
+    .unwrap();
+    let fake = FakeTailscale::new(dir.path());
+    fake.ready();
+    fake.add_entry(443, "http://127.0.0.1:40123");
+    let away = dir.path().join("tailscale-away");
+    std::fs::rename(&fake.bin, &away).unwrap();
+    let daemon = Daemon::start_with(dir.path(), fake).await;
+    let saved = || -> Value {
+        serde_json::from_slice(&std::fs::read(state.join("mobile.json")).unwrap()).unwrap()
+    };
+    daemon.running.mobile.reconcile().await;
+    assert_eq!(
+        saved()["serve"]["port"],
+        40123,
+        "kept while no CLI can be asked"
+    );
+    assert_eq!(
+        daemon.fake.proxy(443),
+        Some("http://127.0.0.1:40123".to_owned())
+    );
+    std::fs::rename(&away, &daemon.fake.bin).unwrap();
+    daemon.running.mobile.reconcile().await;
+    assert!(daemon.fake.proxy(443).is_none(), "{}", daemon.fake.calls());
+    assert!(
+        saved()["serve"].is_null(),
+        "let go once its entry is removed"
+    );
+    daemon.stop();
+}
+
+/// The door's entry is added only after the record that says hide owns it is
+/// on disk: with the settings file unwritable nothing is added, so no entry
+/// is left that a later start with no phone and no QR would not know to
+/// remove; once the file can be written the entry is added and recorded.
+#[tokio::test]
+async fn the_door_entry_is_added_only_after_its_record_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut daemon = Daemon::start(dir.path()).await;
+    let settings = dir.path().join("state/mobile.json");
+    // A folder, not empty, where the settings file goes: no write can
+    // replace it, whatever the account may do past permissions.
+    let _ = std::fs::remove_file(&settings);
+    std::fs::create_dir_all(settings.join("held")).unwrap();
+    event(&mut daemon.shell, "mobile_show_code", json!({})).await;
+    // The QR window wants the roads (its keys cannot be saved either).
+    mobile_frame(&mut daemon.shell, |frame| frame["relay"]["state"] != "off").await;
+    daemon.running.mobile.reconcile().await;
+    assert!(
+        daemon.fake.calls().contains("serve status"),
+        "the pass came to the add: {}",
+        daemon.fake.calls()
+    );
+    assert!(
+        !daemon.fake.calls().contains("--bg"),
+        "{}",
+        daemon.fake.calls()
+    );
+    assert!(daemon.fake.proxy(DIRECT_PORT).is_none());
+
+    std::fs::remove_dir_all(&settings).unwrap();
+    daemon.running.mobile.reconcile().await;
+    let port = daemon.port();
+    assert_eq!(
+        daemon.fake.proxy(DIRECT_PORT),
+        Some(format!("http://127.0.0.1:{port}"))
+    );
+    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(saved["serve"]["https_port"], DIRECT_PORT, "{saved}");
+    assert_eq!(saved["serve"]["port"], port, "{saved}");
+    daemon.running.mobile.shutdown().await;
+    daemon.stop();
+}
+
 /// Someone else's entry on the door's port, a refused command or a logged
 /// out Tailscale leaves the door closed and unnamed, and the relay carries
 /// the phone; an add that took but then reported a failure is recognised as

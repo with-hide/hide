@@ -284,6 +284,7 @@ impl Runtime {
             });
         }
         let device = read.as_ref().map(|(target, _)| target.device_id.clone());
+        let worked_in = read.as_ref().map(|(target, _)| target.workspace_id.clone());
         // It lands on the desk of the thread whose seat asked, the room's
         // when no thread sits there (operator decision 2026-12-04). A refusal
         // is the agent's to read, and neither counts as an open nor stands
@@ -318,6 +319,12 @@ impl Runtime {
         let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
         self.mark_view_unseen(&key, &view);
+        // The thread worked in the project whose checkout holds the file or
+        // page its bot opened, recorded once; an address names no project
+        // (operator decision 2026-12-04).
+        if let (Some(thread), Some(project)) = (thread, worked_in.as_deref()) {
+            self.desk_thread_worked_in(thread, project);
+        }
         self.note_desk_agent_open(slot);
         let page = match shown {
             Shown::File(_) => None,

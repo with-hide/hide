@@ -354,6 +354,32 @@ fn bot_name(name: &str) -> Result<String, &'static str> {
 }
 
 impl Runtime {
+    /// Name only the bot threads placed by this page. Each uses the same
+    /// thread index and bot list as a turn, and needs no thread body.
+    pub(crate) fn name_thread_bots(
+        &self,
+        sessions: &mut std::collections::BTreeMap<String, crate::model::ThreadSession>,
+    ) {
+        for session in sessions.values_mut() {
+            if self.node != session.machine {
+                continue;
+            }
+            let Some(line) = session
+                .bot_thread
+                .and_then(|thread| self.desk.threads.line(thread))
+            else {
+                continue;
+            };
+            let id = self.desk.bots.owner(line.bot.as_deref());
+            session.name = self
+                .desk
+                .bots
+                .live(Some(id))
+                .ok()
+                .map(|bot| bot.name.clone());
+        }
+    }
+
     /// What a turn of thread `thread` takes from its bot (D-09, D-15,
     /// D-17): the folder its session opens in (none for the default bot,
     /// which keeps Desk's own), what a new session is told, and where its
@@ -460,13 +486,25 @@ impl Runtime {
             }
         }
         let line = self.desk.threads.line(thread)?;
-        let bot = self
-            .desk
-            .bots
-            .list
-            .get(self.desk.bots.owner(line.bot.as_deref()))?;
+        self.desk_bot_working(line.bot.as_deref())
+            .map(|workspace| workspace.path.clone())
+    }
+
+    /// The project bot `bot` (none for the default bot) works in: its
+    /// default project while that is a registered project of this machine,
+    /// where a bot runs (B9). A thread posted to it starts in this project
+    /// and records it; one gone from the catalog is none, so a new thread
+    /// starts in no project (operator decision 2026-12-04).
+    pub(super) fn desk_bot_working(
+        &self,
+        bot: Option<&str>,
+    ) -> Option<&crate::model::WorkspaceSnapshot> {
+        let bot = self.desk.bots.list.get(self.desk.bots.owner(bot))?;
         let project = &bot.project.as_ref()?.id;
-        registered(&|workspace| workspace.id == *project)
+        let node = self.node.as_str();
+        self.catalog_workspaces().find(|workspace| {
+            workspace.registered && workspace.device_id == node && workspace.id == *project
+        })
     }
 
     /// The checkout the hooks of the seat holding `grant` are answered for

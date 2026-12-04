@@ -747,7 +747,11 @@ fn desk_is_refused_a_diff_another_action_a_path_outside_every_project_and_a_miss
 }
 
 /// Desk's agent's `hide browser open` of `url`, as its `hide` sends it.
-fn agent_page(runtime: &mut Runtime, id: &str, url: &str) -> Result<ActionResult, Refusal> {
+pub(super) fn agent_page(
+    runtime: &mut Runtime,
+    id: &str,
+    url: &str,
+) -> Result<ActionResult, Refusal> {
     desk_action(
         runtime,
         id,

@@ -43,6 +43,13 @@ pub type HookScope = (
     Option<hide_core::links::session_brief::BriefScope>,
 );
 
+/// A page's parts as the core addressed them, and where the sessions they
+/// and the page's letters name run (`Core::thread_sessions`).
+pub type ThreadPlaces = (
+    std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    std::collections::BTreeMap<String, hide_core::ThreadSession>,
+);
+
 enum Command {
     /// A usage event the daemon observed outside the core (a phone's
     /// pairing); the owner thread hands it to the statistics worker it owns.
@@ -322,11 +329,12 @@ enum Command {
         reply: Sender<Option<hide_agent_adapter::AccountKey>>,
     },
     /// Where the sessions a page of a thread names run, for a phone's
-    /// conversation.
+    /// conversation, with its parts as the core addressed them.
     ThreadSessions {
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
-        reply: Sender<std::collections::BTreeMap<String, hide_core::ThreadSession>>,
+        reply: Sender<ThreadPlaces>,
     },
     /// A checkout's change-list read, prepared under the lock; the Git read
     /// runs where the caller runs it, never on the owner thread.
@@ -1627,24 +1635,26 @@ impl CoreHandle {
         rx.recv().ok().flatten()
     }
 
-    /// Where the sessions a page of a thread names run; see
-    /// `Core::thread_sessions`. Empty when the owner thread is gone.
+    /// Where the sessions a page of a thread names run, and the page's
+    /// parts with each reply the core could address; see
+    /// `Core::thread_sessions`. The parts as given and no sessions when the
+    /// owner thread is gone.
     pub fn thread_sessions(
         &self,
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
-    ) -> std::collections::BTreeMap<String, hide_core::ThreadSession> {
+    ) -> ThreadPlaces {
         let (reply, rx) = mpsc::channel();
-        if self
-            .commands
-            .send(Command::ThreadSessions {
+        if let Err(mpsc::SendError(Command::ThreadSessions { parts, .. })) =
+            self.commands.send(Command::ThreadSessions {
+                session,
                 updates,
                 parts,
                 reply,
             })
-            .is_err()
         {
-            return std::collections::BTreeMap::new();
+            return (parts, std::collections::BTreeMap::new());
         }
         rx.recv().unwrap_or_default()
     }
@@ -2573,11 +2583,13 @@ fn owner_loop(
                 let _ = reply.send(core.pane_account(&pane_id));
             }
             Command::ThreadSessions {
+                session,
                 updates,
-                parts,
+                mut parts,
                 reply,
             } => {
-                let _ = reply.send(core.thread_sessions(&updates, &parts));
+                let sessions = core.thread_sessions(&session, &updates, &mut parts);
+                let _ = reply.send((parts, sessions));
             }
             Command::CheckoutChanges {
                 device_id,
