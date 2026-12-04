@@ -1,8 +1,8 @@
 //! Lifecycle, completion, read and ownership axes, including lineage.
-use super::agent_turn::reports_nothing;
 pub(crate) use super::agent_turn::{
     TurnProjection, agent_activity, agent_blocked, agent_demand, background_left, native_user_turn,
 };
+use super::agent_turn::{background_pending, reports_nothing};
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
 use crate::labels::analysis::LabelEnd;
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};
@@ -441,7 +441,7 @@ fn quiet(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
 /// as finished: a finished turn is not hidden by tasks it left behind
 /// (status-marks D-16, B27, B28).
 fn background_wait(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
-    quiet(agent, laid_aside) && background_left(agent) > 0 && !turn_read_finished(agent)
+    quiet(agent, laid_aside) && background_pending(&agent.hook, agent.row_facts.as_ref())
 }
 
 /// A quiet row whose session still runs subagents inside itself, by its
@@ -483,20 +483,21 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     if !agent.children_moving && !subagents {
         return;
     }
-    agent.wait = if agent.own_unread && agent.completed && turn_read_finished(agent) {
-        agent.own_wait
-    } else if agent.children_moving {
-        Some(AgentWait::Children)
-    } else {
-        Some(AgentWait::Subagents)
-    };
+    agent.wait =
+        if agent.own_unread && agent.completed && turn_read_finished(agent.row_facts.as_ref()) {
+            agent.own_wait
+        } else if agent.children_moving {
+            Some(AgentWait::Children)
+        } else {
+            Some(AgentWait::Subagents)
+        };
 }
 
 /// Whether the label read the turn's end as finished, before any wait is
 /// laid: the same reading `stop_verdict` makes once the row is known to wait
 /// on nothing.
-fn turn_read_finished(agent: &SidebarAgentSnapshot) -> bool {
-    agent.row_facts.as_ref().and_then(verdict_of) == Some(StopVerdict::Finished)
+pub(super) fn turn_read_finished(facts: Option<&crate::request_view::RowFacts>) -> bool {
+    facts.and_then(verdict_of) == Some(StopVerdict::Finished)
 }
 
 /// Whether the row moves its own work on: running with nothing asked of
@@ -561,7 +562,7 @@ fn own_wait(agent: &SidebarAgentSnapshot, answering: bool, laid_aside: bool) -> 
 /// lineage pass, with no Hide AI needed beyond the finished reading the
 /// waits already take; read by `record_covers_turn`.
 fn rests_on_work(agent: &SidebarAgentSnapshot, answering: bool, children: bool) -> bool {
-    let finished = agent.completed && turn_read_finished(agent);
+    let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
     own_wait(agent, answering, true).is_some()
         || (!finished && quiet(agent, true) && (children || agent.subagents > 0))
 }

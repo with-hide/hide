@@ -25,6 +25,7 @@ use crate::model::{
     AgentTurnSnapshot, AgentWait, SidebarAgentSnapshot, TurnAsk, TurnEnd, TurnPhase, TurnWait,
     WorkLeft,
 };
+use crate::request_view::RowFacts;
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 use hide_node_link::panes::HookTurn;
 
@@ -645,21 +646,23 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 /// since the agent came to rest, such as `/model`, does not
 /// (`keyed_at_rest`, operator decision 2026-12-02); and a question or plan
 /// approval of the agent's own the session read holds on that screen stays
-/// the session's.
+/// the session's. A stopped turn with proven background work outranks an
+/// inferred blocker from a screen fallback rule.
 fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     if reports_nothing(agent) {
         return false;
     }
+    let screen_prompt = || screen(agent).blocked() && !background_beats_inference(agent);
     match hook_turn(agent) {
         Some(HookTurn::Waiting) => true,
         Some(HookTurn::Working) if hook_reports_waits(agent) => false,
         Some(HookTurn::Done | HookTurn::Idle) if hook_reports_waits(agent) => {
-            screen(agent).blocked()
+            screen_prompt()
                 && !agent.keyed_at_rest
                 && !native_question(agent)
                 && !session_wait(agent)
         }
-        _ => screen(agent).blocked(),
+        _ => screen_prompt(),
     }
 }
 
@@ -773,7 +776,11 @@ fn completion_shown(agent: &SessionAgentPayload) -> bool {
 /// next end's list, or when the read proves the work died with its process
 /// (`wake_vanished`).
 pub(crate) fn background_left(agent: &SidebarAgentSnapshot) -> u32 {
-    let (proven, vanished) = agent.row_facts.as_ref().map_or((0, false), |facts| {
+    background_count(&agent.hook, agent.row_facts.as_ref())
+}
+
+fn background_count(hook: &Hook, facts: Option<&RowFacts>) -> u32 {
+    let (proven, vanished) = facts.map_or((0, false), |facts| {
         (
             facts
                 .record
@@ -782,8 +789,34 @@ pub(crate) fn background_left(agent: &SidebarAgentSnapshot) -> u32 {
             facts.record.wake_vanished,
         )
     });
-    let listed = if vanished { 0 } else { agent.hook.background };
+    let listed = if vanished { 0 } else { hook.background };
     proven.max(listed)
+}
+
+/// Whether an unfinished turn has its own live background work to wait for.
+pub(super) fn background_pending(hook: &Hook, facts: Option<&RowFacts>) -> bool {
+    background_count(hook, facts) > 0 && !super::axes::turn_read_finished(facts)
+}
+
+/// Whether a stopped turn's background work outranks an inferred blocker.
+fn background_beats_inference(agent: &SessionAgentPayload) -> bool {
+    if !agent.inferred_blocker {
+        return false;
+    }
+    let stopped = match hook_turn(agent) {
+        Some(HookTurn::Done | HookTurn::Idle) => true,
+        Some(HookTurn::Working | HookTurn::Waiting) => false,
+        None => record(agent).is_some_and(|record| {
+            matches!(
+                record.ended,
+                Some(
+                    hide_session::turns::TurnEnded::Completed
+                        | hide_session::turns::TurnEnded::Interrupted
+                )
+            )
+        }),
+    };
+    stopped && background_pending(&agent.hook, agent.facts.as_ref())
 }
 
 /// Whether the work the agent waited for died with its process and nothing
@@ -872,7 +905,7 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     let screen = screen(agent);
     if screen.working() {
         AgentActivity::Working
-    } else if screen.resting() {
+    } else if screen.resting() || background_beats_inference(agent) {
         AgentActivity::Stopped
     } else {
         AgentActivity::Unknown

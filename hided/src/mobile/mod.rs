@@ -408,6 +408,27 @@ impl Inner {
     fn wanted(&self, network: bool) -> bool {
         network && self.needed()
     }
+
+    /// The relay link is now `state`, which only the link and its
+    /// supervisor say, whether or not anything still wants it. A link that
+    /// connects makes the code a QR window waits for; any other state voids
+    /// the code, which only a connected link carries. True when it changed.
+    fn relay_moved(&mut self, state: relay::State) -> bool {
+        if self.relay_state == state {
+            return false;
+        }
+        if state == relay::State::Connected {
+            // The QR window asked before the relay was up: its code is made now.
+            if self.pairing.is_some() && self.phones.code().is_none() {
+                let (_, expires) = self.phones.new_code(now_ms());
+                self.pairing = Some(expires);
+            }
+        } else {
+            self.phones.clear_code();
+        }
+        self.relay_state = state;
+        true
+    }
 }
 
 /// Where one input request id stands.
@@ -821,22 +842,28 @@ impl Mobile {
     }
 
     fn relay_state(&self, state: relay::State) {
-        let mut inner = self.lock();
-        if !inner.wanted(self.config.network) || inner.relay_state == state {
-            return;
+        if self.lock().relay_moved(state) {
+            self.publish();
         }
-        if state == relay::State::Connected {
-            // The QR window asked before the relay was up: its code is made now.
-            if inner.pairing.is_some() && inner.phones.code().is_none() {
-                let (_, expires) = inner.phones.new_code(now_ms());
-                inner.pairing = Some(expires);
+    }
+
+    /// Whether the relay link may end now that it carries no phone: true
+    /// when nothing wants it, and then it is already off. The answer and the
+    /// state change under one lock, so a QR window asking at the same moment
+    /// either finds the link connected and gets its code on it, or finds it
+    /// off and gets its code from the next link (`show_code`).
+    fn release_relay(&self) -> bool {
+        let moved = {
+            let mut inner = self.lock();
+            if inner.wanted(self.config.network) {
+                return false;
             }
-        } else {
-            inner.phones.clear_code();
+            inner.relay_moved(relay::State::Off)
+        };
+        if moved {
+            self.publish();
         }
-        inner.relay_state = state;
-        drop(inner);
-        self.publish();
+        true
     }
 
     fn relay_changed(&self) {
@@ -847,17 +874,12 @@ impl Mobile {
     /// Whether the roads are wanted may have changed (a phone paired or left,
     /// the QR window opened or closed): the relay supervisor reads it again
     /// and the direct door owes a pass, which the resident loop runs.
+    /// The relay link's state stays what the link is: one still up while
+    /// nothing wants it is left to the link, which ends itself
+    /// (`release_relay`), so a QR window opened again before then reads it
+    /// connected.
     fn roads_changed(&self) {
-        let wanted = {
-            let mut inner = self.lock();
-            let wanted = inner.wanted(self.config.network);
-            if !wanted {
-                inner.relay_state = relay::State::Off;
-                inner.phones.clear_code();
-            }
-            wanted
-        };
-        if wanted {
+        if self.wanted() {
             self.prepare_relay_keys();
         }
         self.relay_changed();

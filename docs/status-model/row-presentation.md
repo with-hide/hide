@@ -67,7 +67,7 @@ An older device can miss a clear while offline or when no push carries it.
 
 ### Phone notices
 
-Each push to a modern app carries `notice_state: {tags, complete}` for that phone, and the authenticated app connection also carries it on connect and whenever it changes.
+Each push to a modern app carries `notice_state: {tags, complete}` for that phone, and the authenticated app connection also carries it on connect, right after `hello` and before any list, and whenever it changes, so an app that has a list from a computer and no set has it from a computer that sends none.
 On a complete state the phone closes this computer's turn notices absent from the set.
 If the full set cannot fit within the transport budget, the sender sets `complete: false` with an empty list and the phone makes no withdrawals from that frame.
 The phone app's reconciliation, including the operating system's background delivery limits, is owned by the companion app.
@@ -75,7 +75,13 @@ Each notice handed to delivery takes a serial of the daemon's life (`LiveNotices
 The worker checks the serial before each send and again after any hold, so a closed notice that has yet to go out is withdrawn from delivery.
 Relay-only holds keep their eight-per-phone payload cap and sixty-second expiry, and recheck resting on reconnect before transport.
 The notifier tracks standing notices for offline modern recipients until they end.
-Regression owners: `hided/src/notifier_tests.rs` (the five rules and batching for every kind, the restart through a real save and load, the ledger at its cap), `hided/src/mobile/mod.rs` (`a_new_line_rings_in_one_place`, `after_stepping_away_only_new_lines_reach_the_phones`, the B71 cases), the loopback ciphertext regressions in `hided/src/mobile/clear_tests.rs`, `hided/src/desktop_notices.rs` (`an_older_computer_is_handed_only_an_agents_line`), and `a_conductors_decision_is_announced_once_however_often_its_row_comes_back_to_it` in `hide-core/src/runtime/tests/missions.rs`.
+An older app, whose registration has no `notice_state`, closes the `clear` tags a push carries, the apps only among that computer's notices; a later notice of the same line replaces it by tag and APNs collapse id.
+The iOS app keeps the 내 차례 count a notice carries (`needs_you_lines`) per computer and shows on its icon every computer's count added.
+When the page connects, the PWA closes the notices of agents no longer waiting; the apps settle each computer's notices once that computer's state or list came, the open computer's on its connection and every other computer they take notices from on a short connection each time the app comes to the front, on the start page's list of computers too, closing that computer's notices by its `notice_state` and, from a computer that sends none, those whose lines its list no longer holds, and, on iOS, setting the icon number again (`web/src/mobile/appNotices.ts`, mission-126).
+Only a line's notice closes there, never the new-phone notice, and from the lists only one that carried every line of its kind: the agents frame's `omitted`, and the missions and automations frames' `asks_omitted` and `looks_omitted` (the core's asks past their caps), say when it did not, and a computer that sends no `asks_omitted` closes no mission's or automation's notice on open; the count adds what the frames left out and is not set where a kind cannot be counted.
+One computer's settles run one at a time, the newest state replacing one that waited, and one read before the app last came to the front or left it changes nothing.
+Known gap: the relay sends the apps alert pushes only, so a phone closes a notice whose line left only when that computer's next notice arrives or when the app opens, never at once ([INSTALL.md, What each system supports](../install/systems.md#what-each-system-supports)).
+Regression owners: `hided/src/notifier_tests.rs` (the five rules and batching for every kind, the restart through a real save and load, the ledger at its cap), `hided/src/mobile/mod.rs` (`a_new_line_rings_in_one_place`, `after_stepping_away_only_new_lines_reach_the_phones`, the B71 cases), the loopback ciphertext regressions in `hided/src/mobile/clear_tests.rs`, the apps' own (`NoticeCleanupTests` in `HidePushCore`, `NotificationServiceTests` in `AppTests`, `NoticeTest` and `HidePushServiceTest` in the Android app, `web/src/mobile/appNotices.test.tsx`), `hided/src/desktop_notices.rs` (`an_older_computer_is_handed_only_an_agents_line`), and `a_conductors_decision_is_announced_once_however_often_its_row_comes_back_to_it` in `hide-core/src/runtime/tests/missions.rs`.
 
 ### With and without Hide AI
 

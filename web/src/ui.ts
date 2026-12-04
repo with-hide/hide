@@ -566,6 +566,8 @@ type UiStore = {
    * confirmation closes before the sheet behind it.
    */
   escapeLayers: (() => void)[];
+  /** What each ■ standing on Hide Bot's screen does; the newest is Escape's last answer there (`useEscapeStop`). */
+  escapeStops: (() => void)[];
   /**
    * The closers of the tooltips open on hover or focus (`Hint` and the
    * checkout card). Not Escape layers: a tooltip must not take the Escape a
@@ -650,6 +652,8 @@ type UiStore = {
    * so the close chords pass it (`coveringLayer`).
    */
   pushEscape: (handler: () => void, base?: boolean, inline?: boolean) => () => void;
+  /** Registers ■'s press in `escapeStops` and returns its removal. */
+  holdEscapeStop: (stop: () => void) => () => void;
   /** Registers an open tooltip's close and returns its removal. */
   pushTooltip: (close: () => void) => () => void;
 };
@@ -808,6 +812,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   recordingShortcut: false,
   hint: null,
   escapeLayers: [],
+  escapeStops: [],
   tooltips: [],
   // Moving by hand drops an open still waiting for its Workspace, so a late
   // answer does not pull the screen away from where the operator went.
@@ -919,6 +924,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
     if (inline) inlineLayers.add(handler);
     set({ escapeLayers: base ? [handler, ...get().escapeLayers] : [...get().escapeLayers, handler] });
     return () => set({ escapeLayers: get().escapeLayers.filter((layer) => layer !== handler) });
+  },
+  holdEscapeStop: (stop) => {
+    set({ escapeStops: [...get().escapeStops, stop] });
+    return () => set({ escapeStops: get().escapeStops.filter((held) => held !== stop) });
   },
   pushTooltip: (close) => {
     set({ tooltips: [...get().tooltips, close] });
