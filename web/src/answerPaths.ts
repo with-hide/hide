@@ -155,8 +155,11 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
     if (file.path === null || !absolutePathRoot(file.path)) continue;
     const device = file.device_id ?? localDeviceId(rest);
     const path = normalize(file.path);
-    const root = file.checkout ?? lexicalOwner(rest, device, path);
-    const place = root ? checkoutAtRoot(rest, device, root) : null;
+    // A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on Hide Bot's desk, the
+    // desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then read from its path.
+    const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
+    const owner = listedRoot ? null : lexicalOwner(rest, device, path);
+    const place = listedRoot ?? (owner ? checkoutAtRoot(rest, device, owner) : null);
     if (!place) continue;
     const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
     if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });

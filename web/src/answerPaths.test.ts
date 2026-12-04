@@ -82,8 +82,9 @@ describe("findAnswerPaths", () => {
   // Operator's install 2026-12-04: a thread that started no session, whose bot opened
   // /work/hide/course/materials/part1/deck.html (a plain folder inside the checkout /work/hide) and wrote
   // `materials/part1/deck.html`, relative to where it worked: the thread lists that checkout's project, and the path is a chip.
+  // The View is on Hide Bot's desk, so the core names the desk's key as its checkout (`view_output`), not a folder.
   it("reads a bot's relative path under the folders of a file it opened in the thread, and lists that file's project", async () => {
-    const opened: DeskOutput = { id: "d1", kind: "page", label: "deck.html", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "/work/hide", path: "/work/hide/course/materials/part1/deck.html", url: null };
+    const opened: DeskOutput = { id: "d1", kind: "page", label: "deck.html", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "hide:desk", path: "/work/hide/course/materials/part1/deck.html", url: null };
     const places = threadPlaces(rest, [], [opened]);
     expect(places.projects).toEqual([{ id: "w1", label: "hide" }]);
     expect(places.folders.map((folder) => folder.cwd)).toEqual(["/work/hide/course/materials/part1", "/work/hide/course/materials", "/work/hide/course", "/work/hide"]);
@@ -94,7 +95,7 @@ describe("findAnswerPaths", () => {
   // Review of #3532: the folder cap keeps every checkout root before any folder between a file and its root, so a file
   // opened deep inside a checkout never pushes a root out, and a path that is not absolute adds nothing.
   it("keeps every checkout root when a deep file fills the folder cap, and skips a View with no absolute path", () => {
-    const deep: DeskOutput = { id: "d2", kind: "doc", label: "x.md", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "/work/hide", path: "/work/hide/a/b/c/d/e/f/g/h/i/x.md", url: null };
+    const deep: DeskOutput = { id: "d2", kind: "doc", label: "x.md", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "hide:desk/thread/10", path: "/work/hide/a/b/c/d/e/f/g/h/i/x.md", url: null };
     const loose: DeskOutput = { ...deep, id: "d3", checkout: null, path: "relative/x.md" };
     const places = threadPlaces(rest, [{ id: "w2", label: "repo" }], [deep, loose]);
     expect(places.folders).toHaveLength(MAX_THREAD_FOLDERS);
