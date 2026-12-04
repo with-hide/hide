@@ -58,11 +58,12 @@ function ledger(node: string, live: string, repo: string, liveSession: string): 
 function threadFiles(other: string): { index: string; body: string } {
   const text = "1.3.1 릴리스 준비됐어?";
   const reply = `세션을 띄웠어요. 설치 화면은 @session(${other} Agent one)에서 보고 있어요.`;
+  const repliedAt = POSTED + 60_000;
   const index = {
     schema_version: 1,
     next_number: 2,
     lines: [{
-      number: 1, opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: POSTED + 60_000, agent: "claude", text, replies: 1, files: 0,
+      number: 1, opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: repliedAt, last_reply_at_ms: repliedAt, agent: "claude", text, replies: 1, files: 0,
       preview: { kind: "text", text: reply }, last_reply: 2, seen: 2,
       spawned: Array.from({ length: SPAWNS }, (_, at) => ({ intent: intent(at), at_ms: POSTED + at })),
     }],
@@ -72,7 +73,7 @@ function threadFiles(other: string): { index: string; body: string } {
     number: 1,
     head: { item: 1, text, mentions: [], attachments: [], at_ms: POSTED },
     conversation: { generation: 1, dropped: 0, next_id: 3, items: [
-      { kind: "reply", id: 2, agent: "claude", text: reply, at_ms: POSTED + 60_000, state: "done", thought_ms: null, mentions: [{ pane_id: other, name: "Agent one", agent_kind: "claude", mark: null }], missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: reply, at_ms: repliedAt, state: "done", thought_ms: null, mentions: [{ pane_id: other, name: "Agent one", agent_kind: "claude", mark: null }], missions: [] },
     ] },
     queued: [],
   };
