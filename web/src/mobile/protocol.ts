@@ -659,7 +659,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
   | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[] }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */

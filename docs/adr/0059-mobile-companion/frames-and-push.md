@@ -47,6 +47,10 @@ Each bot's `rows_rev` includes revisions of threads outside the frame's row budg
 An open room refreshes its already loaded rows on the same bot revision, paging through the changed rows with the existing list limits, and only list replies update those cached rows.
 When that revision moves, the phone refreshes its open thread outside the frame, coalesces changes while a read is in flight, and applies the returned row to the open page.
 
+Reply progress carries the text blocks from the desktop's activity lines and the following conversation item id when one is present.
+Only the text and item slot cross the phone whitelist.
+When the newest reply needs the remaining list budget, its oldest progress blocks are dropped first and `progress_cut` says so.
+
 ## Push and desktop notices
 
 Push is Web Push that hided signs and encrypts itself with `ring`: a VAPID ES256 key made once and kept in `mobile.json`, RFC 8291 `aes128gcm` bodies, and a POST through `ureq` over rustls on a blocking thread, never under the core lock.

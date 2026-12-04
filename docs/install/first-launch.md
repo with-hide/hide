@@ -95,6 +95,7 @@ Each adapter is pinned to one version, with every package it needs checked again
 Hide runs `npm ci` with the Node and npm your login shell finds, into a staging folder it renames into place only once the adapter's program is there, so an install that fails or stops leaves nothing that looks installed, and `다시 받기` tries again.
 An installed version needs no network afterwards.
 omp, Antigravity and Grok speak ACP themselves (`omp --mode acp`, `agy acp`, `grok agent stdio`), so Desk runs your own CLI and downloads nothing for them.
+Each of the six runs the hooks, plugin or extension Hide installed for it as it does in a pane, so a Hide Bot thread's agent gets the global instruction, the guide, Memory and the opener guard a pane's agent gets; Grok's session start adds no context in a pane either ([ADR 0068](../adr/0068-hide-bot-seat-hooks.md#every-agent)).
 
 Desk's npm adapters need Node 22 or later on your login shell's `PATH`.
 Hide does not install Node: without it, or with an older one, the agent selector says the agent needs Node 22 or later, and installing Node from [nodejs.org](https://nodejs.org) or your package manager makes it choosable.

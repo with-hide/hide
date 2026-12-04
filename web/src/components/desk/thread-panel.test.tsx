@@ -94,7 +94,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
+async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, paneConversation = false, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; paneConversation?: boolean; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
   const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
@@ -104,7 +104,7 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { hande
   const answered = vi.fn();
   const draw = (asked: boolean, shownCard: DeskJob | null = card) => root.render(
     <TooltipProvider>
-      <ThreadPanel job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
+      <ThreadPanel paneConversation={paneConversation} job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
     </TooltipProvider>,
   );
   await act(async () => draw(answer));
@@ -1078,6 +1078,30 @@ it("draws a session's turns as a bot thread's messages: mine as 나 at the left,
   expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);
 });
 
+it.each(["session tab", "terminal conversation"])("copies the source of a question's explanation in the %s", async (place) => {
+  const copied: string[] = [];
+  const { container } = await mount(place === "session tab" ? { ...job, activity: "done" } : null, null, {
+    paneConversation: place === "terminal conversation",
+    onCopy: async (text) => { copied.push(text); return true; },
+  });
+  const explanation = "서명 키는 **내일** 만료돼요.";
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("서명을 확인해 줘"),
+      said(explanation),
+      { sessionUpdate: "tool_call", toolCallId: "choose", title: "AskUserQuestion", kind: "other", status: "pending",
+        _meta: { hide: { question: [{ text: "새 서명 키를 만들까요?", choices: ["새로 만들기", "유지"] }] } } },
+    ],
+    parts: {},
+    sessions: {},
+  });
+  const progress = container.querySelector("[data-rail-progress]");
+  const copy = progress?.closest("[data-desk-message]")?.querySelector<HTMLElement>('[data-desk-post-tool="copy"]');
+  expect(copy).toBeDefined();
+  await act(async () => copy!.click());
+  expect(copied).toEqual([explanation]);
+});
+
 // A picture left out for its size (hide-session's B10) is a line of the operator's with nothing to show: it takes no
 // message and no room, so a page of them moves nothing (session-thread-older.spec.ts reads on past it), and the words
 // after it keep their own head.
@@ -1319,11 +1343,11 @@ it("draws a message's steps on one rail its words break, and a session's end as 
   const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
   // The operator's words stand on no rail.
   expect(messages.filter((one) => one.dataset.deskMessage === "me").flatMap(rail)).toEqual([]);
-  // The agent's message: a thought, the run's counts and the new session on one rail, then the words, then one step alone.
+  // The agent's intermediate words join the activity rail with the calls on both sides.
   expect(messages.filter((one) => one.dataset.deskMessage === "agent").flatMap(rail)).toEqual([
-    ["step", "down"], ["step", "up down"], ["agent", "up"],
-    ["step", "alone"],
+    ["step", "down"], ["step", "up down"], ["agent", "up down"], ["step", "up down"], ["step", "up"],
   ]);
+  expect(container.querySelector("[data-rail-progress]")?.textContent).toBe("세션 하나를 띄웠어요");
   // Each step's line has no kind icon of its own; the rail's mark leads it.
   expect(container.querySelector("[data-desk-message] [data-tool-mark]")).toBeNull();
   // The end is a check in release-check's own message, whose head names it, so the node says only how it ended.

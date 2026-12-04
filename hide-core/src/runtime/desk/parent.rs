@@ -578,7 +578,7 @@ impl Runtime {
             let Some(thread) = row.bot_thread.filter(|_| row.lineage_depth == 0) else {
                 continue;
             };
-            let found = session_asks(row);
+            let found = self.desk_session_asks(row);
             if !found.is_empty() {
                 asks.entry(thread).or_default().extend(found);
             }
@@ -596,6 +596,72 @@ impl Runtime {
         }
         self.desk_parent_moved(&moved);
         true
+    }
+
+    /// What a root of a thread's work asks now, read off its row: its own
+    /// person's step, question, approval or block, and each ask raised to it
+    /// from a session it delegated, named by that session's pane and title
+    /// (where the prompt stands), a person's step there the operator's.
+    fn desk_session_asks(&self, row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
+        let mut asks = Vec::new();
+        let human = row.human_turn.as_ref().filter(|turn| turn.own);
+        // A question Hide read from a turn that already reached the thread
+        // wakes it no more (`Runtime::child_told_with_turn`); a prompt on the
+        // screen is the session's turn asking, which reached no one.
+        if human.is_some() || own_prompt(row) && !self.child_told_with_turn(row) {
+            let since_ms = human
+                .and_then(|turn| turn.since_unix_ms)
+                .or(row.changed_at_unix_ms)
+                .unwrap_or_default();
+            let line = match human {
+                Some(turn) => turn.place.clone(),
+                None => row
+                    .asked
+                    .as_ref()
+                    .map(|asked| asked.command.clone())
+                    .or_else(|| row.message.clone())
+                    .unwrap_or_default(),
+            };
+            asks.push(SessionAsk {
+                key: (row.pane_id.clone(), since_ms),
+                agent_id: row.id.clone(),
+                pane_id: row.pane_id.clone(),
+                name: row.identity_label.clone(),
+                human: human.is_some(),
+                line: line.chars().take(200).collect(),
+                since_ms,
+                read_by_ai: human.is_none() && read_by_ai(row),
+            });
+        }
+        for raised in &row.raised {
+            let since_ms = raised
+                .since_unix_ms
+                .or(row.changed_at_unix_ms)
+                .unwrap_or_default();
+            asks.push(SessionAsk {
+                key: (raised.raised_pane_id.clone(), since_ms),
+                agent_id: row.id.clone(),
+                pane_id: raised.raised_pane_id.clone(),
+                name: raised.origin_title.clone(),
+                // A prompt on another machine's core is the operator's too: the
+                // thread cannot type there, since that core passes on no
+                // code-owned identity (review round 2, S4).
+                human: raised.human_turn()
+                    || crate::address::CoreAddress::parse(&raised.raised_pane_id).is_some(),
+                line: raised
+                    .what
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect(),
+                since_ms,
+                // A raise does not say whether its question was the agent's
+                // own, so it stays until answered.
+                read_by_ai: false,
+            });
+        }
+        asks
     }
 
     /// What threads `moved` owe moved: their rows and the dispatch follow,
@@ -1371,69 +1437,6 @@ fn moved_threads<T: PartialEq>(
         .copied()
         .filter(|number| before.get(number) != after.get(number))
         .collect()
-}
-
-/// What a root of a thread's work asks now, read off its row: its own
-/// person's step, question, approval or block, and each ask raised to it
-/// from a session it delegated, named by that session's pane and title
-/// (where the prompt stands), a person's step there the operator's.
-fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
-    let mut asks = Vec::new();
-    let human = row.human_turn.as_ref().filter(|turn| turn.own);
-    if human.is_some() || own_prompt(row) {
-        let since_ms = human
-            .and_then(|turn| turn.since_unix_ms)
-            .or(row.changed_at_unix_ms)
-            .unwrap_or_default();
-        let line = match human {
-            Some(turn) => turn.place.clone(),
-            None => row
-                .asked
-                .as_ref()
-                .map(|asked| asked.command.clone())
-                .or_else(|| row.message.clone())
-                .unwrap_or_default(),
-        };
-        asks.push(SessionAsk {
-            key: (row.pane_id.clone(), since_ms),
-            agent_id: row.id.clone(),
-            pane_id: row.pane_id.clone(),
-            name: row.identity_label.clone(),
-            human: human.is_some(),
-            line: line.chars().take(200).collect(),
-            since_ms,
-            read_by_ai: human.is_none() && read_by_ai(row),
-        });
-    }
-    for raised in &row.raised {
-        let since_ms = raised
-            .since_unix_ms
-            .or(row.changed_at_unix_ms)
-            .unwrap_or_default();
-        asks.push(SessionAsk {
-            key: (raised.raised_pane_id.clone(), since_ms),
-            agent_id: row.id.clone(),
-            pane_id: raised.raised_pane_id.clone(),
-            name: raised.origin_title.clone(),
-            // A prompt on another machine's core is the operator's too: the
-            // thread cannot type there, since that core passes on no
-            // code-owned identity (review round 2, S4).
-            human: raised.human_turn()
-                || crate::address::CoreAddress::parse(&raised.raised_pane_id).is_some(),
-            line: raised
-                .what
-                .as_deref()
-                .unwrap_or_default()
-                .chars()
-                .take(200)
-                .collect(),
-            since_ms,
-            // A raise does not say whether its question was the agent's
-            // own, so it stays until answered.
-            read_by_ai: false,
-        });
-    }
-    asks
 }
 
 /// Keeps at most [`UNREAD_ENDS`] drawn ends for the next bot turn. Their
@@ -3985,5 +3988,231 @@ pub(super) mod tests {
                 (cut.clone(), Some(DeskAnswered::Typed), Some(cut)),
             ]
         );
+    }
+
+    /// The questions Hide AI read from the session's last words, as its
+    /// record keeps them (`나를 기다리는 것`) and the core lays the first on its
+    /// resting row (`Runtime::lay_plan_reviews`); then the rows are read.
+    fn record_asks(bot: &mut Bot, asks: &[&str]) {
+        use crate::links::ledger::{
+            MissedKind, MissedStatus, MissedWork, SessionIdentity, SessionWorkSummary,
+        };
+        bot.runtime.ai_settings = Some(hide_ai::settings::AiSettings {
+            enabled: true,
+            chosen: true,
+            agent_summary: true,
+            ..Default::default()
+        });
+        let work = SessionWorkSummary {
+            session: SessionIdentity {
+                device_id: NODE.into(),
+                agent: "claude".into(),
+                session_id: "session".into(),
+            },
+            title: "issue-desk-priority".into(),
+            fallback_title: "Claude".into(),
+            native_title: None,
+            manual_title: None,
+            cwd: None,
+            ended_at_unix_ms: None,
+            open_missed: 0,
+            subtree_open_missed: 0,
+            missed: Vec::new(),
+            asks: asks
+                .iter()
+                .enumerate()
+                .map(|(at, text)| MissedWork {
+                    id: format!("m{at}"),
+                    kind: MissedKind::Ask,
+                    text: (*text).into(),
+                    status: MissedStatus::Open,
+                    at_unix_ms: 30 + at as u64,
+                    turn_offset: 0,
+                    turn_witness: None,
+                    issue_repository: None,
+                    issue_number: None,
+                    backlog_key: None,
+                    creating: false,
+                    reason: None,
+                    reopened: false,
+                    given: false,
+                    quote: None,
+                })
+                .collect(),
+            last_line: None,
+            committed_at_unix_ms: None,
+            parent: None,
+        };
+        bot.runtime.snapshot.link_summaries = Some(crate::links::LinkSummariesSnapshot {
+            projects: [(
+                "w1".to_owned(),
+                crate::links::ProjectLinkSummary {
+                    work: vec![work],
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            filling: false,
+        });
+        let mut rows = std::mem::take(&mut bot.runtime.snapshot.navigator.agents);
+        for row in &mut rows {
+            row.session_id = Some("session".into());
+        }
+        bot.runtime.lay_plan_reviews(NODE, &mut rows);
+        bot.runtime.snapshot.navigator.agents = rows;
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
+    }
+
+    /// Hide AI judged the end of the session's resting turn a question; then
+    /// the rows are read.
+    fn judged_question(bot: &mut Bot) {
+        bot.runtime.snapshot.navigator.agents[0].demand = "question".into();
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
+    }
+
+    /// mission-130 child-rewake (operator report 2026-12-04, thread 13): a
+    /// session that reports to its thread and ends its turn wakes the thread
+    /// once, by its letter. What Hide reads from that turn's words, Hide
+    /// AI's end judged a question or the questions its record keeps laid on
+    /// the row, before the core judged the end or after, is the turn the
+    /// thread already read, so it wakes the thread no more and calls it to no
+    /// prompt, as a pane parent gets no cell for it.
+    #[test]
+    fn a_session_that_reported_its_turn_wakes_its_thread_once_whatever_hide_reads_in_its_words() {
+        use crate::model::TurnEnd;
+        const DECISIONS: [&str; 2] = [
+            "CI 플레이크 이슈를 비공개 저장소로 옮길지 결정",
+            "#3443을 이번 주에 고칠지 결정",
+        ];
+        let reads: [fn(&mut Bot); 2] = [judged_question, |bot| record_asks(bot, &DECISIONS)];
+        for read in reads {
+            for judged_first in [true, false] {
+                let root = tempfile::tempdir().unwrap();
+                let mut bot = Bot::new(root.path());
+                let child = bot.child.clone();
+                bot.letter("report", "조사 끝, 결정할 것 2건");
+                let sends = bot.sends();
+                assert_eq!(sends.len(), 1, "the report wakes the thread: {sends:?}");
+                ended(&mut bot.runtime, 0, sends[0].0);
+
+                bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+                if judged_first {
+                    bot.settle();
+                }
+                read(&mut bot);
+                let case = format!("end judged first: {judged_first}");
+                assert_eq!(
+                    bot.runtime.snapshot.navigator.agents[0].demand, "question",
+                    "{case}: the row asks the operator what the words asked"
+                );
+                assert!(bot.sends().is_empty(), "{case}: no second wake");
+                assert!(
+                    bot.end_lines().is_empty(),
+                    "{case}: no line for a turn it reported"
+                );
+                assert!(
+                    bot.runtime.desk.parent.asks.is_empty(),
+                    "{case}: no prompt of the session's"
+                );
+            }
+        }
+    }
+
+    /// What a session shows after its turn reached the thread is new: a menu
+    /// it opens at rest after it reported, as Codex does near its usage
+    /// limit, is a prompt that makes its turn ask again
+    /// (`agent_state::agent_turn::own_phase`), and it wakes the thread.
+    #[test]
+    fn a_prompt_a_session_shows_after_its_reported_turn_still_wakes_its_thread() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.codex("working", 1, Some(5), 6);
+        let report = bot.letter_at("report", "조사 끝", 12);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{report}: {sends:?}");
+        ended(&mut bot.runtime, 0, sends[0].0);
+        bot.codex("done", 2, Some(5), 20);
+        assert!(bot.end_lines().is_empty(), "the report told the end");
+        assert!(bot.sends().is_empty());
+
+        bot.codex("blocked", 3, Some(5), 30);
+        bot.runtime.desk_note_session_asks();
+        bot.settle();
+        let row = &bot.runtime.snapshot.navigator.agents[0];
+        assert!(
+            row.blocked && row.turn.phase == crate::model::TurnPhase::Asking,
+            "the menu asks: {:?}",
+            row.turn.phase
+        );
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "{sends:?}");
+        assert!(sends[0].1.contains("blocked at a prompt"), "{}", sends[0].1);
+    }
+
+    /// A report the session sent before the core saw its turn begin, while
+    /// the turn's request is still unread, is that turn's report for the end
+    /// and for a question Hide reads from its words alike
+    /// (`child_ends::turn_report`): read while the end waits for the request,
+    /// the question keeps the end from being judged, and read after the wait
+    /// it follows the end judged spoken; either way it wakes the thread no
+    /// more.
+    #[test]
+    fn a_report_before_the_core_saw_its_turn_begin_holds_a_question_read_after_it() {
+        let deadline = 30 + crate::runtime::child_ends::REPORT_READ_WAIT_MS;
+        for waited in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            bot.codex("idle", 1, None, 1);
+            bot.letter("report", "finished before the next poll");
+            let sends = bot.sends();
+            assert_eq!(sends.len(), 1);
+            ended(&mut bot.runtime, 0, sends[0].0);
+            bot.codex("working", 2, None, 20);
+            bot.codex("done", 3, None, 30);
+            if waited {
+                bot.settle_at(deadline);
+            }
+            judged_question(&mut bot);
+            let case = format!("read after the wait: {waited}");
+            assert!(
+                bot.sends().is_empty(),
+                "{case}: the report was the only wake"
+            );
+            assert!(bot.end_lines().is_empty(), "{case}");
+            assert!(bot.runtime.desk.parent.asks.is_empty(), "{case}");
+        }
+    }
+
+    /// A silent turn reaches the thread once too: by Hide's end line when
+    /// the core judged its end first, after which a question Hide reads from
+    /// its words wakes the thread no more; by that question when Hide read it
+    /// first, which holds the end and stays the thread's to take up.
+    #[test]
+    fn a_silent_turn_reaches_its_thread_once_by_its_end_line_or_its_question() {
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the end line wakes the thread: {sends:?}");
+        ended(&mut bot.runtime, 0, sends[0].0);
+        judged_question(&mut bot);
+        assert!(bot.sends().is_empty(), "end first: no second wake");
+        assert!(bot.runtime.desk.parent.asks.is_empty(), "end first");
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        judged_question(&mut bot);
+        assert_eq!(
+            bot.runtime.desk.parent.asks.get(&1).map(Vec::len),
+            Some(1),
+            "question first: the thread's to take up"
+        );
+        assert!(bot.end_lines().is_empty(), "question first: no end line");
     }
 }
