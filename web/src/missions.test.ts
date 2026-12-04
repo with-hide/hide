@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, heldNodes, safetyNetLine, safetyNetUnsettledText, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
+import { heldLettersText, heldNodes, safetyNetLine, safetyNetUnsettledText, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark, turnCount } from "./missionList";
@@ -232,6 +232,16 @@ describe("a node's state colour (PRD mission-node-simple D-01, D-02, B5)", () =>
   it("draws a cell per node in the plan in the order they wait on each other, a dropped node none", () => {
     const m = mission("m", { nodes: [node("ui", { depends_on: ["api"] }), node("api", { status: "working" }), node("old", { status: "dropped" }), node("spec", { status: "done" }), node("ask", { status: "working", attention: raised("operator") })] });
     expect(missionCells(m)).toEqual(["working", "done", "hold", "waiting"]);
+  });
+
+  it("draws a wait node still waiting as a grey cell, as the mission page's head does, and a met one green, the count unchanged (operator decision 2026-12-04, option 가)", () => {
+    const m = mission("m", { status: "running", nodes: [node("ours", { status: "done" }), node("met", { kind: "wait", status: "done", depends_on: ["ours"] }), node("m128", { kind: "wait", status: "working" }), node("next", { depends_on: ["m128"] })] });
+    expect(missionCells(m)).toEqual(["done", "waiting", "done", "waiting"]);
+    expect(missionHeadCells(m)).toEqual(["done", "external", "done", "waiting"]);
+    expect(TONE_FILL.waiting).toBe(HEAD_FILL.external);
+    expect(missionCounts(m)).toEqual({ done: 2, total: 4, dropped: 0 });
+    // With only waits open no one works the mission: nothing reads as worked, and nothing reads as stopped either.
+    expect([missionStalled(m), missionTone(m)]).toEqual([false, "working"]);
   });
 
   it("draws the mission page's head cells as its cards: finished work one green whether or not it reached main, an outside node waiting (PRD mission-map-git-criteria B26)", () => {

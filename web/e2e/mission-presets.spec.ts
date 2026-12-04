@@ -81,7 +81,8 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     // The deploy node's start gate shows ahead as the faint band, the operator's turn not yet (B3).
     const ship = map.locator('[data-mission-node="ship"]');
     await expect(ship.locator('[data-node-gate="ahead"]')).toHaveText("whether to deploy");
-    await expect(ship.locator("[data-node-turn], [data-node-gate-tag]")).toHaveCount(0);
+    await expect(ship.locator("[data-node-gate-tag]")).toHaveCount(0);
+    await expect(ship).not.toHaveAttribute("data-node-yours");
     // The waiting node has no worker: its head's mark is how its wait stands and its line is what it waits for, its pull request
     // in one sentence (B12; option A of the operator's decision on pull request 2848). Without a code host to read, its wait may
     // stand unread, which is still a wait.
@@ -104,7 +105,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await mission(conductor, ["node", "check", "--status", "done", "--verdict", "fail", "--checks", "5/7"]);
     await expect(foot("check")).toHaveText("Failed 5/7");
     await expect(foot("check")).toHaveAttribute("data-line-tone", "failed");
-    await expect(map.locator('[data-mission-node="check"] [data-node-mark-failed]')).toBeVisible();
+    await expect(map.locator('[data-mission-node="check"]')).toHaveAttribute("data-node-failed", "true");
     // Its dependency done, the deploy node asks: the band is the operator's turn, and no worker binds before the pass (B3).
     await expect(ship.locator('[data-node-gate="open"]')).toHaveText("whether to deploy");
     await expect(ship.locator('[data-node-gate-tag="open"]')).toHaveText("Needs you");
@@ -129,7 +130,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     }
     await expect(phoneFoot("cause")).toHaveText("재시도 때 잠금이 먼저 풀림");
     await expect(phoneFoot("check")).toHaveText("Failed 5/7");
-    await expect(phone.locator('[data-mission-node="check"] [data-node-mark-failed]')).toBeVisible();
+    await expect(phone.locator('[data-mission-node="check"]')).toHaveAttribute("data-node-failed", "true");
     // The planned worker's model as the desktop names it, marked planned, the Conductor's two steps not started, and the reviewer
     // beside the card, not bound yet so its tap opens nothing.
     const phoneTidy = phone.locator('[data-dependency-node="tidy"]');
