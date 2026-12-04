@@ -1940,6 +1940,16 @@ pub struct DeskThreadAsk {
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
+    pub menu: DeskThreadAskMenu,
+}
+
+/// The menu facts for each ask/resting row, including the ones beyond
+/// the thread row cap. The phone ask projection does not use these.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskThreadAskMenu {
+    pub replies: u32,
+    pub unread: bool,
+    pub running: u32,
 }
 
 /// The head's counts (D-11): threads asking, and threads thinking, waiting
@@ -1974,7 +1984,12 @@ pub struct DeskThreadsSection {
     pub active: Vec<u64>,
     /// A thread has a reply the operator has not read.
     pub unread: bool,
+    /// The threads' 내 차례 lines, oldest first.
     pub asks: Vec<DeskThreadAsk>,
+    /// The lines the operator read, which left 내 차례 and rest in the 태스크
+    /// list's 쉬는 중 (a question Hide AI read, the thread's own or a
+    /// session's), oldest first, until answered or the thread's next turn.
+    pub resting: Vec<DeskThreadAsk>,
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
     pub unreadable: bool,
@@ -1989,6 +2004,8 @@ pub struct DeskThreadsSection {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct DeskBotThreads {
     pub bot: String,
+    /// The latest row revision of this bot, including rows left out of a frame.
+    pub rows_rev: u64,
     /// A thread of it has a reply the operator has not read (B2).
     pub unread: bool,
     /// A thread of it stands in Needs You (B2's orange dot).
@@ -2180,6 +2197,9 @@ pub struct DeskThreadRead {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadListCall {
     pub before: u64,
+    /// Refresh only rows that have moved since the caller's cache.
+    #[serde(default)]
+    pub since: Option<u64>,
     /// Only this bot's threads (B7); none lists every bot's.
     #[serde(default)]
     pub bot: Option<String>,

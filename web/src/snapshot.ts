@@ -4021,6 +4021,8 @@ export type DeskThreadAsk = {
   bot?: string;
   title: string;
   since_unix_ms: number;
+  /** The desktop menu can outlive the thread's full row in the bounded lists. */
+  menu?: { replies: number; unread: boolean; running: number };
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
@@ -4047,7 +4049,10 @@ export type DeskThreadsSection = {
   asking: number[];
   active: number[];
   unread: boolean;
+  /** The threads' 내 차례 lines, oldest first. */
   asks: DeskThreadAsk[];
+  /** The lines the operator read, which left 내 차례 and rest in the 태스크 list's 쉬는 중 (a question Hide AI read), oldest first; absent from a core before 2026-12-04. */
+  resting?: DeskThreadAsk[];
   /** The thread folder holds an index this build cannot read: nothing can be posted or read. */
   unreadable: boolean;
   /** Each bot's threads, in `desk.bots`'s order (PRD Hide Bot 2 B2, B7). */

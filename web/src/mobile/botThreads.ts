@@ -37,9 +37,13 @@ export function boxKey(box: BotBox): string {
 }
 
 type Waiting =
-  | { kind: "read"; thread: number; before: number | null }
-  | { kind: "list"; bot: string }
+  | { kind: "read"; thread: number; before: number | null; refresh: boolean }
+  | { kind: "list"; bot: string; rowsRev: number | null }
+  | RoomRefresh
   | { kind: "send"; box: string; text: string; unanswered: string };
+
+/** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
+type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: number };
 
 /** The calls sent that hided has not answered, by request id; a lost connection answers none of them. */
 const waiting = new Map<string, Waiting>();
@@ -71,24 +75,27 @@ function call(id: string, message: BotThreadCall, what: Waiting): boolean {
 }
 
 /** Reads the open thread's newest page, or the page before item `before`; one read per thread and window at a time. */
-export function readThread(thread: number, before: number | null = null): boolean {
+export function readThread(thread: number, before: number | null = null, refresh = false): boolean {
   for (const pending of waiting.values()) {
-    if (pending.kind === "read" && pending.thread === thread && pending.before === before) return true;
+    if (pending.kind === "read" && pending.thread === thread && pending.before === before) {
+      pending.refresh ||= refresh;
+      return true;
+    }
   }
   const page = usePhone.getState().botPage;
   if (before !== null && page?.thread === thread) patch({ botPage: { ...page, olderReading: true, olderFailed: false } });
-  return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before });
+  return call(requestId(), { read: before === null ? { thread } : { thread, before } }, { kind: "read", thread, before, refresh: false });
 }
 
 /**
  * The open thread's page: read when the thread opens, and again once its row's `rev` moved past the page's or a read failed;
  * a page that is current is kept.
  */
-export function openThreadPage(thread: number, rev: number | null): void {
+export function openThreadPage(thread: number, rev: number | null, refresh = false): void {
   const page = usePhone.getState().botPage;
   if (page?.thread !== thread) patch({ botPage: { thread, page: null, state: "reading", stale: false, older: [], olderMore: null, olderReading: false, olderFailed: false } });
-  else if (page.page && page.state === "ok" && !page.stale && (rev === null || page.page.row.rev === rev)) return;
-  readThread(thread);
+  else if (!refresh && page.page && page.state === "ok" && !page.stale && page.page.row.rev === rev) return;
+  readThread(thread, null, true);
 }
 
 /** A `list` from the bot's newest thread back: no thread number reaches it. */
@@ -100,11 +107,30 @@ const NEWEST = Number.MAX_SAFE_INTEGER;
  */
 export function readOlderRows(bot: string): boolean {
   if ([...waiting.values()].some((pending) => pending.kind === "list" && pending.bot === bot)) return true;
-  const older = usePhone.getState().botRoomOlder;
-  const kept: BotRoomOlder = older?.bot === bot ? older : { bot, rows: [], more: true, cursor: null, reading: false, failed: false };
-  const sent = call(requestId(), { list: { bot, before: kept.cursor ?? NEWEST } }, { kind: "list", bot });
+  const state = usePhone.getState();
+  const older = state.botRoomOlder;
+  const rowsRev = state.bots?.bots.find((one) => one.id === bot)?.rows_rev ?? null;
+  const kept: BotRoomOlder = older?.bot === bot ? older : { bot, rows: [], more: true, cursor: null, reading: false, failed: false, rowsRev, refreshFailed: false };
+  const sent = call(requestId(), { list: { bot, before: kept.cursor ?? NEWEST } }, { kind: "list", bot, rowsRev });
   patch({ botRoomOlder: { ...kept, reading: sent, failed: !sent } });
   return sent;
+}
+
+function readRoomChanges(refresh: RoomRefresh, before: number): boolean {
+  const { bot, since } = refresh;
+  return call(requestId(), { list: { bot, before, ...(since === null ? {} : { since }) } }, refresh);
+}
+
+/** Only list replies update the room's cached rows, independently of the thread page. */
+export function refreshRoomRows(bot: string, rev: number): void {
+  const older = usePhone.getState().botRoomOlder;
+  if (older?.bot !== bot || older.cursor === null || older.reading || older.rowsRev === rev) return;
+  if ([...waiting.values()].some((pending) => pending.kind === "refresh" && pending.bot === bot)) return;
+  const before = older.rows.reduce((newest, row) => Math.max(newest, row.number + 1), 0);
+  // When the core's revisions start over, read the whole visible range once.
+  const since = older.rowsRev !== null && older.rowsRev < rev ? older.rowsRev : null;
+  const refreshFailed = !readRoomChanges({ kind: "refresh", bot, since, rev }, before);
+  if (refreshFailed !== older.refreshFailed) patch({ botRoomOlder: { ...older, refreshFailed } });
 }
 
 /** The message a send makes; `fits` says whether it is one phone message hided reads. */
@@ -163,10 +189,29 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
   switch (pending.kind) {
     case "read": {
       const page = state.botPage;
-      // Only the open thread's.
-      if (page?.thread !== pending.thread) return;
-      if (pending.before === null) patch({ botPage: newestPage(page, frame) });
-      else patch({ botPage: olderPage(page, frame) });
+      if (pending.before !== null) {
+        if (page?.thread === pending.thread) patch({ botPage: olderPage(page, frame) });
+        return;
+      }
+      if (page?.thread === pending.thread) patch({ botPage: newestPage(page, frame) });
+      if (pending.refresh && state.threadOpen === pending.thread) readThread(pending.thread);
+      return;
+    }
+    case "refresh": {
+      const older = state.botRoomOlder;
+      if (older?.bot !== pending.bot) return;
+      if (!frame.ok) return patch({ botRoomOlder: { ...older, refreshFailed: true } });
+      const value = frame.value as { rows: PhoneThreadRow[]; more: boolean };
+      const changed = new Map(value.rows.map((row) => [row.number, row]));
+      const before = value.rows[0]?.number;
+      const more = value.more && before !== undefined && older.cursor !== null && before > older.cursor;
+      const refreshFailed = more && !readRoomChanges(pending, before);
+      patch({ botRoomOlder: {
+        ...older,
+        rows: older.rows.map((row) => changed.get(row.number) ?? row),
+        rowsRev: more ? older.rowsRev : pending.rev,
+        refreshFailed,
+      } });
       return;
     }
     case "list": {
@@ -176,7 +221,10 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       const value = frame.value as { rows: PhoneThreadRow[]; more: boolean };
       const known = new Set(older.rows.map((row) => row.number));
       const cursor = value.rows.reduce((oldest, row) => Math.min(oldest, row.number), older.cursor ?? NEWEST);
-      patch({ botRoomOlder: { bot: older.bot, rows: [...value.rows.filter((row: PhoneThreadRow) => !known.has(row.number)), ...older.rows], more: value.more, cursor, reading: false, failed: false } });
+      const added = value.rows.filter((row) => !known.has(row.number));
+      const rowsRev = older.rowsRev === null || pending.rowsRev === null
+        ? null : Math.min(older.rowsRev, pending.rowsRev);
+      patch({ botRoomOlder: { ...older, rows: [...added, ...older.rows], more: value.more, cursor, reading: false, failed: false, rowsRev } });
       return;
     }
     case "send": {
@@ -219,7 +267,7 @@ export function refuseWaitingBotCalls(): void {
     botSending: null,
     botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : state.botRefusal,
     botPage: page?.olderReading ? { ...page, olderReading: false } : page,
-    botRoomOlder: state.botRoomOlder?.reading ? { ...state.botRoomOlder, reading: false } : state.botRoomOlder,
+    botRoomOlder: state.botRoomOlder ? { ...state.botRoomOlder, reading: false, rowsRev: null, refreshFailed: false } : null,
   });
 }
 

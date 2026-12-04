@@ -12,7 +12,7 @@
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
-import { EntryContextMenu, type MenuEntry } from "../entry-menu";
+import { EntryContextMenu } from "../entry-menu";
 import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -24,10 +24,9 @@ import { rowProjectNames, type ListedProjects, type NamedProject } from "../../d
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
-import { Note } from "../settings-rows";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
 import { ThreadClock } from "./thread-clock";
@@ -249,21 +248,6 @@ function RowProjects({ places, onFilter }: { places: RowNames; onFilter?: (proje
   ) : <span className="flex min-w-0 items-center gap-xxs" title={all} data-desk-thread-project={first.id} data-desk-thread-project-add={places.add ? "true" : undefined}>{words}</span>;
 }
 
-/** What a thread row's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ③). */
-export type ThreadRowAction = "open" | "unread" | "mention" | "copy" | "stop" | "cancel" | "delete";
-
-function rowMenu(row: DeskThreadRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
-  return [
-    { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
-    { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread ? t("deskBots.row.unreadAlready") : null },
-    { id: "mention", label: t("deskBots.row.mention"), unavailable: null, separated: true },
-    { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
-    { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
-    { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" ? null : t("deskBots.row.cancelNone") },
-    { id: "delete", label: t("deskBots.row.delete"), unavailable: null, separated: true, destructive: true },
-  ];
-}
-
 /** One day's caption over its first post, the newest day `오늘` (Doop FeedDivider): words and a line, no box. */
 function DayCaption({ at }: { at: number }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -337,7 +321,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
             {fresh ? <RuleLine align="start" tone="new" className="px-xl py-sm" data-desk-thread-new={String(unread)}>{t("desk.list.newPosts", { count: unread })}</RuleLine> : null}
             {onAction ? (
-              <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => rowMenu(row, t)} onSelect={(action) => onAction(row, action)} data-desk-thread-menu={String(row.number)}>
+              <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => onAction(row, action)} data-desk-thread-menu={String(row.number)}>
                 {view}
               </EntryContextMenu>
             ) : view}
@@ -346,37 +330,5 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
       })}
     </div>
     </PicturePreview>
-  );
-}
-
-/**
- * `스레드 지우기…`'s one question (operator 2026-12-03): the thread's conversation goes and cannot come back, and the
- * sessions it started that still run keep running. The window stays until the core answers, so a refusal is said here.
- */
-export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { row: DeskThreadRow | null; busy: boolean; failed: boolean; onConfirm: () => void; onClose: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const running = row?.running ?? 0;
-  return (
-    <AlertDialog open={row !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
-      {row ? (
-        <AlertDialogContent data-desk-thread-delete={row.number}>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="break-keep">{t("deskBots.threadDelete.title", { title: row.title })}</AlertDialogTitle>
-            <AlertDialogDescription className="break-keep">
-              {t("deskBots.threadDelete.body")}
-              {running > 0 ? <> {t("deskBots.threadDelete.running", { count: running })}</> : null}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {failed ? <Note tone="error" data-desk-thread-delete-failed="true">{t("deskBots.threadDelete.failed")}</Note> : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("deskBots.delete.cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={busy} onClick={(event) => {
-              event.preventDefault();
-              onConfirm();
-            }} data-desk-thread-delete-confirm="true">{t("deskBots.threadDelete.confirm")}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      ) : null}
-    </AlertDialog>
   );
 }

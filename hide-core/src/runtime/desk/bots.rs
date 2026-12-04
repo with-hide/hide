@@ -1071,6 +1071,7 @@ impl Runtime {
                 continue;
             };
             let entry = &mut by_bot[index];
+            entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= line.unread();
             entry.turn |= asking.contains(&line.number);
             entry.more |= at < newest;

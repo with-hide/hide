@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OwnGroups, TaskCardScope, TaskState } from "./agentScope";
 import type { MissionAsk } from "./missions";
-import { automationOwnAsks, missionOwnAsks, type AutomationLook, type OwnAsk } from "./ownAsks";
-import type { AgentRow, Workspace } from "./snapshot";
+import { automationOwnAsks, deskRests, missionOwnAsks, ownAskGroup, type AutomationLook, type OwnAsk } from "./ownAsks";
+import type { AgentRow, DeskThreadsSection, Workspace } from "./snapshot";
 import { taskList } from "./taskList";
 
 // Operator decision 2026-12-03: 내 차례 holds only the operator's work, so a
@@ -47,5 +47,19 @@ describe("a once automation's result", () => {
     const list = taskList({ cards: [] } as never, "local", new Map(), [project], "status", [], moved);
     expect(list.groups.map((group) => [group.state, group.bands[0]!.asks.map((own) => own.kind)])).toEqual([["needs_you", ["automation_look"]]]);
     expect(automationOwnAsks(undefined, [], [lookAsk])).toEqual([]);
+  });
+});
+
+// Operator 2026-12-04: a Hide Bot line the operator read rests in 쉬는 중 as a read session row does, beside a
+// mission's ask that still stands in 내 차례, in no group's band and counted in no 내 차례 number.
+describe("a Hide Bot line read", () => {
+  const ask = { id: "desk:10:22", thread: 10, bot: "b1", title: "인프런 강의", since_unix_ms: 7, ask: { kind: "question", line: "정해 주세요" } } as const;
+  const [rest] = deskRests({ resting: [ask] } as unknown as DeskThreadsSection, "local") as [OwnAsk];
+
+  it("rests in 쉬는 중 while a mission still asks in 내 차례", () => {
+    expect(ownAskGroup(rest)).toBeNull();
+    const list = taskList({ cards: [] } as never, "local", new Map(), [project], "status", [], [mission], [], [rest]);
+    expect(list.rests).toEqual([rest]);
+    expect(list.groups.flatMap((group) => group.bands.flatMap((band) => band.asks))).toEqual([mission]);
   });
 });

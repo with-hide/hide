@@ -5,7 +5,7 @@
 // desktop, and a question is counted in 내 차례 only. Everything drawn is the
 // core's (`bots` frame); the words are the desktop's.
 
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
@@ -25,7 +25,7 @@ import { BotThread } from "./BotThread";
 import { BotBoxComposer } from "./BotBox";
 import type { BotFaceOf } from "./gather";
 import { DeviceTag } from "./parts";
-import { readOlderRows } from "./botThreads";
+import { readOlderRows, refreshRoomRows } from "./botThreads";
 import { HostPicker } from "./HostPicker";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead, ScreenHead, TwoLineRow } from "./layout";
@@ -93,6 +93,8 @@ function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly 
   return [...older.filter((row) => !shown.has(row.number)), ...live].sort((a, b) => a.number - b.number);
 }
 
+const ROOM_REFRESH_RETRY_MS = 350;
+
 /** A bot's room (Doop P2, P4): its face, name and counts at the top, its threads oldest first, and a box for a new post. */
 function BotRoom({ bot }: { bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
@@ -108,12 +110,38 @@ function BotRoom({ bot }: { bot: PhoneBot }) {
   useEffect(() => {
     if (unread) readOlderRows(bot.id);
   }, [unread, bot.id]);
+  const cachedRev = older?.rowsRev;
+  const cacheCursor = older?.cursor;
+  const cacheReading = older?.reading;
+  const refreshFailed = older?.refreshFailed === true;
+  const retried = useRef<{ bot: string; rev: number } | null>(null);
+  const rev = bot.rows_rev;
+  useEffect(() => {
+    if (!connected || cachedRev === rev) {
+      retried.current = null;
+      return;
+    }
+    if (rev === undefined || cachedRev === undefined || cacheCursor === null || cacheReading) return;
+    if (!refreshFailed) return refreshRoomRows(bot.id, rev);
+    if (retried.current?.bot === bot.id && retried.current.rev === rev) return;
+    const timer = window.setTimeout(() => {
+      retried.current = { bot: bot.id, rev };
+      refreshRoomRows(bot.id, rev);
+    }, ROOM_REFRESH_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [connected, bot.id, rev, cachedRev, cacheCursor, cacheReading, refreshFailed]);
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <PageHead back={{ label: t("common.back"), onClick: closeBot, tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
       <ConnectionLine dim={dim} waiting={false} />
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain pb-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+        {refreshFailed && rev !== undefined ? (
+          <div className="flex items-center gap-sm px-xl pt-lg" role="status">
+            <span className="text-caption text-warning">{t("desk.list.readFailed")}</span>
+            <Button variant="outline" size="sm" disabled={!connected} data-phone-bot-room-retry onClick={() => refreshRoomRows(bot.id, rev)}>{t("common.retry")}</Button>
+          </div>
+        ) : null}
         {rows.length === 0 && older?.reading ? (
           <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
         ) : more ? (
