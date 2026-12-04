@@ -482,7 +482,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
   // 한눈에 folded with nothing at the right: the head carries the way to unfold it.
-  const glanceFolded = useShellStore((s) => s.desk?.lane.glance_folded ?? false) && place.session === null && place.thread === null && place.settings === null;
+  const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.session === null && place.thread === null && place.settings === null;
   useDeskAgentOpens();
 
   if (!desk) return null;
@@ -683,7 +683,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const scope = useMemo<ExplorerScope | null>(() => (scopeCheckout && scopeDevice ? { device: scopeDevice, checkout: scopeCheckout } : null), [scopeCheckout, scopeDevice]);
   const deskActions = useDeskPartActions(actions, room, scope);
   const shown = deskShown(place, view?.layout.display_count ?? 0);
-  const side = rightSide(place, lane.glance_folded ?? false);
+  const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
   // The session beside Desk covers nothing, so it is no Escape layer and Escape never closes it (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
   // covers nothing for the close chords, and ⌘W closes its tab (B6).
   useEscapeLayer(shown, () => actions.deskHideDesk(), false, true);

@@ -453,8 +453,8 @@ describe("Hide Bot's room", () => {
   // session does, when ⚙ was pressed with 개요 folded.
   it("brings 개요 back unfolded when the settings opened over a folded 개요 go back or save", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(withBots({ glance_folded: true }));
-    const unfolds = () => sent("desk_lane").filter((payload) => JSON.stringify(payload) === JSON.stringify({ glance_folded: false })).length;
+    await render(withBots({ bot_sides: { hide: { glance_folded: true } } }));
+    const unfolds = () => sent("desk_lane").filter((payload) => JSON.stringify(payload) === JSON.stringify({ glance_fold: { bot: "hide", folded: false } })).length;
     await press("[data-desk-head-settings]");
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
     await press("[data-desk-glance-back]");
@@ -470,7 +470,7 @@ describe("Hide Bot's room", () => {
   // answer then moves nothing, and the made bot waits in the sidebar.
   it("leaves the thread the operator opened in front when a new bot's save is answered after they left the settings", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(withBots({ glance_folded: true }));
+    await render(withBots({ bot_sides: { hide: { glance_folded: true } } }));
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
     let give: (answer: unknown) => void = () => undefined;
     threadCalls.answer = (call) => ("bot_create" in (call as DeskThreadCall) ? new Promise((resolve) => { give = resolve; }) : call);

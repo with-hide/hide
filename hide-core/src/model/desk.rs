@@ -195,9 +195,10 @@ pub struct DeskViewSnapshot {
 
 /// The widths of Desk's two panels as the operator last dragged them (PRD
 /// desk-2-ui D-06, D-07, B22, B23), in CSS pixels; `None` until dragged, so
-/// the shell draws its own first width. Which session is open beside Desk
-/// and whether Desk's desk shows are the window's; the desk's tabs are the
-/// core's (`DeskViewSnapshot`, PRD desk-own-desk D-02).
+/// the shell draws its own first width. Whether Desk's desk shows is the
+/// window's; the desk's tabs are the core's (`DeskViewSnapshot`, PRD
+/// desk-own-desk D-02), and so is what each bot's room was left with
+/// (`bot_sides`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeskLane {
@@ -206,13 +207,14 @@ pub struct DeskLane {
     /// The session panel's width: the edge between it and Desk's desk.
     /// 한눈에 takes the same width, standing where the session panel does.
     pub session_width: Option<u32>,
-    /// 한눈에 is folded (`▯|`), so Desk's chat takes the room's width while
-    /// no session is open beside it.
+    /// The one fold of a Hide before each bot's room kept its own, read once
+    /// into the default bot's [`DeskBotSide`] and never written.
     #[serde(
-        skip_serializing_if = "std::ops::Not::not",
+        rename = "glance_folded",
+        skip_serializing,
         deserialize_with = "lane_field_leniently"
     )]
-    pub glance_folded: bool,
+    pub shared_glance_folded: bool,
     /// The tab 한눈에 shows, `sessions` or `files`; written only for `files`.
     #[serde(
         skip_serializing_if = "GlanceTab::is_sessions",
@@ -241,6 +243,72 @@ pub struct DeskLane {
         deserialize_with = "lane_field_leniently"
     )]
     pub bot_filters: std::collections::BTreeMap<String, DeskBotFilter>,
+    /// What stands at the right of each bot's room, by bot id, so a room
+    /// comes back as it was left: after another bot's, another screen and a
+    /// restart. A bot with no entry shows 개요, unfolded. An entry leaves
+    /// with its bot, deleted here or found gone at a start once the bots are
+    /// read (`Runtime::desk_sides_settle`), so there are never more than the
+    /// live bots ([`DESK_BOTS_MAX`]); while the bots' list cannot be read,
+    /// the entries stay as read.
+    #[serde(
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub bot_sides: std::collections::BTreeMap<String, DeskBotSide>,
+}
+
+/// One bot room's right side (`desk.lane.bot_sides`), as the window's room
+/// last showed it (`desk_front`): a thread (its replies tab, or the tab of
+/// `session`), a session beside the room (with `from`, a quick view out of
+/// that thread), or with neither, 개요.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeskBotSide {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    /// The pane of the session open there; a connected device's pane id
+    /// spells the device (`DESK_MACHINE_FIELDS`). A session whose pane closed
+    /// stays: the panel draws it from its record (이어서 하기), asleep, or in
+    /// the pane it resumed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+    /// 개요 is folded (`▯|`), so the room's chat takes the room's width while
+    /// nothing is open beside it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub glance_folded: bool,
+}
+
+/// The longest pane id a [`DeskBotSide`] keeps.
+pub const DESK_SIDE_PANE_BYTES: usize = 1024;
+
+impl DeskLane {
+    /// Changes `bot`'s side; one left showing 개요 unfolded keeps no entry.
+    pub(crate) fn change_side(&mut self, bot: String, change: impl FnOnce(&mut DeskBotSide)) {
+        let mut side = self.bot_sides.remove(&bot).unwrap_or_default();
+        change(&mut side);
+        if side != DeskBotSide::default() {
+            self.bot_sides.insert(bot, side);
+        }
+    }
+
+    /// Lets go of every thread `keeps` no longer knows: its replies and
+    /// session tabs leave with it, and a quick view out of it stays beside the
+    /// room with no way back.
+    pub(crate) fn drop_side_threads(&mut self, keeps: impl Fn(u64) -> bool) {
+        for side in self.bot_sides.values_mut() {
+            if side.thread.is_some_and(|number| !keeps(number)) {
+                side.thread = None;
+                side.session = None;
+            }
+            if side.from.is_some_and(|number| !keeps(number)) {
+                side.from = None;
+            }
+        }
+        self.bot_sides
+            .retain(|_, side| *side != DeskBotSide::default());
+    }
 }
 
 /// What a bot room's list shows (B11): the threads whose sessions went to

@@ -183,6 +183,8 @@ export function App() {
     // state, so the page's screen and where it stands are watched here.
     const unsubscribeScreen = useUiStore.subscribe((state, previous) => {
       const moved = state.screen !== previous.screen
+        // Each bot's room is a place of its own; a move to another one while Desk is in front is a visit.
+        || (state.screen?.kind === "desk" && state.deskRoom.bot !== previous.deskRoom.bot)
         || state.missions.selected !== previous.missions.selected
         || state.automations.selected !== previous.automations.selected
         || state.automations.form !== previous.automations.form

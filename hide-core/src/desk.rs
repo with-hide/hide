@@ -1876,6 +1876,25 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
     };
     stored.lane.view_width = width(stored.lane.view_width);
     stored.lane.session_width = width(stored.lane.session_width);
+    if std::mem::take(&mut stored.lane.shared_glance_folded) {
+        stored
+            .lane
+            .change_side(bots::DEFAULT_BOT.to_owned(), |side| {
+                side.glance_folded = true;
+            });
+    }
+    // The sides of bots no longer kept go once the bots are read
+    // (`Runtime::desk_sides_settle`).
+    for side in stored.lane.bot_sides.values_mut() {
+        side.session = side
+            .session
+            .take()
+            .filter(|pane| !pane.is_empty() && pane.len() <= crate::model::DESK_SIDE_PANE_BYTES);
+    }
+    stored
+        .lane
+        .bot_sides
+        .retain(|_, side| *side != crate::model::DeskBotSide::default());
     stored.choices.truncate(AdapterId::all().count());
     for (_, choices) in &mut stored.choices {
         choices.models.truncate(hide_desk::session::MAX_CHOICES);
@@ -2274,12 +2293,15 @@ mod tests {
     /// checkout's machine and the machine of the agent that opened it (Desk's
     /// own agent's is the core's node), a 한눈에 session on a connected device
     /// and the pane a job's mark is about (each pane id spells the device), a
-    /// named session's machine and a queued spawn's machine. A new field that names a machine fails here,
-    /// so it reaches that issue's list instead of a renamed device unnoticed.
+    /// named session's machine, a queued spawn's machine and the session a
+    /// bot room keeps open at its right (`*` there is any bot's id). A new
+    /// field that names a machine fails here, so it reaches that issue's list
+    /// instead of a renamed device unnoticed.
     const DESK_MACHINE_FIELDS: &[&str] = &[
         "/glance/*/pane_id",
         "/marks/*/pane",
         "/named/*/session/device_id",
+        "/panel_widths/bot_sides/*/session",
         "/queue/*/command/machine",
         "/thread_views/*/views/root/area/displays/*/opener/device_id",
         "/thread_views/*/views/root/area/displays/*/openers/*/device_id",
@@ -2322,6 +2344,10 @@ mod tests {
             intent: "desk:2".into(),
             pane: Some("remote:d:pane:p3".into()),
             ..JobMark::default()
+        });
+        stored.lane.change_side("b1".into(), |side| {
+            side.thread = Some(1);
+            side.session = Some("remote:d:pane:p4".into());
         });
         let mut page = stored
             .views
@@ -2379,8 +2405,14 @@ mod tests {
         ) {
             match value {
                 serde_json::Value::Object(map) => {
+                    // A map keyed by bot id names any bot's entry.
+                    let by_id = at.ends_with("/bot_sides");
                     for (key, value) in map {
-                        let here = format!("{at}/{key}");
+                        let here = if by_id {
+                            format!("{at}/*")
+                        } else {
+                            format!("{at}/{key}")
+                        };
                         if matches!(key.as_str(), "device_id" | "machine" | "node" | "device") {
                             found.insert(here.clone());
                         }
@@ -2530,6 +2562,47 @@ mod tests {
                 "{tag}"
             );
             assert_eq!(page.openers, std::slice::from_ref(&opener), "{tag}");
+        }
+    }
+
+    /// A bot room's session on a connected device, kept at its right as this
+    /// build saves it, over every folder a release wrote: the start's
+    /// migrations leave the pane id, which spells the device, as it was, a
+    /// second start writes nothing, and the room reads back the same side.
+    /// No release writes `lane.bot_sides` yet, so this build's own code
+    /// writes it (docs/TESTING.md, Upgrading a released state folder).
+    #[test]
+    fn a_bot_rooms_device_session_over_a_released_state_folder_is_the_same_at_the_next_start() {
+        use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+        let folders = fixtures();
+        assert!(!folders.is_empty(), "no released state folder was found");
+        let pane = "remote:de510000000000000000000000000002:pane:p1";
+        for folder in folders {
+            let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+            let state = started(&folder);
+            let path = hide_kit::layout::desk_store(state.path());
+            let mut stored = DeskStore::new(path.clone()).restore();
+            stored.lane.change_side(bots::DEFAULT_BOT.into(), |side| {
+                side.session = Some(pane.into());
+                side.from = Some(1);
+            });
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+
+            assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+            let read = DeskStore::new(path).restore();
+            let side = read
+                .lane
+                .bot_sides
+                .get(bots::DEFAULT_BOT)
+                .unwrap_or_else(|| panic!("{tag}: the room's side is read"));
+            assert_eq!(side.session.as_deref(), Some(pane), "{tag}");
+            assert_eq!(side.from, Some(1), "{tag}");
         }
     }
 
@@ -3645,12 +3718,20 @@ mod tests {
             "glance_groups": {"turn": "yes", "working": true, "ended": false, "later": true},
         });
         let restored = decode(&serde_json::to_vec(&file).unwrap()).expect("the store reads");
+        // The one fold an older Hide kept for the room is the default bot's.
+        let default_folded = std::collections::BTreeMap::from([(
+            bots::DEFAULT_BOT.to_owned(),
+            crate::model::DeskBotSide {
+                glance_folded: true,
+                ..Default::default()
+            },
+        )]);
         assert_eq!(
             restored.lane,
             crate::model::DeskLane {
                 view_width: Some(720),
                 session_width: None,
-                glance_folded: true,
+                bot_sides: default_folded,
                 glance_tab: crate::model::GlanceTab::Sessions,
                 glance_groups: crate::model::GlanceFolds {
                     turn: false,
@@ -3701,7 +3782,6 @@ mod tests {
                 crate::model::DeskLane {
                     view_width: Some(640),
                     session_width: None,
-                    glance_folded: false,
                     glance_tab: crate::model::GlanceTab::Files,
                     glance_groups: crate::model::GlanceFolds {
                         turn: true,

@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.stubGlobal("HTMLInputElement", class {});
   vi.stubGlobal("HTMLTextAreaElement", class {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
-  useShellStore.setState({ rest: null, desk: { settings: { enabled: true } } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
+  useShellStore.setState({ rest: null, desk: { settings: { enabled: true }, lane: {} } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
   useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
   remove = installKeyboard(actions);
 });
@@ -208,9 +208,9 @@ describe("leaving Desk", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
 
     const mission = { id: "m1", title: "payments refactor", device_id: "local", workspace_id: "w", project: "/w", checkout_path: "/w", status: "running", nodes: [] };
-    useShellStore.setState({ rest: { navigator: { focused_device_id: "local", devices: [{ id: "local", label: "This Mac", kind: "local", state: "local" }], workspaces: [] }, missions: { items: [mission] }, ui_state: { recent_places: [{ kind: "desk" }, { kind: "mission", mission_id: "m1" }] } } as unknown as SnapshotRest });
+    useShellStore.setState({ rest: { navigator: { focused_device_id: "local", devices: [{ id: "local", label: "This Mac", kind: "local", state: "local" }], workspaces: [] }, missions: { items: [mission] }, ui_state: { recent_places: [{ kind: "desk", bot: "hide" }, { kind: "mission", mission_id: "m1" }] } } as unknown as SnapshotRest });
     emit("keydown", "Tab", { ctrlKey: true });
-    expect(useUiStore.getState().cycle?.items.map((item) => item.key)).toEqual(["desk", "mission\u0000m1"]);
+    expect(useUiStore.getState().cycle?.items.map((item) => item.key)).toEqual(["desk\u0000hide", "mission\u0000m1"]);
     emit("keyup", "Control");
     expect(useUiStore.getState().screen).toEqual({ kind: "missions" });
     expect(useUiStore.getState().missions.selected).toBe("m1");

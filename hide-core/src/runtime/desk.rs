@@ -370,9 +370,9 @@ pub(super) struct LanePayload {
     view_width: Option<u32>,
     #[serde(default)]
     session_width: Option<u32>,
-    /// 한눈에 folded (`▯|`) or unfolded.
+    /// One bot room's 개요 folded (`▯|`) or unfolded.
     #[serde(default)]
-    glance_folded: Option<bool>,
+    glance_fold: Option<GlanceFoldPayload>,
     /// The tab 한눈에 shows.
     #[serde(default)]
     glance_tab: Option<crate::model::GlanceTab>,
@@ -392,6 +392,13 @@ pub(super) struct LanePayload {
 pub(super) struct BotFilterPayload {
     bot: String,
     filter: Option<crate::model::DeskBotFilter>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GlanceFoldPayload {
+    bot: String,
+    folded: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -585,6 +592,7 @@ impl Runtime {
         if bots_changed {
             self.desk_bots_save();
         }
+        self.desk_sides_settle();
         self.compose_desk_sections();
     }
 
@@ -948,15 +956,17 @@ impl Runtime {
     }
 
     /// The widths the operator dragged Desk's panels to (B22, B23), whether
-    /// 한눈에 is folded, its tab and its session groups' folds. One that
-    /// names nothing, or a width outside what the core keeps, is refused.
+    /// a bot room's 개요 is folded, and 한눈에's tab and session groups'
+    /// folds. One that names nothing, or a width outside what the core
+    /// keeps, is refused. What each bot room's right side shows comes with
+    /// the room in front (`desk_front`).
     fn desk_lane(&mut self, payload: LanePayload) -> bool {
         let valid = |width: Option<u32>| {
             width.is_none_or(|width| (1..=crate::model::DESK_LANE_WIDTH_MAX).contains(&width))
         };
         if payload.view_width.is_none()
             && payload.session_width.is_none()
-            && payload.glance_folded.is_none()
+            && payload.glance_fold.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
             && payload.bots_folded.is_none()
@@ -982,11 +992,18 @@ impl Runtime {
                 return refused("desk_bot_project_unknown");
             }
         }
+        if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
+            && let Err(code) = self.desk.bots.live(Some(bot))
+        {
+            return refused(code);
+        }
         let lane = &mut self.desk.stored.lane;
         let before = lane.clone();
         lane.view_width = payload.view_width.or(lane.view_width);
         lane.session_width = payload.session_width.or(lane.session_width);
-        lane.glance_folded = payload.glance_folded.unwrap_or(lane.glance_folded);
+        if let Some(GlanceFoldPayload { bot, folded }) = payload.glance_fold {
+            lane.change_side(bot, |side| side.glance_folded = folded);
+        }
         lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {
             lane.glance_groups.set(group, folded);
@@ -6639,30 +6656,33 @@ mod tests {
         assert!(event(
             &mut runtime,
             "desk_lane",
-            json!({"glance_folded": true})
+            json!({"glance_fold": {"bot": "hide", "folded": true}})
         ));
         assert!(!event(
             &mut runtime,
             "desk_lane",
-            json!({"glance_folded": true})
+            json!({"glance_fold": {"bot": "hide", "folded": true}})
         ));
-        let folded = crate::model::DeskLane {
+        let mut folded = crate::model::DeskLane {
             session_width: Some(480),
-            glance_folded: true,
             ..Default::default()
         };
+        folded.change_side("hide".to_owned(), |side| side.glance_folded = true);
         assert_eq!(lane(&runtime), folded);
         assert_eq!(runtime.desk.stored.lane, folded);
         let read =
             crate::desk::decode_for_test(&crate::desk::encode_for_test(&runtime.desk.stored))
                 .unwrap();
-        assert!(read.lane.glance_folded, "a restart keeps it folded");
+        assert!(
+            read.lane.bot_sides["hide"].glance_folded,
+            "a restart keeps it folded"
+        );
         assert!(event(
             &mut runtime,
             "desk_lane",
-            json!({"glance_folded": false})
+            json!({"glance_fold": {"bot": "hide", "folded": false}})
         ));
-        assert!(!lane(&runtime).glance_folded);
+        assert!(lane(&runtime).bot_sides.is_empty());
     }
 
     /// Operator decision 2026-11-27 (plan B): 한눈에's tab and its session

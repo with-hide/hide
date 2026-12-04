@@ -1931,7 +1931,7 @@ export type RecentPlace =
   | { kind: "pane"; pane_id: string }
   | { kind: "mission"; mission_id: string }
   | { kind: "automation"; automation_id: string }
-  | { kind: "desk" };
+  | { kind: "desk"; bot: string };
 
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {
@@ -3606,12 +3606,17 @@ export type DeskOutputKind = "image" | "page" | "doc" | "pr";
  * carry `url`.
  */
 export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thumb: string | null; seen: boolean; pr_state: PrState | null; device_id: string | null; checkout: string | null; path: string | null; url: string | null };
+/** A thread (its replies, or the tab of `session`), a session beside the room (`from`, a quick view out of that thread), or 개요, folded (`▯|`) or not. */
+export type DeskBotSide = { thread?: number; session?: string; from?: number; glance_folded?: boolean };
 /** The widths of Desk's two panels as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {
   view_width: number | null;
   session_width: number | null;
-  /** 개요 folded (`▯|`); absent while unfolded. The core still keeps 한눈에's tab and group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47). */
-  glance_folded?: boolean;
+  /**
+   * Each bot room's right side, by bot id; a bot with none shows 개요, unfolded. The core still keeps 한눈에's tab and
+   * group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47).
+   */
+  bot_sides?: Record<string, DeskBotSide>;
   /** The sidebar's bot section folded to its head (PRD Hide Bot 2 B3); absent while unfolded. */
   bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
