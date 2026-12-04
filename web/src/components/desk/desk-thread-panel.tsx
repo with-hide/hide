@@ -9,7 +9,7 @@
 
 import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
-import { WaypointsIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
@@ -233,12 +233,14 @@ const WHEEL_LINE = 40;
  * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
  * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
  */
-export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, onAction }: {
+export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, onAction, onWorkspace }: {
   replies: number;
   tabs: readonly ThreadSessionTab[];
   active: string | null;
   onReplies: () => void;
   onSession: (tab: ThreadSessionTab) => void;
+  /** `작업공간 ↗` at the strip's right end, which opens the thread's tab (Doop `Bot group tab 12-04` ④); absent while the thread has none. */
+  onWorkspace?: () => void;
   /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
   onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
 }) {
@@ -279,7 +281,8 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
     return () => box.removeEventListener("wheel", wheel);
   }, []);
   return (
-    <Tabs value={active ?? "replies"} className="min-w-0 gap-0 border-b border-border px-sm" data-desk-thread-tabs={tabs.length}>
+    <div className="flex min-w-0 items-center gap-xs border-b border-border px-sm">
+    <Tabs value={active ?? "replies"} className="min-w-0 flex-1 gap-0" data-desk-thread-tabs={tabs.length}>
       <TabsList variant="folder" className="w-full min-w-0" aria-label={t("desk.panel.title")}>
         <TabsTrigger value="replies" data-desk-thread-tab="replies" onClick={onReplies}>{t("desk.panel.replies", { count: replies })}</TabsTrigger>
         <div ref={slide} className={cn("flex min-w-0 flex-1 items-end gap-xxs overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden", SLIDE_FADE[`${hidden.start}-${hidden.end}`])} data-desk-thread-slide={hidden.start || hidden.end ? "overflow" : "fits"} onScroll={edges}>
@@ -299,6 +302,13 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
         </div>
       </TabsList>
     </Tabs>
+    {onWorkspace ? (
+      <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={onWorkspace}>
+        {t("desk.panel.workspace")}
+        <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+      </Button>
+    ) : null}
+    </div>
   );
 }
 

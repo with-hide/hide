@@ -58,14 +58,16 @@ function ledger(node: string, repo: string, panes: { pane: string; session: stri
 }
 
 /** Thread 12 of 리뷰 봇: the operator's post and the sessions it started, in order. */
-function threadFiles(sessions: number): { index: string; body: string } {
+function threadFiles(sessions: number, asking: string): { index: string; body: string } {
   const reply = "빌드, 서명, 노타라이즈를 세션 셋에 나눠 맡겼어요.";
+  // A later reply names one of the sessions as a chip.
+  const ask = `@session(${asking} 서명)이 인증서를 물어요.`;
   const index = {
     schema_version: 1,
     next_number: THREAD + 1,
     lines: [{
-      number: THREAD, bot: "b1", opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: POSTED + 60_000, agent: "claude", text: TITLE, replies: 1, files: 0,
-      preview: { kind: "text", text: reply }, last_reply: 2, seen: 2,
+      number: THREAD, bot: "b1", opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: POSTED + 120_000, agent: "claude", text: TITLE, replies: 2, files: 0,
+      preview: { kind: "text", text: ask }, last_reply: 3, seen: 3,
       spawned: Array.from({ length: sessions }, (_, at) => ({ intent: intent(at), at_ms: POSTED + at })),
     }],
   };
@@ -73,8 +75,9 @@ function threadFiles(sessions: number): { index: string; body: string } {
     schema_version: 1,
     number: THREAD,
     head: { item: 1, text: TITLE, mentions: [], attachments: [], at_ms: POSTED },
-    conversation: { generation: 1, dropped: 0, next_id: 3, items: [
+    conversation: { generation: 1, dropped: 0, next_id: 4, items: [
       { kind: "reply", id: 2, agent: "claude", text: reply, at_ms: POSTED + 60_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 3, agent: "claude", text: ask, at_ms: POSTED + 120_000, state: "done", thought_ms: null, mentions: [{ pane_id: asking, name: "서명" }], missions: [] },
     ] },
     queued: [],
   };
@@ -106,7 +109,7 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
     fs.writeFileSync(path.join(stateDir, "desk", "bots.json"), botList());
     seedLedger(stateDir, ledger(first.node, repo, started.map(({ pane }) => ({ pane, session: fs.readFileSync(reportedMarker(engine.root, pane), "utf8") }))));
-    const { index, body } = threadFiles(started.length);
+    const { index, body } = threadFiles(started.length, started[1]!.pane);
     fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), index);
     fs.writeFileSync(path.join(stateDir, "desk", "threads", `${THREAD}.json`), body);
   });
@@ -163,4 +166,18 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   await expect(page.getByRole("menuitem", { name: "이름 바꾸기" })).toHaveCount(0);
   await page.getByRole("menuitem", { name: "스레드 열기", exact: true }).click();
   await expect(opened).toBeVisible();
+
+  // And into the tab again (Doop ④): 작업공간 ↗ on the thread's strip brings its tab to the front, and the chip of a
+  // session the thread started opens on that session's own pane there, with no tab of its own.
+  await page.locator("[data-desk-thread-workspace]").click();
+  await expect(crumb).toBeVisible();
+  await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);
+  const tabs = await page.locator("[data-tab-bar] [data-tab]").count();
+  await crumb.getByRole("button").click();
+  await expect(opened).toBeVisible();
+  await page.locator("button[data-desk-session-chip]").last().click();
+  await expect(crumb).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__hideProbe?.paneId() ?? null)).toBe(started[1]!.pane);
+  await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);
+  await expect(page.locator("[data-tab-bar] [data-tab]")).toHaveCount(tabs);
 });

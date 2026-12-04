@@ -1,5 +1,5 @@
 import type { AgentGroup } from "./agentLayout";
-import type { Checkout, DeskBot, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { catalogWorkspaces, type Checkout, type DeskBot, type DeskThreadRow, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
 import { useMemo } from "react";
 import { useShellStore } from "./store";
 
@@ -21,6 +21,22 @@ export function threadTabOf(checkout: Pick<Checkout, "agent_groups">, tabId: str
   for (const group of checkout.agent_groups?.groups ?? []) {
     const entry = group.threads?.find((one) => one.tab_id === tabId);
     if (entry) return { bot: group.bot ?? null, thread: entry.thread };
+  }
+  return null;
+}
+
+/**
+ * Where a thread's tab stands: the checkout whose bot group keeps it, the tab, and the checkout's device; null while
+ * none of the thread's sessions has made one, or after its tab closed.
+ */
+export function threadTabPlace(rest: SnapshotRest | null, thread: number): { deviceId: string; checkout: Checkout; tabId: string } | null {
+  for (const workspace of catalogWorkspaces(rest)) {
+    for (const checkout of workspace.checkouts) {
+      for (const group of checkout.agent_groups?.groups ?? []) {
+        const entry = group.threads?.find((one) => one.thread === thread);
+        if (entry) return { deviceId: workspace.device_id, checkout, tabId: entry.tab_id };
+      }
+    }
   }
   return null;
 }
