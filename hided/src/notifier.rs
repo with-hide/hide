@@ -175,7 +175,12 @@ impl Notifier {
     /// grace, whichever comes first.
     pub fn next_due(&self) -> Option<Instant> {
         let grace = self.gone.values().map(|since| *since + VANISHED_TTL).min();
-        self.pending.as_ref().map(|batch| batch.due).into_iter().chain(grace).min()
+        self.pending
+            .as_ref()
+            .map(|batch| batch.due)
+            .into_iter()
+            .chain(grace)
+            .min()
     }
 
     /// Whether the notice under `key` still stands for a line of the list

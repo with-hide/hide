@@ -674,7 +674,9 @@ impl DesktopNotices {
         }
         let tags: Vec<String> = notices
             .iter()
-            .flat_map(|(key, lead)| std::iter::once(key.tag()).chain(lead.as_ref().map(AgentKey::tag)))
+            .flat_map(|(key, lead)| {
+                std::iter::once(key.tag()).chain(lead.as_ref().map(AgentKey::tag))
+            })
             .collect();
         let computers: Vec<String> = {
             let use_state = self.computer_use.lock().expect("computer use");
@@ -1218,7 +1220,10 @@ mod tests {
         // its seat, and one nothing can be written to is passed over.
         notices.peer_seat("macbook", used(0));
         others.unreachable.lock().unwrap().insert("macbook".into());
-        assert_eq!(notices.ring(&ringing(&agent(), &agent()), at), Placed::Phone);
+        assert_eq!(
+            notices.ring(&ringing(&agent(), &agent()), at),
+            Placed::Phone
+        );
         assert_eq!(others.taken(), []);
     }
 
@@ -1281,7 +1286,10 @@ mod tests {
         );
 
         let mission = line(LineKind::Mission, "hide:mission", "mission-3", "question");
-        assert_eq!(notices.ring(&ringing(&mission, &mission), at), Placed::Phone);
+        assert_eq!(
+            notices.ring(&ringing(&mission, &mission), at),
+            Placed::Phone
+        );
         assert_eq!(others.taken(), []);
 
         // A computer of this build reads the batch whole.

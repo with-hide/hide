@@ -3063,7 +3063,8 @@ fn notice_pass(
     // next place (B71), if its line still stands. A phone that is sent
     // every ring already has it.
     for (ring, placed) in desktop.expire(at, |key| notifier.stands(key)) {
-        let phone = phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
+        let phone =
+            phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
         record_ring(notifier, &mut judged, ring, &placed, phone, true);
     }
     let Some(pass) = pass else {
@@ -3071,8 +3072,16 @@ fn notice_pass(
     };
     for ring in pass.rings {
         let placed = desktop.ring(&ring, at);
-        let phone = phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
-        record_ring(notifier, &mut judged, ring, &placed, phone, placed == Placed::Fell);
+        let phone =
+            phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
+        record_ring(
+            notifier,
+            &mut judged,
+            ring,
+            &placed,
+            phone,
+            placed == Placed::Fell,
+        );
     }
     (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
 }

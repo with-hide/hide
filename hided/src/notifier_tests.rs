@@ -591,7 +591,11 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
     later.run();
     full.run();
     let loaded = Rung::load(state);
-    assert_eq!(loaded.len(), RUNG_CAP, "a file past the cap is read to its newest");
+    assert_eq!(
+        loaded.len(),
+        RUNG_CAP,
+        "a file past the cap is read to its newest"
+    );
     assert!(loaded.contains("later"), "the later write stands");
     assert!(!loaded.contains("ask-1"));
 }
@@ -685,10 +689,23 @@ fn a_standing_ask_survives_the_ledgers_cap_and_never_rings_again() {
         "as many as the ledger keeps beside the first; every ask stands, so the rest are refused"
     );
     assert_eq!(notices.rung.len(), RUNG_CAP);
-    assert!(notices.rung.contains(&list(std::slice::from_ref(&standing)).rows().next().unwrap().asks[0]));
+    assert!(
+        notices.rung.contains(
+            &list(std::slice::from_ref(&standing))
+                .rows()
+                .next()
+                .unwrap()
+                .asks[0]
+        )
+    );
     // While every ask stands, the refused lines ring nothing, pass after pass.
     notices.observe(&crowded, at + SETTLE * 3, MS);
-    assert!(notices.observe(&crowded, at + SETTLE * 4, MS).rings.is_empty());
+    assert!(
+        notices
+            .observe(&crowded, at + SETTLE * 4, MS)
+            .rings
+            .is_empty()
+    );
     assert!(notices.out.len() <= 2);
 
     // They leave; the first stands on, its ask kept, and rings nothing.
