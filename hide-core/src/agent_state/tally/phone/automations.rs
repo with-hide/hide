@@ -283,7 +283,7 @@ mod tests {
     }
 
     fn run(number: u64) -> RecordSnapshot {
-        RecordSnapshot::Run(RunSnapshot {
+        RecordSnapshot::Run(Box::new(RunSnapshot {
             number,
             trigger: Trigger::Manual,
             due_unix_ms: None,
@@ -303,7 +303,7 @@ mod tests {
             results: Vec::new(),
             has_results: false,
             thread: None,
-        })
+        }))
     }
 
     fn automation(id: &str, records: usize) -> AutomationSnapshot {

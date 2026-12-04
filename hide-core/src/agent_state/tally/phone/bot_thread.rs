@@ -15,8 +15,8 @@ use super::bots::PhoneThreadRow;
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
-    DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMentionKind,
-    DeskAutomationMention, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention,
+    DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 

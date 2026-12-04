@@ -231,7 +231,9 @@ mod tests {
         let mut answer = Answer::default();
         answer.push("매일 9시에 쓸게요: @automa");
         assert!(answer.automations().is_empty());
-        answer.push("tion(85hleh \"아침 이슈 정리\") 그리고 다시 @automation(85hleh 아침 이슈 정리).");
+        answer.push(
+            "tion(85hleh \"아침 이슈 정리\") 그리고 다시 @automation(85hleh 아침 이슈 정리).",
+        );
         assert_eq!(
             answer.text(),
             "매일 9시에 쓸게요: @automation(85hleh 아침 이슈 정리) 그리고 다시 @automation(85hleh 아침 이슈 정리)."

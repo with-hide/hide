@@ -563,7 +563,10 @@ mod tests {
             ..DeskThreadsSection::default()
         };
         let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
-        assert_eq!(bots.row(1).unwrap().automation.as_deref(), Some("아침 이슈 정리"));
+        assert_eq!(
+            bots.row(1).unwrap().automation.as_deref(),
+            Some("아침 이슈 정리")
+        );
         assert_eq!(bots.row(2).unwrap().automation, None);
         let wire = serde_json::to_value(bots.row(2).unwrap()).unwrap();
         assert!(wire.get("automation").is_none());

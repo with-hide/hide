@@ -158,7 +158,7 @@ pub(crate) struct AutomationsRuntime {
     /// Counts what moves the section; the section is made again only when
     /// it or a live run's pane moved.
     edit: u64,
-    composed: Option<(u64, Vec<Option<String>>, Vec<RunKey>, u64)>,
+    composed: Option<Composed>,
     /// The agents of the runs whose terminal the section names, kept when
     /// the book changes so a snapshot read looks only these up.
     live_agents: Vec<String>,
@@ -330,6 +330,17 @@ enum Close {
     Now,
     /// Once nothing in it waits on the operator (B15).
     Idle,
+}
+
+/// What the automations section was last made from: the book's edit count,
+/// the panes of its live runs, the runs a window shows, and the threads'
+/// states that bot runs' marks read.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Composed {
+    edit: u64,
+    panes: Vec<Option<String>>,
+    shown: Vec<RunKey>,
+    threads: u64,
 }
 
 impl Runtime {
@@ -3585,12 +3596,12 @@ impl Runtime {
         shown.sort();
         // A bot automation's run marks read their threads' states (PRD
         // bot-automation B13), so the section follows them too.
-        let inputs = (
-            self.automations.edit,
+        let inputs = Composed {
+            edit: self.automations.edit,
             panes,
             shown,
-            self.desk_thread_states_rev(),
-        );
+            threads: self.desk_thread_states_rev(),
+        };
         if self.automations.composed.as_ref() == Some(&inputs) {
             return;
         }

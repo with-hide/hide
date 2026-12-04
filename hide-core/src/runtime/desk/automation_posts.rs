@@ -95,7 +95,7 @@ fn settle(runtime: &mut Runtime, from: u64) {
             std::time::Instant::now() < deadline,
             "the posts never reached the disk"
         );
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.desk.threads.test_saved();
         at += 2_000;
         runtime.tick_automations(at);
     }
@@ -401,7 +401,7 @@ fn deleting_its_bot_stops_the_automation_until_another_bot_is_chosen() {
     runtime.snapshot_delta_payload(0);
     assert_eq!(
         runtime.snapshot.navigator.agent_scope.automation_asks,
-        [id.clone()]
+        std::slice::from_ref(&id)
     );
     assert_eq!(
         automations(&mut runtime, json!({"call": "resume", "id": id})),

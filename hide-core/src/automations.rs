@@ -1511,7 +1511,8 @@ pub struct RecentSpend {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RecordSnapshot {
-    Run(RunSnapshot),
+    /// Boxed: a run's snapshot is several times a skip's or a miss's.
+    Run(Box<RunSnapshot>),
     /// From `at_unix_ms` to `last_unix_ms`, `count` times in a row.
     Skipped {
         at_unix_ms: u64,
@@ -1660,7 +1661,7 @@ impl AutomationsSnapshot {
                     .iter()
                     .rev()
                     .map(|entry| match entry {
-                        Entry::Run(run) => RecordSnapshot::Run(RunSnapshot {
+                        Entry::Run(run) => RecordSnapshot::Run(Box::new(RunSnapshot {
                             number: run.number,
                             trigger: run.trigger,
                             due_unix_ms: run.due_unix_ms,
@@ -1670,7 +1671,7 @@ impl AutomationsSnapshot {
                             attempt: run.attempt,
                             reason: run.reason.clone(),
                             pane_id: run_pane(run)
-                                .or_else(|| run.opened.as_ref().and_then(&opened_pane)),
+                                .or_else(|| run.opened.as_ref().and_then(opened_pane)),
                             opened: run.opened.is_some(),
                             resumable: run.finished() && run.conversation.is_some(),
                             conversation_missing: run.conversation_missing,
@@ -1700,7 +1701,7 @@ impl AutomationsSnapshot {
                                 bot: post.bot.clone(),
                                 state: thread_state(post.number),
                             }),
-                        }),
+                        })),
                         Entry::Skipped {
                             at_unix_ms,
                             last_unix_ms,

@@ -423,6 +423,17 @@ impl Threads {
         let _ = self.save_index_written();
     }
 
+    /// Blocks until every thread file waiting is on disk: the index is
+    /// written after every body handed before it, so its write covers them.
+    #[cfg(test)]
+    pub(in crate::runtime) fn test_saved(&self) {
+        if let Some(written) = self.save_index_written() {
+            written
+                .wait(crate::latest_file::DISK_WAIT)
+                .expect("the thread files reach the disk");
+        }
+    }
+
     /// [`Self::save_index`], with the wait for it to reach the disk.
     fn save_index_written(&self) -> Option<crate::latest_file::Written> {
         if self.unreadable.is_some() {
