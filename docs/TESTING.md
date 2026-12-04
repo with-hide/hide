@@ -20,7 +20,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [Pull request lanes and the checks behind them](testing/lanes.md) | `scripts/ci-plan.py`, `scripts/tests/test_ci_plan.py`, `.github/workflows/`, `hide-host/src/gh.rs`, `hide-host/src/glab.rs`, `hide-ai/tests/it/omp_sdk.rs`, `site/` |
 | [Runners by system and the shards of each lane](testing/runners-and-shards.md) | `scripts/ci-plan.py`, `.github/workflows/rust.yml`, `scripts/prepare-ignored-tests.sh`, `scripts/tests/test_e2e_shard.py`, `desktop/playwright.config.ts`, `hided/tests/it/wsl_device.rs`, `hide-vt/build.rs` |
 | [The pane holder and holder restart lanes](testing/holder-lanes.md) | `hide-holder/tests/it/`, `hide-holder/tests/xterm/`, `.github/workflows/holder-restart.yml`, `scripts/holder-restart-check.py`, `scripts/fetch-conpty.py`, `scripts/install-agent-clis.py` |
-| [Flaky tests, the repeat lane and nightly failures](testing/flaky.md) | `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `scripts/check-stress-report.py`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts` |
+| [Flaky tests, the repeat lane and nightly failures](testing/flaky.md) | `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `web/scripts/e2e-test-lines.mjs`, `scripts/check-stress-report.py`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts` |
 
 ## Choose what to test and where
 

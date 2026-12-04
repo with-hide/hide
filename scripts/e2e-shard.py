@@ -38,7 +38,8 @@ from pathlib import Path
 # reported, not failed: the table is a recording, and a refresh fixes it.
 SPREAD_WARNING = 1.15
 
-# `playwright test --list`: "  [project] › file.spec.ts:45:1 › [describe › ]title",
+# `playwright test --list`: "  [project] › file.spec.ts:45:1 › [describe › ]title"
+# (45 the line its `test` call starts on, which `scripts/ci-repeat.py` reads),
 # the project only in a config that names one (the desktop suite's `background`
 # and `needs-focus`); a test is in one project, so `file › title` names it. A
 # run's list reporter adds the `e2e/` directory and a leading mark, number and
@@ -52,7 +53,7 @@ SPREAD_WARNING = 1.15
 # its `check`.
 PROJECT = r"(?:\[[^\]]+\] › )?"
 DIRECTORY = r"(?:e2e[\\/])?"
-SPEC = r"(?P<file>[^\s:\\/]+\.spec\.ts):\d+:\d+ › "
+SPEC = r"(?P<file>[^\s:\\/]+\.spec\.ts):(?P<line>\d+):\d+ › "
 LISTED = re.compile(r"^\s+" + PROJECT + DIRECTORY + SPEC + r"(?P<title>.+?)\s*$")
 RUN_LINE = r"\s+\d+\s+" + PROJECT + DIRECTORY + SPEC
 PASSED = re.compile(r"(?:^|\s)(?:✓|ok)" + RUN_LINE + r"(?P<title>.+) \((?P<value>\d+(?:\.\d+)?)(?P<unit>ms|s|m)\)\s*$")
