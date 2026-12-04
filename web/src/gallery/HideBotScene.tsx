@@ -112,7 +112,10 @@ function projectRow(project: (typeof PROJECTS)[number]) {
   return { id: project.id, label: project.label, path: project.path, device_id: "local", registered: true, temporary: false, checkouts: [checkout] };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, tabs: 42, workspace: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+
+/** The thread the workspace scene opens: the one the tabs scenes open, its sessions now in a tab of its own. */
+const WORKSPACE_THREAD = 42;
 
 /** The thread tab the workspace scene's sessions stand in. */
 const THREAD_TAB = "tab-thread-42";
@@ -180,7 +183,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   ], [now]);
 
   useLayoutEffect(() => {
-    const thread = OPEN[state] ?? null;
+    const thread = state === "workspace" ? WORKSPACE_THREAD : (OPEN[state] ?? null);
     const many = state === "tabs" || state === "conductor";
     const tabbed = state === "workspace";
     const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : tabbed ? ["gallery", "release"] : [];
