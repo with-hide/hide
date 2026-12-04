@@ -3740,7 +3740,11 @@ mod tests {
             assert!(mobile.lock().phones.set_registration(
                 &record.id,
                 super::super::phones::Way::Apns(registration),
-                super::super::store::Opens { own: reads, list: reads, notice_state: reads },
+                super::super::store::Opens {
+                    own: reads,
+                    list: reads,
+                    notice_state: reads
+                },
             ));
             credentials.push((reads, credential));
         }
@@ -3758,11 +3762,18 @@ mod tests {
             let (tx, mut outgoing) = mpsc::channel(32);
             let socket = Socket::new(responder, rx, tx, id, Road::Relay);
             let auth = json!({"client_kind": "phone", "token": credential});
-            let task = tokio::spawn(serve_socket(socket, auth, Arc::clone(&mobile), u64::from(id), String::new()));
+            let task = tokio::spawn(serve_socket(
+                socket,
+                auth,
+                Arc::clone(&mobile),
+                u64::from(id),
+                String::new(),
+            ));
             let mut kinds = Vec::new();
             tokio::time::timeout(Duration::from_secs(20), async {
                 while kinds.last().map(String::as_str) != Some("bots") {
-                    let Some(super::super::relay::Output::Frame { bytes, .. }) = outgoing.recv().await
+                    let Some(super::super::relay::Output::Frame { bytes, .. }) =
+                        outgoing.recv().await
                     else {
                         panic!("the relay connection closed");
                     };
@@ -3778,7 +3789,10 @@ mod tests {
             drop(incoming);
             let at = |kind: &str| kinds.iter().position(|seen| seen == kind);
             if reads {
-                assert!(at("notice_state").unwrap() < at("agents").unwrap(), "{kinds:?}");
+                assert!(
+                    at("notice_state").unwrap() < at("agents").unwrap(),
+                    "{kinds:?}"
+                );
             } else {
                 assert_eq!(at("notice_state"), None, "{kinds:?}");
             }
