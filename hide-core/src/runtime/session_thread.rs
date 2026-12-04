@@ -2047,8 +2047,9 @@ impl ReadPage {
             .iter()
             .filter_map(|update| serde_json::to_value(update).ok())
             .collect();
-        let parts = page_parts(&updates, earlier);
+        let mut parts = page_parts(&updates, earlier);
         let sessions = ledger.map_or_else(BTreeMap::new, |ledger| {
+            address_replies(&mut parts, ledger);
             page_sessions(&updates, &parts, ledger, node)
         });
         let at = page.start.position();
@@ -2066,6 +2067,31 @@ impl ReadPage {
                 sessions,
             },
         }
+    }
+}
+
+/// Names the addressee of each reply whose answer the record does not hold:
+/// `hide letter reply <id>` names no one, and the answer that does
+/// (`letter_addressee`) may be cut by the shell that ran it (`| head -c 20`)
+/// or lost with a call that never printed it. The letter the reply sent says
+/// whom it went to, the one answering `<id>`, while the ledger keeps it; a
+/// reply the ledger no longer keeps stays addressed to no one.
+pub(crate) fn address_replies(parts: &mut BTreeMap<String, HideCall>, ledger: &Ledger) {
+    for part in parts.values_mut() {
+        let HideCall::Letter {
+            to: to @ None,
+            reply_to: Some(answered),
+            ..
+        } = part
+        else {
+            continue;
+        };
+        *to = ledger
+            .letters
+            .iter()
+            .rev()
+            .find(|letter| letter.reply_to.as_deref() == Some(answered.as_str()))
+            .and_then(|letter| letter.to.clone());
     }
 }
 
@@ -4658,6 +4684,73 @@ mod tests {
         assert_eq!(
             page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
             BTreeMap::new()
+        );
+    }
+
+    /// A reply's answer cut by the shell that ran it (the Conductor's
+    /// `hide letter reply letter-56624 ... | head -c 20`, 2026-12-04) names
+    /// no addressee, nor does the command: the page reader takes it from
+    /// the letter the reply sent, while the ledger keeps it, and places it;
+    /// a reply the ledger no longer keeps stays addressed to no one, and a
+    /// send keeps the word it was given.
+    #[test]
+    fn a_reply_whose_answer_was_cut_is_addressed_by_the_letter_it_sent() {
+        let record: crate::coordination::AgentRecord = serde_json::from_value(json!({
+            "id": "agent-5", "name": "bot-tile-working", "machine": "mac", "host_scope": "scope",
+            "native_machine": "mac", "session": "agent-5-session", "instance": "w1:p5",
+            "terminal_id": null, "pane": "w1:p5", "parent": null, "project": null,
+            "actor": {"pane_id": "w1:p5", "name": "bot-tile-working", "kind": "codex",
+                "device_id": "mac", "session": "agent-5-session"},
+            "ended": false
+        }))
+        .unwrap();
+        let actor = json!({"pane_id": "w1:p1", "name": "lead", "kind": "claude",
+            "device_id": "mac", "session": "s"});
+        let mut sent: crate::delivery::ledger::Letter = serde_json::from_value(json!({
+            "id": "letter-8", "intent": "approach-ok", "sender": actor, "recipient": actor,
+            "kind": "reply", "body": "OK", "state": "delivered", "waiting_answer": false,
+            "reply_to": "letter-7", "created_at_unix_ms": 8, "finished_at_unix_ms": null,
+            "bell_errors": 0, "bell_sent": true
+        }))
+        .unwrap();
+        sent.to = Some("agent-5".into());
+        let ledger = Ledger {
+            agents: vec![record],
+            letters: vec![sent],
+            ..Default::default()
+        };
+        let call = |id: &str, title: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title});
+        let cut = |id: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":true,\"value\":{"}}]})
+        };
+        let updates = vec![
+            call("a", "hide letter reply letter-7 --intent approach-ok --body OK 2>&1 | head -c 20"),
+            cut("a"),
+            call("b", "hide letter reply letter-3 --intent old --body OK 2>&1 | head -c 20"),
+            cut("b"),
+            call("c", "hide letter send review --kind request --intent ask --body 봐줘 | head -c 20"),
+            cut("c"),
+        ];
+        let read = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, updates)).unwrap(),
+            &BTreeMap::new(),
+            Some(&ledger),
+            "mac",
+        );
+        let to = |id: &str| match read.snapshot.parts.get(id) {
+            Some(HideCall::Letter { to, .. }) => to.clone(),
+            other => panic!("{id} is no letter: {other:?}"),
+        };
+        assert_eq!(to("a").as_deref(), Some("agent-5"));
+        assert_eq!(to("b"), None);
+        assert_eq!(to("c").as_deref(), Some("review"));
+        assert_eq!(
+            read.snapshot.sessions.get("agent-5"),
+            Some(&ThreadSession {
+                pane_id: "w1:p5".into(),
+                machine: "mac".into(),
+            })
         );
     }
 
