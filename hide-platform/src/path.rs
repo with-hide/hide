@@ -22,7 +22,10 @@
 //! A `file:` URL is one more spelling of an absolute wire path: Hide writes
 //! and reads its own (a browser display's address) only here
 //! ([`to_file_url`], [`from_file_url`]), so a Windows drive is
-//! `file:///C:/...` for every reader.
+//! `file:///C:/...` for every reader. Which file is shown at its `file:`
+//! address as the page it is, rather than as its text, is named here too
+//! ([`is_html_file`]), so the core's open rule and the agent hooks' opener
+//! guard read one list.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -427,6 +430,24 @@ pub fn from_file_url(url: &str) -> Option<(String, &str)> {
         _ => decoded.into_owned(),
     };
     Some((path, suffix))
+}
+
+/// The extensions of an HTML file, which Hide shows at its `file:` address
+/// as the page it is; the window's twin is `HTML_EXTENSIONS` in
+/// `web/src/address.ts`.
+pub const HTML_EXTENSIONS: &[&str] = &["html", "htm", "xhtml"];
+
+/// Whether `path` names an HTML file: its extension is one of
+/// [`HTML_EXTENSIONS`], in any case.
+pub fn is_html_file(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| {
+            HTML_EXTENSIONS
+                .iter()
+                .any(|html| extension.eq_ignore_ascii_case(html))
+        })
 }
 
 /// The `file:` URL of an absolute wire spelling, with `suffix` (a query or

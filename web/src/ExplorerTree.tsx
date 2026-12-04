@@ -321,7 +321,7 @@ export function ExplorerTree({ actions, hint, footer, scope }: { actions: Action
         pendingName.current = null;
         // Desk's Explorer opens the file it created on Desk's desk; the
         // Workspace's core opens its own from the same result.
-        if (scope && submitted.kind === "file" && operation.phase === "finished") actions.openFile(operation.destination, false);
+        if (scope && submitted.kind === "file" && operation.phase === "finished") actions.openFile(operation.destination, false, true);
         // The failed operation leaves its typed name in an editable row, so
         // the operator can correct a collision without starting over (B10).
         if (operation.phase === "failed") setDraft(submitted);
@@ -371,7 +371,6 @@ export function ExplorerTree({ actions, hint, footer, scope }: { actions: Action
   const openRow = (row: ExplorerRow, preview: boolean) => {
     setSelection(row.path);
     if (row.isDirectory) toggleFolder(row.path);
-    else if (isHtmlFile(row.path)) actions.openInBrowser(row.path);
     else actions.openFile(row.path, preview);
   };
 
@@ -811,12 +810,12 @@ export function ExplorerTree({ actions, hint, footer, scope }: { actions: Action
           }}
           onOpenBrowser={(path) => {
             setMenu(null);
-            actions.openInBrowser(path);
+            actions.openFile(path, false);
           }}
           onOpenSource={(path) => {
             setMenu(null);
             setSelection(path);
-            actions.openFile(path, false);
+            actions.openFile(path, false, true);
           }}
           onRevealExternal={(path) => {
             setMenu(null);

@@ -138,7 +138,7 @@ function DraftRecoverySheet({ actions, onClose }: { actions: Actions; onClose: (
                   </span>
                   <span className="flex flex-wrap gap-sm">
                     {place.kind === "front" ? (
-                      <Button variant="secondary" size="sm" data-draft-open={tag} onClick={() => { actions.openFile(draft.path, false); onClose(); }}>{t("common.open")}</Button>
+                      <Button variant="secondary" size="sm" data-draft-open={tag} onClick={() => { actions.openFile(draft.path, false, true); onClose(); }}>{t("common.open")}</Button>
                     ) : place.kind === "device" ? (
                       <Button variant="secondary" size="sm" data-draft-show-device={tag} onClick={() => actions.focusDevice(place.device)}>{t("documents.showPlace", { place: place.label })}</Button>
                     ) : place.kind === "checkout" ? (

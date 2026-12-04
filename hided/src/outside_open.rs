@@ -28,10 +28,13 @@ pub(crate) fn outside_target(
     catch_up: impl FnOnce() -> bool,
 ) -> Option<(String, bool)> {
     let (path, page) = match action {
-        Action::OpenFile { path } => (
-            hide_platform::path::to_wire(std::path::Path::new(path)).ok()?,
-            false,
-        ),
+        // An HTML file opens as its page unless the caller asked for its
+        // source, as a checkout's does (`view_layout::page_of_file`).
+        Action::OpenFile { path, source } => {
+            let path = hide_platform::path::to_wire(std::path::Path::new(path)).ok()?;
+            let page = hide_core::page_of_file(&path, *source).is_some();
+            (path, page)
+        }
         // A page's own new target, bound to its area, is a gateway's and
         // never an outside file.
         Action::OpenBrowser {
@@ -124,7 +127,10 @@ mod tests {
     fn only_an_open_written_outside_every_checkout_goes_to_the_window() {
         let (_home, boundary, repo) = rooted();
         let outside = format!("{}/scratch/r.png", repo.trim_end_matches("/repo"));
-        let file = |path: &str| Action::OpenFile { path: path.into() };
+        let file = |path: &str| Action::OpenFile {
+            path: path.into(),
+            source: false,
+        };
         let page = |path: &str, area_id: Option<&str>| Action::OpenBrowser {
             url: hide_platform::path::to_file_url(path, ""),
             area_id: area_id.map(str::to_owned),

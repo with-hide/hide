@@ -10,7 +10,7 @@ import { useShellStore } from "./store";
 import { areaFrame, noteAreaFrame, type DrawnViews } from "./areaFrames";
 import { deskOnScreen } from "./pairView";
 import { workspaceViewOf } from "./workspace";
-import { deskViewOf, DESK_SCREEN } from "./deskDesk";
+import { DESK_SCREEN } from "./deskDesk";
 
 export type KeyboardOwner =
   | { kind: "view"; workspace: string; areaId: string }
@@ -155,7 +155,7 @@ export function installKeyboardOwner(): () => void {
     if (event.kind !== "focus") return;
     const rest = useShellStore.getState().rest;
     // A page of Desk's own desk takes the keyboard for Desk's room (PRD desk-own-desk B6).
-    const desk = deskViewOf(rest);
+    const desk = rest?.desk_view ?? null;
     const onDesk = desk !== null && areaFrame("view") !== null && workspaceKey(desk) === event.workspace;
     const view = onDesk ? desk : workspaceViewOf(rest);
     const screen = onDesk ? DESK_SCREEN : frontCheckout(rest)?.id;
