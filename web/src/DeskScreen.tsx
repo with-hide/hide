@@ -23,7 +23,8 @@ import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNa
 import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
-import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
+import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
+import { useThreadRowMenu } from "./components/desk/thread-row-menu";
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
@@ -426,28 +427,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       box.setDeskPostKept(botId, [...(box.deskPostKept[botId] ?? NO_KEPT), ...answer.value.kept]);
     });
   };
-  // `스레드 지우기…`: the row its one question asks about until the core answers it, and which press of 지우기 the
-  // question waits on (`ask`, none before one).
-  const [deleting, setDeleting] = useState<{ row: DeskThreadRow; busy: boolean; failed: boolean; ask: number } | null>(null);
-  const deleteAsks = useRef(0);
-  const confirmDelete = () => {
-    if (!deleting || deleting.busy) return;
-    const { row } = deleting;
-    const ask = ++deleteAsks.current;
-    setDeleting({ row, busy: true, failed: false, ask });
-    void callDeskThreads({ delete: { thread: row.number } }).then((answer) => {
-      // The answer says only the question this press was made in (review round 2, C8): one closed since, the same
-      // thread's asked again, or another thread's asked now, stays as it is.
-      const mine = (now: { ask: number } | null) => now?.ask === ask;
-      if (!answer.ok) {
-        useShellStore.getState().noteDiagnostic(`desk thread delete: ${answer.code}`);
-        return setDeleting((now) => (mine(now) ? { row, busy: false, failed: true, ask } : now));
-      }
-      setDeleting((now) => (mine(now) ? null : now));
-      // Its pane at the right closes here at once; another window's closes when its page reads the thread gone.
-      if (useUiStore.getState().deskRoom.thread === row.number) actions.deskCloseSession();
-    });
-  };
+  const threadMenu = useThreadRowMenu(actions, cancel);
   const loadOlder = () => {
     const first = listed.find((row) => rowBot(row) === botId)?.number;
     if (first === undefined || loadingOlder) return;
@@ -559,47 +539,16 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 bot={bot}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
-                onAction={(row, action) => rowAction(actions, row, action, cancel, (one) => setDeleting({ row: one, busy: false, failed: false, ask: 0 }))}
+                onAction={threadMenu.select}
                 onCancel={cancel}
               />
-              <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? false} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
+              {threadMenu.dialog}
             </DeskChatColumn>
           )}
         />
       </div>
     </SessionChipProvider>
   );
-}
-
-/** A thread row's right-click pick (PRD Hide Bot 2 B12, B13). */
-function rowAction(actions: Actions, row: DeskThreadRow, action: ThreadRowAction, cancel: (thread: number) => void, remove: (row: DeskThreadRow) => void) {
-  switch (action) {
-    case "open":
-      return actions.openDeskThread(row.number, rowBot(row));
-    case "unread":
-      return actions.deskThreadUnread(row.number);
-    case "mention":
-      return actions.deskMentionInBox({ kind: "thread", id: String(row.number), name: chipTitle(row.title) });
-    case "copy":
-      return void copyFirstPost(actions, row);
-    case "stop":
-      return actions.deskStop(row.number);
-    case "cancel":
-      return cancel(row.number);
-    case "delete":
-      return remove(row);
-  }
-}
-
-/** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */
-async function copyFirstPost(actions: Actions, row: DeskThreadRow): Promise<void> {
-  let text = row.text;
-  if (row.text_cut) {
-    const page = await callDeskThreads({ read: { thread: row.number } });
-    if (!page.ok) return useShellStore.getState().noteDiagnostic(`desk thread copy: ${page.code}`);
-    text = page.value.head.text;
-  }
-  await actions.copyText(text, "thread first post");
 }
 
 /** A head count pressed (B9): the next thread it counts, oldest first, opens at the right. */

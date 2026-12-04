@@ -104,6 +104,11 @@ pub(super) struct SessionAsk {
     /// One line of what it asks, for the operator's line.
     line: String,
     since_ms: u64,
+    /// A question Hide AI read off the root's turn end, not one its agent
+    /// put up itself (a native question, an approval, a block): left at
+    /// rest, it follows the operator's read of the thread as the thread's
+    /// own Hide AI question does, where the others stay until answered.
+    read_by_ai: bool,
 }
 
 #[derive(Default)]
@@ -864,17 +869,20 @@ impl Runtime {
     /// unread letters while the thread cannot move; and, at rest, what its
     /// turns read and left open: an ask still standing, a letter still
     /// unanswered. None while a turn runs, the thread waits for a seat or
-    /// owes a read, since it will answer then.
+    /// owes a read, since it will answer then. An ask left open at rest that
+    /// is a question Hide AI read comes `read` once the operator read the
+    /// thread's replies: the thread still asks, but its line has left Needs
+    /// You, as the thread's own Hide AI question does.
     pub(super) fn desk_session_call(
         &self,
         line: &ThreadLine,
         facts: &Facts,
-    ) -> Option<(SessionCallOf, u64)> {
+    ) -> Option<SessionCall> {
         let parent = &self.desk.parent;
         let number = line.number;
         let asks = parent.asks.get(&number).map(Vec::as_slice).unwrap_or(&[]);
         if let Some(ask) = asks.iter().find(|ask| ask.human) {
-            return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
+            return Some(SessionCall::ask(ask, false));
         }
         let letters = parent
             .letters
@@ -883,12 +891,12 @@ impl Runtime {
             .unwrap_or(&[]);
         if !self.desk_thread_can_move(line) {
             if let Some(ask) = asks.first() {
-                return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
+                return Some(SessionCall::ask(ask, false));
             }
             return letters
                 .iter()
                 .find(|owed| owed.wakes())
-                .map(|owed| (SessionCallOf::Letter(owed.from.clone()), owed.at_ms));
+                .map(|owed| SessionCall::letter(owed));
         }
         let rests =
             !facts.turn && line.line_since_ms.is_none() && !line.can_go() && !self.desk_owes(line);
@@ -896,11 +904,15 @@ impl Runtime {
             return None;
         }
         let told = parent.told.get(&number);
+        // Its turn ended with a reply about it, which the operator reads.
         if let Some(ask) = asks
             .iter()
             .find(|ask| told.is_some_and(|told| told.asks.contains(&ask.key)))
         {
-            return Some((SessionCallOf::Ask(ask.clone()), ask.since_ms));
+            return Some(SessionCall::ask(
+                ask,
+                ask.read_by_ai && line.question_read(line.last_reply),
+            ));
         }
         // A letter handed to a turn is unanswered whether or not the ledger
         // took its confirmation yet, so a confirmation that failed never
@@ -915,7 +927,7 @@ impl Runtime {
             .flatten()
             .chain(handed)
             .min_by_key(|owed| owed.at_ms)
-            .map(|owed| (SessionCallOf::Letter(owed.from.clone()), owed.at_ms))
+            .map(SessionCall::letter)
     }
 
     /// The line `call` gives the thread's Needs You row: who asks and what.
@@ -1230,6 +1242,33 @@ impl Runtime {
     }
 }
 
+/// The thread's own line for its sessions: who it is about, since when,
+/// and whether the operator read it, so it has left Needs You.
+#[derive(Clone, Debug)]
+pub(super) struct SessionCall {
+    pub(super) of: SessionCallOf,
+    pub(super) since_ms: u64,
+    pub(super) read: bool,
+}
+
+impl SessionCall {
+    fn ask(ask: &SessionAsk, read: bool) -> Self {
+        Self {
+            of: SessionCallOf::Ask(ask.clone()),
+            since_ms: ask.since_ms,
+            read,
+        }
+    }
+
+    fn letter(owed: &Owed) -> Self {
+        Self {
+            of: SessionCallOf::Letter(owed.from.clone()),
+            since_ms: owed.at_ms,
+            read: false,
+        }
+    }
+}
+
 /// Who the thread's own line for its sessions is about.
 #[derive(Clone, Debug)]
 pub(super) enum SessionCallOf {
@@ -1238,8 +1277,6 @@ pub(super) enum SessionCallOf {
     Letter(String),
 }
 
-/// Whether the row's own agent shows a prompt that waits for an answer:
-/// a question, an approval or a block of its own, not one raised to it.
 /// Thread `number`'s end is no longer under way, so the next install may
 /// try it again.
 fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
@@ -1249,6 +1286,20 @@ fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
         .remove(&number);
 }
 
+/// Whether the row's own question is one Hide AI read off its turn end:
+/// a question with no native question waiting and no approval or block.
+fn read_by_ai(row: &SidebarAgentSnapshot) -> bool {
+    let (demand, _, _) = crate::agent_state::axes_of(row);
+    demand == crate::agent_state::AgentDemand::Question
+        && !row.blocked
+        && row
+            .user_turn
+            .as_ref()
+            .is_none_or(|turn| turn.kind != hide_session::turns::UserTurnKind::Question)
+}
+
+/// Whether the row's own agent shows a prompt that waits for an answer:
+/// a question, an approval or a block of its own, not one raised to it.
 fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
@@ -1300,6 +1351,7 @@ fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
             human: human.is_some(),
             line: line.chars().take(200).collect(),
             since_ms,
+            read_by_ai: human.is_none() && read_by_ai(row),
         });
     }
     for raised in &row.raised {
@@ -1325,6 +1377,9 @@ fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
                 .take(200)
                 .collect(),
             since_ms,
+            // A raise does not say whether its question was the agent's
+            // own, so it stays until answered.
+            read_by_ai: false,
         });
     }
     asks
@@ -1791,6 +1846,16 @@ pub(super) mod tests {
                 .unwrap_or_default()
         }
 
+        /// The read lines resting in 쉬는 중.
+        fn resting(&self) -> Vec<DeskThreadAskKind> {
+            self.runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .map(|section| section.resting.iter().map(|ask| ask.ask.clone()).collect())
+                .unwrap_or_default()
+        }
+
         pub(in crate::runtime::desk) fn items(&self) -> Vec<DeskItem> {
             self.runtime
                 .desk
@@ -2004,6 +2069,102 @@ pub(super) mod tests {
         bot.row(|row| row.set_activity("working"));
         assert!(bot.asks().is_empty(), "answered");
         assert_ne!(bot.state(), DeskThreadState::Asking);
+    }
+
+    /// Its session's question Hide AI read off a turn end, which the thread
+    /// read and left open with a reply, leaves Needs You once the operator
+    /// read that reply, its turn mark dimmed, and comes back when the reply
+    /// is unread again; its agent's own question in the same steps stays
+    /// until answered, read or not (thread #10, 2026-12-04).
+    #[test]
+    fn a_sessions_question_hide_ai_read_leaves_needs_you_once_the_thread_is_read() {
+        fn ai_question(row: &mut SidebarAgentSnapshot) {
+            row.set_activity("stopped");
+            row.demand = "question".into();
+        }
+        fn native_question(row: &mut SidebarAgentSnapshot) {
+            ai_question(row);
+            row.user_turn = Some(hide_session::turns::UserTurnFact {
+                kind: hide_session::turns::UserTurnKind::Question,
+                content: None,
+            });
+        }
+        let row_of = |bot: &Bot| {
+            bot.runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .and_then(|section| section.rows.iter().find(|row| row.number == 1))
+                .map(|row| (row.state, row.mark_read, row.unread))
+                .expect("thread 1's row")
+        };
+        let seen = |bot: &mut Bot, unread: bool| {
+            let through = bot.runtime.desk.threads.line(1).unwrap().last_reply;
+            let payload = if unread {
+                json!({"thread": 1, "unread": true})
+            } else {
+                json!({"thread": 1, "through": through})
+            };
+            assert!(event(&mut bot.runtime, "desk_thread_seen", payload));
+        };
+        let passes_it_up = |bot: &mut Bot| {
+            let (tag, _) = bot.sends().pop().expect("woke");
+            bot.runtime.test_seat_report(SeatReport::Text {
+                tag,
+                text: "That is the operator's call; I sent nothing.".into(),
+            });
+            ended(&mut bot.runtime, 0, tag);
+            assert!(bot.sends().is_empty(), "the same question wakes it no more");
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(ai_question);
+        passes_it_up(&mut bot);
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == CHILD_PANE),
+            "{:?}",
+            bot.asks()
+        );
+        assert_eq!(row_of(&bot), (DeskThreadState::Asking, false, true));
+
+        assert!(bot.resting().is_empty());
+
+        seen(&mut bot, false);
+        assert!(bot.asks().is_empty(), "read, it left Needs You");
+        assert!(
+            matches!(bot.resting().as_slice(), [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == CHILD_PANE),
+            "and rests in 쉬는 중: {:?}",
+            bot.resting()
+        );
+        assert_eq!(
+            row_of(&bot),
+            (DeskThreadState::Asking, true, false),
+            "the thread still asks, its turn mark dimmed"
+        );
+
+        seen(&mut bot, true);
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { .. }]),
+            "unread again, it stands again"
+        );
+        assert!(bot.resting().is_empty());
+        // A 내 차례 line's `읽음으로 표시` reads it through its last reply.
+        assert!(event(&mut bot.runtime, "desk_thread_seen", json!({"thread": 1})));
+        assert!(bot.asks().is_empty());
+        assert_eq!(bot.resting().len(), 1);
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(native_question);
+        passes_it_up(&mut bot);
+        seen(&mut bot, false);
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { .. }]),
+            "a native question stays until answered"
+        );
+        assert!(bot.resting().is_empty());
+        assert_eq!(row_of(&bot), (DeskThreadState::Asking, false, false));
     }
 
     /// B45: a request the thread read and left unanswered at rest is the

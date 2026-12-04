@@ -991,7 +991,10 @@ impl Runtime {
             unread: line.unread(),
             mark: thread_mark(state),
             mark_read: state == DeskThreadState::Asking
-                && !(facts.spawned_calling || self.desk_thread_ask(line, facts).is_some()),
+                && !(facts.spawned_calling
+                    || self
+                        .desk_thread_ask(line, facts)
+                        .is_some_and(|(_, read)| !read)),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
         }
@@ -1018,12 +1021,15 @@ impl Runtime {
         let mut live = Vec::new();
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
+        let mut resting = Vec::new();
         for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
             let row = self.desk_thread_row_of(line, facts);
             states.push((line.number, row.state));
-            if let Some(ask) = self.desk_thread_ask(line, facts) {
-                asks.push(ask);
+            match self.desk_thread_ask(line, facts) {
+                Some((ask, false)) => asks.push(ask),
+                Some((ask, true)) => resting.push(ask),
+                None => {}
             }
             if at >= newest {
                 rows.push(row);
@@ -1044,6 +1050,7 @@ impl Runtime {
             }
         }
         asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        resting.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
         let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
         let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
         let bots = self.desk_bot_threads(&states, &asking_threads, newest);
@@ -1085,6 +1092,7 @@ impl Runtime {
                 )
             }),
             asks,
+            resting,
             unreadable: threads.unreadable(),
             bots,
         };
@@ -1188,62 +1196,48 @@ impl Runtime {
         self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
     }
 
-    /// The Needs You row thread `line` puts up (D-29): a card that waits,
-    /// else a reply Hide AI read as a question while the operator has not
-    /// read it.
-    fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<DeskThreadAsk> {
-        let title = thread_title(line);
-        let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
+    /// The 내 차례 line thread `line` puts up (D-29), and whether the
+    /// operator read it: its agent's own question, a card that waits, its
+    /// sessions' call, else a reply Hide AI read as a question. A question
+    /// Hide AI read, the thread's own or a session's the thread left open at
+    /// rest, comes read once the operator read the reply it stands on
+    /// (`ThreadLine::question_read`): it has left Needs You and rests in the
+    /// 태스크 list's 쉬는 중; every other line stays until answered.
+    fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<(DeskThreadAsk, bool)> {
+        let ask = |item: u64, since_unix_ms: u64, ask: DeskThreadAskKind| DeskThreadAsk {
+            id: ask_id(line.number, item),
+            thread: line.number,
+            bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+            title: thread_title(line),
+            since_unix_ms,
+            ask,
+        };
         // Its agent's own question first: it stays until answered, and a
         // card or a session's ask under it is the bot's to take up (B18).
-        if let Some(ask) = &line.ask {
-            return Some(DeskThreadAsk {
-                id: ask_id(line.number, ask.item),
-                thread: line.number,
-                bot,
-                title,
-                since_unix_ms: ask.at_ms,
-                ask: DeskThreadAskKind::Bot { line: ask.line() },
-            });
+        if let Some(own) = &line.ask {
+            let kind = DeskThreadAskKind::Bot { line: own.line() };
+            return Some((ask(own.item, own.at_ms, kind), false));
         }
         if facts.approval {
             let seat = self.desk.seats.of(line.number)?;
             let approval = self.desk.seats.get(seat)?.approvals.first()?;
-            return Some(DeskThreadAsk {
-                id: ask_id(line.number, approval.item),
-                thread: line.number,
-                bot,
-                title,
-                since_unix_ms: approval.since_ms,
-                ask: DeskThreadAskKind::Approval {
-                    card: approval.card,
-                },
-            });
+            let kind = DeskThreadAskKind::Approval {
+                card: approval.card,
+            };
+            return Some((ask(approval.item, approval.since_ms, kind), false));
         }
-        if let Some((call, since)) = self.desk_session_call(line, facts) {
-            return Some(DeskThreadAsk {
-                id: ask_id(line.number, since),
-                thread: line.number,
-                bot,
-                title,
-                since_unix_ms: since,
-                ask: self.desk_session_call_kind(call),
-            });
+        if let Some(call) = self.desk_session_call(line, facts) {
+            let kind = self.desk_session_call_kind(call.of);
+            return Some((ask(call.since_ms, call.since_ms, kind), call.read));
         }
         let verdict = line.verdict.as_ref().filter(|_| line.asks())?;
-        if line.seen >= verdict.reply {
-            return None;
-        }
-        Some(DeskThreadAsk {
-            id: ask_id(line.number, verdict.reply),
-            thread: line.number,
-            bot,
-            title,
-            since_unix_ms: line.last_at_ms,
-            ask: DeskThreadAskKind::Question {
-                line: verdict.line.clone(),
-            },
-        })
+        let kind = DeskThreadAskKind::Question {
+            line: verdict.line.clone(),
+        };
+        Some((
+            ask(verdict.reply, line.last_at_ms, kind),
+            line.question_read(Some(verdict.reply)),
+        ))
     }
 
     /// The one place that decides what goes to an agent next, read after
@@ -1768,7 +1762,7 @@ mod tests {
         };
         let line = line(3);
         assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
-        assert_eq!(runtime.desk_thread_ask(&line, &facts), None);
+        assert!(runtime.desk_thread_ask(&line, &facts).is_none());
     }
 
     #[test]

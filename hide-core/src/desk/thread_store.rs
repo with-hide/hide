@@ -552,6 +552,14 @@ impl ThreadLine {
         self.last_reply.is_some_and(|reply| reply > self.seen)
     }
 
+    /// Whether the operator read the reply `reply` that a question Hide AI
+    /// read stands on, the thread's own or a session's the thread left open
+    /// (none: no reply holds it). The one rule both follow: read, the
+    /// question leaves Needs You and rests (PRD Hide Bot 2 D-30).
+    pub(crate) fn question_read(&self, reply: Option<u64>) -> bool {
+        reply.is_none_or(|reply| self.seen >= reply)
+    }
+
     /// Whether Hide AI read the last reply as a question still open: the
     /// thread asks until its next turn starts (D-11).
     pub(crate) fn asks(&self) -> bool {

@@ -3166,6 +3166,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_stop", payload: { thread } });
     },
 
+    /**
+     * `읽음으로 표시` on a thread's menu, a 내 차례 line's 무시하기: read through its last reply, so a question Hide AI read
+     * leaves 내 차례 for 쉬는 중; `안 읽음으로 표시` brings it back.
+     */
+    deskThreadRead(thread: number) {
+      dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread } });
+    },
+
     /** A thread's replies tab shown up to item `through` in a window that holds the keyboard (PRD hide-bot-threads D-16, B10). */
     deskThreadSeen(thread: number, through: number) {
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, through } });

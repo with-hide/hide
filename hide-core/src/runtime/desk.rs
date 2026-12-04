@@ -324,7 +324,9 @@ pub(super) struct ThreadPayload {
 pub(super) struct SeenPayload {
     #[serde(default)]
     thread: Option<u64>,
-    /// The newest item of the replies the window showed.
+    /// The newest item of the replies the window showed; none with
+    /// `thread` alone reads it through its last reply (a 내 차례 line's
+    /// `읽음으로 표시`).
     #[serde(default)]
     through: Option<u64>,
     /// `thread`'s last reply unread again (`안 읽음으로 표시`).
@@ -719,6 +721,18 @@ impl Runtime {
                     unread: true,
                     bot: None,
                 } => self.desk_thread_unseen(thread),
+                // A 내 차례 line's `읽음으로 표시`: through its last reply.
+                SeenPayload {
+                    thread: Some(thread),
+                    through: None,
+                    unread: false,
+                    bot: None,
+                } => match self.desk.threads.line(thread) {
+                    Some(line) => line
+                        .last_reply
+                        .is_some_and(|reply| self.desk_thread_seen(thread, reply)),
+                    None => refused("thread_not_found"),
+                },
                 SeenPayload {
                     thread: None,
                     through: None,
@@ -3823,7 +3837,7 @@ mod tests {
 
     /// D-11, D-29, D-30, B53: a reply Hide AI reads as a question puts its
     /// thread asking and on Needs You with its line as the row's summary;
-    /// reading it takes the line away but not the asking, the thread's next
+    /// reading it takes the line to 쉬는 중 but not the asking, the thread's next
     /// turn ends the asking and keeps the summary, and the same read coming
     /// again then changes nothing.
     #[test]
@@ -3870,6 +3884,11 @@ mod tests {
                     .map(|ask| ask.id.clone())
                     .collect::<Vec<_>>(),
                 runtime.snapshot.navigator.agent_scope.desk_asks.clone(),
+                section
+                    .resting
+                    .iter()
+                    .map(|ask| ask.id.clone())
+                    .collect::<Vec<_>>(),
             )
         };
         let summary = Some("A와 B 중 고르기".to_owned());
@@ -3885,7 +3904,8 @@ mod tests {
                 (crate::agent_state::RowMark::Turn, false),
                 summary.clone(),
                 vec![format!("desk:{thread}:{reply}")],
-                vec![thread]
+                vec![thread],
+                vec![]
             )
         );
         assert!(event(
@@ -3900,7 +3920,8 @@ mod tests {
                 (crate::agent_state::RowMark::Turn, true),
                 summary.clone(),
                 vec![],
-                vec![]
+                vec![],
+                vec![format!("desk:{thread}:{reply}")]
             )
         );
 
@@ -3912,6 +3933,7 @@ mod tests {
                 crate::model::DeskThreadState::Thinking,
                 (crate::agent_state::RowMark::Going, false),
                 summary.clone(),
+                vec![],
                 vec![],
                 vec![]
             )
@@ -3927,6 +3949,7 @@ mod tests {
                 crate::model::DeskThreadState::Thinking,
                 (crate::agent_state::RowMark::Going, false),
                 summary,
+                vec![],
                 vec![],
                 vec![]
             )

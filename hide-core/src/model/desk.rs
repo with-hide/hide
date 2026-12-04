@@ -1923,7 +1923,12 @@ pub struct DeskThreadsSection {
     pub active: Vec<u64>,
     /// A thread has a reply the operator has not read.
     pub unread: bool,
+    /// The threads' 내 차례 lines, oldest first.
     pub asks: Vec<DeskThreadAsk>,
+    /// The lines the operator read, which left 내 차례 and rest in the 태스크
+    /// list's 쉬는 중 (a question Hide AI read, the thread's own or a
+    /// session's), oldest first, until answered or the thread's next turn.
+    pub resting: Vec<DeskThreadAsk>,
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
     pub unreadable: bool,
