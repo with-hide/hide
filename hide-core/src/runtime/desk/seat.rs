@@ -132,7 +132,7 @@ pub(super) enum SeatReport {
     },
     /// Where the agent's background work started or ended, as its own
     /// record says (`super::record`), kept as a line
-    /// (`crate::desk::kept_background`), dated by the record.
+    /// (`crate::desk::kept_mark`), dated by the record.
     Background {
         tag: u64,
         line: Value,

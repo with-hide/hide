@@ -1,11 +1,14 @@
 //! Desk's agent's own record, read for what its ACP stream leaves out:
-//! where the agent's background work started and ended. Claude Code's ACP
-//! adapter sends nothing when a background command or subagent ends, while
-//! the agent's record holds it, so Desk reads that record by the reader a
-//! session's conversation is read by (`hide_session::thread`), through the
-//! core's own node (`Call::SessionThread`). The reader alone decides what an
-//! end is, and only for an agent whose definition file declares
-//! `[session] background_ends`; Desk only places it among a turn's lines.
+//! where the agent's background work started and ended, and where it
+//! compacted its conversation. Claude Code's ACP adapter sends nothing when a
+//! background command or subagent ends, while the agent's record holds it, so
+//! Desk reads that record by the reader a session's conversation is read by
+//! (`hide_session::thread`), through the core's own node
+//! (`Call::SessionThread`), for every agent whose thread Hide reads. The
+//! reader alone decides what an end is, only for an agent whose definition
+//! file declares `[session] background_ends`, and what a compaction is, only
+//! for a format whose record marks one; Desk only places them among a turn's
+//! lines ([`crate::desk::kept_mark`]).
 //!
 //! The record is read on a thread of its own ([`Follow`]), never on Desk's
 //! worker, so a slow node never holds back the turn's ACP messages; what it
@@ -41,9 +44,9 @@ const MAX_PAGES: usize = 8;
 /// agent rested, may still be bringing in.
 pub(super) const TURNS: usize = 2;
 
-/// Where background work started or ended, for turn `tag`: the reader's
-/// update kept as a turn's line (`crate::desk::kept_background`), dated by
-/// the record (`_meta.hide.at_ms`).
+/// Where background work started or ended, or where the agent compacted,
+/// for turn `tag`: the reader's update kept as a turn's line
+/// (`crate::desk::kept_mark`), dated by the record (`_meta.hide.at_ms`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Mark {
     pub tag: u64,
@@ -65,11 +68,10 @@ pub(super) struct Record {
 
 impl Record {
     /// The record of `adapter`'s session `session_id`, run in `cwd` in the
-    /// operator's own account, when its agent's definition file says its
-    /// record writes where background work ended.
+    /// operator's own account, when Hide reads its agent's thread.
     pub(super) fn of(adapter: AdapterId, session_id: &str, cwd: &str) -> Option<Self> {
         let agent = hide_session::Agent::from_format(adapter.catalog().session?);
-        if !agent.reports_background_ends() || !hide_session::thread::reads(agent.format()) {
+        if !hide_session::thread::reads(agent.format()) {
             return None;
         }
         Some(Self {
@@ -154,7 +156,7 @@ impl Record {
     fn marks(&mut self, updates: impl IntoIterator<Item = Value>, forward: bool) -> Vec<Mark> {
         let mut marks = Vec::new();
         for update in updates {
-            let Some(line) = crate::desk::kept_background(&update) else {
+            let Some(line) = crate::desk::kept_mark(&update) else {
                 continue;
             };
             let owner = match line.pointer("/_meta/hide/at_ms").and_then(Value::as_u64) {
@@ -427,11 +429,20 @@ mod tests {
         );
     }
 
-    /// Which agents' records are read follows `[session] background_ends`
-    /// in their definition files: Claude Code's declares it, Pi's does not.
+    /// Every Desk agent whose thread Hide reads has its record read, Pi's
+    /// too, whose record writes no background end but marks where it
+    /// compacted.
     #[test]
-    fn only_an_agent_whose_record_writes_its_ends_is_read() {
-        assert!(Record::of(AdapterId::CLAUDE, "s1", "/desk").is_some());
-        assert!(Record::of(AdapterId::PI, "s1", "/desk").is_none());
+    fn every_agent_whose_thread_hide_reads_is_read() {
+        for adapter in [
+            AdapterId::CLAUDE,
+            AdapterId::CODEX,
+            AdapterId::PI,
+            AdapterId::OMP,
+            AdapterId::ANTIGRAVITY,
+            AdapterId::GROK,
+        ] {
+            assert!(Record::of(adapter, "s1", "/desk").is_some(), "{adapter:?}");
+        }
     }
 }

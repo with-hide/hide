@@ -4554,7 +4554,7 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
         let end = |task: &str| {
-            crate::desk::kept_background(&json!({"sessionUpdate": "tool_call",
+            crate::desk::kept_mark(&json!({"sessionUpdate": "tool_call",
                 "toolCallId": format!("bg:{task}"), "title": "", "status": "completed",
                 "_meta": {"hide": {"at_ms": crate::links::now_ms(),
                     "background_end": {"result": "ended", "kind": "command"}}}}))

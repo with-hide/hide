@@ -1650,7 +1650,7 @@ pub enum DeskTurnLine {
     /// line shows (`crate::desk::kept_call`). Or where the agent's
     /// background work started or ended, as its own record says it: the
     /// session reader's `bg:<task>` update, which no ACP stream carries
-    /// (`crate::desk::kept_background`).
+    /// (`crate::desk::kept_mark`).
     Tool { at: usize, call: serde_json::Value },
     /// A thought the agent showed, its pieces joined and cut at
     /// `crate::desk::MAX_THOUGHT_BYTES`.

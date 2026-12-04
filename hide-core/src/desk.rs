@@ -284,41 +284,50 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
 /// thread marks a text it cut.
 const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
 
-/// Where Desk's agent's background work started or ended, as its own record
-/// says it (`hide_session::thread`, the reader a session's conversation is
-/// read by): the reader's `bg:<task>` update, a `tool_call` with
+/// What Desk's agent's own record says that its ACP stream leaves out, as
+/// the reader a session's conversation is read by says it
+/// (`hide_session::thread`): where its background work started or ended, the
+/// reader's `bg:<task>` update, a `tool_call` with
 /// `_meta.hide.background_end` or a `tool_call_update` with
-/// `_meta.hide.background_start`, kept as a turn's line with each word cut
-/// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
-/// stays under [`MAX_LINE_BYTES`]. `None` for any other update; the one
-/// place Desk decides what is a mark (`record.rs` keeps what this keeps).
-/// The facts are the reader's (`Thread::background_end` in
+/// `_meta.hide.background_start`, and where it compacted its conversation,
+/// the `tool_call_update` marked `_meta.hide.compaction`; kept as a turn's
+/// line with each word cut and a subagent's answer within
+/// [`MAX_BACKGROUND_OUTPUT_BYTES`], so one stays under [`MAX_LINE_BYTES`].
+/// `None` for any other update; the one place Desk decides what is a mark
+/// (`record.rs` keeps what this keeps). The facts are the reader's
+/// (`Thread::background_end` and `Thread::compacted` in
 /// `hide-session/src/thread/build.rs`); a test reads a real record through
 /// the reader to hold the two lists equal.
-pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn kept_mark(update: &serde_json::Value) -> Option<serde_json::Value> {
     use serde_json::{Map, Value, json};
     let hide = update.pointer("/_meta/hide")?;
-    let (mark, facts) = ["background_end", "background_start"]
-        .into_iter()
-        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
     let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
-    let mut kept_facts = Map::new();
-    for (key, value) in facts {
-        let value = match key.as_str() {
-            "description" => word(value, MAX_CALL_TEXT_BYTES),
-            "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
-            "exit_code" | "duration_ms" | "tool_uses" => value.is_number().then(|| value.clone()),
-            _ => None,
-        };
-        if let Some(value) = value {
-            kept_facts.insert(key.clone(), value);
-        }
-    }
     let mut kept_hide = Map::new();
     if let Some(at) = hide.get("at_ms").filter(|at| at.is_u64()) {
         kept_hide.insert("at_ms".into(), at.clone());
     }
-    kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    if hide.get("compaction") == Some(&json!(true)) {
+        kept_hide.insert("compaction".into(), json!(true));
+    } else {
+        let (mark, facts) = ["background_end", "background_start"]
+            .into_iter()
+            .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+        let mut kept_facts = Map::new();
+        for (key, value) in facts {
+            let value = match key.as_str() {
+                "description" => word(value, MAX_CALL_TEXT_BYTES),
+                "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
+                "exit_code" | "duration_ms" | "tool_uses" => {
+                    value.is_number().then(|| value.clone())
+                }
+                _ => None,
+            };
+            if let Some(value) = value {
+                kept_facts.insert(key.clone(), value);
+            }
+        }
+        kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    }
     let mut kept = Map::new();
     for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
         if let Some(value) = update
@@ -459,7 +468,7 @@ impl TurnLines {
     }
 
     /// Where background work started or ended, `line` (already
-    /// [`kept_background`]), placed where the turn stood when the agent's
+    /// [`kept_mark`]), placed where the turn stood when the agent's
     /// record wrote it (`_meta.hide.at_ms`, the agent's clock, which is this
     /// machine's, since Desk's agent runs beside its core): after the words
     /// begun before then and the calls Desk saw before then, so it reads
@@ -1884,7 +1893,7 @@ mod tests {
             "content": [{"type": "content", "content": {"type": "text", "text": answer}}],
             "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended", "kind": "subagent",
                 "duration_ms": 1200, "tool_uses": 3, "description": "Review", "call": "toolu_9"}}}});
-        let kept = kept_background(&end).unwrap();
+        let kept = kept_mark(&end).unwrap();
         assert_eq!(kept["_meta"], end["_meta"]);
         assert_eq!(kept.get("rawOutput"), None);
         let block = &kept["content"][0]["content"];
@@ -1893,7 +1902,7 @@ mod tests {
         assert!(answer.starts_with(text.trim_end_matches('…')));
         let line = DeskTurnLine::Tool { at: 0, call: kept };
         assert!(line.bytes() <= MAX_LINE_BYTES);
-        assert_eq!(kept_background(&call(1)), None);
+        assert_eq!(kept_mark(&call(1)), None);
     }
 
     /// Where background work ended stands where the turn stood when the
@@ -1907,7 +1916,7 @@ mod tests {
             if let Some(at_ms) = at_ms {
                 hide["at_ms"] = at_ms.into();
             }
-            kept_background(&serde_json::json!({"sessionUpdate": "tool_call",
+            kept_mark(&serde_json::json!({"sessionUpdate": "tool_call",
                 "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}}))
             .unwrap()
         };
@@ -1963,7 +1972,7 @@ mod tests {
             turn.words(10 + 10 * piece as u64, piece, true);
         }
         assert_eq!(turn.word_starts().len(), MAX_WORD_STARTS);
-        let mark = kept_background(
+        let mark = kept_mark(
             &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a",
             "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended"}}}}),
         )
@@ -1973,10 +1982,11 @@ mod tests {
     }
 
     /// What Desk keeps of the reader's own output for a real Claude Code
-    /// record (hide-session's sample, cut from real records): each mark
-    /// with every fact the reader wrote, its time and a subagent's answer,
-    /// and nothing of any other update; a fact the reader adds or renames
-    /// fails here before Desk alone draws it blank.
+    /// record (hide-session's sample, cut from real records, with the summary
+    /// a compaction writes after it): each mark with every fact the reader
+    /// wrote, its time and a subagent's answer, the compaction whole, and
+    /// nothing of any other update; a fact the reader adds or renames fails
+    /// here before Desk alone draws it blank.
     #[test]
     fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
         let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
@@ -1989,11 +1999,14 @@ mod tests {
         std::fs::create_dir(&cwd).unwrap();
         let path = root.join(format!(".claude/projects/-work-app/{id}.jsonl"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let compaction = serde_json::json!({"type": "user", "uuid": "c1", "isCompactSummary": true,
+            "timestamp": "2026-11-01T00:00:00.000Z", "message": {"role": "user", "content": "요약"}});
         std::fs::write(
             &path,
             std::fs::read_to_string(sample)
                 .unwrap()
-                .replace("/work/app", cwd.to_str().unwrap()),
+                .replace("/work/app", cwd.to_str().unwrap())
+                + &format!("{compaction}\n"),
         )
         .unwrap();
         let page = hide_session::thread::read_thread(
@@ -2008,13 +2021,19 @@ mod tests {
         )
         .unwrap();
         let mut ends = 0;
+        let mut compactions = 0;
         for update in &page.updates {
             let update = serde_json::to_value(update).unwrap();
             let hide = &update["_meta"]["hide"];
+            if hide.get("compaction").is_some() {
+                assert_eq!(kept_mark(&update).as_ref(), Some(&update));
+                compactions += 1;
+                continue;
+            }
             let mark = ["background_end", "background_start"]
                 .into_iter()
                 .find(|mark| hide.get(*mark).is_some());
-            let kept = kept_background(&update);
+            let kept = kept_mark(&update);
             let Some(mark) = mark else {
                 assert_eq!(kept, None, "{update}");
                 continue;
@@ -2030,6 +2049,7 @@ mod tests {
             ends += usize::from(mark == "background_end");
         }
         assert_eq!(ends, 5);
+        assert_eq!(compactions, 1);
     }
 
     fn call(id: usize) -> serde_json::Value {
