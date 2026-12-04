@@ -118,14 +118,21 @@ describe("⌘K on Desk", () => {
   });
 
   it("gives bot chips the same accessible names as their tile status", async () => {
-    useShellStore.setState({ deskThreads: {
-      rows: [thread], live_rows: [], asks: [],
-      bots: [{ bot: "b-deploy", turn: true, unread: true }, { bot: "hide", turn: false, unread: true }],
-    } as never });
+    useShellStore.setState({
+      desk: { ...desk, bots: [...desk.bots!, { ...desk.bots![0]!, id: "b-release", name: "Release" }] },
+      deskThreads: {
+        rows: [thread], live_rows: [{ ...thread, number: 4, bot: "b-release" }], asks: [],
+        bots: [{ bot: "b-deploy", turn: true, unread: true }, { bot: "hide", turn: false, unread: true }],
+      } as never,
+    });
     await open("");
     const bots = document.querySelector('[data-palette-group="bots"]')!;
     expect(bots.querySelector('[role="option"][aria-label="Deploy · your turn"]')).not.toBeNull();
     expect(bots.querySelector('[role="option"][aria-label="Hide · new reply"]')).not.toBeNull();
+    const working = bots.querySelector('[role="option"][aria-label="Release · working"]');
+    expect(working?.querySelector('[data-bot-face-with-dot="reply"] [data-mark="going"]')).not.toBeNull();
+    await open("Sign the build");
+    expect(document.querySelector('[role="option"][data-palette-row="thread:3"]')?.getAttribute("aria-description")).toBe("Deploy · your turn");
   });
 
   // Letter 55650, review round 1 (C6): a bot's ask leads ⌘K as the sidebar's 내 차례 line does, and ↵ opens its

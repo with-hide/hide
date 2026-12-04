@@ -76,12 +76,17 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
  * mark on its reply bar (thinking, or a session it started at work); `counts.active` also counts a wait for a seat.
  * Every such thread is among the core's rows or live rows.
  */
-export function botTiles(bots: readonly DeskBot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile[] {
+export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile<Bot>[] {
   const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.mark === "going").map(rowBot));
   return bots.map((bot) => {
     const own = botThreads(section, bot.id);
     return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: working.has(bot.id) };
   });
+}
+
+/** The one status the tile and palette show for a bot. */
+export function botTileDot(tile: Pick<BotTile, "turn" | "unread" | "working">): "turn" | "unread" | "working" | null {
+  return tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
 }
 
 /** Whether a row passes a room's project filter (B11): it went to that project, or to none. */

@@ -88,7 +88,10 @@ After them come the agents the core links to a pull request of that number (its 
 An agent is found by its title, by the name the engine knows it by (`hide agent spawn --name`), by its place and by its state sentence; the core carries that name on the agent row (`given_name` on the wire), on this machine and on a device alike, and leaves it out when the engine has none or has only a name Hide made up from a pane id (a task's `hide-claude-w9j-p52`, a wake's or a fork's), which would print the id the rule below keeps off every row.
 A query holding `:`, as every pane's id does (`w9J:p52`, as Copy name and ID carries it or `$HERDR_PANE_ID` gives it), lists first the agents whose id holds it in its case, on every device, the whole id before longer ones (`:p5` lists `w9J:p5`, then `w9J:p52`); without a `:` no id matches, and no row prints the id.
 Only digits in the query match a number by substring on other rows.
-The rows are `Issues`, `Pull requests`, `Agents`, `Projects`, `Checkouts`, `Devices` (while another device is registered), `Threads` and `Bots` (while Hide Bot is on), then `Commands` holding `에이전트 시작…` and `GitHub`; a group stands where its best result ranked and keeps its results in rank order, so grouping never moves the best match off the first row.
+Search groups together its matching issues, pull requests, agents, projects, checkouts, devices, and the start-session command.
+It adds missions over Desk and threads and bots while Hide Bot is on.
+Each of these groups stands where its best result ranked and keeps its results in rank order.
+Matching saved sessions and results from a requested GitHub search follow those groups.
 Search covers every connected device; a result not on the device in front carries that device's chip after its title, and choosing it brings that device forward with it.
 On this computer's own window `Agents` also lists the Needs You and Done rows a connected computer that runs its own Hide told of its own agents (`peerAgentEntry` in `web/src/search.ts`), found by title, place and why it waits as any agent is, and by the pane id that computer knows it by, with that computer's mark and chip, except in Desk's ⌘K, which lists none; choosing one opens it as its row in the sidebar lists does, on that computer's screen with the agent's pane chosen, or that computer's tile in a window that draws no screen of it (`openComputerAgent`, D-78). The other agents that computer runs are not listed, since it tells this one only those rows (`docs/INSTALL.md`, What each system supports).
 An agent row is the agent's status mark, its title, and under it its name, place and state (`observer-instant-pane-topology · hide › main · Working`); a name the title already reads as, ignoring case, or no name at all draws nothing for it; an issue or pull request row carries its number, state and, for a pull request, its CI.
@@ -119,6 +122,7 @@ A saved disconnected checkout keeps its branch, project and device names on a di
 `봇` shows the bots as chips with their sidebar tile dots.
 Return on a chip opens its room.
 The heading uses the front project's name, followed by its PRs and branches, up to three with a row to expand the rest in place.
+The heading shows the branch and PR counts.
 The project group leaves out checkouts and associated PRs for branches a mission assigned to its own change nodes on that device.
 It keeps checkouts with no creation owner in the window's snapshot, including existing branches used for a delegated session.
 The project group is absent when there is no front project or no eligible row.

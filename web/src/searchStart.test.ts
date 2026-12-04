@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RICH } from "./gallery/cmdkSceneData";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { observePaletteVisit, recentPaletteVisits, resetRecent } from "./recent";
-import { botEntries, filterEntries, searchEntries, threadEntries } from "./search";
+import { botSearchEntries, filterEntries, searchEntries } from "./search";
 import { detailOf } from "./searchDetail";
 import { emptySearchSections, paletteNeedsYou } from "./searchStart";
 import type { DeskJob, DeskSection, DeskThreadsSection, DeskThreadRow, SnapshotRest } from "./snapshot";
@@ -26,7 +26,7 @@ describe("command palette start and bot matches", () => {
   afterEach(resetRecent);
 
   it("finds the loaded thread by title, number or first post and draws the same dot as its bot", () => {
-    const entries = [...botEntries(desk, threads), ...threadEntries(threads, desk, t)];
+    const entries = botSearchEntries(desk, threads, t);
     for (const query of ["Launch notes", "#8", "8", "migration stanza"]) {
       expect(filterEntries(entries, query)[0]).toMatchObject({ id: "thread:8", title: "#8 Launch notes", subtitle: "Deploy", botDot: "turn", group: { id: "threads" } });
     }
@@ -42,13 +42,15 @@ describe("command palette start and bot matches", () => {
     const child = agents.find((agent) => agent.pane_id === "p-child")!;
     Object.assign(child, { delegated: true, lineage_path_pane_ids: ["p-parent"] });
     agents.push({ ...child, id: "child-2", pane_id: "child-2" });
-    const entries = [...searchEntries(rest, t), ...threadEntries(threads, desk, t), ...botEntries(desk, threads)];
+    const entries = [...searchEntries(rest, t), ...botSearchEntries(desk, threads, t)];
     const visits = [
       { id: "agent:p-child", at: 61 }, { id: "thread:8", at: 60 }, { id: "agent:child-2", at: 59 },
       { id: "checkout:c-main", at: 58 }, { id: "agent:p-dag", at: 57 }, { id: "agent:p-parent", at: 56 },
     ];
     const sections = emptySearchSections({ rest, entries, visits, needsYou: [], project: { id: "w1", device: "local" }, expanded: false, t });
     expect(sections.map((section) => section.group.id)).toEqual(["recent", "bots", "front-project", "commands"]);
+    expect(sections[0]?.caption).toBe("Newest first");
+    expect(sections[0]?.entries[0]?.subtitle).toBe(sections[0]?.entries[0]?.place ?? "");
     expect(sections[0]?.entries.map(({ id, foldedChildren, visitedAt }) => [id, foldedChildren, visitedAt])).toEqual([
       ["agent:p-parent", 2, 61], ["thread:8", undefined, 60], ["checkout:c-main", undefined, 58],
     ]);
@@ -56,7 +58,7 @@ describe("command palette start and bot matches", () => {
   });
 
   it("uses a bot-owned session's thread as its recent parent", () => {
-    const entries = [...searchEntries(RICH, t), ...threadEntries(threads, desk, t)];
+    const entries = [...searchEntries(RICH, t), ...botSearchEntries(desk, threads, t)];
     const jobs = [{ pane_id: "p-dag", thread: 8 }] as DeskJob[];
     const sections = emptySearchSections({ rest: RICH, entries, visits: [{ id: "agent:p-dag", at: 7 }],
       needsYou: [], project: null, expanded: false, jobs, t });
@@ -84,6 +86,7 @@ describe("command palette start and bot matches", () => {
       rest, entries, visits: [{ id: "checkout:validate", at: 15 }], needsYou: [], project: { id: "w1", device: "local" }, expanded, t,
     });
     expect(start(false).map((section) => section.group.id)).toEqual(["front-project", "commands"]);
+    expect(start(false)[0]?.caption).toBe("Branches 5 · PRs 2");
     const projectRows = (expanded: boolean) => start(expanded)[0]!.entries.map((entry) => entry.id);
     expect(projectRows(false)).toEqual(["pr:w1:275", "pr:w1:260", "checkout:c-main", "command:more-project"]);
     expect(projectRows(true)).toEqual([...projectRows(false), "checkout:c-sand", "checkout:playground", "checkout:check-by-hand", "checkout:fix-flow"]);
@@ -97,7 +100,7 @@ describe("command palette start and bot matches", () => {
       kind: "desk" as const, group: "needs_you" as const,
       ask: { id: "q" + number, title: "Question " + number, bot: "deploy", thread: number, device_id: "local", since_unix_ms: number, ask: { kind: "question" as const, line: "Can you confirm?" } },
     }));
-    const rows = paletteNeedsYou(rest, rest.navigator!.agents!, asks, searchEntries(rest, t), desk, threads, t);
+    const rows = paletteNeedsYou(rest, rest.navigator!.agents!, asks, searchEntries(rest, t), desk, t);
     expect(rows.map((entry) => entry.title)).toEqual(["#4 Question 4", "#3 Question 3", "#2 Question 2"]);
     expect(rows[0]?.thread).toMatchObject({ number: 4, bot: "deploy", reply: true });
     expect(rows[0]?.subtitle).toBe("Deploy · Can you confirm?");

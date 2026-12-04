@@ -2,13 +2,14 @@ import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
+import { botTileDot } from "../deskBots";
 import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
 /** One bot's tile: the bot, and what its one dot reads (B2; operator 2026-12-04), 내 차례 before unread before at work. */
-export type BotTile = { bot: DeskBot; unread: boolean; turn: boolean; working: boolean };
+export type BotTile<Bot = DeskBot> = { bot: Bot; unread: boolean; turn: boolean; working: boolean };
 
 export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delete";
 
@@ -59,7 +60,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
         {tiles.map((tile) => {
           const { bot } = tile;
-          const dot = tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
+          const dot = botTileDot(tile);
           const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : dot === "working" ? t("deskBots.working", { name: bot.name }) : bot.name;
           return (
             <EntryContextMenu key={bot.id} asChild label={bot.name} items={() => menu(bot)} onSelect={(action) => onAction(bot.id, action)} disabled={reason !== null}>

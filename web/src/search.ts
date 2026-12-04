@@ -20,7 +20,7 @@ import { workKey } from "./sessionWork";
 import { missionCounts } from "./missions";
 import { askSubjectText } from "./askSubject";
 import { pullLabel } from "./codeHost";
-import { botThreadDot, botsOf, HIDE_FACE, rowBot, rowBotFace } from "./deskBots";
+import { botTileDot, botTiles, botsOf, HIDE_FACE, rowBot } from "./deskBots";
 import type { DeskSection } from "./snapshot";
 import { peerReasonKey, type PeerRow } from "./guestWork";
 
@@ -80,7 +80,7 @@ export type SearchEntry = {
   missionId?: string;
   automationId?: string;
   bot?: Pick<DeskBot, "id" | "default" | "name" | "look" | "photo">;
-  botDot?: "turn" | "unread" | null;
+  botDot?: ReturnType<typeof botTileDot>;
   thread?: { number: number; bot: string; reply?: boolean; row?: DeskThreadRow };
   /** The first-post excerpt participates in search but is shown only in the preview. */
   searchText?: string;
@@ -470,28 +470,28 @@ export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
   });
 }
 
-export function botEntries(desk: DeskSection, threads: DeskThreadsSection | null): SearchEntry[] {
-  const bots = desk.bots === undefined ? [HIDE_FACE] : botsOf(desk);
-  return bots.map((bot) => ({
-    id: `bot:${bot.id}`,
+export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection | null, t: TFunction<"translation">): SearchEntry[] {
+  const bots: readonly NonNullable<SearchEntry["bot"]>[] = desk.bots === undefined ? [HIDE_FACE] : botsOf(desk);
+  const tiles = new Map(botTiles(bots, threads).map((tile) => [tile.bot.id, { bot: tile.bot, dot: botTileDot(tile) }]));
+  const rooms: SearchEntry[] = [...tiles].map(([id, { bot, dot }]) => ({
+    id: `bot:${id}`,
     kind: "bot",
     group: BOTS_GROUP,
     title: bot.name,
     subtitle: "",
     bot,
-    botDot: botThreadDot(threads, bot.id),
+    botDot: dot,
   }));
-}
-
-export function threadEntries(threads: DeskThreadsSection | null, desk: DeskSection, t: TFunction<"translation">): SearchEntry[] {
-  if (!threads) return [];
+  if (!threads) return rooms;
   const asks = new Map(threads.asks.map((ask) => [ask.thread, ask]));
   const rows = new Map<number, DeskThreadAsk | DeskThreadRow>(asks);
   for (const row of [...threads.rows, ...threads.live_rows]) rows.set(row.number, row);
-  return [...rows].map(([number, source]) => {
+  const posts: SearchEntry[] = [...rows].map(([number, source]) => {
     const row = "number" in source ? source : undefined;
     const ask = asks.get(number);
-    const bot = rowBotFace(source, desk);
+    const botId = rowBot(source);
+    const tile = tiles.get(botId);
+    const bot = tile?.bot ?? HIDE_FACE;
     return {
       id: `thread:${number}`,
       kind: "thread",
@@ -500,11 +500,12 @@ export function threadEntries(threads: DeskThreadsSection | null, desk: DeskSect
       subtitle: bot.name,
       number,
       bot,
-      botDot: botThreadDot(threads, rowBot(source)),
-      thread: { number, bot: rowBot(source), reply: ask !== undefined, row },
+      botDot: tile?.dot,
+      thread: { number, bot: botId, reply: ask !== undefined, row },
       searchText: [row?.text, ask ? deskAskLine(ask, t) : undefined].filter(Boolean).join("\n"),
     };
   });
+  return [...rooms, ...posts];
 }
 
 /** The digits of `273` or a hash-prefixed `273`, which name an issue or a pull request, else null. */
@@ -562,7 +563,7 @@ export function filterEntries(entries: SearchEntry[], query: string, limit = 80)
   return [...exact, ...scored.map((row) => row.entry)].slice(0, limit);
 }
 
-export type SearchSection = { group: SearchGroup; entries: SearchEntry[]; heading?: string };
+export type SearchSection = { group: SearchGroup; entries: SearchEntry[]; heading?: string; caption?: string };
 
 /**
  * The ranked entries under their headers. A group stands where its best entry

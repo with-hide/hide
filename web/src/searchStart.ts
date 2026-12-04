@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { pauseReasonText } from "./automationWords";
-import { botThreadDot, rowBot, rowBotFace } from "./deskBots";
+import { rowBot, rowBotFace } from "./deskBots";
 import { frontDeviceId } from "./devices";
 import { deviceScope } from "./agentScope";
 import { missionAskText } from "./missionList";
@@ -9,17 +9,17 @@ import { askBotLine, ownAskKey, standOwnAsks, type OwnAsk } from "./ownAsks";
 import { projectRows } from "./projects";
 import { recentPanes, type PaletteVisit } from "./recent";
 import { BOTS_GROUP, COMMANDS_GROUP, FRONT_PROJECT_GROUP, NEEDS_YOU_GROUP, RECENT_GROUP, recentEntries, startAgentEntry, type SearchEntry, type SearchSection } from "./search";
-import type { AgentRow, DeskJob, DeskSection, DeskThreadsSection, SnapshotRest } from "./snapshot";
+import type { AgentRow, DeskJob, DeskSection, SnapshotRest } from "./snapshot";
 
 const START_ROWS = 3;
 
-export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], asks: OwnAsk[], entries: SearchEntry[], desk: DeskSection | null, threads: DeskThreadsSection | null, t: TFunction<"translation">): SearchEntry[] {
+export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], asks: OwnAsk[], entries: SearchEntry[], desk: DeskSection | null, t: TFunction<"translation">): SearchEntry[] {
   const front = frontDeviceId(rest);
   const listed = allAgents(rest?.status?.remote, agents, rest?.navigator?.agent_scope, rest?.navigator?.devices);
   const elsewhere = elsewhereNeedsYou(rest, agents, front);
   const raised = projectRows([], {}, listed, deviceScope(rest, front), [], asks, elsewhere).filter((row) => row.kind === "raised").find((row) => row.group === "needs_you");
   const byPane = new Map(entries.flatMap((entry) => entry.paneId ? [[entry.paneId, entry] as const] : []));
-  const byThread = new Map(entries.flatMap((entry) => entry.thread?.row ? [[entry.thread.number, entry.thread.row] as const] : []));
+  const byThread = new Map(entries.flatMap((entry) => entry.thread ? [[entry.thread.number, entry] as const] : []));
   const lines = standOwnAsks(raised?.agents ?? [], raised?.asks ?? [], front, (row) => row.deviceId ?? front, (row) => row.agent.state.request_since);
   const shown = lines.flatMap((line): SearchEntry[] => {
     if ("row" in line) {
@@ -30,16 +30,17 @@ export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], a
     const base = { id: ownAskKey(own), group: NEEDS_YOU_GROUP };
     switch (own.kind) {
       case "desk": {
-        const bot = rowBotFace(own.ask, desk);
+        const thread = byThread.get(own.ask.thread);
+        const bot = thread?.bot ?? rowBotFace(own.ask, desk);
         return [{
           ...base,
           kind: "thread",
           title: `#${own.ask.thread} ${own.ask.title}`,
           subtitle: askBotLine(own.ask, own.ask.bot ? bot : null, t),
           bot,
-          botDot: botThreadDot(threads, rowBot(own.ask)),
+          botDot: thread?.botDot,
           visitedAt: own.ask.since_unix_ms ?? undefined,
-          thread: { number: own.ask.thread, bot: rowBot(own.ask), reply: true, row: byThread.get(own.ask.thread) },
+          thread: { number: own.ask.thread, bot: rowBot(own.ask), reply: true, row: thread?.thread?.row },
         }];
       }
       case "mission":
@@ -91,7 +92,11 @@ function continueEntries(rest: SnapshotRest | null, entries: SearchEntry[], save
     if (entry) add(entry);
   }
   for (const checkout of savedBranches) add(checkout);
-  return shown.map((entry) => entry.checkout ? { ...entry, title: entry.checkout.branch ?? entry.checkout.label, subtitle: entry.workspace?.label ?? "" } : entry);
+  return shown.map((entry) => {
+    if (entry.checkout) return { ...entry, title: entry.checkout.branch ?? entry.checkout.label, subtitle: entry.workspace?.label ?? "" };
+    if (entry.agent) return { ...entry, subtitle: entry.place ?? "" };
+    return entry;
+  });
 }
 
 function projectEntries(device: string, project: string, entries: SearchEntry[], recent: SearchEntry[]): SearchEntry[] {
@@ -144,6 +149,7 @@ export function emptySearchSections({ rest, entries, visits, needsYou, project, 
   const visible = visibleWork(rest, entries);
   const recent = continueEntries(rest, visible.entries, visible.savedBranches, visits, needsYou, jobs);
   const work = project ? projectEntries(project.device, project.id, visible.entries, recent) : [];
+  const pulls = work.filter((entry) => entry.pr).length;
   const projectName = entries.find((entry) => entry.kind === "project" && entry.deviceId === project?.device && entry.workspaceId === project?.id)?.workspace?.label;
   const more = work.length - START_ROWS;
   const first = work.slice(0, START_ROWS);
@@ -157,9 +163,9 @@ export function emptySearchSections({ rest, entries, visits, needsYou, project, 
   };
   return [
     { group: NEEDS_YOU_GROUP, entries: needsYou },
-    { group: RECENT_GROUP, entries: recent },
+    { group: RECENT_GROUP, caption: t("search.recentOrder"), entries: recent },
     { group: BOTS_GROUP, entries: entries.filter((entry) => entry.kind === "bot") },
-    { group: FRONT_PROJECT_GROUP, heading: projectName, entries: more > 0 ? [...first, moreRow, ...(expanded ? work.slice(START_ROWS) : [])] : first },
+    { group: FRONT_PROJECT_GROUP, heading: projectName, caption: t("search.projectCounts", { branches: work.length - pulls, pulls }), entries: more > 0 ? [...first, moreRow, ...(expanded ? work.slice(START_ROWS) : [])] : first },
     { group: COMMANDS_GROUP, entries: [startAgentEntry(t, true)] },
   ].filter((section) => section.entries.length > 0);
 }

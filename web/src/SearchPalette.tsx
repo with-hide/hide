@@ -13,7 +13,7 @@ import { deskTabOf } from "./deskPalette";
 import { fieldLabel } from "./shortcutLabels";
 import { composingKey } from "./keys";
 import { type Relations } from "./relations";
-import { botEntries, filterEntries, githubEntries, groupEntries, openUrlEntry, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, threadEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
+import { botSearchEntries, filterEntries, githubEntries, groupEntries, openUrlEntry, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, type SearchEntry, type SearchSection, type Tone } from "./search";
 import { summariesEnabled } from "./hideAi";
 import { workKey, recordTitle } from "./sessionWork";
 import { Button } from "./components/ui/button";
@@ -34,7 +34,7 @@ import { ToolMark } from "./components/tool-mark";
 import { markOf } from "./guestWork";
 import { usePeerRows } from "./GuestWorkRows";
 
-import { BotDot, BotFace } from "./components/bot-mark";
+import { BotFace, BotFaceWithDot } from "./components/bot-mark";
 import { deskOn } from "./desk";
 import { frontDeviceId } from "./devices";
 import { relativeActivity } from "./projects";
@@ -126,10 +126,10 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 
   const entries = useMemo(() => [
     ...searchEntries(rest, t),
-    ...(botsEnabled && desk ? [...threadEntries(threads, desk, t), ...botEntries(desk, threads)] : []),
+    ...(botsEnabled && desk ? botSearchEntries(desk, threads, t) : []),
     ...(front.desk ? missionEntries(rest) : []),
   ], [rest, t, front.desk, botsEnabled, threads, desk]);
-  const needsYou = useMemo(() => paletteNeedsYou(rest, agents, asks, [...entries, ...peerNeedsYou.map((peer) => peerAgentEntry(peer, t))], desk, threads, t), [rest, agents, asks, entries, peerNeedsYou, desk, threads, t]);
+  const needsYou = useMemo(() => paletteNeedsYou(rest, agents, asks, [...entries, ...peerNeedsYou.map((peer) => peerAgentEntry(peer, t))], desk, t), [rest, agents, asks, entries, peerNeedsYou, desk, t]);
   const trimmed = query.trim();
   useEffect(() => { actions.searchSessionWork(trimmed); }, [actions, trimmed, summaries]);
   useEffect(() => () => { actions.searchSessionWork(""); }, [actions]);
@@ -266,9 +266,13 @@ export function SearchPalette({ actions }: { actions: Actions }) {
               {sections.map((section) => {
                 const chips = !trimmed && section.group.id === "bots";
                 return (
-                  <CommandGroup key={section.group.id} heading={section.heading ?? t(section.group.label)} data-palette-group={section.group.id}
+                  <CommandGroup key={section.group.id} heading={<>
+                    {section.heading ?? t(section.group.label)}
+                    {section.caption ? <span className="ml-sm font-normal text-muted-foreground">{section.caption}</span> : null}
+                  </>} data-palette-group={section.group.id}
                     className={cn(
                       !trimmed && "[&_[cmdk-group-heading]]:pt-sm [&_[cmdk-group-heading]]:pb-xs",
+                      section.caption && "[&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:justify-between",
                       chips && "[&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-wrap [&_[cmdk-group-items]]:gap-xs [&_[cmdk-group-items]]:px-sm",
                     )}>
                     {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.loading ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("common.loading")}</p> : null}
@@ -295,14 +299,15 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   );
 }
 
-function EntryIcon({ entry }: { entry: SearchEntry }) {
+function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
   if (entry.bot) {
-    return (
-      <span className="relative flex shrink-0">
-        <BotFace bot={entry.bot} size="line" />
-        {entry.botDot ? <BotDot dot={entry.botDot} className="absolute -top-xxs -right-xxs ring-popover" /> : null}
-      </span>
-    );
+    const dot = entry.botDot;
+    const ring = "ring-popover group-data-[selected=true]/palette-row:ring-accent";
+    return <BotFaceWithDot size="reply"
+      face={<BotFace bot={entry.bot} size="row" className={chip ? undefined : "size-(--size-search-bot-face)"} />}
+      badge={dot === "working"
+        ? { mark: "going", className: cn("bg-popover group-data-[selected=true]/palette-row:bg-accent", ring) }
+        : dot ? { dot, className: ring } : null} />;
   }
   // An agent draws its status mark in the slot, a conversation an empty slot of the same width, so every title starts on one column (PRD agent-mark-quiet D-09).
   if (entry.kind === "agent" || entry.kind === "session") {
@@ -338,11 +343,11 @@ function SearchRow({ entry, read, now, compact, chip, onSelect }: { entry: Searc
   const { t } = useInterfaceTranslation();
   const depth = entry.depth ?? 0;
   const time = relativeActivity(entry.visitedAt ?? entry.thread?.row?.last_at_unix_ms, now, t);
-  const botLabel = entry.kind === "bot" && entry.botDot ? t(`deskBots.${entry.botDot}`, { name: entry.title }) : undefined;
+  const botStatus = entry.bot && entry.botDot ? t(`deskBots.${entry.botDot}`, { name: entry.bot.name }) : undefined;
   return (
     <CommandItem asChild value={entry.id} onSelect={onSelect} className={compact ? "min-h-[calc(var(--size-control)+var(--spacing-xxs))] py-xs" : undefined}>
-      <button type="button" aria-label={botLabel} data-palette-row={entry.id} data-palette-depth={depth} data-palette-dim={entry.dimmed ? "true" : undefined} title={[entry.agentKind ? agentProductName(entry.agentKind) : null, entry.agent ? markWords(t, entry.agent) : null].filter(Boolean).join("\n") || undefined} className={`group/palette-row text-left ${chip ? "max-w-full rounded-md border border-border" : "w-full"} ${entry.dimmed ? "opacity-(--opacity-dimmed)" : ""}`} style={depth > 0 ? { paddingLeft: `calc(var(--spacing-sm) + ${depth} * var(--spacing-lg))` } : undefined}>
-        <EntryIcon entry={entry} />
+      <button type="button" aria-label={entry.kind === "bot" ? botStatus : undefined} aria-description={entry.kind === "thread" ? botStatus : undefined} data-palette-row={entry.id} data-palette-depth={depth} data-palette-dim={entry.dimmed ? "true" : undefined} title={[entry.agentKind ? agentProductName(entry.agentKind) : null, entry.agent ? markWords(t, entry.agent) : null].filter(Boolean).join("\n") || undefined} className={`group/palette-row text-left ${chip ? "max-w-full rounded-md bg-muted" : "w-full"} ${entry.dimmed ? "opacity-(--opacity-dimmed)" : ""}`} style={depth > 0 ? { paddingLeft: `calc(var(--spacing-sm) + ${depth} * var(--spacing-lg))` } : undefined}>
+        <EntryIcon entry={entry} chip={chip} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={`flex min-w-0 items-center ${compact ? "gap-sm" : "gap-xs"}`}>
             {entry.tag === "parent" ? <span className="shrink-0 text-caption text-muted-foreground">{t("search.parent")}</span> : null}
