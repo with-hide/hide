@@ -136,7 +136,12 @@ export type SessionFacts = {
   parent: DeskSessionRef | null;
   /** What Hide's record keeps of a session the sidebar no longer lists (frame K): its chip draws it, a press opens it beside Desk read-only; null for a listed session or one with no record. */
   record: DeskRecord | null;
+  /** The model and effort Hide started or switched a listed session with (`overview_graph.sessions`); absent when it knows neither. */
+  run?: SessionRun | null;
 };
+
+/** What a session's card says it runs on after its agent's name; each part null while unknown. */
+export type SessionRun = { model: string | null; effort: string | null };
 
 /** A row as a chip names it. */
 function rowSession(row: AgentRow): DeskSessionRef {
