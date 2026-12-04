@@ -33,6 +33,7 @@ import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
+import { CompactionLine } from "../conversation/compaction-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
@@ -667,6 +668,8 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} lead={false} />
         </RailItem>
       );
+    case "compaction":
+      return <CompactionLine />;
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">

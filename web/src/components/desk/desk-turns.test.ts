@@ -55,7 +55,7 @@ describe("deskRows", () => {
   });
 
   it("draws where background work ended as its own line, joined to the call that started it in an earlier turn, and draws its start nowhere", () => {
-    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_background`), in the reader's shape.
+    // The lines the core keeps from the Desk agent's record (`crate::desk::kept_mark`), in the reader's shape.
     const started: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "toolu_1", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "make candidate" }, _meta: { hide: { at_ms: 1_000 } } } };
     const mark: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call_update", toolCallId: "bg:b1", _meta: { hide: { at_ms: 1_100, background_start: { kind: "command", call: "toolu_1" } } } } };
     const ended: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "bg:b1", title: "", kind: "execute", status: "failed", _meta: { hide: { at_ms: 16_000, background_end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } } } } };
@@ -65,6 +65,13 @@ describe("deskRows", () => {
     const line = rows.flatMap((row) => (row.kind === "segment" ? row.segment.rows : [])).find((row) => row.kind === "background");
     if (line?.kind !== "background") throw new Error("no background line");
     expect({ command: line.line.command, durationMs: line.line.durationMs, end: line.line.end }).toEqual({ command: "make candidate", durationMs: 15_000, end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } });
+  });
+
+  it("draws where the bot's agent compacted as the divider at its place among the answer's words and calls", () => {
+    // The mark the core keeps from the Desk agent's record (`crate::desk::kept_mark`), in the reader's shape.
+    const compacted: DeskTurnLine = { kind: "tool", at: 9, call: { sessionUpdate: "tool_call_update", toolCallId: "compaction:2000", _meta: { hide: { at_ms: 2_000, compaction: true } } } };
+    const { rows } = deskRows([reply(1, "앞 말. 뒷 말.", [call(0, "a"), compacted, call(9, "b")])], null, closed);
+    expect(shape(rows)).toEqual(["run:1", "text:앞 말.", "compaction", "run:1", "text:뒷 말."]);
   });
 
   it("opens a run the operator unfolded under its gray line", () => {
