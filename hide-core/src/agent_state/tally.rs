@@ -662,7 +662,7 @@ pub mod phone {
         }
     }
 
-    #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+    #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
     pub struct AgentKey {
         pub device_id: String,
         pub pane_id: String,

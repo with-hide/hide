@@ -25,6 +25,8 @@ use hide_core::agent_state::phone::AgentKey;
 use hide_core::agent_state::push::{LineKind, Notice};
 use hide_core::notice_place::{self, COMPUTER_WINS_WITHIN, Peer, Place, Seat, TAKEN_WITHIN};
 use hide_peer::protocol::core::{self as wire, CoreMessage};
+
+use crate::notifier::Ring;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, broadcast, watch};
 
@@ -177,15 +179,26 @@ struct Handed {
     next: u64,
     /// Sent to a computer that has not said yet whether it showed it.
     waiting: HashMap<u64, Waiting>,
-    /// Shown by a computer, by tag: the one to tell when the notice is over.
-    shown: HashMap<String, String>,
+    /// Shown by a computer, by the notice's own tag: the one to tell when
+    /// the notice is over, and the tag it was sent under.
+    shown: HashMap<String, Shown>,
+}
+
+struct Shown {
+    computer: String,
+    /// The tag the computer shows it under: the notice's own, or its first
+    /// line's for a computer that reads no batch.
+    wire: String,
 }
 
 struct Waiting {
     key: String,
-    notice: Notice,
-    /// What a computer that cannot read `notice` is handed instead.
-    lead: Notice,
+    /// The ring as it was placed, what it is handed on as if not taken.
+    ring: Ring,
+    /// When the ring was placed, which its age was read at.
+    at: Instant,
+    /// The tag the computer was sent it under.
+    wire: String,
     due: Instant,
 }
 
@@ -418,7 +431,7 @@ impl DesktopNotices {
                     waiting.due = now;
                 }
             }
-            handed.shown.retain(|_, computer| computer != key);
+            handed.shown.retain(|_, shown| shown.computer != key);
         };
         self.judge.notify_one();
     }
@@ -426,18 +439,18 @@ impl DesktopNotices {
     /// Takes one ring to its one place now (D-60): this machine's windows as
     /// one frame, another computer on its stream, or the phones. A computer
     /// that cannot be written to is at no seat, and the place that is next
-    /// then is tried. `lead` is what a computer that reads no batch or no
-    /// line of its kind is handed instead.
-    pub fn ring(&self, notice: &Notice, lead: &Notice, at: Instant) -> Placed {
+    /// then is tried. The ring's `lead` is what a computer that reads no
+    /// batch or no line of its kind is handed instead.
+    pub fn ring(&self, ring: &Ring, at: Instant) -> Placed {
         let placed = {
             let mut use_state = self.computer_use.lock().expect("computer use");
             let mut handed = self.handed();
-            let placed = self.place(&mut use_state, &mut handed, notice, lead, at);
+            let placed = self.place(&mut use_state, &mut handed, ring, at, at);
             self.update_rest(&use_state, at);
             placed
         };
         if placed == Placed::Here {
-            self.frame(std::slice::from_ref(notice), &[]);
+            self.frame(std::slice::from_ref(&ring.notice), &[]);
         }
         placed
     }
@@ -449,10 +462,11 @@ impl DesktopNotices {
         &self,
         use_state: &mut ComputerUse,
         handed: &mut Handed,
-        notice: &Notice,
-        lead: &Notice,
+        ring: &Ring,
+        rung: Instant,
         at: Instant,
     ) -> Placed {
+        let notice = &ring.notice;
         let record = |place: &str, peer: Option<&str>| {
             hide_core::diagnostic!(json!({
                 "component": "desktop_notices", "kind": "desktop_notice.not_here",
@@ -476,7 +490,7 @@ impl DesktopNotices {
                 .computers
                 .get()
                 .is_some_and(|computers| computers.reads_lines(&key));
-            let Some(message) = wire_notice(notice, lead, reads_lines) else {
+            let Some(message) = wire_notice(notice, &ring.lead, reads_lines) else {
                 // A computer of an older build cannot open this line: it is
                 // at no seat for it, and the next place is tried.
                 record("not_read", Some(&key));
@@ -492,6 +506,7 @@ impl DesktopNotices {
             }
             let id = handed.next;
             handed.next += 1;
+            let wire = message.tag();
             if self.tell(
                 &key,
                 CoreMessage::Notice {
@@ -504,8 +519,9 @@ impl DesktopNotices {
                     id,
                     Waiting {
                         key: key.clone(),
-                        notice: notice.clone(),
-                        lead: lead.clone(),
+                        ring: ring.clone(),
+                        at: rung,
+                        wire,
                         due: at + TAKEN_WITHIN,
                     },
                 );
@@ -529,7 +545,13 @@ impl DesktopNotices {
             }
             if taken {
                 if let Some(waiting) = handed.waiting.remove(&id) {
-                    handed.shown.insert(waiting.notice.key.tag(), waiting.key);
+                    handed.shown.insert(
+                        waiting.ring.notice.key.tag(),
+                        Shown {
+                            computer: waiting.key,
+                            wire: waiting.wire,
+                        },
+                    );
                 }
                 return;
             }
@@ -552,12 +574,13 @@ impl DesktopNotices {
     /// The handed notices whose computer did not say by `at` that it showed
     /// them (B71): that computer is at no seat until it tells its seat
     /// again, and each notice goes to the place that is next now. Returns
-    /// the notices that are the phones' now. A notice whose line no longer
-    /// `stands` in the list read this pass goes nowhere: the caller withdraws
-    /// what left before it expires what was not taken.
-    pub fn expire(&self, at: Instant, stands: impl Fn(&AgentKey) -> bool) -> Vec<(Notice, Notice)> {
+    /// each ring placed again, its age as of `at`, with where it went, for
+    /// the caller to send a phone's and record every one. A notice whose
+    /// line no longer `stands` in the list read this pass goes nowhere: the
+    /// caller withdraws what left before it expires what was not taken.
+    pub fn expire(&self, at: Instant, stands: impl Fn(&AgentKey) -> bool) -> Vec<(Ring, Placed)> {
         let mut here = Vec::new();
-        let mut phone = Vec::new();
+        let mut placed = Vec::new();
         {
             let mut use_state = self.computer_use.lock().expect("computer use");
             let mut handed = self.handed();
@@ -577,28 +600,26 @@ impl DesktopNotices {
                 };
                 hide_core::diagnostic!(json!({
                     "component": "desktop_notices", "kind": "desktop_notice.not_taken",
-                    "line_id": crate::notifier::opaque(&waiting.notice.key), "peer": waiting.key,
+                    "line_id": crate::notifier::opaque(&waiting.ring.notice.key), "peer": waiting.key,
                 }));
                 use_state.unseat(&waiting.key);
-                if !stands(&waiting.notice.key) {
+                if !stands(&waiting.ring.notice.key) {
                     continue;
                 }
-                match self.place(
-                    &mut use_state,
-                    &mut handed,
-                    &waiting.notice,
-                    &waiting.lead,
-                    at,
-                ) {
-                    Placed::Here => here.push(waiting.notice),
-                    Placed::Phone | Placed::Fell => phone.push((waiting.notice, waiting.lead)),
-                    Placed::Computer(_) | Placed::Nowhere => {}
+                let place = self.place(&mut use_state, &mut handed, &waiting.ring, waiting.at, at);
+                if place == Placed::Here {
+                    here.push(waiting.ring.notice.clone());
                 }
+                let mut ring = waiting.ring;
+                ring.age = ring
+                    .age
+                    .map(|age| age.saturating_add(at.saturating_duration_since(waiting.at)));
+                placed.push((ring, place));
             }
             self.update_rest(&use_state, at);
         }
         self.frame(&here, &[]);
-        phone
+        placed
     }
 
     /// The notices under `keys` are over: this machine's windows close
@@ -610,19 +631,20 @@ impl DesktopNotices {
         let mut closing: HashMap<String, Vec<String>> = HashMap::new();
         {
             let mut handed = self.handed();
+            // Each computer is told the tag it was sent, which for one that
+            // reads no batch is the batch's first line's.
             for key in keys {
-                let tag = key.tag();
-                if let Some(computer) = handed.shown.remove(&tag) {
-                    closing.entry(computer).or_default().push(tag.clone());
+                if let Some(shown) = handed.shown.remove(&key.tag()) {
+                    closing.entry(shown.computer).or_default().push(shown.wire);
                 }
                 handed.waiting.retain(|_, waiting| {
-                    if waiting.notice.key != *key {
+                    if waiting.ring.notice.key != *key {
                         return true;
                     }
                     closing
                         .entry(waiting.key.clone())
                         .or_default()
-                        .push(tag.clone());
+                        .push(waiting.wire.clone());
                     false
                 });
             }
@@ -638,6 +660,36 @@ impl DesktopNotices {
             }
         }
         self.frame(&[], keys);
+    }
+
+    /// Notices shown before this daemon started, now over: which other
+    /// computer showed one, and under which tag, went with the last run, so
+    /// every computer that told its seat is told to close each under its
+    /// own tag and, for a batch, its first line's, the tag a computer that
+    /// reads no batch showed it under. A tag a computer does not show closes
+    /// nothing there.
+    pub fn withdraw_restored(&self, notices: &[(AgentKey, Option<AgentKey>)]) {
+        if notices.is_empty() {
+            return;
+        }
+        let tags: Vec<String> = notices
+            .iter()
+            .flat_map(|(key, lead)| std::iter::once(key.tag()).chain(lead.as_ref().map(AgentKey::tag)))
+            .collect();
+        let computers: Vec<String> = {
+            let use_state = self.computer_use.lock().expect("computer use");
+            use_state.peers.keys().cloned().collect()
+        };
+        for computer in computers {
+            for tags in tags.chunks(wire::MAX_CLEAR_TAGS) {
+                self.tell(
+                    &computer,
+                    CoreMessage::NoticeClear {
+                        tags: tags.to_vec(),
+                    },
+                );
+            }
+        }
     }
 
     /// One `agent_notice` frame for this machine's windows.
@@ -903,6 +955,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::notifier::ringing;
     use hide_core::agent_state::push::NoticeState;
 
     /// A line of 내 차례 as the notifier rings it.
@@ -942,7 +995,7 @@ mod tests {
 
     fn rung(notices: &DesktopNotices, notice: &Notice, at: Instant) -> (Placed, Option<Value>) {
         let mut frames = notices.subscribe();
-        let placed = notices.ring(notice, &agent(), at);
+        let placed = notices.ring(&ringing(notice, &agent()), at);
         let frame = frames
             .try_recv()
             .ok()
@@ -1108,8 +1161,13 @@ mod tests {
         agent().key
     }
 
-    fn keys(fell: Vec<(Notice, Notice)>) -> Vec<AgentKey> {
-        fell.into_iter().map(|(notice, _)| notice.key).collect()
+    /// The rings placed again that are the phones' now.
+    fn keys(placed: Vec<(Ring, Placed)>) -> Vec<AgentKey> {
+        placed
+            .into_iter()
+            .filter(|(_, placed)| matches!(placed, Placed::Phone | Placed::Fell))
+            .map(|(ring, _)| ring.notice.key)
+            .collect()
     }
 
     /// PRD device-connect-iroh B59, B71: with no one at this machine a new
@@ -1128,7 +1186,7 @@ mod tests {
         let at = Instant::now();
 
         assert_eq!(
-            notices.ring(&agent(), &agent(), at),
+            notices.ring(&ringing(&agent(), &agent()), at),
             Placed::Computer("macbook".into())
         );
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 0)]);
@@ -1160,7 +1218,7 @@ mod tests {
         // its seat, and one nothing can be written to is passed over.
         notices.peer_seat("macbook", used(0));
         others.unreachable.lock().unwrap().insert("macbook".into());
-        assert_eq!(notices.ring(&agent(), &agent(), at), Placed::Phone);
+        assert_eq!(notices.ring(&ringing(&agent(), &agent()), at), Placed::Phone);
         assert_eq!(others.taken(), []);
     }
 
@@ -1173,7 +1231,7 @@ mod tests {
         let (notices, others) = with_others();
         notices.peer_seat("macbook", used(2));
         let at = Instant::now();
-        notices.ring(&agent(), &agent(), at);
+        notices.ring(&ringing(&agent(), &agent()), at);
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 0)]);
         notices.answered("macbook", 0, true);
         assert_eq!(notices.next_due(), None);
@@ -1184,13 +1242,13 @@ mod tests {
         notices.set(7, true);
         notices.activity(7, true);
         let mut frames = notices.subscribe();
-        assert_eq!(notices.ring(&agent(), &agent(), at), Placed::Here);
+        assert_eq!(notices.ring(&ringing(&agent(), &agent()), at), Placed::Here);
         assert!(frames.try_recv().is_ok());
         assert_eq!(others.taken(), []);
 
         // Away again, a notice waits on the other computer, which leaves.
         notices.release(7);
-        notices.ring(&agent(), &agent(), at);
+        notices.ring(&ringing(&agent(), &agent()), at);
         assert_eq!(others.taken(), [("macbook".to_owned(), "notice", 1)]);
         notices.peer_gone("macbook");
         assert!(!notices.judging());
@@ -1209,7 +1267,7 @@ mod tests {
         notices.peer_seat("macbook", used(2));
         let at = Instant::now();
         assert_eq!(
-            notices.ring(&batch(&agent(), 2), &agent(), at),
+            notices.ring(&ringing(&batch(&agent(), 2), &agent()), at),
             Placed::Computer("macbook".into())
         );
         let told = std::mem::take(&mut *others.told.lock().unwrap());
@@ -1223,13 +1281,13 @@ mod tests {
         );
 
         let mission = line(LineKind::Mission, "hide:mission", "mission-3", "question");
-        assert_eq!(notices.ring(&mission, &mission, at), Placed::Phone);
+        assert_eq!(notices.ring(&ringing(&mission, &mission), at), Placed::Phone);
         assert_eq!(others.taken(), []);
 
         // A computer of this build reads the batch whole.
         let (notices, others) = with_others();
         notices.peer_seat("windows", used(2));
-        notices.ring(&batch(&agent(), 2), &agent(), at);
+        notices.ring(&ringing(&batch(&agent(), 2), &agent()), at);
         let told = std::mem::take(&mut *others.told.lock().unwrap());
         let CoreMessage::Notice { notice, .. } = &told[0].1 else {
             panic!("a notice")
@@ -1237,6 +1295,61 @@ mod tests {
         assert_eq!(
             (notice.kind.as_deref(), notice.count),
             (Some("list"), Some(2))
+        );
+    }
+
+    /// A computer that reads no batch showed the batch's first line, under
+    /// that line's tag: the batch's close names that tag, whether the
+    /// computer had said it showed it or not; and after a restart, every
+    /// computer is told to close a notice under its own tag and its first
+    /// line's (review of #3528, R2 and R3).
+    #[test]
+    fn a_close_names_the_tag_the_computer_was_sent() {
+        let clears = |others: &Others| -> Vec<(String, Vec<String>)> {
+            std::mem::take(&mut *others.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(key, message)| match message {
+                    CoreMessage::NoticeClear { tags } => Some((key, tags)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let lead = agent();
+        let all = batch(&lead, 2);
+        for acknowledged in [false, true] {
+            let (notices, others) = with_others();
+            others.older.lock().unwrap().insert("macbook".into());
+            notices.peer_seat("macbook", used(2));
+            let at = Instant::now();
+            notices.ring(&ringing(&all, &lead), at);
+            let told = std::mem::take(&mut *others.told.lock().unwrap());
+            let CoreMessage::Notice { id, notice } = &told[0].1 else {
+                panic!("a notice")
+            };
+            assert_eq!(notice.tag(), lead.key.tag(), "it shows the first line");
+            if acknowledged {
+                notices.answered("macbook", *id, true);
+            }
+            notices.withdraw_notices(std::slice::from_ref(&all.key));
+            assert_eq!(
+                clears(&others),
+                [("macbook".to_owned(), vec![lead.key.tag()])],
+                "acknowledged: {acknowledged}"
+            );
+        }
+
+        let (notices, others) = with_others();
+        notices.peer_seat("macbook", used(2));
+        notices.peer_seat("windows", used(9));
+        notices.withdraw_restored(&[(all.key.clone(), Some(lead.key.clone()))]);
+        let mut told = clears(&others);
+        told.sort();
+        assert_eq!(
+            told,
+            [
+                ("macbook".to_owned(), vec![all.key.tag(), lead.key.tag()]),
+                ("windows".to_owned(), vec![all.key.tag(), lead.key.tag()]),
+            ]
         );
     }
 

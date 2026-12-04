@@ -3026,7 +3026,7 @@ fn notice_pass(
     unix_ms: u64,
 ) -> Option<Judged> {
     use crate::desktop_notices::Placed;
-    use crate::notifier::{Ring, Went, record_sent, record_withdrawn};
+    use crate::notifier::record_withdrawn;
     let mut judged = Judged::default();
     // The list as it is now comes first: what left it is withdrawn wherever
     // it went, a notice handed to another computer included, before anything
@@ -3035,10 +3035,14 @@ fn notice_pass(
     // 2026-12-04).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
     let mut computers = Vec::new();
+    let mut restored = Vec::new();
     for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
         record_withdrawn(withdrawn);
         if withdrawn.went.computer {
             computers.push(withdrawn.key.clone());
+            if withdrawn.restored {
+                restored.push((withdrawn.key.clone(), withdrawn.lead.clone()));
+            }
         }
         if withdrawn.went.phone {
             judged.seen.insert(withdrawn.key.clone());
@@ -3046,65 +3050,63 @@ fn notice_pass(
         }
     }
     desktop.withdraw_notices(&computers);
+    desktop.withdraw_restored(&restored);
+    let always = phone_mode == Some(PushMode::Always);
     // What another computer was handed and did not take by now goes to its
-    // next place (B71), if its line still stands.
-    for (notice, lead) in desktop.expire(at, |key| notifier.stands(key)) {
-        let ring = Ring {
-            rows: vec![notice.key.clone()],
-            notice,
-            lead,
-            age: None,
-        };
-        if phone_mode.is_some() {
-            record_sent("phone", &ring);
-            notifier.went(
-                &ring.notice.key,
-                Went {
-                    computer: false,
-                    phone: true,
-                },
-            );
-            judged.rings.push(PhoneRing {
-                notice: ring.notice,
-                lead: ring.lead,
-                placed: true,
-            });
-        }
+    // next place (B71), if its line still stands. A phone that is sent
+    // every ring already has it.
+    for (ring, placed) in desktop.expire(at, |key| notifier.stands(key)) {
+        let phone = phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
+        deliver(notifier, &mut judged, ring, &placed, phone, true);
     }
     let Some(pass) = pass else {
         return (!judged.rings.is_empty()).then_some(judged);
     };
-    let always = phone_mode == Some(PushMode::Always);
     for ring in pass.rings {
-        let placed = desktop.ring(&ring.notice, &ring.lead, at);
-        let computer = match &placed {
-            Placed::Here => {
-                record_sent("desktop", &ring);
-                true
-            }
-            Placed::Computer(_) => {
-                record_sent("computer", &ring);
-                true
-            }
-            Placed::Phone | Placed::Fell | Placed::Nowhere => false,
-        };
-        let fell = placed == Placed::Fell;
-        let phone = phone_mode.is_some() && (placed == Placed::Phone || fell || always);
-        if phone {
-            record_sent("phone", &ring);
-        } else if !computer {
-            record_sent("none", &ring);
-        }
-        notifier.went(&ring.notice.key, Went { computer, phone });
-        if phone {
-            judged.rings.push(PhoneRing {
-                notice: ring.notice,
-                lead: ring.lead,
-                placed: fell,
-            });
-        }
+        let placed = desktop.ring(&ring, at);
+        let phone = phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
+        deliver(notifier, &mut judged, ring, &placed, phone, placed == Placed::Fell);
     }
     (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
+}
+
+/// Records where one ring went, each place on its own record (rule 5), and
+/// hands the phones theirs; `placed` on a phone ring sends it though the
+/// phones rest.
+fn deliver(
+    notifier: &mut crate::notifier::Notifier,
+    judged: &mut Judged,
+    ring: crate::notifier::Ring,
+    placed: &crate::desktop_notices::Placed,
+    phone: bool,
+    sent_anyway: bool,
+) {
+    use crate::desktop_notices::Placed;
+    use crate::notifier::{Went, record_sent};
+    let computer = match placed {
+        Placed::Here => {
+            record_sent("desktop", &ring);
+            true
+        }
+        Placed::Computer(_) => {
+            record_sent("computer", &ring);
+            true
+        }
+        Placed::Phone | Placed::Fell | Placed::Nowhere => false,
+    };
+    if phone {
+        record_sent("phone", &ring);
+    } else if !computer {
+        record_sent("none", &ring);
+    }
+    notifier.went(&ring.notice.key, Went { computer, phone });
+    if phone {
+        judged.rings.push(PhoneRing {
+            notice: ring.notice,
+            lead: ring.lead,
+            placed: sent_anyway,
+        });
+    }
 }
 
 /// A Mobile over a bare core in `directory`, for tests that drive it directly.
@@ -3179,6 +3181,7 @@ pub(super) fn test_mobile_from(
 mod tests {
     use super::*;
     use crate::desktop_notices::DesktopNotices;
+    use crate::notifier::ringing;
     use hide_core::agent_state::phone::project;
 
     /// The automations and missions the core counts as the operator's turn
@@ -3493,6 +3496,83 @@ mod tests {
         assert_eq!(desktop.next_due(), None, "and is no longer waited on");
     }
 
+    /// Rule 5 on every hand-over: a batch another computer did not take is
+    /// recorded at each place it goes next, the next computer, this machine
+    /// or the phones, with its true size and its age as of then.
+    #[test]
+    fn a_notice_not_taken_is_recorded_wherever_it_goes_next() {
+        use crate::notifier::SENT;
+        let sends = |run: &mut dyn FnMut()| {
+            SENT.with(|sent| sent.borrow_mut().clear());
+            run();
+            SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
+                .into_iter()
+                .map(|record| {
+                    (
+                        record["channel"].as_str().unwrap().to_owned(),
+                        record["batch"].as_u64().unwrap(),
+                        record["age_ms"].as_u64(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Next goes: another computer, this machine, the phones.
+        for next in ["computer", "desktop", "phone"] {
+            let mut notices = notifier();
+            let desktop = DesktopNotices::new();
+            desktop.set_computers(Arc::new(Taking));
+            desktop.peer_seat("macbook", in_use());
+            if next == "computer" {
+                desktop.peer_seat(
+                    "windows",
+                    hide_core::notice_place::Seat {
+                        input: Some(std::time::Duration::from_secs(30)),
+                        ..in_use()
+                    },
+                );
+            }
+            let at = std::time::Instant::now();
+            let unix_ms = now_ms();
+            let mut judge = |current: &Projection, at, unix_ms| {
+                notice_pass(
+                    &mut notices,
+                    Some(PushMode::AppClosed),
+                    &desktop,
+                    &turn_list(current),
+                    true,
+                    at,
+                    unix_ms,
+                )
+            };
+            judge(&roots(2, 0), at, unix_ms);
+            judge(&roots(2, 2), at, unix_ms);
+            let rang = at + crate::notifier::SETTLE;
+            let first = sends(&mut || {
+                judge(&roots(2, 2), rang, unix_ms + 3_000);
+            });
+            assert_eq!(first.len(), 1, "{next}: {first:?}");
+            assert_eq!((first[0].0.as_str(), first[0].1), ("computer", 2));
+            let age = first[0].2.expect("the lines' age");
+            if next == "desktop" {
+                desktop.set(7, true);
+                desktop.activity(7, true);
+            }
+            let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+            let retried = sends(&mut || {
+                judge(&roots(2, 2), late, unix_ms + 8_000);
+            });
+            assert_eq!(
+                retried,
+                [(
+                    next.to_owned(),
+                    2,
+                    Some(age + hide_core::notice_place::TAKEN_WITHIN.as_millis() as u64)
+                )],
+                "{next}"
+            );
+        }
+    }
+
     /// `count` root agents of one project, the first `asking` of them
     /// waiting on the operator.
     fn roots(count: usize, asking: usize) -> Projection {
@@ -3547,7 +3627,7 @@ mod tests {
             };
             let notice = hide_core::agent_state::push::agent_notice(&key, agent);
             assert!(matches!(
-                desktop.ring(&notice, &notice, at),
+                desktop.ring(&ringing(&notice, &notice), at),
                 crate::desktop_notices::Placed::Computer(_)
             ));
         }
