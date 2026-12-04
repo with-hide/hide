@@ -1,21 +1,27 @@
-//! What Desk's agent opens for the operator with `hide file open`: the file
-//! goes in front of the desk of the thread whose seat asked (PRD
-//! desk-own-desk D-13, B35; operator decision 2026-12-04), as a press in that
-//! thread opens it. Whether the desk is drawn is the window's: a window
-//! showing that thread's desk shows it for the open (`desk_view.opened`), and
-//! one on another screen or another thread moves nothing. `hide diff open` is refused Desk: Desk's
-//! desk has no diff tab, and the core reads a diff only for the checkout in
-//! front (`changes_request`).
+//! What Desk's agent opens for the operator with `hide file open` and
+//! `hide browser open`: the file, or the page, goes in front of the desk of
+//! the thread whose seat asked (PRD desk-own-desk D-13, B35; operator
+//! decision 2026-12-04), as a press in that thread opens it. Whether the desk
+//! is drawn is the window's: a window showing that thread's desk shows it for
+//! the open (`desk_view.opened`), and one on another screen or another thread
+//! moves nothing. `hide diff open` is refused Desk: Desk's desk has no diff
+//! tab, and the core reads a diff only for the checkout in front
+//! (`changes_request`).
 //!
-//! The path is checked as an agent's `file_open` is: it must sit inside a
-//! checkout Hide shows on a connected machine, by whole path segments, and
-//! that checkout's own host reads it there (`ActionSource::read`) before it
-//! opens, so a link out of the checkout or a missing file is refused before
-//! anything moves.
+//! A file, and an HTML file opened as its page (a `file:` address), is
+//! checked as an agent's `file_open` is: it must sit inside a checkout Hide
+//! shows on a connected machine, by whole path segments, and that checkout's
+//! own host reads it there (`ActionSource::read`) before it opens, so a link
+//! out of the checkout or a missing file is refused before anything moves;
+//! the page then loads from that checkout on its machine. A page at any
+//! other address loads on the core's machine, where Desk runs, as an address
+//! the operator types on Desk's desk does. Either is Desk's agent's open for
+//! the operator to look at, as its file is, and no agent drives it.
 
 use std::collections::VecDeque;
 
 use crate::runtime::Runtime;
+use crate::runtime::desk::views::PageRefused;
 use crate::runtime::workspace_control::{DESK_REFUSAL, path_within};
 use crate::workspace_control::{
     Action, ActionMaterial, ActionPreparation, ActionResult, ActionSource, Context, Refusal,
@@ -25,10 +31,20 @@ use crate::workspace_control::{
 /// the file again, which brings its tab in front as before.
 const OPENS_ANSWERED: usize = 16;
 
-/// The answers to the recent opens, each by the request id that made it.
+/// The answers to the recent opens, each with the caller and the open that
+/// made it.
 #[derive(Default)]
 pub(super) struct DeskOpens {
-    answered: VecDeque<(String, u64)>,
+    answered: VecDeque<Answered>,
+}
+
+/// One open's answer, kept by the request that made it: Desk's agent on its
+/// machine, in its grant, and what it opened.
+struct Answered {
+    device_id: String,
+    grant: u64,
+    action: Action,
+    answer: ActionResult,
 }
 
 /// `hide diff open` from Desk: Desk's desk has no diff tab.
@@ -52,10 +68,70 @@ const CHECKOUT_UNAVAILABLE: Refusal = Refusal {
     next_action: "Reconnect the machine that holds the project and retry",
 };
 
-/// The file `action` opens, or the refusal for any other Workspace action.
-fn file_of(action: &Action) -> Result<&str, Refusal> {
+const INVALID_ADDRESS: Refusal = Refusal {
+    reason: "invalid_address",
+    next_action: "Use an http or https address, or the absolute path of an HTML file inside a project Hide shows",
+};
+
+/// A file Desk's desk did not take after its host read it.
+const FILE_REFUSED: Refusal = Refusal {
+    reason: "desk_open_refused",
+    next_action: "Desk's desk could not take it (no room, or it could not be read); ask the operator to close a tab, then open it again",
+};
+
+/// A page Desk's desk did not take, by its own reason: Desk's agent reads
+/// it here, and the operator's window shows nothing for it, since the
+/// operator did not ask (design principle 13); the core's log has it. A full
+/// desk is no reason: the tab looked at longest ago leaves to make room.
+fn page_refused(refused: PageRefused) -> Refusal {
+    Refusal {
+        reason: refused.reason,
+        next_action: "Desk's desk did not take the page; tell the operator it was refused and why",
+    }
+}
+
+/// What Desk's agent asks to show the operator.
+enum Shown<'a> {
+    /// `hide file open`: the file, in the app's file view.
+    File(&'a str),
+    /// `hide browser open` of an HTML file (a `file:` address): its page,
+    /// with the address's query or fragment.
+    FilePage(String, &'a str),
+    /// `hide browser open` of any other address: its page.
+    Address(&'a str),
+}
+
+impl Shown<'_> {
+    /// The file a checkout's host reads before it opens; an address has none.
+    fn path(&self) -> Option<&str> {
+        match self {
+            Self::File(path) => Some(*path),
+            Self::FilePage(path, _) => Some(path.as_str()),
+            Self::Address(_) => None,
+        }
+    }
+}
+
+/// What `action` shows, or the refusal for any other Workspace action. A
+/// page's own new target or area is a window gateway's, never Desk's.
+fn shown_of(action: &Action) -> Result<Shown<'_>, Refusal> {
     match action {
-        Action::OpenFile { path } => Ok(path),
+        Action::OpenFile { path } => Ok(Shown::File(path)),
+        Action::OpenBrowser {
+            url,
+            area_id: None,
+            new_target: false,
+        } => {
+            if !crate::view_layout::browser_address(url) {
+                return Err(INVALID_ADDRESS);
+            }
+            if !hide_platform::path::is_file_url(url) {
+                return Ok(Shown::Address(url));
+            }
+            hide_platform::path::from_file_url(url)
+                .map(|(path, suffix)| Shown::FilePage(path, suffix))
+                .ok_or(INVALID_ADDRESS)
+        }
         Action::OpenDiff { .. } => Err(DIFF_UNSUPPORTED),
         _ => Err(DESK_REFUSAL),
     }
@@ -118,19 +194,26 @@ impl Runtime {
         }
     }
 
-    fn desk_open_result(&self, request_id: &str, id: u64) -> ActionResult {
+    /// The answer to an open: a file's names the open (`desk-open-<n>`), a
+    /// page's its display and load, which `hide browser open` prints.
+    fn desk_open_result(&self, request_id: &str, page: Option<(String, u64)>) -> ActionResult {
+        let (view_id, load) = match page {
+            Some((display, load)) => (display, Some(load)),
+            None => (format!("desk-open-{}", self.desk.views_opened), None),
+        };
         ActionResult {
             context: crate::desk::desk_context(self.node.as_str()),
             request_id: request_id.to_owned(),
             changed: true,
-            view_id: format!("desk-open-{id}"),
+            view_id,
             area_id: None,
-            load: None,
+            load,
         }
     }
 
-    /// The read that checks Desk's open on its checkout's host, or the
-    /// answer an open with the same request id already has.
+    /// The read that checks Desk's open on its checkout's host, nothing for
+    /// an address, or the answer an open with the same request id already
+    /// has.
     pub(in crate::runtime) fn desk_prepare_open(
         &mut self,
         device_id: &str,
@@ -140,29 +223,30 @@ impl Runtime {
         action: &Action,
     ) -> Result<ActionPreparation, Refusal> {
         self.desk_open_caller(device_id, grant, expected)?;
-        let path = file_of(action)?;
-        if let Some(open) = self.desk_open_by_request(request_id) {
-            return Ok(ActionPreparation::Cached(Ok(
-                self.desk_open_result(request_id, open)
-            )));
+        let shown = shown_of(action)?;
+        if let Some(answer) = self.desk_open_by_request(device_id, grant, request_id, action) {
+            return Ok(ActionPreparation::Cached(answer));
         }
+        let Some(path) = shown.path() else {
+            return Ok(ActionPreparation::Ready);
+        };
         let target = self.desk_open_target(path)?;
         let local = target.device_id == self.node.as_str();
         let (root, channel) = self
             .document_source(&target.workspace_id, &target.checkout_id)
             .map_err(|_| CHECKOUT_UNAVAILABLE)?;
-        Ok(ActionPreparation::Read(ActionSource::file(
-            root,
-            (target.workspace_id, target.checkout_id),
-            channel,
-            path.to_owned(),
-            false,
-            local,
-        )))
+        let checkout = (target.workspace_id, target.checkout_id);
+        Ok(ActionPreparation::Read(match shown {
+            Shown::File(_) => {
+                ActionSource::file(root, checkout, channel, path.to_owned(), false, local)
+            }
+            _ => ActionSource::browser(root, checkout, channel, path.to_owned(), local),
+        }))
     }
 
-    /// Opens Desk's file in front of Desk's desk once its host has read it.
-    /// The same request id asked again answers the open already made.
+    /// Opens Desk's file or page in front of Desk's desk once its host has
+    /// read the file, if any. The same request id asked again answers the
+    /// open already made.
     pub(in crate::runtime) fn desk_commit_open(
         &mut self,
         device_id: &str,
@@ -173,19 +257,27 @@ impl Runtime {
         material: Result<Option<ActionMaterial>, Refusal>,
     ) -> Result<ActionResult, Refusal> {
         self.desk_open_caller(device_id, grant, expected)?;
-        let path = file_of(action)?;
-        if let Some(open) = self.desk_open_by_request(request_id) {
-            return Ok(self.desk_open_result(request_id, open));
+        let shown = shown_of(action)?;
+        if let Some(answer) = self.desk_open_by_request(device_id, grant, request_id, action) {
+            return answer;
         }
-        let material = material?.ok_or(CHECKOUT_UNAVAILABLE)?;
+        let material = material?;
         // The catalog may have moved while the host read the file.
-        let target = self.desk_open_target(path)?;
+        let read = match shown.path() {
+            Some(path) => Some((
+                self.desk_open_target(path)?,
+                material.ok_or(CHECKOUT_UNAVAILABLE)?,
+            )),
+            None => None,
+        };
         if !self.desk_views_on() {
             return Err(Refusal {
                 reason: "desk_off",
                 next_action: "Desk is switched off; the operator turns it on in Settings",
             });
         }
+        let device = read.as_ref().map(|(target, _)| target.device_id.clone());
+        let worked_in = read.as_ref().map(|(target, _)| target.workspace_id.clone());
         // It lands on the desk of the thread whose seat asked, the room's
         // when no thread sits there (operator decision 2026-12-04). A refusal
         // is the agent's to read, and neither counts as an open nor stands
@@ -193,37 +285,69 @@ impl Runtime {
         let thread = self.desk_grant_thread(grant);
         let slot = crate::desk::DeskSlot::of_thread(thread);
         let key = self.desk_key(slot);
-        let Some(view) =
-            self.desk_open_read_file(&key, &target.workspace_id, &target.checkout_id, material)
-        else {
-            return Err(Refusal {
-                reason: "desk_open_refused",
-                next_action: "Desk's desk could not take the file (no room, or it could not be read); ask the operator to close a tab, then open it again",
-            });
-        };
+        let view = match (&shown, read) {
+            (Shown::File(_), Some((target, material))) => self
+                .desk_open_read_file(&key, &target.workspace_id, &target.checkout_id, material)
+                .ok_or(FILE_REFUSED),
+            // The page of the file its host read, by its real path in the
+            // checkout, loading from that checkout on its machine.
+            (Shown::FilePage(_, suffix), Some((target, material))) => self
+                .desk_place_file_page(
+                    key.clone(),
+                    &target.workspace_id,
+                    &target.checkout_id,
+                    Some(&target.device_id),
+                    &material.path,
+                    suffix,
+                )
+                .map_err(page_refused),
+            (Shown::Address(url), _) => self
+                .desk_place_page(key.clone(), url, None)
+                .map_err(page_refused),
+            // A file's open always has its host's read (`Shown::path`).
+            (_, None) => Err(CHECKOUT_UNAVAILABLE),
+        }?;
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
         let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
         self.mark_view_unseen(&key, &view);
-        // The thread worked in the project whose checkout holds what its bot
-        // opened, recorded once (operator decision 2026-12-04).
-        if let Some(thread) = thread {
-            self.desk_thread_worked_in(thread, &target.workspace_id);
+        // The thread worked in the project whose checkout holds the file or
+        // page its bot opened, recorded once; an address names no project
+        // (operator decision 2026-12-04).
+        if let (Some(thread), Some(project)) = (thread, worked_in.as_deref()) {
+            self.desk_thread_worked_in(thread, project);
         }
-        let id = self.note_desk_agent_open(slot);
+        self.note_desk_agent_open(slot);
+        let page = match shown {
+            Shown::File(_) => None,
+            _ => {
+                let load = self
+                    .desk_views_at(&key)
+                    .and_then(|layout| layout.display(&view))
+                    .map_or(0, |display| display.load);
+                Some((view, load))
+            }
+        };
+        let answer = self.desk_open_result(request_id, page);
         let answered = &mut self.desk.opens.answered;
         if answered.len() >= OPENS_ANSWERED {
             answered.pop_front();
         }
-        answered.push_back((request_id.to_owned(), id));
+        answered.push_back(Answered {
+            device_id: device_id.to_owned(),
+            grant,
+            action: action.clone(),
+            answer: answer.clone(),
+        });
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
             "kind": "desk.open",
-            "open": id,
-            "device": target.device_id,
+            "open": self.desk.views_opened,
+            "page": !matches!(shown, Shown::File(_)),
+            "device": device,
         }));
-        Ok(self.desk_open_result(request_id, id))
+        Ok(answer)
     }
 
     fn desk_open_caller(
@@ -242,12 +366,28 @@ impl Runtime {
         Ok(())
     }
 
-    fn desk_open_by_request(&self, request_id: &str) -> Option<u64> {
-        self.desk
-            .opens
-            .answered
-            .iter()
-            .find(|(asked, _)| asked == request_id)
-            .map(|(_, id)| *id)
+    /// The answer the same caller's open with `request_id` already has, or
+    /// its refusal when that request opened something else, as a pane's
+    /// action with a reused request id is refused.
+    fn desk_open_by_request(
+        &self,
+        device_id: &str,
+        grant: u64,
+        request_id: &str,
+        action: &Action,
+    ) -> Option<Result<ActionResult, Refusal>> {
+        let kept = self.desk.opens.answered.iter().find(|kept| {
+            kept.device_id == device_id
+                && kept.grant == grant
+                && kept.answer.request_id == request_id
+        })?;
+        Some(if kept.action == *action {
+            Ok(kept.answer.clone())
+        } else {
+            Err(Refusal {
+                reason: "request_id_reused",
+                next_action: "Use a new request ID for a different action",
+            })
+        })
     }
 }

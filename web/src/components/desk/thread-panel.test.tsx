@@ -251,9 +251,11 @@ it("keeps two bots of one name apart, joins one writer's next letter with a grou
   await shown({}, 0);
   // Two bots named alike each head what they wrote, each by its own face.
   expect(heads()).toEqual([["bot", "배포 점검"], ["agent", "Claude Code"], ["session", "리뷰어"], ["agent", "Claude Code"], ["bot", "배포 점검"], ["bot", "배포 점검"], ["agent", "Claude Code"]]);
-  // A second letter from one session joins its message with the room a second post of mine takes in a bot's thread.
+  // A second letter from one session joins its message on the same rail as the first (the activity lines' option B),
+  // the rail keeping the room between the two so its line runs on unbroken.
   const joined = container.querySelector<HTMLElement>('[data-desk-message="session"][data-desk-message-grouped="true"]')!;
-  expect(joined.classList.contains("pt-sm")).toBe(true);
+  expect(joined.querySelector("[data-conversation-letter]")?.getAttribute("data-rail-link")).toBe("up");
+  expect(joined.classList.contains("pt-sm")).toBe(false);
   expect(joined.classList.contains("pt-lg")).toBe(false);
   // The pointer over the joined letter lights its whole message, its head too, and nothing else (operator 2026-12-04).
   await act(async () => { joined.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })); });
@@ -1271,6 +1273,81 @@ it("tells parts apart by what they lead to, not by how they are drawn or typed",
   // Two sessions that ended under one name are two sessions; one View opened under two spellings is one output.
   expect(container.querySelectorAll('[data-desk-hide-part="spawn"]')).toHaveLength(2);
   expect(container.querySelectorAll("[data-desk-output]")).toHaveLength(1);
+});
+
+// The activity lines, option B (operator 2026-12-04, Doop page `Activity lines 12-04`): the steps of one message stand
+// on one rail at its words' left edge, each with its mark, the words break the rail, the operator's words have none, and a
+// session's end stands as a check in that session's own message, which does not name it again.
+it("draws a message's steps on one rail its words break, and a session's end as a check in that session's message", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "서명부터" } };
+  const ended = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "✓ release-check" }, _meta: { hide: { notice: { name: "release-check", stopped: false, reason: null } } } };
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("1.3.1 서명 확인해 줘"),
+      thought, shell("c1", "codesign -dv Hide.app"), shell("c2", "spctl -a Hide.app"), shell("s1", "hide agent spawn --name release-check"),
+      said("세션 하나를 띄웠어요"),
+      shell("c3", "ls"),
+      ended,
+      said("서명이 codesign 단계에서 깨져 있었어요"),
+    ],
+    parts: { s1: { kind: "spawn", name: "release-check", agent_id: "agent-11", intent: null } },
+    sessions: {},
+  });
+  const rail = (message: Element) => Array.from(message.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink]);
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
+  // The operator's words stand on no rail.
+  expect(messages.filter((one) => one.dataset.deskMessage === "me").flatMap(rail)).toEqual([]);
+  // The agent's message: a thought, the run's counts and the new session on one rail, then the words, then one step alone.
+  expect(messages.filter((one) => one.dataset.deskMessage === "agent").flatMap(rail)).toEqual([
+    ["step", "down"], ["step", "up down"], ["agent", "up"],
+    ["step", "alone"],
+  ]);
+  // Each step's line has no kind icon of its own; the rail's mark leads it.
+  expect(container.querySelector("[data-desk-message] [data-tool-mark]")).toBeNull();
+  // The end is a check in release-check's own message, whose head names it, so the node says only how it ended.
+  const end = container.querySelector<HTMLElement>('[data-desk-message="session"] [data-conversation-end]')!;
+  expect(end.dataset.railMark).toBe("done");
+  expect(end.querySelector("[data-end-session]")).toBeNull();
+  expect(end.closest("[data-desk-message]")?.querySelector("[data-desk-message-head] b")?.textContent).toBe("release-check");
+  // The new session still goes to its session on a press.
+  expect(container.querySelector('[data-desk-hide-part="spawn"] button')?.getAttribute("aria-label")).toBe("Open release-check");
+});
+
+it("reaches an ended session from its message's head, and draws the sessions and projects words and letters name as chips", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  const fromChild = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from: "release-check", kind: "report" } } });
+  const ended = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "✓ release-check" }, _meta: { hide: { notice: { name: "release-check", stopped: false, reason: null } } } };
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("`@session(w1:p7 release-check)`와 @project(/repo repo) 확인해 줘"),
+      shell("c1", "ls"),
+      said("`@session(w1:p7 release-check)`에 맡겼어요"),
+      fromChild("@session(w1:p9 리뷰어)에게도 알렸어요"),
+      ended,
+    ],
+    parts: {},
+    sessions: {},
+  });
+  // Each row stands in its writer's message, one element per row.
+  const rows = (writer: string) => Array.from(container.querySelectorAll<HTMLElement>(`[data-desk-message="${writer}"]`));
+  const one = (writer: string, selector: string) => rows(writer).map((row) => row.querySelector<HTMLElement>(selector)).find(Boolean) ?? null;
+  // The operator's words draw the session and the project they spell as chips with no mentions list, the quoted one too.
+  expect(one("me", "[data-desk-thread-words] [data-desk-session-chip]")?.textContent).toBe("release-check");
+  expect(one("me", '[data-desk-thread-words] [data-mention-chip="project"]')?.textContent).toContain("repo");
+  expect(one("me", "[data-desk-thread-words]")?.textContent).not.toMatch(/@session\(|@project\(|`/);
+  // The agent's words and the child's letter draw the sessions they spell as chips, the quoted one too.
+  expect(one("agent", "[data-conversation-text] [data-desk-session-chip]")?.textContent).toBe("release-check");
+  expect(one("agent", "[data-conversation-text]")?.textContent).not.toContain("@session(");
+  expect(one("session", "[data-conversation-letter] [data-desk-session-chip]")?.textContent).toBe("리뷰어");
+  // The end stands in the child's message without its name; the message's head is the chip that goes to the session.
+  expect(one("session", "[data-conversation-end]")).not.toBeNull();
+  expect(one("session", "[data-conversation-end] [data-end-session]")).toBeNull();
+  const head = one("session", "[data-desk-message-head] button")!;
+  expect(head.textContent).toBe("release-check");
+  await act(async () => head.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "release-check" }));
 });
 
 it("names the call still running whatever it was: a command under any input word, a search by its term, a read by its file", async () => {
