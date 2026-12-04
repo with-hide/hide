@@ -86,7 +86,12 @@ impl Parent {
     /// while the send only moves the highlight (every key but Enter, Esc and
     /// Ctrl-C), whose keys are kept for the one that answers. The oldest pane
     /// goes past [`MOVES`], and a prompt's oldest keys past as many.
-    fn answer_keys(&mut self, pane: &str, prompt: Option<u64>, pressed: &[PaneKey]) -> Option<Vec<PaneKey>> {
+    fn answer_keys(
+        &mut self,
+        pane: &str,
+        prompt: Option<u64>,
+        pressed: &[PaneKey],
+    ) -> Option<Vec<PaneKey>> {
         let mut keys = match self.moves.iter().position(|(held, _, _)| held == pane) {
             Some(at) => match self.moves.remove(at) {
                 (_, held, keys) if held == prompt => keys,
@@ -120,7 +125,10 @@ impl Parent {
 /// agent's key table reads them as (`operator_input::chosen`) on the ask the
 /// prompt showed when the send was admitted, else picked, or refused by Esc
 /// or Ctrl-C (operator 2026-12-04: a line says what was chosen, never a key).
-fn answered_as(offered: &crate::pane_command::Offered, keys: &[PaneKey]) -> (crate::model::DeskAnswered, String) {
+fn answered_as(
+    offered: &crate::pane_command::Offered,
+    keys: &[PaneKey],
+) -> (crate::model::DeskAnswered, String) {
     use crate::model::DeskAnswered;
     use crate::operator_input::Ask;
     let names: Vec<&str> = keys.iter().map(|key| key.name()).collect();
@@ -128,10 +136,12 @@ fn answered_as(offered: &crate::pane_command::Offered, keys: &[PaneKey]) -> (cra
         let choice = crate::operator_input::chosen(&offered.agent_kind, ask, &names)?;
         Some(match ask {
             Ask::Question(_) => {
-                let words = choice
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|place| Some(format!("{place}. {}", offered.choices.get(place.checked_sub(1)?)?)));
+                let words = choice.parse::<usize>().ok().and_then(|place| {
+                    Some(format!(
+                        "{place}. {}",
+                        offered.choices.get(place.checked_sub(1)?)?
+                    ))
+                });
                 (DeskAnswered::Chose, words.unwrap_or_default())
             }
             Ask::PlanApproval if choice == "approve" => (DeskAnswered::Approved, String::new()),
@@ -440,7 +450,11 @@ impl Runtime {
         let (sent, answered) = match sent {
             (Some(text), _) if !text.is_empty() => (text.to_owned(), None),
             (_, pressed) => {
-                let Some(keys) = self.desk.parent.answer_keys(pane, answer.state_change, pressed) else {
+                let Some(keys) = self
+                    .desk
+                    .parent
+                    .answer_keys(pane, answer.state_change, pressed)
+                else {
                     return false;
                 };
                 let (answered, words) = answered_as(&answer.offered, &keys);
@@ -3556,7 +3570,11 @@ pub(super) mod tests {
         assert!(answer(1, &question, (None, &[PaneKey::Enter])));
         assert!(answer(2, &plan, (None, &[PaneKey::Down, PaneKey::Enter])));
         assert!(answer(3, &plan, (None, &[PaneKey::Esc])));
-        assert!(answer(4, &permission, (None, &[PaneKey::Down, PaneKey::Enter])));
+        assert!(answer(
+            4,
+            &permission,
+            (None, &[PaneKey::Down, PaneKey::Enter])
+        ));
         assert!(answer(5, &permission, (None, &[PaneKey::Esc])));
         // A move in a prompt that moved on counts for nothing in the next.
         assert!(!answer(6, &question, (None, &[PaneKey::Down])));
@@ -3565,7 +3583,11 @@ pub(super) mod tests {
         // stay as typed.
         assert!(answer(8, &unknown, (None, &[PaneKey::Enter])));
         assert!(answer(9, &unknown, (None, &[PaneKey::CtrlC])));
-        assert!(answer(10, &unknown, (Some("다시 해 줘"), &[PaneKey::Enter])));
+        assert!(answer(
+            10,
+            &unknown,
+            (Some("다시 해 줘"), &[PaneKey::Enter])
+        ));
         let lines: Vec<(String, Option<crate::model::DeskAnswered>)> = bot
             .runtime
             .desk
@@ -3603,7 +3625,10 @@ pub(super) mod tests {
     fn the_highlight_moves_kept_are_capped_oldest_first() {
         let mut parent = Parent::default();
         for pane in 0..=MOVES {
-            assert_eq!(parent.answer_keys(&format!("w1:p{pane}"), Some(1), &[PaneKey::Down]), None);
+            assert_eq!(
+                parent.answer_keys(&format!("w1:p{pane}"), Some(1), &[PaneKey::Down]),
+                None
+            );
         }
         assert_eq!(parent.moves.len(), MOVES);
         assert!(parent.moves.iter().all(|(pane, _, _)| pane != "w1:p0"));
@@ -3611,7 +3636,9 @@ pub(super) mod tests {
         for _ in 0..MOVES {
             parent.answer_keys(pane, Some(1), &[PaneKey::Up]);
         }
-        let keys = parent.answer_keys(pane, Some(1), &[PaneKey::Enter]).unwrap();
+        let keys = parent
+            .answer_keys(pane, Some(1), &[PaneKey::Enter])
+            .unwrap();
         assert_eq!(keys.len(), MOVES + 1);
         assert!(keys[..MOVES].iter().all(|key| *key == PaneKey::Up));
         assert!(parent.moves.iter().all(|(held, _, _)| held != pane));

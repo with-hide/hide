@@ -450,11 +450,16 @@ impl Offered {
             AgentDemand::Approval => Some(Asking::Approval),
             _ => None,
         };
-        let content = row.user_turn.as_ref().and_then(|fact| fact.content.as_ref());
+        let content = row
+            .user_turn
+            .as_ref()
+            .and_then(|fact| fact.content.as_ref());
         Self {
             agent_kind: row.agent_kind.clone(),
             ask: crate::operator_input::ask_of(asking, row.user_turn.as_ref()),
-            choices: content.map(|content| content.choices().to_vec()).unwrap_or_default(),
+            choices: content
+                .map(|content| content.choices().to_vec())
+                .unwrap_or_default(),
         }
     }
 }

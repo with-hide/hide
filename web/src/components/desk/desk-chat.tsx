@@ -76,11 +76,11 @@ export function MarkedText({ text, mentions = NO_MENTIONS, pressOf }: { text: st
  */
 export function useMentionChips(text: string, mentions: readonly DeskMention[], pressOf?: MentionPress): { text: string; chips: MarkdownChip[] } {
   const bridge = useSessionChipBridge();
-  return useMemo(() => {
-    const shown = unquotedMentions(text);
-    const chips = textMentions(shown, mentions).map((mention) => ({ token: markedMention(mention), node: bridge(<DeskMentionChip mention={mention} onPress={pressOf?.(mention)} />) }));
-    return { text: shown, chips };
-  }, [text, mentions, pressOf, bridge]);
+  const shown = useMemo(() => unquotedMentions(text), [text]);
+  // Kept while the words name the same mentions, so a live answer's chunk that names none anew rebuilds no chip.
+  const found = useSameList(textMentions(shown, mentions), markedMention);
+  const chips = useMemo(() => found.map((mention) => ({ token: markedMention(mention), node: bridge(<DeskMentionChip mention={mention} onPress={pressOf?.(mention)} />) })), [found, pressOf, bridge]);
+  return { text: shown, chips };
 }
 
 /**
