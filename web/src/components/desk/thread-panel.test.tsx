@@ -1310,6 +1310,38 @@ it("draws a message's steps on one rail its words break, and a session's end as 
   expect(container.querySelector('[data-desk-hide-part="spawn"] button')?.getAttribute("aria-label")).toBe("Open release-check");
 });
 
+it("reaches an ended session from its message's head, and draws the sessions words and letters name as chips", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  const fromChild = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from: "release-check", kind: "report" } } });
+  const ended = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "✓ release-check" }, _meta: { hide: { notice: { name: "release-check", stopped: false, reason: null } } } };
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("확인해 줘"),
+      shell("c1", "ls"),
+      said("`@session(w1:p7 release-check)`에 맡겼어요"),
+      fromChild("@session(w1:p9 리뷰어)에게도 알렸어요"),
+      ended,
+    ],
+    parts: {},
+    sessions: {},
+  });
+  // Each row stands in its writer's message, one element per row.
+  const rows = (writer: string) => Array.from(container.querySelectorAll<HTMLElement>(`[data-desk-message="${writer}"]`));
+  const one = (writer: string, selector: string) => rows(writer).map((row) => row.querySelector<HTMLElement>(selector)).find(Boolean) ?? null;
+  // The agent's words and the child's letter draw the sessions they spell as chips, the quoted one too.
+  expect(one("agent", "[data-conversation-text] [data-desk-session-chip]")?.textContent).toBe("release-check");
+  expect(one("agent", "[data-conversation-text]")?.textContent).not.toContain("@session(");
+  expect(one("session", "[data-conversation-letter] [data-desk-session-chip]")?.textContent).toBe("리뷰어");
+  // The end stands in the child's message without its name; the message's head is the chip that goes to the session.
+  expect(one("session", "[data-conversation-end]")).not.toBeNull();
+  expect(one("session", "[data-conversation-end] [data-end-session]")).toBeNull();
+  const head = one("session", "[data-desk-message-head] button")!;
+  expect(head.textContent).toBe("release-check");
+  await act(async () => head.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "release-check" }));
+});
+
 it("names the call still running whatever it was: a command under any input word, a search by its term, a read by its file", async () => {
   const { container } = await mount();
   useShellStore.setState({ agents: [workingRow()] });

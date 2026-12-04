@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { NewSessionLine } from "./new-session-line";
-import { RailEnd, RailLetter, railLinks, RailRun, RAIL_ALONE } from "./rail";
+import { onRail, RailEnd, RailLetter, railLinks, RailRun, RAIL_ALONE } from "./rail";
 import { conversationTurns, type Letter, type ToolRun } from "./rows";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -42,6 +42,13 @@ describe("railLinks", () => {
       { above: false, below: true },
       { above: true, below: false },
     ]);
+  });
+});
+
+describe("onRail", () => {
+  it("puts a new session and a mission on the rail and keeps a plan and an opened output off it, as they are drawn", () => {
+    const part = (kind: string) => onRail({ kind: "part", line: { kind: "hide", id: kind, part: { kind } } } as unknown as Parameters<typeof onRail>[0]);
+    expect(["spawn", "mission", "plan", "view"].map(part)).toEqual([true, true, false, false]);
   });
 });
 
