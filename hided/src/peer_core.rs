@@ -1475,6 +1475,9 @@ impl Computers for PeerCore {
         PeerKey::from_hex(key)
             .ok()
             .and_then(|key| {
+                if !matches!(message, CoreMessage::Notice { .. }) {
+                    return self.out(&key);
+                }
                 lock(&self.open)
                     .get(&key)?
                     .iter()
@@ -2430,12 +2433,15 @@ mod tests {
         within("the Mac's seat on the PC", pair.pc_desktop.judge_wanted()).await;
 
         assert_eq!(pair.pc_desktop.phone_paired("Pixel"), 1);
-        let frame: Value = serde_json::from_str(
-            &within("the new phone on the Mac", mac_windows.recv())
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let frame = within("the new phone on the Mac", async {
+            loop {
+                let frame: Value = serde_json::from_str(&mac_windows.recv().await.unwrap()).unwrap();
+                if frame["payload"]["phones"].is_array() {
+                    break frame;
+                }
+            }
+        })
+        .await;
         assert_eq!(
             frame["payload"]["phones"],
             json!([{

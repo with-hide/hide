@@ -607,9 +607,9 @@ pub(super) mod tests {
         with_notice_state(
             &mut payload,
             vec![
-                "hide:list|z".repeat(40),
-                "hide:list|y".repeat(40),
-                "hide:list|w".repeat(40),
+                "hide:list|z".repeat(45),
+                "hide:list|y".repeat(45),
+                "hide:list|w".repeat(45),
             ],
         );
         assert_eq!(payload["notice_state"]["complete"], true);
