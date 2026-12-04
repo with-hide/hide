@@ -152,6 +152,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       <SidebarBots tiles={SCENE_TILES} selected={null} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       <ul className="py-xs">
         {[...asks].sort((a, b) => a.since_unix_ms - b.since_unix_ms).map((ask) => <SidebarDeskAskRow key={ask.thread} ask={{ ...ask, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
+        {/* A line the operator read, resting in 쉬는 중: its turn mark dimmed and its line grey. */}
+        {asks[0] ? <SidebarDeskAskRow key="rest" ask={{ ...asks[0], thread: -1, device_id: "local" }} rest inset="var(--spacing-md)" actions={actions} /> : null}
       </ul>
     </aside>
   ) : state === "settings" ? (
