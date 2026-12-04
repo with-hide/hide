@@ -5,8 +5,9 @@ import { SPAWNS, startRooms, type AgentRunner } from "./hide-bot-stack";
 import { screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
-// and hided: `+` beside 봇 makes a bot whose tile opens its own room, with 개요
-// at the right saying it has gathered nothing (B4, B7, B21); and a thread that
+// and hided: `+` beside 봇 makes a bot, its settings standing at the room's
+// right, whose tile opens its own room, with 개요 at the right saying it has
+// gathered nothing (B4, B7, B21; drawing ⑪); and a thread that
 // started sessions keeps `답글 n` at the strip's left while its session tabs
 // slide under it, the chosen one sliding into sight (B39), gathers what its
 // sessions opened on one line under the replies tab (B47), and opens a chip of
@@ -26,8 +27,10 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
   try {
     await expect(page.locator("[data-sidebar-bot]")).toHaveCount(1);
     await page.locator("[data-sidebar-bots-add]").click();
-    await expect(page.locator("[data-bot-settings]")).toBeVisible();
+    // The settings stand at the room's right, under `‹ 개요`, not over the room (drawing ⑪).
+    await expect(room(page).locator('[data-bot-settings="create"]')).toBeVisible();
     await page.locator("[data-bot-settings-name]").fill("Release");
+    await screenshot(page, "hide-bot-rooms-settings");
     await page.locator("[data-bot-settings-save]").click();
     await expect(page.locator("[data-bot-settings]")).toHaveCount(0);
 
