@@ -1694,7 +1694,8 @@ pub enum DeskTurnLine {
     /// line shows (`crate::desk::kept_call`). Or where the agent's
     /// background work started or ended, as its own record says it: the
     /// session reader's `bg:<task>` update, which no ACP stream carries
-    /// (`crate::desk::kept_mark`).
+    /// (`crate::desk::kept_mark`). An `agent_message_chunk` here is
+    /// the agent's progress before a call, kept at its place on the rail.
     Tool { at: usize, call: serde_json::Value },
     /// A thought the agent showed, its pieces joined and cut at
     /// `crate::desk::MAX_THOUGHT_BYTES`.
@@ -1708,6 +1709,14 @@ impl DeskTurnLine {
     pub fn at(&self) -> usize {
         match self {
             Self::Tool { at, .. } | Self::Thought { at, .. } | Self::Item { at, .. } => *at,
+        }
+    }
+
+    pub(crate) fn rebase(&mut self, start: usize) {
+        match self {
+            Self::Tool { at, .. } | Self::Thought { at, .. } | Self::Item { at, .. } => {
+                *at = at.saturating_sub(start);
+            }
         }
     }
 

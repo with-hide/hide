@@ -1181,11 +1181,165 @@ fn an_antigravity_step_from_the_sdk_is_left_out_whatever_its_text() {
     std::fs::write(&placed.path, session).unwrap();
     let page = placed.read(None).unwrap();
     assert_eq!(user_texts(&page), before);
-    // The sample already holds notices agy appended to the operator's request.
     assert_eq!(
         page.skipped.get("injected").copied(),
-        left_out.map(|count| count + 1)
+        Some(left_out.unwrap_or(0) + 1)
     );
+}
+
+#[test]
+fn native_program_notices_are_counted_in_diagnostics_and_left_out_of_conversation() {
+    thread_local! {
+        static NOTICES: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    assert!(hide_platform::diagnostic::install(|line| {
+        if line["kind"] == "session_thread.program_notice" {
+            NOTICES.with(|notices| notices.borrow_mut().push(line));
+        }
+    }));
+    let extension = json!({"type": "custom_message", "id": "0a01234f", "parentId": "0a01234e",
+        "timestamp": "2026-10-30T12:40:00Z", "customType": "extension", "content": "Extension notice", "display": true});
+    let custom = json!({"type": "custom", "id": "0a012350", "parentId": "0a01234f",
+        "timestamp": "2026-10-30T12:40:01Z", "customType": "extension", "data": {"message": "Program state"}});
+    let cases = [
+        (
+            SessionFormat::Claude,
+            vec![
+                json!({"type": "system", "subtype": "informational", "level": "warning", "content": "Claude can't use thinking from another organization."}),
+                json!({"type": "assistant", "message": {"id": "synthetic", "role": "assistant", "model": "<synthetic>",
+                "content": [{"type": "text", "text": "Program error"}]}}),
+            ],
+        ),
+        (
+            SessionFormat::Codex,
+            vec![
+                json!({"type": "event_msg", "payload": {"type": "warning", "message": "Program warning"}}),
+                json!({"type": "event_msg", "payload": {"type": "error", "message": "Program error", "codex_error_info": null}}),
+                json!({"type": "event_msg", "payload": {"type": "deprecation_notice", "summary": "Deprecated option", "details": null}}),
+                json!({"jsonrpc": "2.0", "method": "configWarning", "params": {"summary": "Configuration warning"}}),
+                json!({"jsonrpc": "2.0", "method": "deprecationNotice", "params": {"summary": "Deprecated option"}}),
+            ],
+        ),
+        (SessionFormat::Pi, vec![extension.clone(), custom.clone()]),
+        (SessionFormat::Omp, vec![extension, custom]),
+        (
+            SessionFormat::Antigravity,
+            vec![
+                json!({"type": "SYSTEM_MESSAGE", "step_index": 900, "status": "DONE",
+                "created_at": "2026-10-30T12:40:00Z", "content": "<SYSTEM_MESSAGE>Program notice</SYSTEM_MESSAGE>"}),
+            ],
+        ),
+        (
+            SessionFormat::Grok,
+            vec![
+                json!({"method": "_x.ai/session/update", "params": {"sessionId": "s", "update": {
+                    "sessionUpdate": "retry_state", "type": "retrying", "attempt": 1, "max_retries": 3, "reason": "Program retry", "error_type": "other"
+                }}}),
+            ],
+        ),
+    ];
+    for (format, records) in cases {
+        let placed = placed(format);
+        let tail = placed.read(None).unwrap().end;
+        NOTICES.with(|notices| notices.borrow_mut().clear());
+        append(&placed.path, &records);
+        let page = placed.read_from(&tail).unwrap();
+        assert!(page.updates.is_empty(), "{format:?}");
+        assert!(!page.skipped.contains_key("program_notice"), "{format:?}");
+        NOTICES.with(|notices| {
+            let lines = notices.borrow();
+            assert_eq!(lines.len(), 1, "{format:?}");
+            assert_eq!(lines[0]["agent"], placed.agent.as_str());
+            assert_eq!(lines[0]["count"], records.len());
+            assert!(lines[0].get("content").is_none(), "{format:?}");
+        });
+    }
+}
+
+#[test]
+fn native_reader_keeps_the_tool_between_progress_and_the_closing_reply() {
+    const PROGRESS: &str = "The session id was `agent-56611`; send to it by name.";
+    const CLOSING: &str = "편지를 보냈어요.";
+    let claude = |id: &str, content: Value| json!({"type": "assistant", "uuid": id, "message": {"id": id, "role": "assistant", "content": content}});
+    let codex = |phase: &str, text| {
+        json!({"type": "response_item", "payload": {"type": "message", "role": "assistant", "phase": phase,
+            "content": [{"type": "output_text", "text": text}]}})
+    };
+    let pi = |id: &str, parent: &str, content: Value| {
+        json!({"type": "message", "id": id, "parentId": parent, "timestamp": "2026-10-30T12:40:00Z",
+            "message": {"role": "assistant", "content": content}})
+    };
+    let grok = |update| json!({"method": "session/update", "params": {"sessionId": "s", "update": update}});
+    let text = |text| json!({"type": "text", "text": text});
+    let pi_turn = vec![
+        pi(
+            "0a100001",
+            "0a100000",
+            json!([text(PROGRESS), {"type": "toolCall", "id": "call_letter", "name": "bash", "arguments": {"command": "hide letter send agent-56611 --body hi"}}]),
+        ),
+        pi("0a100002", "0a100001", json!([text(CLOSING)])),
+    ];
+    let cases = [
+        (
+            SessionFormat::Claude,
+            vec![
+                claude(
+                    "interim",
+                    json!([text(PROGRESS), {"type": "tool_use", "id": "toolu_letter", "name": "Bash", "input": {"command": "hide letter send agent-56611 --body hi"}}]),
+                ),
+                claude("final", json!([text(CLOSING)])),
+            ],
+        ),
+        (
+            SessionFormat::Codex,
+            vec![
+                codex("commentary", PROGRESS),
+                json!({"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "id": "call_letter", "command": "hide letter send agent-56611 --body hi", "exit_code": 0}}}),
+                codex("final_answer", CLOSING),
+            ],
+        ),
+        (SessionFormat::Pi, pi_turn.clone()),
+        (SessionFormat::Omp, pi_turn),
+        (
+            SessionFormat::Antigravity,
+            vec![
+                json!({"type": "PLANNER_RESPONSE", "source": "MODEL", "step_index": 901, "status": "DONE", "content": PROGRESS,
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "hide letter send agent-56611 --body hi"}}]}),
+                json!({"type": "SYSTEM_MESSAGE", "source": "SYSTEM_SDK", "step_index": 902, "status": "DONE", "content": "<SYSTEM_MESSAGE>Program notice</SYSTEM_MESSAGE>"}),
+                json!({"type": "GENERIC", "source": "MODEL", "step_index": 903, "status": "DONE", "content": "Command exited with code 0."}),
+                json!({"type": "PLANNER_RESPONSE", "source": "MODEL", "step_index": 904, "status": "DONE", "content": CLOSING}),
+            ],
+        ),
+        (
+            SessionFormat::Grok,
+            vec![
+                grok(json!({"sessionUpdate": "agent_message_chunk", "content": text(PROGRESS)})),
+                grok(
+                    json!({"sessionUpdate": "tool_call", "toolCallId": "call_letter", "kind": "execute", "title": "hide letter send agent-56611 --body hi", "status": "completed"}),
+                ),
+                grok(json!({"sessionUpdate": "agent_message_chunk", "content": text(CLOSING)})),
+            ],
+        ),
+    ];
+    for (format, records) in cases {
+        let placed = placed(format);
+        let tail = placed.read(None).unwrap().end;
+        append(&placed.path, &records);
+        let page = placed.read_from(&tail).unwrap();
+        let updates = json_of(&page);
+        let sequence: Vec<_> = updates
+            .iter()
+            .filter_map(|update| match update["sessionUpdate"].as_str() {
+                Some("agent_message_chunk") => update["content"]["text"].as_str(),
+                Some("tool_call") => Some("tool call"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sequence, [PROGRESS, "tool call", CLOSING], "{format:?}");
+        if format == SessionFormat::Antigravity {
+            assert!(!page.skipped.contains_key("result_order_mismatch"));
+        }
+    }
 }
 
 /// A letter's line says whom it came from: the envelope's sender, or the

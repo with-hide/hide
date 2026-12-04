@@ -398,6 +398,24 @@ impl Runtime {
         }
     }
 
+    /// The default project of thread `thread`'s bot, while it is a
+    /// registered project of this machine, where a seat runs: what its
+    /// seat's hooks are answered for (ADR 0068). None for a bot with no
+    /// project, or one whose project is gone or on another machine.
+    fn desk_thread_project(&self, thread: u64) -> Option<&crate::model::WorkspaceSnapshot> {
+        let named = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.bot.as_deref());
+        let bot = self.desk.bots.list.get(self.desk.bots.owner(named))?;
+        let project = &bot.project.as_ref()?.id;
+        let node = self.node.as_str();
+        self.catalog_workspaces().find(|workspace| {
+            workspace.registered && workspace.device_id == node && workspace.id == *project
+        })
+    }
+
     /// Where a Hide Bot thread's session works when its spawn names no
     /// project (B9): a project the operator's newest message in the thread,
     /// the one being answered, names with `@`, else its bot's default
@@ -462,6 +480,32 @@ impl Runtime {
                 named.next().filter(|_| named.next().is_none())
             })
             .map(|bot| bot.id.clone())
+    }
+
+    /// The checkout the hooks of the seat holding `grant` are answered for
+    /// (ADR 0068): the project folder of its thread's bot's default project,
+    /// while that is a registered project of this machine, where a seat
+    /// runs. None for a bot with no project, one whose project is gone or on
+    /// another machine, and a grant no seat holds: its hooks then get what an
+    /// agent outside every project gets.
+    pub(crate) fn desk_seat_context(
+        &self,
+        grant: u64,
+    ) -> Option<crate::workspace_control::Context> {
+        if !self.desk_grant_live(grant) {
+            return None;
+        }
+        let workspace = self.desk_thread_project(self.desk_grant_thread(grant)?)?;
+        let checkout = workspace
+            .checkouts
+            .iter()
+            .find(|checkout| checkout.path == workspace.path)?;
+        Some(crate::workspace_control::Context {
+            device_id: workspace.device_id.clone(),
+            workspace_id: workspace.id.clone(),
+            checkout_id: checkout.id.clone(),
+            checkout_path: checkout.path.clone(),
+        })
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage

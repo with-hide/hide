@@ -44,9 +44,11 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             user(id, origin, content, thread);
         }
         Some("SYSTEM_MESSAGE") => {
-            thread.end_turn();
-            if !background_ends(content, thread) {
-                thread.user(id, Origin::Injected, [Part::Text(content)]);
+            if content.contains(TASK_OPEN) {
+                thread.end_turn();
+                background_ends(content, thread);
+            } else {
+                thread.skip("program_notice");
             }
         }
         Some("PLANNER_RESPONSE") => {
@@ -102,11 +104,8 @@ const LOG: &str = "\nLog: ";
 /// The message agy hands the agent when a background task ends,
 /// `content=Task id "<id>" finished with result:` or `… was canceled with
 /// result:`, then the task's text and its log's path: one end line each.
-/// Whether the message held any.
-fn background_ends(content: &str, thread: &mut Thread) -> bool {
-    let mut any = false;
+fn background_ends(content: &str, thread: &mut Thread) {
     for rest in content.split(TASK_OPEN).skip(1) {
-        any = true;
         let Some((task, rest)) = rest.split_once('"') else {
             thread.skip("agy_background_end_unknown");
             continue;
@@ -144,7 +143,6 @@ fn background_ends(content: &str, thread: &mut Thread) -> bool {
         end.exit_code = exit_code;
         thread.background_end(end);
     }
-    any
 }
 
 /// agy wraps the operator's words in `<USER_REQUEST>` and appends its own
@@ -159,7 +157,7 @@ fn user(id: Option<&str>, origin: Origin, content: &str, thread: &mut Thread) {
     };
     thread.user(id, origin, [Part::Text(request.trim())]);
     if !rest.trim().is_empty() {
-        thread.user(id, Origin::Injected, [Part::Text(rest.trim())]);
+        thread.skip("program_notice");
     }
 }
 
