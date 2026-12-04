@@ -263,9 +263,6 @@ struct Judged {
     rings: Vec<PhoneRing>,
     /// The notices that close, by key.
     seen: BTreeSet<AgentKey>,
-    /// How many lines 내 차례 has as this pass read it, which each notice
-    /// carries for the phone's app icon number (`push::with_lines`).
-    lines: usize,
 }
 
 /// One ring for the phones.
@@ -2817,7 +2814,7 @@ impl Mobile {
             tokio::task::spawn_blocking(move || save.run());
         }
         if let Some(judged) = judged {
-            self.deliver(judged, current);
+            self.deliver(judged.rings, judged.seen, current);
         }
     }
 
@@ -2827,10 +2824,13 @@ impl Mobile {
     /// opens no line an agent row does not carry is sent none of those
     /// (`store::Opens`). `seen` are the notices that close: they ride as
     /// tags to close on each phone's next push, and none of them is sent or
-    /// held from now on (`LiveNotices`). Each notice carries how many lines
-    /// 내 차례 has (`lines`).
-    fn deliver(self: &Arc<Self>, judged: Judged, projection: &Projection) {
-        let Judged { rings, seen, lines } = judged;
+    /// held from now on (`LiveNotices`).
+    fn deliver(
+        self: &Arc<Self>,
+        rings: Vec<PhoneRing>,
+        seen: BTreeSet<AgentKey>,
+        projection: &Projection,
+    ) {
         let (targets, subject) = {
             let mut inner = self.lock();
             let ids: Vec<String> = inner
@@ -2893,7 +2893,6 @@ impl Mobile {
                         if let Some(agent) = projection.find(&notice.key) {
                             push::with_ask(&mut payload, agent);
                         }
-                        push::with_lines(&mut payload, lines);
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
                             route: route.clone(),
@@ -3028,10 +3027,7 @@ fn notice_pass(
 ) -> Option<Judged> {
     use crate::desktop_notices::Placed;
     use crate::notifier::{Ring, Went, record_sent, record_withdrawn};
-    let mut judged = Judged {
-        lines: list.len(),
-        ..Judged::default()
-    };
+    let mut judged = Judged::default();
     // The list as it is now comes first: what left it is withdrawn wherever
     // it went, a notice handed to another computer included, before anything
     // that computer did not take is placed again, so a line answered in the

@@ -40,11 +40,8 @@ fn notice(pane: &str) -> push::Notice {
 /// placed on the phones by the place rule, and the panes whose notices close.
 fn deliver(mobile: &Arc<Mobile>, notices: Vec<push::Notice>, closed: &[&str]) {
     mobile.deliver(
-        Judged {
-            rings: rings(notices, &BTreeSet::new()),
-            seen: closed.iter().map(|pane| key(pane)).collect(),
-            lines: 0,
-        },
+        rings(notices, &BTreeSet::new()),
+        closed.iter().map(|pane| key(pane)).collect(),
         &Projection::default(),
     );
 }
@@ -448,14 +445,11 @@ async fn placed_through_a_hold() {
     // them the place rule gave the phones.
     let send = |panes: &[&str], placed: &[&str]| {
         mobile.deliver(
-            Judged {
-                rings: rings(
-                    panes.iter().map(|pane| notice(pane)).collect(),
-                    &placed.iter().map(|pane| key(pane)).collect(),
-                ),
-                seen: BTreeSet::new(),
-                lines: 0,
-            },
+            rings(
+                panes.iter().map(|pane| notice(pane)).collect(),
+                &placed.iter().map(|pane| key(pane)).collect(),
+            ),
+            BTreeSet::new(),
             &Projection::default(),
         );
     };
@@ -713,7 +707,7 @@ impl RestFixture {
         );
         drop(inner);
         if let Some(judged) = judged {
-            mobile.deliver(judged, projection);
+            mobile.deliver(judged.rings, judged.seen, projection);
         }
     }
 
@@ -1206,29 +1200,6 @@ fn a_line_the_phones_never_got_sends_them_no_close() {
             serde_json::from_slice(&fixture.phone_key.take().unwrap().decrypt(&body)).unwrap();
         assert_eq!(received["clear"], json!([]));
         assert!(fixture.take().is_empty());
-    });
-}
-
-/// The phone's app shows 내 차례's number on its icon: each notice carries
-/// how many lines 내 차례 has when it leaves, the ones rung before included
-/// (mission-126 phone-clear).
-#[test]
-fn a_notice_carries_how_many_lines_needs_you_has() {
-    with_runtime(async {
-        let mut fixture = RestFixture::new(1).await;
-        let t = std::time::Instant::now();
-        fixture.pass(&roots(3, &[0, 1, 2], &[]), t).await;
-        fixture.mobile.config.desktop.activity(1, false);
-        // One line already stands in 내 차례, rung on the computer.
-        fixture.pass(&roots(3, &[0, 1], &[]), t).await;
-        fixture.pass(&roots(3, &[0], &[]), t).await;
-        fixture
-            .pass(&roots(3, &[0], &[]), t + crate::notifier::SETTLE)
-            .await;
-        let (_, _, body) = fixture.received.try_recv().unwrap();
-        let received: Value =
-            serde_json::from_slice(&fixture.phone_key.take().unwrap().decrypt(&body)).unwrap();
-        assert_eq!(received["needs_you_lines"], json!(2));
     });
 }
 
