@@ -234,15 +234,16 @@ function TurnRowButton({ paneId, request, state }: { paneId: string; request: No
 /**
  * The children button on the pane's head while the View menu turns the turn
  * row off, before the head's tools, so a parent adds no row over the terminal
- * in that mode; one line and two lines keep it at their row's left.
+ * in that mode; one line and two lines keep it at their row's left. A head
+ * with no turn row under it, a Desk session's, holds it in every mode.
  */
-export function PaneHeadChildren({ paneId, actions }: { paneId: string; actions: Actions }) {
+export function PaneHeadChildren({ paneId, actions, turnRow = true }: { paneId: string; actions: Actions; /** A turn row under the head holds the button while the mode draws one. */ turnRow?: boolean }) {
   const { t } = useInterfaceTranslation();
   const mode = usePaneTurnRowMode();
   const agents = usePaneAgents();
   const { children, devices } = usePaneChildren(paneId, agents);
   const self = agentsByPane(agents).get(paneId);
-  if (mode !== "off" || !self || (!children && !self.subagents)) return null;
+  if ((turnRow && mode !== "off") || !self || (!children && !self.subagents)) return null;
   const connection = children?.unavailableDevice ? notConnectedText(devices?.status?.remote, devices?.navigator?.devices, children.unavailableDevice, t) : null;
   return <PaneTreeButton paneId={paneId} parent={self} children={children} agents={agents} actions={actions} connection={connection} />;
 }

@@ -489,9 +489,20 @@ test("terminal HTML opens a rendered page and right-click offers actions for the
   await screenshot(page, "terminal-html-menu");
   await page.getByRole("menuitem", { name: "Open source", exact: true }).click();
   await expect(page.locator('[data-view-tab-bar] [role="tab"][data-tab-kind="file"][aria-label*="report.HTML"]')).toBeVisible();
+  // One tab for the file: its page turned into its source in place.
+  await expect(viewTab(page, "Terminal HTML")).toHaveCount(0);
   await expect(page.locator(".cm-activeLine").first()).toHaveText("<h1>Rendered terminal report</h1>");
   await screenshot(page, "terminal-html-source");
   await nativeCapture("terminal-html-source-native");
+  // The View's 서식 | 원문 switch turns the same tab back to the page and to the source again.
+  const sourceTab = page.locator('[data-view-tab-bar] [role="tab"][data-tab-kind="file"][aria-label*="report.HTML"]');
+  const turned = page.locator(`[data-view-tab-bar] [role="tab"][data-display="${await sourceTab.getAttribute("data-display")}"]`);
+  await page.locator('[data-document-form="source"]').click();
+  await expect(turned).toHaveAttribute("data-tab-kind", "browser");
+  await expect(sourceTab).toHaveCount(0);
+  await page.locator('[data-browser-display] [data-document-form="formatted"]').click();
+  await expect(turned).toHaveAttribute("data-tab-kind", "file");
+  await expect(page.locator('[data-view-tab-bar] [role="tab"][data-tab-kind="browser"]')).toHaveCount(0);
 
   point = await pointOf(page, paneId, "HTML source label", { offset: 2 });
   await hoverLink(page, paneId, point);
@@ -526,11 +537,15 @@ test("terminal HTML opens a rendered page and right-click offers actions for the
   await expect(page.getByRole("menuitem", { name: "Copy path", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   expect(sent.get("terminal_mouse.press") ?? 0).toBe(clicks);
-  // Only Open source revealed and only the first click opened a page: a
-  // right-click opens nothing, also on Windows, where the menu comes after
-  // the button's release (with-hide/hide-private#252).
-  expect(sent.get("reveal_path")).toBe(1);
-  expect(sent.get("browser_open")).toBe(1);
+  // Only the first click and Open source opened the file, each as the one
+  // reveal_path any file of the checkout sends, the core opening its page
+  // and then turning that tab into its source, and the switch turned it with
+  // view_show_as alone: a right-click opens nothing,
+  // also on Windows, where the menu comes after the button's release
+  // (with-hide/hide-private#252).
+  expect(sent.get("reveal_path")).toBe(2);
+  expect(sent.get("view_show_as")).toBe(2);
+  expect(sent.get("browser_open") ?? 0).toBe(0);
 });
 
 // hide-private issue 312: a URL exactly as wide as the pane that ends

@@ -1245,6 +1245,7 @@ impl Runtime {
                 path,
                 preview,
                 beside,
+                None,
             ),
             // The read failed before anything moved, so every display keeps
             // what it shows (B15).
@@ -1270,21 +1271,33 @@ impl Runtime {
         path: &str,
         preview: bool,
         beside: bool,
+        turn: Option<&str>,
     ) -> bool {
         self.reconcile_view_displays();
         let key = key.clone();
         let place = self.front_place(&key);
         let origin = self.desk_origin(&key, workspace_id, checkout_id);
-        if !self.admit_view_open_from(
-            &key,
-            &place,
-            origin.as_ref(),
-            path,
-            DisplayKind::File,
-            None,
-            preview,
-            beside,
-        ) {
+        // An HTML file has one View: its source takes the place of its page
+        // there, as the View's switch turns it (`html_views`).
+        let turn = turn.map(str::to_owned).or_else(|| {
+            (!beside)
+                .then(|| self.html_view_of(&key, &place, origin.as_ref(), path))
+                .flatten()
+                .filter(|(_, form)| *form == super::html_views::HtmlForm::Page)
+                .map(|(id, _)| id)
+        });
+        if turn.is_none()
+            && !self.admit_view_open_from(
+                &key,
+                &place,
+                origin.as_ref(),
+                path,
+                DisplayKind::File,
+                None,
+                preview,
+                beside,
+            )
+        {
             return false;
         }
         // The Explorer shows the Workspace's own tree, which holds no file of
@@ -1292,7 +1305,7 @@ impl Runtime {
         if self.workspace_key(workspace_id, checkout_id).as_ref() == Some(&key) {
             self.snapshot.ui_state.selected_path = Some(path.to_owned());
         }
-        let replace = self.new_tab_target(&key, &place, beside);
+        let replace = turn.or_else(|| self.new_tab_target(&key, &place, beside));
         match prepared {
             super::editor::PreparedFileTab::Open(tab_id) => {
                 self.place_document(
@@ -1756,7 +1769,19 @@ impl Runtime {
             // The read belongs to the empty tab captured at open. A close or
             // navigation meanwhile must never overwrite the operator's newer work.
             let placed = self.change_view_layout(key, place, |layout, stamp| {
-                if !layout.display(id).is_some_and(Display::is_new_tab) {
+                // Or the page of this HTML file, which its source turns into.
+                let page_of_it = |display: &Display| {
+                    display.kind == DisplayKind::Browser
+                        && display
+                            .url
+                            .as_deref()
+                            .and_then(crate::view_layout::file_of_page)
+                            .is_some_and(|file| file == path)
+                };
+                if !layout
+                    .display(id)
+                    .is_some_and(|display| display.is_new_tab() || page_of_it(display))
+                {
                     return Err(LayoutError::UnknownDisplay(id.to_owned()));
                 }
                 let area_id = layout
@@ -2316,18 +2341,18 @@ impl Runtime {
     /// brought forward: Desk's desk opening a session's page (PRD
     /// desk-own-desk D-12). The page keeps the machine and checkout it came
     /// from (`origin`, D-10), whose loopback and files it loads from as the
-    /// session's own page does. A refusal is the window's error to show.
+    /// session's own page does. A refusal is its caller's to show, or not.
     pub(super) fn open_browser_at(
         &mut self,
         url: &str,
         key: WorkspaceKey,
         origin: Option<ViewOrigin>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<String, LayoutRefusal> {
         let workspace = ViewWorkspace {
             device_id: key.0,
             path: key.1,
         };
-        match self.place_browser(
+        self.place_browser(
             url,
             Some(workspace),
             None,
@@ -2336,13 +2361,8 @@ impl Runtime {
             false,
             crate::view_feedback::OpenedBy::Operator,
             origin,
-        ) {
-            Ok((_, display_id)) => Ok(display_id),
-            Err(refusal) => {
-                self.set_error(refusal.kind, refusal.message, false);
-                Err(refusal.kind)
-            }
-        }
+        )
+        .map(|(_, display_id)| display_id)
     }
 
     /// The receipt a sender that named its open waits for.
@@ -2618,7 +2638,7 @@ impl Runtime {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn place_browser(
+    pub(super) fn place_browser(
         &mut self,
         url: &str,
         workspace: Option<ViewWorkspace>,

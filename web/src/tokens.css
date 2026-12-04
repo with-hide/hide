@@ -63,6 +63,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--accent);
+  --color-message-hover: var(--message-hover);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -602,6 +603,7 @@
   --muted-foreground: var(--gray-53);
   --subtle-foreground: var(--gray-38);
   --accent: rgba(0, 0, 0, 0.04);
+  --message-hover: rgba(0, 0, 0, 0.02);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-56);
   --destructive-foreground: var(--gray-100);
@@ -737,6 +739,7 @@
   --muted-foreground: var(--gray-64);
   --subtle-foreground: var(--gray-82);
   --accent: rgba(255, 255, 255, 0.05);
+  --message-hover: rgba(255, 255, 255, 0.025);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-69);
   --destructive-foreground: var(--gray-17);

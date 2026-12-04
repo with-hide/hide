@@ -11892,6 +11892,12 @@
             "command": "file open",
             "options": [
                 {
+                    "name": "--source",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--repo",
                     "required": false,
                     "requires": [],
@@ -12776,7 +12782,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:7a05e4155518acb8361a25ed67811f75a0f049d614ff56b621be3bc879fe2eb3",
+    "digest": "sha256:164c28edc7f501356de5c5f893d8a04f422f7106a7cccb9350f8e25c851d56a7",
     "envelopes": {
         "access": {
             "answer": "value",
