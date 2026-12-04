@@ -53,7 +53,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     // A tree row is one line (agent-hierarchy-screens B14): the label's title says it landed.
     await expect(page.locator(`nav[data-sidebar] [data-pane="${one}"] [data-agent-title]`)).toHaveText("Agent one", { timeout: 20_000 });
 
-    // On Main, the sidebar opens Search with a recent checkout and New session.
+    // On a first-run Main with no visits, Search opens with New session.
     const field = page.locator("[data-sidebar-search]");
     await expect(field).toHaveAccessibleName(/^Search\b/);
     await field.click();
@@ -62,10 +62,10 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await expect(input).toHaveAttribute("placeholder", "Sessions, bots, threads, branches, #number…");
     await expect(page.locator("[data-palette-esc]")).toHaveText("Esc");
     await expect(page.locator("[data-cmdk]")).toHaveAttribute("data-cmdk", "open");
-    await expect(headings(page)).toHaveText([/^Continue\s*Newest first$/, "Commands"]);
+    await expect(headings(page)).toHaveText(["Commands"]);
     const recent = page.locator('[data-palette-group="recent"]');
     await expect(page.locator('[data-palette-row="command:start-agent"]')).toHaveText(/New session/);
-    await screenshot(page, "palette-dark-recent");
+    await screenshot(page, "palette-dark-empty");
 
     // Typing an agent's name brings the Agents group to the top.
     await page.keyboard.type("Agent");
