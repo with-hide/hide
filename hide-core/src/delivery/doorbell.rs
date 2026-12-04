@@ -1831,11 +1831,10 @@ fn resubmit_brief(
 
 /// The line the bell types for `letter`, naming its writer as the operator
 /// knows it: the name it registered under, else the title Hide's screens give
-/// it while its pane still hosts it, else its runtime's name. Never an id: the
-/// ledger's `wire_name` is for the letter's envelope, which a program reads,
-/// and this line is read by a person. A watch warning names the agent it
-/// watches. Memory only: the ledger is the pass's copy and the title one short
-/// look under the lock.
+/// it while its pane still hosts it, else its runtime's name. A pane whose
+/// name would read as Hide's own notice uses its registration id instead.
+/// A watch warning names the agent it watches. Memory only: the ledger is
+/// the pass's copy and the title one short look under the lock.
 fn bell_line(
     name: &str,
     letter: &Letter,
@@ -1855,19 +1854,27 @@ fn bell_line(
     })
 }
 
-/// The name a bell gives the letter's writer (`bell_line`).
+/// The name a bell gives the letter's writer (`bell_line`). A Hide identity
+/// that writes for someone, a Hide Bot thread (`hide:thread:<n>`, D-33) or an
+/// external tool (`hide:access:<tool>`), is named by its own name, as its
+/// envelope names it: the agent can answer it, and a session's conversation
+/// reads a thread's letter as that thread's bot's (operator 2026-12-04), where
+/// the runtime's name would have been `hide` for both.
 fn bell_sender(owner: &Mutex<Runtime>, ledger: &Ledger, letter: &Letter) -> String {
     let about = letter
         .watch_warning
         .as_ref()
         .map_or(&letter.sender, |warning| &warning.target);
+    if about.desk_thread_number().is_some() || about.access_connection().is_some() {
+        return about.name.clone();
+    }
     let registered = ledger
         .agents
         .iter()
         .rev()
-        .find(|record| record.actor.same_identity(about))
-        .and_then(|record| record.screen_name().map(str::to_owned));
+        .find(|record| record.actor.same_identity(about));
     registered
+        .and_then(|record| record.screen_name().map(str::to_owned))
         .or_else(|| {
             owner
                 .lock()
@@ -1875,6 +1882,13 @@ fn bell_sender(owner: &Mutex<Runtime>, ledger: &Ledger, letter: &Letter) -> Stri
                 .and_then(|guard| guard.delivery_title(about))
         })
         .filter(|name| crate::display_text::one_line(name, 1).is_some())
+        .and_then(|name| {
+            if !about.code_owned() && super::is_hide_name(&name) {
+                registered.map(|record| record.id.clone())
+            } else {
+                Some(name)
+            }
+        })
         .unwrap_or_else(|| crate::sidebar::provider_name(Some(&about.kind)))
 }
 
@@ -4753,6 +4767,50 @@ mod tests {
     }
 
     #[test]
+    fn the_bell_names_a_bot_thread_and_an_external_tool_by_their_own_names() {
+        use crate::delivery::{ledger::Ledger, mailbox};
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, sender, recipient, _) = crate::runtime::delivery::tests::fixture(root.path());
+        let ledger = Ledger::default();
+        let letter = mailbox::send(
+            &mut Ledger::default(),
+            &sender,
+            &recipient.actor,
+            "summary",
+            "\n첫 줄을 한 번 더 알려 줘",
+            "request",
+            None,
+            1,
+        )
+        .unwrap();
+        let from = |writer: crate::delivery::Actor| {
+            let mut letter = letter.clone();
+            letter.sender = writer;
+            bell_line(
+                &bell_sender(&runtime, &ledger, &letter),
+                &letter,
+                0,
+                crate::model::InterfaceLanguage::Korean,
+            )
+        };
+        let node = &sender.device_id;
+        assert_eq!(
+            from(crate::delivery::Actor::desk_thread(15, node)),
+            "🦉 hide:thread:15 요청: 첫 줄을 한 번 더 알려 줘 · hide inbox"
+        );
+        assert_eq!(
+            from(crate::delivery::Actor::access("conn-1", "Cursor", node)),
+            "🦉 hide:access:Cursor 요청: 첫 줄을 한 번 더 알려 줘 · hide inbox"
+        );
+        // The line reads back as that sender, which a session's conversation names.
+        let thread = from(crate::delivery::Actor::desk_thread(15, node));
+        assert_eq!(
+            hide_session::bell_line::bell_sender(&thread),
+            Some("hide:thread:15")
+        );
+    }
+
+    #[test]
     fn the_bell_names_the_writer_by_registration_then_title_then_runtime() {
         use crate::delivery::{ledger::Ledger, mailbox};
         let root = tempfile::tempdir().unwrap();
@@ -4849,6 +4907,23 @@ mod tests {
         assert_eq!(
             line(&ledger, &letter),
             "🦉 라벨 제목 보고: 리뷰 끝났습니다 · 외 1통 · hide inbox"
+        );
+        // A free-form title that would read as Hide's notice uses the agent's address.
+        let titled_hide: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [{"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working",
+                "state_change_seq":1,"label":{"task":"Hide"}}]
+        }))
+        .unwrap();
+        crate::runtime::delivery::tests::show_agents(&mut runtime.lock().unwrap(), titled_hide);
+        assert_eq!(
+            line(&ledger, &letter),
+            "🦉 agent-1 보고: 리뷰 끝났습니다 · 외 1통 · hide inbox"
+        );
+        // A sender registered under the old naming rule still rings as that agent.
+        ledger.agents[0].name = Some("hide".into());
+        assert_eq!(
+            line(&ledger, &letter),
+            "🦉 agent-1 보고: 리뷰 끝났습니다 · 외 1통 · hide inbox"
         );
         ledger.agents[0].name = Some("label-end-fix".into());
         // A watch warning is about the agent it watches, not its parent.

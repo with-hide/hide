@@ -10,6 +10,7 @@ import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
+import { MyFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
@@ -71,7 +72,7 @@ function BotTile({ bot }: { bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
   const dot = bot.turn ? "turn" : bot.unread ? "unread" : null;
   return (
-    <li className="relative flex min-w-0 flex-col items-center gap-sm" data-phone-bot={bot.id} data-phone-bot-dot={dot ?? undefined}>
+    <li className="relative flex min-w-0 flex-col items-center gap-md" data-phone-bot={bot.id} data-phone-bot-dot={dot ?? undefined}>
       <RowOverlayButton
         aria-label={dot === "turn" ? t("mobile.bots.turn", { name: bot.name }) : dot === "unread" ? t("mobile.bots.unread", { name: bot.name }) : t("mobile.bots.open", { name: bot.name })}
         hover={false}
@@ -83,7 +84,7 @@ function BotTile({ bot }: { bot: PhoneBot }) {
         {/* The desktop sidebar's dot (B2, B36): orange while a thread asks, blue while a reply is unread. */}
         {dot ? <span aria-hidden="true" className={cn("absolute -top-xs -right-xs size-(--size-status-mark) rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : "bg-agent-working")} /> : null}
       </span>
-      <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-subhead text-foreground wrap-anywhere">{bot.name}</span>
+      <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-micro font-medium text-foreground wrap-anywhere">{bot.name}</span>
     </li>
   );
 }
@@ -160,7 +161,7 @@ function DayCaption({ at }: { at: number }) {
   const { t, i18n } = useInterfaceTranslation();
   const today = sameDay(at, Date.now());
   return (
-    <div className="flex items-center gap-md px-xl pt-md pb-xs text-caption text-muted-foreground" data-phone-bot-day="true">
+    <div className="flex items-center gap-md px-xl pt-md pb-xs text-micro text-muted-foreground" data-phone-bot-day="true">
       <span className="shrink-0">{today ? t("desk.list.today") : formatDateTime(requireInterfaceLanguage(i18n.language), at, { month: "long", day: "numeric" })}</span>
       <span aria-hidden="true" className="h-px flex-1 bg-border" />
     </div>
@@ -187,26 +188,26 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
     ? row.line.kind === "text" ? row.line.text : t("desk.list.handed", { name: row.line.name, line: row.line.line })
     : row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t);
   return (
-    <div className="relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
+    <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
-      {row.unread ? <StatusMark mark={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-sm -translate-x-1/2 -translate-y-1/2" /> : null}
-      <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>
+      {row.unread ? <StatusMark mark={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm -translate-x-1/2 -translate-y-1/2" /> : null}
+      <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
-          <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
-          <span className="text-caption text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+          <b className="text-micro font-semibold text-foreground">{t("desk.list.me")}</b>
+          <span className="text-micro text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
         </div>
-        <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-subhead text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
-        {row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
+        <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-body text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
+        {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
         {line ? (
-          <p className="mt-xs flex min-w-0 items-center gap-sm text-body text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
+          <p className="mt-xs flex min-w-0 items-center gap-sm text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
             <StatusMark mark={row.mark} read={row.mark_read} data-phone-thread-state={row.state} />
             {row.agent ? <AgentMark kind={row.agent} className="size-(--size-tree-mark)" /> : null}
             <span className="min-w-0 truncate">{line}</span>
           </p>
         ) : null}
         {stopped || counts ? (
-          <div className="mt-sm flex min-w-0 items-center gap-md text-caption text-muted-foreground">
+          <div className="mt-sm flex min-w-0 items-center gap-md text-micro text-muted-foreground">
             {stopped ? <span className={cn("font-medium", THREAD_STATE.stopped.tone)}>{threadStateWord("stopped", null, t)}</span> : null}
             {counts ? <span data-phone-thread-replies={row.replies} data-phone-thread-sessions={row.sessions}>{counts}</span> : null}
           </div>

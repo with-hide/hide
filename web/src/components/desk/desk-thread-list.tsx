@@ -2,8 +2,8 @@
 // B5-B10, B24, B46, B52; Doop page `가독성 (Slack처럼) 12-03`, RoomPost,
 // ReplyBar and FeedDivider): one post per thread, oldest first as they were
 // posted, each with my face, `나` and when, the words and the files it
-// carried, then its reply bar: the bot's face with the agent that answered,
-// the replies, the state as a dot and Hide AI's line about the last reply.
+// carried, then its reply bar: the bot's face with a status dot, the
+// replies, the time and agent of the last reply, and Hide AI's line about it.
 // Posts minutes apart group, a day's caption heads its first post and `새 글 N`
 // the first one with an unread reply. The rows are the core's
 // (`desk_threads`); a press opens the thread at the right.
@@ -18,10 +18,10 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { mentionWords } from "../../desk";
 import { THREAD_STATE, groupsWith, sameDay, threadStateWord } from "../../deskThreads";
+import { AgentLogo } from "../../AgentLogo";
 import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
 import { cn } from "../../lib/utils";
-import { StatusMark } from "../status-mark";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
 import { Note } from "../settings-rows";
@@ -116,23 +116,25 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
-        <ReplyBar row={row} jobs={jobs} bot={bot ?? HIDE_FACE} cancelFailed={cancelFailed} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
+        <ReplyBar row={row} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
       </div>
     </div>
   );
 }
 
 /**
- * A post's reply bar (Doop ReplyBar): the bot's face with the agent that answered as its badge, `답글 n` in bold, the
- * core's status mark as a dot alone (working grey and breathing, the operator's turn orange, a seat's wait still and
- * faint with its words `대기 중 · n번째`, none at rest), a stopped thread's red `멈춤`, the last reply's time, Hide AI's
+ * A post's reply bar (Doop ReplyBar): the bot's face with the core's status
+ * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; working grey and breathing, the
+ * operator's turn orange, a seat's wait still and faint, none at rest; operator 2026-12-04), `답글 n` in bold, a seat's
+ * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time and agent logo, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press opens
  * the thread; hovered it lights with a thin edge and `›`.
  */
-function ReplyBar({ row, jobs, bot, cancelFailed, onOpen, onCancel, onFilter }: {
+function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf;
+  selected: boolean;
   cancelFailed: boolean;
   onOpen: () => void;
   onCancel?: () => void;
@@ -142,18 +144,29 @@ function ReplyBar({ row, jobs, bot, cancelFailed, onOpen, onCancel, onFilter }: 
   const preview = previewText(row, jobs, t);
   const stopped = row.state === "stopped";
   const waiting = row.state === "waiting";
+  const showReplyTime = !waiting && row.replies > 0;
   const projects = row.projects ?? [];
   return (
     <div className="group/bar pointer-events-auto relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={t("deskBots.row.open")} tabIndex={-1} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-bar-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        <BotFace bot={bot} size="bar" agent={row.agent} />
-        {row.agent ? <span className="sr-only">{agentProductName(row.agent)}</span> : null}
+        <span className="relative flex shrink-0">
+          <BotFace bot={bot} size="bar" />
+          <BotDot mark={row.mark} read={row.mark_read} className={cn("absolute -top-xxs -right-xxs ring-(length:--size-reply-bar-dot-ring)", selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent")} data-desk-thread-state={row.state} />
+        </span>
         {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
-        {row.mark !== "quiet" ? <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} /> : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
-        {row.replies > 0 ? <ThreadClock at={row.last_at_unix_ms} /> : null}
+        {showReplyTime ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="flex shrink-0 items-center gap-xxs">
+              <ThreadClock at={row.last_at_unix_ms} />
+              {row.agent ? <><AgentLogo kind={row.agent} className="size-(--size-icon-sm)!" /><span className="sr-only">{agentProductName(row.agent)}</span></> : null}
+            </span>
+            {preview ? <span aria-hidden="true">·</span> : null}
+          </>
+        ) : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
         {waiting && onCancel ? (
           <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>

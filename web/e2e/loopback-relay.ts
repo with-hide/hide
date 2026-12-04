@@ -17,7 +17,7 @@ import { WebSocket, WebSocketServer } from "ws";
  * URL, because the desktop suite loads this file as CommonJS, where `import.meta` does not parse.
  */
 const dist = path.resolve(process.cwd(), "..", "web", "phone-dist");
-const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json", ".css": "text/css", ".png": "image/png", ".woff2": "font/woff2" };
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 /** What the production relay's address is, which the page dials and the spec routes here. */
 export const PRODUCTION_RELAY = "wss://relay.withhide.dev/ws";
 /** The relay's room size (`hide-relay/src/limits.rs`). */
