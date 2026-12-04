@@ -162,15 +162,16 @@ it("shows a green unread dot alongside an open question and keeps the question's
     await click('[data-phone-tab="bots"]');
     await click('[data-phone-bot="deploy"] button');
     const thread = () => q('[data-phone-thread-row="12"]')!;
-    const left = () => thread().querySelector("[data-bot-dot]");
-    const status = () => thread().querySelector("[data-phone-thread-state]")?.getAttribute("data-mark");
-    expect(left()?.getAttribute("data-bot-dot")).toBe("unread");
+    const left = () => thread().querySelector('[data-bot-dot="unread"]');
+    const face = () => thread().querySelector('[data-bot-face-with-dot="reply"]')!;
+    const status = () => face().querySelector("[data-phone-thread-state]");
     expect(left()?.className).toContain("bg-success");
-    expect(status()).toBe("turn");
+    expect(face().querySelector("[data-bot-face]")).not.toBeNull();
+    expect(status()?.getAttribute("data-mark")).toBe("turn");
 
     await serve(BOTS);
     expect(left()).toBeNull();
-    expect(status()).toBe("turn");
+    expect(status()?.getAttribute("data-mark")).toBe("turn");
   } finally {
     await unmount();
   }

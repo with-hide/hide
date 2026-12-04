@@ -1,5 +1,5 @@
 import { UserIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -141,7 +141,9 @@ export function MyFace({ className }: { className?: string }) {
  * thread the face stands for (a reply bar's, operator 2026-12-04) in the same place and size, in that mark's own
  * colour and breath (`markLook`), dimmed when `read`; none for a thread at rest, whose mark is no dot.
  */
-export function BotDot({ dot, mark, read = false, className, ...data }: ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>) {
+type BotDotProps = ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>;
+
+export function BotDot({ dot, mark, read = false, className, ...data }: BotDotProps) {
   const look = mark === undefined ? null : markLook(mark);
   if (mark !== undefined && (look === null || !look.filled)) return null;
   return (
@@ -151,6 +153,20 @@ export function BotDot({ dot, mark, read = false, className, ...data }: ({ dot: 
         <svg viewBox="0 0 12 12" className="block size-full">
           <MarkCircle filled={look.filled} working={look.working} fullSize className={look.className} />
         </svg>
+      ) : null}
+    </span>
+  );
+}
+
+/** A bot's face and corner dot, shared by the desktop and phone tiles and reply lines. */
+export function BotFaceWithDot({ face, badge, size = "tile", className }: { face: ReactNode; badge: BotDotProps | null; size?: "tile" | "reply"; className?: string }) {
+  return (
+    <span className={cn("relative flex shrink-0", className)} data-bot-face-with-dot={size}>
+      {face}
+      {badge ? (
+        <BotDot {...badge} className={cn("absolute", size === "reply"
+          ? "-top-(--size-reply-bar-dot-ring) -right-(--size-reply-bar-dot-ring) size-(--size-status-mark) ring-(length:--size-reply-bar-dot-ring)"
+          : "-top-xxs -right-xxs", badge.className)} />
       ) : null}
     </span>
   );

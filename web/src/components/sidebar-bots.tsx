@@ -2,7 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
-import { BotDot, BotFace } from "./bot-mark";
+import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
@@ -69,11 +69,11 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
                     className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
                     {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
-                    <span className="relative flex shrink-0">
-                      <BotFace bot={bot} size="face" />
-                      {/* At work is the status mark's own grey breathing dot, over the sidebar's ground as it fades. */}
-                      {dot === "working" ? <BotDot mark="going" className="absolute -top-xxs -right-xxs bg-sidebar ring-sidebar" /> : dot ? <BotDot dot={dot} className="absolute -top-xxs -right-xxs ring-sidebar" /> : null}
-                    </span>
+                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={
+                      dot === "working" ? { mark: "going", className: "bg-sidebar ring-sidebar" }
+                        : dot ? { dot, className: "ring-sidebar" }
+                          : null
+                    } />
                     <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
                   </Button>
                 </Hint>

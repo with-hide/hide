@@ -10,7 +10,7 @@ import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
-import { BotDot, MyFace } from "../components/bot-mark";
+import { BotDot, BotFaceWithDot, MyFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
@@ -79,11 +79,7 @@ function BotTile({ bot }: { bot: PhoneBot }) {
         className="rounded-xl active:bg-accent"
         onClick={() => openBot(bot.id)}
       />
-      <span className="pointer-events-none relative">
-        <BotFace bot={bot} size="tile" />
-        {/* The desktop sidebar's dot (B2, B36): orange while a thread asks, green while a reply is unread. */}
-        {dot ? <BotDot dot={dot} className="absolute -top-xs -right-xs size-(--size-status-mark)" /> : null}
-      </span>
+      <BotFaceWithDot face={<BotFace bot={bot} size="tile" />} badge={dot ? { dot } : null} className="pointer-events-none" />
       <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-micro font-medium text-foreground wrap-anywhere">{bot.name}</span>
     </li>
   );
@@ -134,7 +130,7 @@ function BotRoom({ bot }: { bot: PhoneBot }) {
         {rows.map((row, index) => (
           <Fragment key={row.number}>
             {index === 0 || !sameDay(rows[index - 1]!.at_unix_ms, row.at_unix_ms) ? <DayCaption at={row.at_unix_ms} /> : null}
-            <ThreadRow row={row} onOpen={() => openThread(bot.id, row.number)} />
+            <ThreadRow bot={bot} row={row} onOpen={() => openThread(bot.id, row.number)} />
           </Fragment>
         ))}
       </div>
@@ -179,7 +175,7 @@ function countsText(row: Pick<PhoneThreadRow, "replies" | "sessions">, t: Return
  * unread), the core's mark for its state, the agent and the last reply's line, or the state's word while none came; then
  * `답글 n · 세션 n`. The left dot stays green while a reply is unread. An open question keeps its own status mark.
  */
-function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void }) {
+function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const counts = countsText(row, t);
   const stopped = row.state === "stopped";
@@ -200,7 +196,7 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
         {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
         {line ? (
           <p className="mt-xs flex min-w-0 items-center gap-sm text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
-            <StatusMark mark={row.mark} read={row.mark_read} data-phone-thread-state={row.state} />
+            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" badge={{ mark: row.mark, read: row.mark_read, "data-phone-thread-state": row.state }} />
             {row.agent ? <AgentMark kind={row.agent} className="size-(--size-tree-mark)" /> : null}
             <span className="min-w-0 truncate">{line}</span>
           </p>
