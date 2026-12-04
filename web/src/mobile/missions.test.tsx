@@ -421,6 +421,7 @@ it("answers a decision with one request once a marked choice is sent with 답하
     expect(page.querySelector("[data-phone-question]")!.textContent).toBe("Merge now?");
     expect(page.querySelector('[data-phone-option="1"]')!.hasAttribute("data-phone-recommended")).toBe(true);
     expect(page.querySelector('[data-mission-node="b"][data-node-yours]')).not.toBeNull();
+    expect(page.querySelector('[data-mission-node="b"]')!.querySelector('[class~="bg-mission-hold"], [class~="-top-xs"]')).toBeNull();
     // The phone's cards are the desktop's: their border says the state and 내 차례, with no dot before the title or on the corner (operator decision 2026-12-04).
     expect(page.querySelectorAll("[data-mission-node] [data-node-mark], [data-mission-report] [data-node-mark]")).toHaveLength(0);
     expect(container.querySelector("[data-phone-tabs]")).toBeNull();

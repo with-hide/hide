@@ -602,6 +602,8 @@ it("draws each card as its border and title, Hide's mark when Hide changed it, i
     expect(card(map, "raised").dataset.nodeAttention).toBe("operator");
     expect(card(map, "raised").className).toContain("border-mission-hold");
     expect(card(map, "raised").hasAttribute("data-node-yours")).toBe(true);
+    // Its thick border says the turn alone: no dot of the hold colour stands on its corner, or anywhere on it (operator decision 2026-12-04).
+    expect(card(map, "raised").querySelector('[class~="bg-mission-hold"], [class~="-top-xs"]')).toBeNull();
     expect(card(map, "asked").className).not.toContain("border-mission-hold");
     expect(card(map, "asked").hasAttribute("data-node-yours")).toBe(false);
     expect(card(map, "raised").getAttribute("aria-label")).toBe(`Node raised · In progress · PR ${"#"}1840 · Where it goes: ${"#"}1840 → main · Merged · Needs a look · You · PR ${"#"}1840 merged with a finish line not passed`);
