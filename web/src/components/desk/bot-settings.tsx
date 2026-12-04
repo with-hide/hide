@@ -72,7 +72,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-body" aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
       <GlanceCrumb title={title} onBack={onBack} />
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-md py-md">
           <section className="flex flex-col gap-sm" aria-label={t("deskBots.settings.nameFace")}>
@@ -137,7 +137,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
                 <SelectSeparator />
                 {projects.map((project) => (
                   <SelectItem key={project.id} value={project.id}>
-                    <span className="min-w-0 truncate">{project.name}</span>
+                    <span className="shrink-0">{project.name}</span>
                     <span className="min-w-0 truncate text-caption text-muted-foreground">{project.path}</span>
                   </SelectItem>
                 ))}
