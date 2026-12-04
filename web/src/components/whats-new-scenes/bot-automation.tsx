@@ -76,7 +76,7 @@ export function BotAutomationScene({ at }: SceneProps) {
       <style>{SCENE_CSS}</style>
       <div className="flex min-w-0 flex-1 flex-col" data-scene-room={BOT_ID}>
         <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
-          <BotFace bot={told.bot} size="face" />
+          <BotFace bot={told.bot} size="row" />
           <span className="text-body font-semibold">{told.bot.name}</span>
         </div>
         <ol className="flex min-h-0 flex-1 flex-col">
