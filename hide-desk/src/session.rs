@@ -78,7 +78,11 @@ pub fn signs_in(error: &CallError, signed_out: bool) -> bool {
 pub fn initialize_params() -> Value {
     json!({
         "protocolVersion": 1,
-        "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+        "clientCapabilities": {
+            "fs": {"readTextFile": false, "writeTextFile": false},
+            "terminal": false,
+            "session": {"notices": {}}
+        },
         "clientInfo": {"name": "hide-desk", "version": env!("CARGO_PKG_VERSION")},
     })
 }
@@ -301,6 +305,37 @@ pub fn read_update(params: &Value) -> Update {
     let Some(update) = params.get("update") else {
         return Update::Other;
     };
+    // Ask for typed notices at initialize so adapters that support them
+    // don't send their own words as agent_message_chunk. Older updates
+    // carrying a notice's provenance are safe to distinguish as well.
+    let notice = match update["sessionUpdate"].as_str() {
+        Some("notice") => Some("acp"),
+        Some("agent_message_chunk")
+            if update
+                .pointer("/_meta/claudeCode/kind")
+                .and_then(Value::as_str)
+                == Some("informational") =>
+        {
+            Some("informational")
+        }
+        Some("agent_message_chunk")
+            if update
+                .pointer("/_meta/piAcp/notify")
+                .is_some_and(Value::is_object) =>
+        {
+            Some("notification")
+        }
+        _ => None,
+    };
+    if let Some(source) = notice {
+        hide_platform::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.program_notice",
+            "session_id": params["sessionId"].as_str(),
+            "source": source,
+        }));
+        return Update::Other;
+    }
     match update.get("sessionUpdate").and_then(Value::as_str) {
         Some("agent_message_chunk") => update
             .pointer("/content/text")
@@ -341,7 +376,7 @@ pub fn read_update(params: &Value) -> Update {
 /// paragraph of its own. A block ends where the agent shows something else
 /// (a tool call, a thought, a plan) or starts another ACP message.
 #[derive(Debug, Default)]
-pub struct ReplyBlocks {
+struct ReplyBlocks {
     /// The message of the block still open, while one is.
     open: Option<Option<String>>,
     /// Text has been written in this turn.
@@ -351,7 +386,7 @@ pub struct ReplyBlocks {
 impl ReplyBlocks {
     /// The text `update` adds to the reply, if any; a block after an
     /// earlier one starts with a paragraph break.
-    pub fn piece(&mut self, update: &Update) -> Option<String> {
+    fn piece(&mut self, update: &Update) -> Option<String> {
         match update {
             Update::Text { text, message } => {
                 if text.is_empty() {
@@ -367,11 +402,15 @@ impl ReplyBlocks {
                 self.written = true;
                 Some(piece)
             }
-            Update::Tool { .. } | Update::Thought { .. } | Update::Break => {
+            Update::Thought { .. } | Update::Break => {
                 self.open = None;
                 None
             }
-            Update::Choices(_) | Update::Commands(_) | Update::Info(_) | Update::Other => None,
+            Update::Tool { .. }
+            | Update::Choices(_)
+            | Update::Commands(_)
+            | Update::Info(_)
+            | Update::Other => None,
         }
     }
 }
@@ -487,13 +526,29 @@ impl TurnReader {
             && self.prelude.as_deref() == Some(text.as_str())
         {
             self.prelude = None;
+            hide_platform::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.program_notice",
+                "source": "startup",
+                "turn": self.owner(number),
+            }));
             return None;
         }
-        if number < self.from {
+        let tag = self.owner(number)?;
+        if let Update::Tool { id, call } = update {
+            // A status update can arrive after the next prompt has gone
+            // out. Only the ACP announcement can give this turn a call.
+            if call["sessionUpdate"] == "tool_call" && !self.made(id) {
+                if self.calls.len() >= MAX_TURN_CALLS {
+                    self.calls.pop_front();
+                }
+                self.calls.push_back(id.clone());
+                self.reply.piece(&Update::Break);
+            }
             return None;
         }
         if let Update::Info(info) = update {
-            if self.tag.is_some() && self.mark.is_some_and(|mark| mark.marks(info)) {
+            if self.mark.is_some_and(|mark| mark.marks(info)) {
                 self.failed.get_or_insert_with(String::new);
             }
             return None;
@@ -513,17 +568,7 @@ impl TurnReader {
             keep_failure(words, text);
             return None;
         }
-        let piece = self.reply.piece(update);
-        if let Update::Tool { id, .. } = update {
-            if self.tag.is_some() && !self.calls.contains(id) {
-                if self.calls.len() >= MAX_TURN_CALLS {
-                    self.calls.pop_front();
-                }
-                self.calls.push_back(id.clone());
-            }
-            return None;
-        }
-        Some((self.tag?, piece?))
+        Some((tag, self.reply.piece(update)?))
     }
 
     /// The turn `tag` answered, when it was the running one; it runs no
@@ -802,15 +847,72 @@ mod tests {
     }
 
     fn reply(updates: &[Value]) -> String {
-        let mut blocks = ReplyBlocks::default();
+        let mut turn = TurnReader::default();
+        turn.start(1, 0);
         updates
             .iter()
-            .filter_map(|update| blocks.piece(&read_update(&json!({"update": update}))))
+            .enumerate()
+            .filter_map(|(number, update)| {
+                turn.read(number as u64, &read_update(&json!({"update": update})))
+                    .map(|(_, text)| text)
+            })
             .collect()
+    }
+
+    #[test]
+    fn an_earlier_turns_late_status_keeps_the_next_turns_question_whole() {
+        let tool =
+            |kind, id| json!({"sessionUpdate": kind, "toolCallId": id, "status": "completed"});
+        let (mut turn, _) = numbered(&[(3, tool("tool_call", "first"))]);
+        assert!(turn.made("first"));
+        assert!(turn.end(7).is_some());
+        turn.start(8, 4);
+        let updates = [
+            said("어느 쪽으로 "),
+            tool("tool_call_update", "first"),
+            said("할까요?"),
+            tool("tool_call_update", "first"),
+        ];
+        let mut question = String::new();
+        for (at, update) in updates.into_iter().enumerate() {
+            if let Some((8, text)) =
+                turn.read(at as u64 + 4, &read_update(&json!({"update": update})))
+            {
+                question.push_str(&text);
+            }
+            assert!(
+                !turn.made("first"),
+                "the caller must not report this tool to turn 8"
+            );
+        }
+        assert_eq!(question, "어느 쪽으로 할까요?");
     }
 
     fn said(text: &str) -> Value {
         json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+    }
+
+    #[test]
+    fn program_notices_do_not_add_reply_text_or_split_a_message() {
+        assert!(
+            initialize_params()
+                .pointer("/clientCapabilities/session/notices")
+                .is_some_and(Value::is_object)
+        );
+        let text = reply(&[
+            said("답"),
+            json!({"sessionUpdate": "notice", "severity": "warning", "title": "Configuration warning"}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Program warning"},
+                "_meta": {"claudeCode": {"kind": "informational", "level": "warning"}}}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Extension warning"},
+                "_meta": {"piAcp": {"notify": {"level": "warning"}}}}),
+            said("글"),
+        ]);
+        assert_eq!(text, "답글");
+        assert_eq!(
+            reply(&[said("**Warning:** The build failed.")]),
+            "**Warning:** The build failed."
+        );
     }
 
     #[test]

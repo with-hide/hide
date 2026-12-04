@@ -3,7 +3,7 @@
 // words' left edge, its mark telling its kind: a small dot for a step (a thought, a run of calls, a mission, where
 // background work ended), the agent's logo for a new session, an envelope for a letter, a green check for a session
 // that finished and a red square for one that stopped. The steps that follow one another in one message share one
-// rail; the agent's words, a question, Views and cards stand off it and break it. The desktop draws its conversations
+// rail, including any words before a later call. Closing words, questions, Views and cards stand off it and break it. The desktop draws its conversations
 // so (a bot's thread, a session beside Desk, a pane's conversation); the phone keeps its own lines.
 
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MailIcon } from "lucide-react";
@@ -46,8 +46,7 @@ export function railLinks(units: readonly { rail: boolean; joins: boolean }[]): 
 
 /**
  * Whether a conversation row stands on the rail: a run's line and an opened run's calls, a new session or a mission, a
- * letter, a session's end, and where background work ended. The operator's words, the agent's words, a question, a
- * plan, the outputs and Views it opened and the foot stand off it.
+ * letter, a session's end, the agent's progress and where background work ended. Replies and questions stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
@@ -59,6 +58,7 @@ export function onRail(row: ConversationRow): boolean {
     case "letter":
     case "end":
     case "background":
+    case "progress":
       return true;
     case "user":
     case "text":
@@ -70,6 +70,10 @@ export function onRail(row: ConversationRow): boolean {
 }
 
 const plainWords = (text: string): ReactNode => text;
+
+export function RailProgress({ link, children, ...rest }: { link: RailLink; children: ReactNode } & ComponentPropsWithRef<"div">) {
+  return <RailItem {...rest} mark="step" link={link} data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
+}
 
 /** A step's mark in its box, one line of the rail's text high. */
 function Mark({ mark }: { mark: RailMark }) {

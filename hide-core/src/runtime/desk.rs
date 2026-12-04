@@ -2275,7 +2275,7 @@ impl Runtime {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
-        let Some(turn) = held.turn.take() else {
+        let Some(mut turn) = held.turn.take() else {
             return;
         };
         held.quiet_since_ms = crate::links::now_ms();
@@ -2289,6 +2289,7 @@ impl Runtime {
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
         }
+        let closing = turn.lines.finish(turn.answer.text());
         self.desk.ended.push_back(Ended {
             tag: turn.tag,
             thread,
@@ -2309,7 +2310,7 @@ impl Runtime {
                 ended.reply = Some(id);
             }
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
-            let text = turn.answer.text().to_owned();
+            let text = closing.to_owned();
             // A reply with words, finished as the agent meant it, is read
             // for a question once the lock is let go.
             if state == DeskReplyState::Done
@@ -4929,6 +4930,27 @@ mod tests {
             tag: send.tag,
             text: "it".into(),
         }));
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: send.tag,
+            text: "\n\nThe session id was `agent-56611`; send to it by name.".into(),
+        }));
+        let second = crate::desk::kept_call(
+            &json!({"toolCallId": "t2", "title": "Bash", "kind": "execute", "status": "completed",
+                "rawInput": {"command": "hide letter send agent-56611 --body hi"}}),
+            2,
+        );
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: send.tag,
+            call: second.clone(),
+        }));
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: send.tag,
+            text: "\n\n편지를 보냈어요.".into(),
+        }));
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: send.tag,
+            call: call("failed"),
+        }));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
@@ -4950,10 +4972,7 @@ mod tests {
         else {
             panic!("no reply");
         };
-        assert_eq!(
-            text,
-            "two sessions in @mission(mission-63 결제 흐름 정리 (11-25))."
-        );
+        assert_eq!(text, "편지를 보냈어요.");
         assert_eq!(
             missions,
             &[crate::model::DeskMissionMention {
@@ -4962,19 +4981,41 @@ mod tests {
             }]
         );
         assert!(thought_ms.is_some());
-        let said = text.len();
+        use crate::model::DeskTurnLine;
+        let [
+            DeskTurnLine::Tool {
+                at: 0,
+                call: opened,
+            },
+            DeskTurnLine::Tool { at: 0, call: first },
+            DeskTurnLine::Thought {
+                at: 0,
+                text: thought,
+            },
+            DeskTurnLine::Tool {
+                at: 0,
+                call: interim,
+            },
+            DeskTurnLine::Tool { at: 0, call: last },
+        ] = lines.as_slice()
+        else {
+            panic!("wrong activity order: {lines:?}");
+        };
         assert_eq!(
-            lines,
-            &[
-                crate::model::DeskTurnLine::Tool {
-                    at: said,
-                    call: call("completed")
-                },
-                crate::model::DeskTurnLine::Thought {
-                    at: said,
-                    text: "check it".into()
-                },
-            ]
+            opened["content"]["text"],
+            "two sessions in @mission(mission-63 결제 흐름 정리 (11-25))."
+        );
+        assert_eq!(first, &call("failed"));
+        assert_eq!(thought, "check it");
+        assert_eq!(interim["sessionUpdate"], "agent_message_chunk");
+        assert_eq!(
+            interim["content"]["text"],
+            "The session id was `agent-56611`; send to it by name."
+        );
+        assert_eq!(last, &second);
+        assert_eq!(
+            runtime.desk.verdicts.last().unwrap().text,
+            "편지를 보냈어요."
         );
         assert!(live(&runtime).is_none(), "no turn is written once it ended");
     }

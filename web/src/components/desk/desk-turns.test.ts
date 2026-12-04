@@ -22,7 +22,7 @@ function shape(rows: readonly DeskRow[]): string[] {
       case "item":
         return [`item:${row.item.kind}`];
       case "segment":
-        return row.segment.rows.map((one) => (one.kind === "text" ? `text:${one.line.text}` : one.kind === "run" ? `run:${one.run.lines.length}` : one.kind === "letter" ? `letter:${one.letter.text}` : one.kind === "foot" ? `foot:${one.live?.id ?? ""}` : one.kind));
+        return row.segment.rows.map((one) => (one.kind === "text" || one.kind === "progress" ? `${one.kind}:${one.line.text}` : one.kind === "run" ? `run:${one.run.lines.length}` : one.kind === "letter" ? `letter:${one.letter.text}` : one.kind === "foot" ? `foot:${one.live?.id ?? ""}` : one.kind));
       case "end":
         return ["end"];
       case "cut":
@@ -77,7 +77,7 @@ describe("deskRows", () => {
 
   it("puts the call running now under the owl while the turn works, out of its gray line", () => {
     const live: DeskTurnSource = { key: "live", text: "찾았어요.", lines: [call(0, "a"), call(bytes("찾았어요."), "b", "in_progress")], cut: 0, thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
-    expect(shape(deskRows([user(1)], live, { open: new Set(), working: true }).rows)).toEqual(["item:user", "run:1", "text:찾았어요.", "foot:live~b"]);
+    expect(shape(deskRows([user(1)], live, { open: new Set(), working: true }).rows)).toEqual(["item:user", "run:1", "progress:찾았어요.", "foot:live~b"]);
     // With nothing written or run yet, the owl stands alone.
     expect(shape(deskRows([user(1)], { ...live, text: "", lines: [] }, { open: new Set(), working: true }).rows)).toEqual(["item:user", "foot:"]);
   });

@@ -78,7 +78,7 @@ type ReadCalls = ReadonlyMap<DeskTurnLine, ThreadLine>;
  * session's conversation joins them over every page it holds. A start draws nothing.
  */
 function readCalls(sources: readonly DeskTurnSource[]): ReadCalls {
-  const calls = sources.flatMap((source) => source.lines.filter((line): line is Extract<DeskTurnLine, { kind: "tool" }> => line.kind === "tool"));
+  const calls = sources.flatMap((source) => source.lines.filter((line): line is Extract<DeskTurnLine, { kind: "tool" }> => line.kind === "tool" && line.call.sessionUpdate !== "agent_message_chunk"));
   const read = threadLines(calls.map((line) => line.call as unknown as AcpSessionUpdate), {}, undefined, calls.map((_, index) => String(index)));
   const byPlace = new Map(calls.map((line, index) => [lineIdOf(String(index)), line]));
   const lines = new Map<DeskTurnLine, ThreadLine>();
@@ -99,16 +99,22 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
   const pieces: (ThreadLine[] | DeskItem)[] = [];
   let segment: ThreadLine[] = [];
   let at = 0;
+  const closing = source.live ? source.lines.findLast((line) => line.kind === "tool" && line.call.sessionUpdate === "tool_call")?.at ?? 0 : 0;
   const words = (until: number) => {
     const end = Math.min(Math.max(until, at), bytes.length);
     const text = decoder.decode(bytes.subarray(at, end)).trim();
-    if (text) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null } satisfies AgentLine);
+    if (text) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null, progress: end <= closing } satisfies AgentLine);
     at = end;
   };
   source.lines.forEach((line, index) => {
     words(line.at);
     switch (line.kind) {
       case "tool": {
+        const update = line.call as AcpSessionUpdate;
+        if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+          segment.push({ kind: "agent", id: `${source.key}~p${index}`, message: null, text: update.content.text, atMs: update._meta?.hide?.at_ms ?? null, progress: true });
+          return;
+        }
         const read = calls.get(line);
         if (!read) return;
         // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
@@ -183,7 +189,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
         return;
       }
       const last = at === pieces.length - 1;
-      const segmentRows = conversationRows(conversationTurns(piece), { working: foot && last, open, handed: false, foot: foot && last });
+      const segmentRows = conversationRows(conversationTurns(piece, false), { working: foot && last, open, handed: false, foot: foot && last });
       for (const row of segmentRows) {
         if (row.kind === "run" && firstRun === null) firstRun = row.key;
         if (row.kind === "text") lastWords = row.key;

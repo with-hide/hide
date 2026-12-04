@@ -84,7 +84,9 @@ A held file leaves its hold only once the message that names it is taken, so a r
 ### A thread's state
 
 The core decides one state per thread, read by every window and `hide thread list` alike (D-11), in this order: asking (a waiting card, a reply Hide AI read as a question, or a question of a session the thread started), thinking (its seat starts or writes), waiting in line, stopped, working (a session it started is working, starting, waiting, or open on a device that is not connected), done.
-Hide AI reads each finished reply on the label worker's path, asked off the lock: the turn's end queues one ask per thread, the worker submits it after it dropped the lock, and its answer, one line and whether the reply ends on a question, is kept on the thread's index line while the reply is still its last.
+Hide AI reads the closing text of each finished reply on the label worker's path ([Desk reply lines](0032-desk.md)).
+The turn's end queues one ask per thread, and the worker submits it off the lock.
+Its answer, one line and whether the reply ends on a question, stays on the thread's index line while the reply is still its last.
 The line is the reply's summary on the thread's row (`summary`) and moves the row's `rev`, so every window reads it; the question counts only while no turn runs in that thread and no reply of the operator's waits in it, and the next turn's start ends the question while the line stays until a newer reply.
 A row carries the status mark the sidebar draws for a task row in the same state (`mark`, from the state alone) and, while it asks, whether that ask has left Needs You (`mark_read`, a hollow `!`), decided once in the core from the facts Needs You reads (the thread's own ask row, and whether a session it started has its row in the Needs You group), so the screen draws it without a rule of its own; unread is the row's own dot and never in the mark.
 A verdict written by a build that kept only questions reads as a question.
