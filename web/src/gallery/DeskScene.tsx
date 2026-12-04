@@ -20,7 +20,7 @@ import { DeskPaneReturn } from "../components/desk/desk-entry";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { botGlance, GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
+import { botGlance, GlanceCrumb, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { LineButton } from "../LinkSessions";
 import { OutputShelf } from "../components/desk/output-shelf";
 import { FileDropZone } from "../components/desk/file-drop";
@@ -353,9 +353,10 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
     { ...OUTPUTS.notes, pane_id: jobs.release!.pane_id },
     ...[1, 2, 3, 4].map((at) => ({ ...OUTPUTS.light1, id: `light-${at}`, label: `light-${at}.png`, pane_id: jobs.gallery!.pane_id })),
   ].map((file, at) => ({ ...file, opened_at_unix_ms: Date.now() - (3 + at * 9) * 60_000 }));
-  const glance = { sessions: empty ? [] : listed.map((job) => job.pane_id!), files: empty ? [] : files, files_more: empty ? 0 : 2, ...(empty ? {} : { bot_files_more: { hide: 2 } }) } satisfies DeskGlance;
+  const glance = { sessions: empty ? [] : listed.map((job) => job.pane_id!), files: empty ? [] : files, files_more: 0 } satisfies DeskGlance;
   const titles = ["1.3.1 릴리스 준비됐어?", "Windows 설치 확인", "1.3.1 서명 확인", "TestFlight 빌드 번호 정리"];
-  return <GlancePanel glance={botGlance(glance, empty ? [] : cards, "hide")} threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />;
+  const gathered = botGlance(glance, empty ? [] : cards, "hide");
+  return <GlancePanel glance={gathered} projects={sceneProjects(gathered, "hide")} threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />;
 }
 
 export function DeskScene({ params }: { params: URLSearchParams }) {

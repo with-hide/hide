@@ -27,7 +27,7 @@ import { hostBridge } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import type { DeskOutput } from "./desk";
 import { projectPlace } from "./projects";
-import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type CheckoutPlace, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
 import { absolutePathRoot, longestRoot, normalize, parseToken, underFolder } from "./terminalLinks";
@@ -141,6 +141,21 @@ function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): 
 export const MAX_THREAD_FOLDERS = 8;
 
 /**
+ * The registered checkout a file a thread opened lies in, null for a web address, a relative path, or a file outside
+ * every listed checkout. A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on
+ * Hide Bot's desk, the desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then
+ * read from its path.
+ */
+export function fileCheckout(rest: SnapshotRest | null, file: Pick<DeskOutput, "path" | "device_id" | "checkout">): CheckoutPlace | null {
+  if (file.path === null || !absolutePathRoot(file.path)) return null;
+  const device = file.device_id ?? localDeviceId(rest);
+  const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
+  if (listedRoot) return listedRoot;
+  const owner = lexicalOwner(rest, device, normalize(file.path));
+  return owner ? checkoutAtRoot(rest, device, owner) : null;
+}
+
+/**
  * The folders a Hide Bot thread's own words read a relative path under (operator 2026-12-04): first each file the bot
  * itself opened in the thread (`opened`, the thread's own Views), its own folder and each above it up to the checkout
  * that holds it, nearest first, since the bot's relative path is relative to where it worked; then the projects the
@@ -152,15 +167,10 @@ export const MAX_THREAD_FOLDERS = 8;
 export function threadFolders(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): AnswerFolder[] {
   const chains: { device: string; between: string[]; root: string }[] = [];
   for (const file of opened) {
-    if (file.path === null || !absolutePathRoot(file.path)) continue;
-    const device = file.device_id ?? localDeviceId(rest);
+    const place = fileCheckout(rest, file);
+    if (!place || file.path === null) continue;
+    const device = place.device;
     const path = normalize(file.path);
-    // A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on Hide Bot's desk, the
-    // desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then read from its path.
-    const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
-    const owner = listedRoot ? null : lexicalOwner(rest, device, path);
-    const place = listedRoot ?? (owner ? checkoutAtRoot(rest, device, owner) : null);
-    if (!place) continue;
     const top = place.checkout.path.replace(/\/+$/u, "");
     const between: string[] = [];
     for (let folder = path.slice(0, path.lastIndexOf("/")); folder.length > top.length && folder.startsWith(`${top}/`); folder = folder.slice(0, folder.lastIndexOf("/"))) between.push(folder);

@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, threadFolders, threadFoldersKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
+import { answerPlace, fileCheckout, threadFolders, threadFoldersKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
-import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, listedProjects, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
+import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, listedProjects, roomGroups, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
@@ -1178,8 +1178,9 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
-  // 개요's `프로젝트` (drawing ⑪ ②, ⑫): the bot's working project, then where its threads worked, over the rows the
-  // window holds; a row's press is the room's filter, the core's, and its 📁 the room's own desk's Explorer.
+  // 개요 by project (operator 2026-12-04): the bot's start folder, then where its threads, sessions, missions and files
+  // went, over the rows the window holds; a project's press is the room's filter, the core's, and its 📁 the room's own
+  // desk's Explorer.
   const desk = useShellStore((s) => s.desk);
   const named = desk?.bots !== undefined;
   const working = botOf(desk, bot)?.project ?? null;
@@ -1187,7 +1188,10 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const rest = useShellStore((s) => s.rest);
   const names = useMemo(() => listedProjects(rest), [rest]);
   const rows = useMemo(() => (threads ? listRows(older, threads) : NO_ROWS), [threads, older]);
-  const listed = useMemo(() => roomProjects(rows, bot, working, names, filter?.kind === "project" ? filter.id : null), [rows, bot, working, names, filter]);
+  const groups = useMemo(
+    () => (glance ? roomGroups(rows, bot, working, names, filter?.kind === "project" ? filter.id : null, glance, (file) => fileCheckout(rest, file)?.workspace ?? null) : []),
+    [glance, rows, bot, working, names, filter, rest],
+  );
   const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
   if (!glance) return null;
   const threadLabel = (number: number) => {
@@ -1202,16 +1206,17 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
-      projects={named ? {
-        listed: listed.projects,
-        none: listed.none,
+      projects={{
+        groups,
         filter,
         shown,
-        opens: (project) => projectPlace(rest, project) !== null,
-        onFilter: (next) => actions.deskBotFilter(bot, next),
+        // A core before many bots keeps no room filter and no room desk.
+        opens: (project) => named && projectPlace(rest, project) !== null,
+        onFilter: named ? (next) => actions.deskBotFilter(bot, next) : null,
         onFiles: (project) => actions.deskToggleProjectFiles(project),
-      } : null}
+      }}
       threadLabel={threadLabel}
+      onThread={(thread) => actions.openDeskThread(thread, bot)}
       onMission={(card, mission) => {
         openCard(card);
         room.mission(mission);

@@ -103,7 +103,7 @@ function named(project: { id: string; label: string }, listed: ListedProjects): 
 
 /**
  * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
- * project, `add` (`+ herdr-ide`) when it worked in that one too, and every one when the bot has no working project; a
+ * project, `add` (`+ hide-app`) when it worked in that one too, and every one when the bot has no start folder; a
  * thread that worked only where its bot works names none.
  */
 export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: string | null, listed: ListedProjects): { add: boolean; projects: NamedProject[] } {
@@ -116,7 +116,7 @@ export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: s
 export type RoomProject = NamedProject & { count: number; working: boolean };
 
 /**
- * 개요's `프로젝트` (drawing ⑪ ②, ⑫): the bot's working project first, marked, even with no thread, then the other
+ * 개요's `프로젝트` (drawing ⑪ ②, ⑫): the bot's start folder first, marked, even with no thread, then the other
  * projects its threads worked in by how many, then how many threads worked in none (`none`). The project the room is
  * filtered to stays listed while none of the rows the window holds went there. Counted over the rows the window holds.
  */
@@ -142,8 +142,70 @@ export function roomProjects(
     for (const project of went) add(project, 1);
   }
   if (picked !== null && !counts.has(picked)) add({ id: picked, label: listed.get(picked) ?? picked }, 0);
-  const projects = [...counts.values()].sort((a, b) => Number(b.working) - Number(a.working) || b.count - a.count || a.label.localeCompare(b.label));
+  const projects = [...counts.values()].sort(roomOrder);
   return { projects, none };
+}
+
+/** 개요's order of a room's projects (operator 2026-12-04): the start folder first, then by threads, then by name. */
+function roomOrder(a: RoomProject, b: RoomProject): number {
+  return Number(b.working) - Number(a.working) || b.count - a.count || a.label.localeCompare(b.label);
+}
+
+/**
+ * One project's part of 개요 (operator 2026-12-04, drawing `overview-by-project-approved`): the project, null for
+ * `프로젝트 없음`, then what the room has there: the sessions and missions its threads started, the files they opened,
+ * and its threads, newest first.
+ */
+export type RoomGroup<Card, File> = { project: RoomProject | null; threads: DeskThreadRow[]; sessions: Card[]; missions: Card[]; files: File[] };
+
+/**
+ * 개요 by project: `roomProjects`' projects in its order, each project a session, a mission or a file lies in added after
+ * them in the same order even with no thread the window holds, then `프로젝트 없음` with what lies in none. A session or
+ * mission lies where its card says it runs; a file where `fileProject` finds it; a thread in each project it worked in.
+ */
+export function roomGroups<Card extends Pick<DeskJob, "project">, File>(
+  rows: readonly DeskThreadRow[],
+  bot: string,
+  working: { id: string; name: string } | null,
+  listed: ListedProjects,
+  picked: string | null,
+  glance: { sessions: readonly Card[]; missions: readonly Card[]; files: readonly File[] },
+  fileProject: (file: File) => string | null,
+): RoomGroup<Card, File>[] {
+  const { projects } = roomProjects(rows, bot, working, listed, picked);
+  const known = new Set(projects.map((project) => project.id));
+  const more: RoomProject[] = [];
+  const add = (id: string, label: string) => {
+    if (known.has(id)) return;
+    known.add(id);
+    more.push({ ...named({ id, label }, listed), count: 0, working: false });
+  };
+  for (const card of [...glance.sessions, ...glance.missions]) if (card.project.workspace_id) add(card.project.workspace_id, card.project.label);
+  for (const file of glance.files) {
+    const id = fileProject(file);
+    if (id) add(id, listed.get(id) ?? id);
+  }
+  const groups = new Map<string | null, RoomGroup<Card, File>>();
+  const empty = (project: RoomProject | null): RoomGroup<Card, File> => ({ project, threads: [], sessions: [], missions: [], files: [] });
+  for (const project of [...projects, ...more.sort(roomOrder)]) groups.set(project.id, empty(project));
+  const at = (id: string | null) => {
+    const group = groups.get(id) ?? empty(null);
+    groups.set(id, group);
+    return group;
+  };
+  const newest = [...rows].filter((row) => rowBot(row) === bot).sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms);
+  for (const row of newest) {
+    const went = row.projects ?? [];
+    if (went.length === 0) at(null).threads.push(row);
+    for (const project of went) at(project.id).threads.push(row);
+  }
+  for (const card of glance.sessions) at(card.project.workspace_id).sessions.push(card);
+  for (const card of glance.missions) at(card.project.workspace_id).missions.push(card);
+  for (const file of glance.files) at(fileProject(file)).files.push(file);
+  // `프로젝트 없음` last, drawn only when something lies in none.
+  const none = groups.get(null);
+  groups.delete(null);
+  return none ? [...groups.values(), none] : [...groups.values()];
 }
 
 /**
