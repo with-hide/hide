@@ -10,6 +10,8 @@ import { stageDeskFiles } from "./attachments";
 import { botPhoto, pickPicture } from "./botPhoto";
 import { BotDeleteDialog, BotSettingsDialog } from "./components/desk/bot-settings";
 import { botDraft, botEditOf, botOf, botsOf, type BotDraft } from "./deskBots";
+import { DEFAULT_BOT } from "./deskRoom";
+import { comeToBot } from "./deskSides";
 import { callDeskThreads } from "./deskThreadCall";
 import { useInterfaceTranslation } from "./i18n/client";
 import { catalogWorkspaces, localDeviceId } from "./snapshot";
@@ -149,7 +151,7 @@ function BotDeleteWindow({ id }: { id: string | null }) {
       ui.setBotDelete(null);
       if (ui.botSettings?.kind === "edit" && ui.botSettings.id === bot.id) ui.setBotSettings(null);
       // Its room was in front: the default bot's comes forward.
-      if (ui.deskRoom.bot === bot.id) ui.setDeskRoom((room) => ({ ...room, bot: "hide", thread: null, session: null }));
+      if (ui.deskRoom.bot === bot.id) ui.setDeskRoom((room) => comeToBot(room, DEFAULT_BOT));
     });
   };
   return <BotDeleteDialog bot={bot} busy={busy} error={error} onConfirm={confirm} onClose={close} />;

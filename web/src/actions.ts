@@ -103,11 +103,12 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles, type DeskRoomWindow } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
+import { comeToBot } from "./deskSides";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
 import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
@@ -3007,7 +3008,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     openDeskBot(bot: string) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
-      ui().setDeskRoom((room) => openDeskBot(room, bot));
+      ui().setDeskRoom((room) => comeToBot(room, bot));
     },
 
     /**
@@ -3137,15 +3138,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom(stepDeskBack);
     },
 
-    /** `▯|` on 한눈에, or the same icon in Desk's head: 한눈에 folds or unfolds, which the core keeps with the panels' widths. */
+    /** `▯|` on 개요, or the same icon in the room's head: this bot room's 개요 folds or unfolds, which the core keeps. */
     deskGlanceFold(folded: boolean) {
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_folded: folded } });
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot: ui().deskRoom.bot, folded } } });
+    },
+
+    /** The right side the room in front now shows, which the core keeps for that bot (`deskSides.ts`). */
+    deskBotSide({ bot, thread, session, from }: DeskRoomWindow) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_side: { bot, thread, session, from } } });
     },
 
     /** `‹ 개요` above the session beside Desk: the session closes, kept for ⌘E, and 개요 stands there again, unfolded. */
     deskGlanceBack() {
       ui().setDeskRoom(closeDeskSession);
-      if (useShellStore.getState().desk?.lane.glance_folded) dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_folded: false } });
+      const { bot } = ui().deskRoom;
+      if (useShellStore.getState().desk?.lane.bot_sides?.[bot]?.glance_folded) this.deskGlanceFold(false);
     },
 
     /** The desk's `✕`, Escape or a press on the dimmed outside (B18): the desk hides and its tabs stay. */

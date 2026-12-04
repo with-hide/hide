@@ -26,11 +26,12 @@ describe("a bot's room", () => {
     expect(filterChoices(ROWS, "b1", { id: "ws-app", label: "app" }).projects).toHaveLength(2);
   });
 
-  it("comes forward on its tile with 개요 at the right, and a thread or a session of another bot brings that bot's room", () => {
+  it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
     const open = openThread(DESK_ROOM_CLOSED, 4, "b1");
     expect(open).toMatchObject({ bot: "b1", thread: 4, session: null });
     expect(openBot(open, "b1")).toBe(open);
     expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, session: null });
+    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, session: "w1:p9", from: null, desk: false });
     expect(openSession(open, "w1:p2", { thread: 5, bot: "hide" })).toMatchObject({ bot: "hide", thread: 5, session: "w1:p2" });
     expect(openSession(open, "w1:p3")).toMatchObject({ bot: "b1", thread: null, session: "w1:p3" });
   });

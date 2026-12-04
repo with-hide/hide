@@ -1375,6 +1375,22 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
     };
     stored.lane.view_width = width(stored.lane.view_width);
     stored.lane.session_width = width(stored.lane.session_width);
+    if std::mem::take(&mut stored.lane.shared_glance_folded) {
+        stored
+            .lane
+            .change_side(bots::DEFAULT_BOT.to_owned(), |side| {
+                side.glance_folded = true;
+            });
+    }
+    for side in stored.lane.bot_sides.values_mut() {
+        side.session = side
+            .session
+            .take()
+            .filter(|pane| !pane.is_empty() && pane.len() <= crate::model::DESK_SIDE_PANE_BYTES);
+    }
+    while stored.lane.bot_sides.len() > crate::model::DESK_BOTS_MAX {
+        stored.lane.bot_sides.pop_last();
+    }
     stored.choices.truncate(AdapterId::all().count());
     for (_, choices) in &mut stored.choices {
         choices.models.truncate(hide_desk::session::MAX_CHOICES);
@@ -2610,12 +2626,20 @@ mod tests {
             "glance_groups": {"turn": "yes", "working": true, "ended": false, "later": true},
         });
         let restored = decode(&serde_json::to_vec(&file).unwrap()).expect("the store reads");
+        // The one fold an older Hide kept for the room is the default bot's.
+        let default_folded = std::collections::BTreeMap::from([(
+            bots::DEFAULT_BOT.to_owned(),
+            crate::model::DeskBotSide {
+                glance_folded: true,
+                ..Default::default()
+            },
+        )]);
         assert_eq!(
             restored.lane,
             crate::model::DeskLane {
                 view_width: Some(720),
                 session_width: None,
-                glance_folded: true,
+                bot_sides: default_folded,
                 glance_tab: crate::model::GlanceTab::Sessions,
                 glance_groups: crate::model::GlanceFolds {
                     turn: false,
@@ -2666,7 +2690,6 @@ mod tests {
                 crate::model::DeskLane {
                     view_width: Some(640),
                     session_width: None,
-                    glance_folded: false,
                     glance_tab: crate::model::GlanceTab::Files,
                     glance_groups: crate::model::GlanceFolds {
                         turn: true,

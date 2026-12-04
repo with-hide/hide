@@ -762,8 +762,10 @@ impl Runtime {
         if let Some(bot) = self.desk.bots.list.get_mut(&delete.id) {
             *bot = marked;
         }
-        // Its room's filter goes with it (B11); `desk_changed` saves it.
+        // Its room's filter (B11) and right side go with it; `desk_changed`
+        // saves them.
         self.desk.stored.lane.bot_filters.remove(&delete.id);
+        self.desk.stored.lane.bot_sides.remove(&delete.id);
         self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
@@ -841,10 +843,28 @@ impl Runtime {
             self.desk.cleared.remove(number);
         }
         let waits = self.desk.threads.remove_all_written(numbers)?;
+        self.desk_sides_drop_gone_threads();
         if !self.hide_started.bot_work.is_empty() {
             self.refresh_agent_lineage();
         }
         Some(waits)
+    }
+
+    /// A thread that left (deleted, cancelled or swept) leaves every bot
+    /// room's right side with it.
+    pub(super) fn desk_sides_drop_gone_threads(&mut self) {
+        if self.desk.threads.unreadable() {
+            return;
+        }
+        let before = self.desk.stored.lane.clone();
+        let threads = &self.desk.threads;
+        self.desk
+            .stored
+            .lane
+            .drop_side_threads(|number| threads.line(number).is_some());
+        if self.desk.stored.lane != before {
+            self.save_desk();
+        }
     }
 
     /// A delete's last step, once its threads, Memory, folder and picture

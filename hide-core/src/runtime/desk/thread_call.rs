@@ -685,6 +685,7 @@ impl Runtime {
             return Err("desk_thread_taken".into());
         }
         let body = self.desk.threads.remove(thread).ok_or("thread_not_found")?;
+        self.desk_sides_drop_gone_threads();
         let head = body.head;
         self.desk_hold_files(head.attachments.clone());
         self.desk.cleared.remove(&thread);

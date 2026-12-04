@@ -351,9 +351,12 @@ pub(super) struct LanePayload {
     view_width: Option<u32>,
     #[serde(default)]
     session_width: Option<u32>,
-    /// 한눈에 folded (`▯|`) or unfolded.
+    /// One bot room's 개요 folded (`▯|`) or unfolded.
     #[serde(default)]
-    glance_folded: Option<bool>,
+    glance_fold: Option<GlanceFoldPayload>,
+    /// What one bot room's right side now shows (`desk.lane.bot_sides`).
+    #[serde(default)]
+    bot_side: Option<BotSidePayload>,
     /// The tab 한눈에 shows.
     #[serde(default)]
     glance_tab: Option<crate::model::GlanceTab>,
@@ -373,6 +376,25 @@ pub(super) struct LanePayload {
 pub(super) struct BotFilterPayload {
     bot: String,
     filter: Option<crate::model::DeskBotFilter>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GlanceFoldPayload {
+    bot: String,
+    folded: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BotSidePayload {
+    bot: String,
+    #[serde(default)]
+    thread: Option<u64>,
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    from: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -883,16 +905,18 @@ impl Runtime {
         true
     }
 
-    /// The widths the operator dragged Desk's panels to (B22, B23), whether
-    /// 한눈에 is folded, its tab and its session groups' folds. One that
-    /// names nothing, or a width outside what the core keeps, is refused.
+    /// The widths the operator dragged Desk's panels to (B22, B23), what each
+    /// bot room's right side shows and whether its 개요 is folded, and 한눈에's
+    /// tab and session groups' folds. One that names nothing, or a width
+    /// outside what the core keeps, is refused.
     fn desk_lane(&mut self, payload: LanePayload) -> bool {
         let valid = |width: Option<u32>| {
             width.is_none_or(|width| (1..=crate::model::DESK_LANE_WIDTH_MAX).contains(&width))
         };
         if payload.view_width.is_none()
             && payload.session_width.is_none()
-            && payload.glance_folded.is_none()
+            && payload.glance_fold.is_none()
+            && payload.bot_side.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
             && payload.bots_folded.is_none()
@@ -915,11 +939,56 @@ impl Runtime {
                 return refused("desk_bot_project_unknown");
             }
         }
+        if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
+            && let Err(code) = self.desk.bots.live(Some(bot))
+        {
+            return refused(code);
+        }
+        // A side names a live bot and threads of its own.
+        if let Some(side) = &payload.bot_side {
+            if let Err(code) = self.desk.bots.live(Some(&side.bot)) {
+                return refused(code);
+            }
+            let own = |number: u64| {
+                self.desk
+                    .threads
+                    .line(number)
+                    .is_some_and(|line| self.desk.bots.owner(line.bot.as_deref()) == side.bot)
+            };
+            if side
+                .thread
+                .into_iter()
+                .chain(side.from)
+                .any(|number| !own(number))
+            {
+                return refused("desk_side_thread_unknown");
+            }
+            if side.session.as_ref().is_some_and(|pane| {
+                pane.is_empty() || pane.len() > crate::model::DESK_SIDE_PANE_BYTES
+            }) {
+                return refused("desk_side_pane_invalid");
+            }
+        }
         let lane = &mut self.desk.stored.lane;
         let before = lane.clone();
         lane.view_width = payload.view_width.or(lane.view_width);
         lane.session_width = payload.session_width.or(lane.session_width);
-        lane.glance_folded = payload.glance_folded.unwrap_or(lane.glance_folded);
+        if let Some(GlanceFoldPayload { bot, folded }) = payload.glance_fold {
+            lane.change_side(bot, |side| side.glance_folded = folded);
+        }
+        if let Some(BotSidePayload {
+            bot,
+            thread,
+            session,
+            from,
+        }) = payload.bot_side
+        {
+            lane.change_side(bot, |side| {
+                side.thread = thread;
+                side.session = session;
+                side.from = from;
+            });
+        }
         lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {
             lane.glance_groups.set(group, folded);
@@ -6073,30 +6142,33 @@ mod tests {
         assert!(event(
             &mut runtime,
             "desk_lane",
-            json!({"glance_folded": true})
+            json!({"glance_fold": {"bot": "hide", "folded": true}})
         ));
         assert!(!event(
             &mut runtime,
             "desk_lane",
-            json!({"glance_folded": true})
+            json!({"glance_fold": {"bot": "hide", "folded": true}})
         ));
-        let folded = crate::model::DeskLane {
+        let mut folded = crate::model::DeskLane {
             session_width: Some(480),
-            glance_folded: true,
             ..Default::default()
         };
+        folded.change_side("hide".to_owned(), |side| side.glance_folded = true);
         assert_eq!(lane(&runtime), folded);
         assert_eq!(runtime.desk.stored.lane, folded);
         let read =
             crate::desk::decode_for_test(&crate::desk::encode_for_test(&runtime.desk.stored))
                 .unwrap();
-        assert!(read.lane.glance_folded, "a restart keeps it folded");
+        assert!(
+            read.lane.bot_sides["hide"].glance_folded,
+            "a restart keeps it folded"
+        );
         assert!(event(
             &mut runtime,
             "desk_lane",
-            json!({"glance_folded": false})
+            json!({"glance_fold": {"bot": "hide", "folded": false}})
         ));
-        assert!(!lane(&runtime).glance_folded);
+        assert!(lane(&runtime).bot_sides.is_empty());
     }
 
     /// Operator decision 2026-11-27 (plan B): 한눈에's tab and its session

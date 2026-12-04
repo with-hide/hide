@@ -27,6 +27,7 @@ import { configurePlaceVisits, expectPlace, expectSurface, focusSignature } from
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
+import { installDeskSides } from "./deskSides";
 import { useFetchLook, useGithubLook } from "./githubLook";
 import { PairingDialogs } from "./PairingDialogs";
 import { PeerUpdateNotice } from "./PeerUpdateNotice";
@@ -75,6 +76,7 @@ export function App() {
   const socketOpenRef = useRef<() => boolean>(() => false);
   const actions: Actions = useMemo(() => createActions((event) => dispatchRef.current(event)), []);
   useUsageWindowHint(actions);
+  useEffect(() => installDeskSides((room) => actions.deskBotSide(room)), [actions]);
   useAgentNotifications(actions);
   useGithubLook(actions);
   useFetchLook(actions);
