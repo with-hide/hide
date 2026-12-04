@@ -2221,7 +2221,7 @@ impl Runtime {
         }
         let letters = self
             .delivery_state()
-            .map(|ledger| crate::agent_sleep::LetterWaits::of(&ledger))
+            .map(|ledger| crate::agent_sleep::PaneSessions::letters(&ledger))
             .unwrap_or_default();
         letters.holds(row).then_some("letter")
     }

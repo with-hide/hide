@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, openBot, rightSide, toggleThreadFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, deskThread, openBot, rightSide, toggleThreadFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -239,16 +239,43 @@ describe("a thread at the right", () => {
     expect(leaveRoom(asked).reply).toBeNull();
   });
 
-  // Operator decision 2026-12-04: another thread, or another bot's room, folds Hide Bot's desk with its tabs kept; the
-  // same thread's replies and session tabs leave it as it is.
-  it("folds the desk when another thread or bot opens, and keeps it between one thread's tabs", () => {
+  // Operator decision 2026-12-04: each thread has its own desk, and moving back to one shows it as it was left, shown
+  // or folded and covering the chat or not; the same thread's replies and session tabs leave it as it is.
+  it("shows each thread's desk as it was left, and keeps it between one thread's tabs", () => {
     const shown = showDesk(openThread(DESK_ROOM_CLOSED, 12));
     expect(openSession(shown, "p4", { thread: 12 }).desk, "its session tab").toBe(true);
     expect(openThread(openSession(shown, "p4", { thread: 12 }), 12).desk, "back to its replies").toBe(true);
-    expect(openThread(shown, 3).desk, "another thread").toBe(false);
+    const other = openThread(shown, 3);
+    expect(other.desk, "another thread's desk never shown comes folded").toBe(false);
     expect(openSession(shown, "p9", { thread: 3 }).desk, "another thread's session tab").toBe(false);
-    expect(openBot(shown, "creator").desk, "another bot's room").toBe(false);
+    expect(openThread(other, 12), "back to the first thread: its desk shows again").toMatchObject({ desk: true, expanded: false });
+    const wide = toggleExpanded(showDesk(other));
+    expect(openThread(openThread(wide, 12), 3), "a desk that covered the chat comes back covering it").toMatchObject({ desk: true, expanded: true });
+    expect(openThread(hideDesk(openThread(wide, 12)), 3).desk, "a desk folded there stays shown here").toBe(true);
+    expect(openThread(openThread(hideDesk(other), 12), 3).desk, "a desk folded when left comes back folded").toBe(false);
+    // The room's own desk (개요, a session opened from it) is a desk of its own, the same for every bot.
+    expect(closeSession(shown).desk, "개요's desk never shown").toBe(false);
+    expect(openThread(closeSession(shown), 12).desk, "the thread's desk after 개요").toBe(true);
+    expect(openBot(shown, "creator").desk, "another bot's 개요 shows the room's desk").toBe(false);
     expect(openThread(shown, 3, "creator").desk, "another bot's thread").toBe(false);
+    // A quick view out of a thread keeps that thread's desk.
+    expect(openSession(shown, "p7", { from: 12 }).desk, "a quick view out of the thread").toBe(true);
+    expect(deskThread(openSession(shown, "p7", { from: 12 }))).toBe(12);
+    expect(deskThread(closeSession(shown))).toBeNull();
+    // Leaving the room folds every desk, so the room opens folded (operator decision 2026-11-27).
+    const away = leaveRoom(openThread(shown, 3));
+    expect(away.kept).toEqual([]);
+    expect(openThread(away, 12).desk).toBe(false);
+  });
+
+  it("keeps at most 32 shown desks, the one left longest ago coming back folded", () => {
+    let room = DESK_ROOM_CLOSED;
+    for (let thread = 1; thread <= 34; thread++) room = showDesk(openThread(room, thread));
+    room = openThread(room, 100);
+    expect(room.kept).toHaveLength(32);
+    expect(openThread(room, 1).desk, "the oldest left").toBe(false);
+    expect(openThread(room, 2).desk, "the second oldest left").toBe(false);
+    expect(openThread(room, 3).desk, "the oldest one kept").toBe(true);
   });
 
   // Doop 12-04 ⑨, 3: the replies tab's 파일 lists a project's folder in the Explorer column, toggled, and only there.
