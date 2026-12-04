@@ -51,6 +51,9 @@ it("keeps 답글 n outside the sliding row, lists every session tab in it, and m
   expect(conductor.querySelector("[data-desk-thread-tab-mission]")?.getAttribute("data-desk-thread-tab-mission")).toBe("mission-126");
   expect(conductor.querySelector("[data-agent-mark]")).toBeNull();
   expect(conductor.querySelector("[data-mark]")).not.toBeNull();
+  // A Workspace tab's order (operator 2026-12-04): the status mark, then the mission mark, then the title.
+  const order = (tab: HTMLElement) => [...tab.querySelectorAll<HTMLElement>("[data-mark], [data-desk-thread-tab-mission], [data-agent-mark], .truncate")].map((part) => (part.matches("[data-mark]") ? "status" : part.matches("[data-desk-thread-tab-mission]") ? "mission" : part.matches("[data-agent-mark]") ? "agent" : "title"));
+  expect(order(conductor)).toEqual(["status", "mission", "title"]);
   const other = slide.querySelector<HTMLElement>("[data-desk-thread-tab='j1']")!;
   expect(other.querySelector("[data-desk-thread-tab-mission]")).toBeNull();
   expect(other.querySelector("[data-agent-mark]")).not.toBeNull();

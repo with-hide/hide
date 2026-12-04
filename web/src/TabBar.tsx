@@ -3,7 +3,7 @@ import { botStarter } from "./bots";
 import { BotFace } from "./components/bot-mark";
 import { movingTab } from "./paneMove";
 import { PanelsTopLeftIcon, XIcon } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { StatusMark } from "./components/status-mark";
 import { agentWithProfile, markTone, markWords, recordWords } from "./agentRow";
@@ -54,7 +54,7 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
   // Native subagents live inside that pane and are not additional panes.
   const agentPaneCount = tab?.panes.reduce((count, pane) => count + Number(pane.identity_label !== null), 0) ?? 0;
   const identity = `${agent ? t("panes.agent.tabIdentityAgent", { kind: agentWithProfile(t, { ...agent, tool: focusedAgent?.tool }), label: entry.label }) : t("panes.agent.tabIdentityTerminal", { label: entry.label })}${agent ? ` · ${markWords(t, agent)}` : ""}${agentPaneCount > 0 ? ` · ${t("panes.agent.tabPaneCount", { count: agentPaneCount })}` : ""}`;
-  return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark agent={agent} bot={botStarter(focusedAgent)} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
+  return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark status={agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null} kind={agent?.agent_kind} bot={botStarter(focusedAgent)} profile={agent?.profile} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
 }
 
 /**
@@ -64,11 +64,19 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
  * agent-profiles B17), or the face of the 전체-mode bot that started the agent
  * in front (`bot`), which stands alone the same way; a tab with no agent is the neutral `>_` in both modes.
  */
-function TabMark({ agent, bot }: { agent: TabAgent | null | undefined; bot: string | null }) {
+export function TabMark({ status, kind, bot = null, profile = null, lead = null }: {
+  /** The agent's status mark, which stands first; null for a tab with no agent. */
+  status: ReactNode;
+  kind: string | null | undefined;
+  bot?: string | null;
+  profile?: TabAgent["profile"] | null;
+  /** A mark that stands for the work in place of the agent's logo (a Conductor's mission mark in a bot thread's tab). */
+  lead?: ReactNode;
+}) {
   const shown = useAgentLogosShown();
-  const status = agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null;
-  if (agent && !shown) return <>{status}{bot ? <BotFace name={bot} size="mark" /> : agent.profile ? <ProfileBadge profile={agent.profile} standalone /> : null}</>;
-  return <>{status}<AgentMark kind={agent?.agent_kind} bot={bot} profile={agent?.profile} /></>;
+  if (lead) return <>{status}{lead}</>;
+  if (status && !shown) return <>{status}{bot ? <BotFace name={bot} size="mark" /> : profile ? <ProfileBadge profile={profile} standalone /> : null}</>;
+  return <>{status}<AgentMark kind={kind} bot={bot} profile={profile} /></>;
 }
 
 function TabRenameInput({ entry, actions, onCancel }: { entry: StripTab; actions: Actions; onCancel: () => void }) {

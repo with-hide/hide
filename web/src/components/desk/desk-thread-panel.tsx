@@ -11,7 +11,7 @@ import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
 import { FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AgentMark } from "../../AgentMark";
+import { TabMark } from "../../TabBar";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -210,10 +210,15 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   const card = tab.card;
   return (
     <>
-      {card?.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} />
-        : card ? <AgentMark kind={card.agent_kind} className="size-(--size-icon)" /> : null}
+      {/* A Workspace tab's mark (`TabMark`): its status first, then the mission mark or the agent's (operator 2026-12-04). */}
+      {card ? (
+        <TabMark
+          status={card.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
+          kind={card.agent_kind}
+          lead={card.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} /> : null}
+        />
+      ) : null}
       <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
-      {card?.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
       {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
     </>
   );
