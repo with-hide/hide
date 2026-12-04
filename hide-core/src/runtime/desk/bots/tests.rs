@@ -1866,11 +1866,19 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
         vec![checkout("ws-herdr", "/work/herdr")],
     );
     runtime.snapshot.navigator.workspaces = vec![creator.clone(), herdr];
-    make(&mut runtime, json!({"name": "Creator", "project": "ws-creator"})).unwrap();
+    make(
+        &mut runtime,
+        json!({"name": "Creator", "project": "ws-creator"}),
+    )
+    .unwrap();
     post(&mut runtime, Some("b1"), "one").unwrap();
     post(&mut runtime, None, "Hide's, with no working project").unwrap();
 
-    call(&mut runtime, json!({"bot_edit": {"id": "b1", "project": "ws-herdr"}})).unwrap();
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "project": "ws-herdr"}}),
+    )
+    .unwrap();
     post(&mut runtime, Some("b1"), "two").unwrap();
     assert_eq!(
         thread_projects(&runtime),
@@ -1892,8 +1900,16 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
 
     // `creator` is the working project again, then removed from Hide: the
     // threads keep it, and a new one starts in none.
-    call(&mut runtime, json!({"bot_edit": {"id": "b1", "project": "ws-creator"}})).unwrap();
-    runtime.snapshot.navigator.workspaces.retain(|workspace| workspace.id != "ws-creator");
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "project": "ws-creator"}}),
+    )
+    .unwrap();
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .retain(|workspace| workspace.id != "ws-creator");
     runtime.compose_desk_sections();
     post(&mut runtime, Some("b1"), "three").unwrap();
     let recorded = thread_projects(&runtime);
