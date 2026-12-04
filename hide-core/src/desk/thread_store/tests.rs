@@ -739,3 +739,100 @@ fn this_build_s_index_keeps_each_line_s_bot_and_says_so() {
     assert!(read.bots);
     assert_eq!(read.lines[1].bot.as_deref(), Some("b1"));
 }
+
+fn project(id: &str, label: &str) -> ThreadProject {
+    ThreadProject {
+        id: id.into(),
+        label: label.into(),
+    }
+}
+
+/// Operator decision 2026-12-04: a thread's projects are one record on its
+/// line, each project once in the order it came, kept across the index's
+/// write and read, and an index this build wrote with none carries no
+/// field for it.
+#[test]
+fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = 1;
+    assert!(line.record_project(project("ws-creator", "creator")));
+    assert!(line.record_project(project("ws-herdr", "herdr-ide")));
+    assert!(
+        !line.record_project(project("ws-creator", "creator renamed")),
+        "a project is recorded once"
+    );
+    let mut none = ThreadLine::new(2, Some(AdapterId::CLAUDE), "글", &[]);
+    none.number = 2;
+    write(
+        &path,
+        &ThreadFile::Index(ThreadIndex {
+            next_number: 3,
+            migrated: None,
+            bots: true,
+            lines: vec![line, none],
+        }),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("\"projects\"").count(), 1, "{text}");
+    let read: ThreadIndex = decode(text.as_bytes()).unwrap();
+    assert_eq!(
+        read.lines[0].projects,
+        [
+            project("ws-creator", "creator"),
+            project("ws-herdr", "herdr-ide")
+        ]
+    );
+    assert!(read.lines[1].projects.is_empty());
+}
+
+/// The index an older build wrote kept the project each started session
+/// went to on that session (`spawned[].project`): a start reads them into
+/// the line's record in the order the sessions started, each once, and the
+/// next write leaves the older field out.
+const OLDER_SPAWNED_INDEX: &str = r#"{"schema_version":1,"next_number":2,"bots":true,"lines":[
+{"number":1,"opener":{"kind":"operator"},"at_ms":1000,"last_at_ms":1000,"agent":"claude","text":"Hide's","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false,
+ "spawned":[
+  {"intent":"i-1","at_ms":1,"project":{"id":"ws-herdr","label":"herdr-ide"}},
+  {"intent":"i-2","at_ms":2},
+  {"intent":"i-3","at_ms":3,"project":{"id":"ws-creator","label":"creator"}},
+  {"intent":"i-4","at_ms":4,"project":{"id":"ws-herdr","label":"herdr-ide"}}
+ ]}
+]}"#;
+
+#[test]
+fn an_older_index_s_session_projects_become_the_line_s_record_once() {
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    std::fs::write(
+        hide_kit::layout::desk_threads_index(&threads),
+        OLDER_SPAWNED_INDEX,
+    )
+    .unwrap();
+    let mut stored = Stored::default();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let line = &restored.index.lines[0];
+    assert_eq!(
+        line.projects,
+        [
+            project("ws-herdr", "herdr-ide"),
+            project("ws-creator", "creator")
+        ]
+    );
+    assert_eq!(line.spawned.len(), 4, "every session stays");
+
+    let path = root.path().join("written.json");
+    write(&path, &ThreadFile::Index(restored.index.clone())).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text.matches("\"project\"").count(),
+        0,
+        "the older field is not written again: {text}"
+    );
+    let read: ThreadIndex = decode(text.as_bytes()).unwrap();
+    assert_eq!(read.lines[0].projects, line.projects);
+}

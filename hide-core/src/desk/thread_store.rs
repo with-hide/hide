@@ -70,16 +70,16 @@ pub(crate) struct ThreadSpawned {
     pub at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<NamedSession>,
-    /// The registered project it started in, once its card was read
-    /// (PRD Hide Bot 2 D-14, B10), kept so the thread's row still names it
-    /// once the card is gone; none for a session in no registered project
-    /// (a bot's own folder) or one cancelled before it started.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Where an index an older Hide wrote kept the registered project the
+    /// session started in (PRD Hide Bot 2 D-14), read once into the line's
+    /// [`ThreadLine::projects`] at the start ([`ThreadLine::fold_projects`])
+    /// and never written again.
+    #[serde(default, skip_serializing)]
     pub project: Option<ThreadProject>,
 }
 
-/// A registered project a thread's session went to, by the catalog's id
-/// and the name it had when last read.
+/// A registered project a thread worked in, by the catalog's id and the
+/// name it had when it was recorded.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadProject {
     pub id: String,
@@ -160,6 +160,14 @@ pub(crate) struct ThreadLine {
     pub replies: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spawned: Vec<ThreadSpawned>,
+    /// The registered projects the thread worked in, each once, in the order
+    /// they were recorded (operator decision 2026-12-04): its bot's working
+    /// project when it was posted, a project a session it started went to,
+    /// a project whose checkout holds a file its bot opened. A project is
+    /// never taken off, neither by a change of the bot's settings nor by
+    /// its removal from Hide, so the record outlives the catalog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ThreadProject>,
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
@@ -378,6 +386,7 @@ impl ThreadLine {
             preview: None,
             replies: 0,
             spawned: Vec::new(),
+            projects: Vec::new(),
             last_reply: None,
             seen: 0,
             verdict: None,
@@ -420,20 +429,33 @@ impl ThreadLine {
         });
     }
 
-    /// The registered projects its sessions went to, each once, in the
-    /// order its sessions started (D-14, B10).
-    pub(crate) fn projects(&self) -> Vec<&ThreadProject> {
-        let mut projects: Vec<&ThreadProject> = Vec::new();
-        for project in self
-            .spawned
-            .iter()
-            .filter_map(|spawned| spawned.project.as_ref())
-        {
-            if !projects.iter().any(|known| known.id == project.id) {
-                projects.push(project);
-            }
+    /// Records that the thread worked in `project`, once: whether it was
+    /// new to the line.
+    pub(crate) fn record_project(&mut self, project: ThreadProject) -> bool {
+        if self.holds_project(&project.id) {
+            return false;
         }
-        projects
+        self.projects.push(project);
+        true
+    }
+
+    /// Whether the line already records the project `id`.
+    pub(crate) fn holds_project(&self, id: &str) -> bool {
+        self.projects.iter().any(|known| known.id == id)
+    }
+
+    /// Takes the projects an older Hide kept on the line's sessions into
+    /// the line's record, in the order its sessions started; a start reads
+    /// it again until the next index write leaves them out.
+    fn fold_projects(&mut self) {
+        let older: Vec<ThreadProject> = self
+            .spawned
+            .iter_mut()
+            .filter_map(|spawned| spawned.project.take())
+            .collect();
+        for project in older {
+            self.record_project(project);
+        }
     }
 
     /// Whether a message of the thread can go to its agent once a seat is
@@ -982,6 +1004,9 @@ pub(crate) fn restore(
     let marked = !index.bots;
     if marked {
         recover_bots(dir, &mut index, first_thread);
+    }
+    for line in &mut index.lines {
+        line.fold_projects();
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();

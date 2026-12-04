@@ -2363,12 +2363,14 @@ pub(super) mod tests {
         assert_eq!((listed.len(), more), (MAX_OUTPUTS, false));
     }
 
-    /// PRD Hide Bot 2 B10, B21: a thread's session names its thread and
-    /// that thread's bot on its card, and the registered project it went
-    /// to is on the thread's row, kept once its card is gone; one
-    /// cancelled while it waited went nowhere.
+    /// PRD Hide Bot 2 B10, B21 and operator decision 2026-12-04: a
+    /// thread's session names its thread and that thread's bot on its card;
+    /// once it left the seat line the registered project it went to is
+    /// recorded on the thread once, and kept once its card no longer names
+    /// it because the project left Hide; one still waiting records nothing,
+    /// so one cancelled there went nowhere.
     #[test]
-    fn a_thread_s_row_names_the_projects_its_sessions_went_to_and_keeps_them() {
+    fn a_thread_records_the_project_its_started_session_went_to_once_and_keeps_it() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), 1, &["a"]);
         let app = crate::runtime::tests::checkout("ws-app", "ws-app", "/repo", None);
@@ -2379,12 +2381,6 @@ pub(super) mod tests {
             vec![app],
         )];
         let thread = runtime.test_seated_thread().expect("a seated thread");
-        admit(&mut runtime, "b").expect("queued");
-        admit(&mut runtime, "c").expect("queued");
-        runtime.compose_desk_sections();
-        let queued = card(&runtime, "b");
-        assert_eq!(queued.thread, Some(thread));
-        assert_eq!(queued.bot.as_deref(), Some("hide"));
         let row = |runtime: &Runtime| {
             runtime
                 .snapshot
@@ -2397,6 +2393,23 @@ pub(super) mod tests {
                 .unwrap()
                 .clone()
         };
+        admit(&mut runtime, "b").expect("queued");
+        runtime.compose_desk_sections();
+        let queued = card(&runtime, "b");
+        assert_eq!(queued.thread, Some(thread));
+        assert_eq!(queued.bot.as_deref(), Some("hide"));
+        assert!(
+            row(&runtime).projects.is_empty(),
+            "a session waiting for a place went nowhere yet"
+        );
+        assert!(runtime.desk_job_cancel("intent-b"));
+        runtime.compose_desk_sections();
+        assert!(row(&runtime).projects.is_empty(), "nor once cancelled");
+
+        // `a` holds its place in `app`, read in two passes.
+        runtime.desk_thread_spawned(thread, "intent-a");
+        runtime.compose_desk_sections();
+        runtime.compose_desk_sections();
         let app = crate::model::DeskThreadProject {
             id: "ws-app".into(),
             label: "app".into(),
@@ -2407,25 +2420,11 @@ pub(super) mod tests {
             "named once"
         );
 
-        // Cancelled while it waited, `c` went nowhere; `b` still did.
-        assert!(runtime.desk_job_cancel("intent-c"));
-        runtime.compose_desk_sections();
-        let line = runtime.desk.threads.line(thread).unwrap();
-        let project = |intent: &str| {
-            line.spawned
-                .iter()
-                .find(|spawned| spawned.intent == intent)
-                .unwrap()
-                .project
-                .clone()
-        };
-        assert_eq!(project("intent-c"), None);
-        assert!(project("intent-b").is_some());
-
-        // Its card gone, the row still names where it went.
-        runtime.desk.stored.queue.clear();
+        // `app` removed from Hide: its card names none, and the row still
+        // names it.
         runtime.snapshot.navigator.workspaces.clear();
         runtime.compose_desk_sections();
+        assert_eq!(card(&runtime, "a").project.workspace_id, None);
         assert_eq!(row(&runtime).projects, [app]);
     }
 

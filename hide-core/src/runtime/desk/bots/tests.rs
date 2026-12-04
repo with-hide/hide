@@ -1823,3 +1823,94 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
         "a refusal changes nothing"
     );
 }
+
+/// The projects each of bot `bot`'s threads records, by number.
+fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
+    runtime
+        .desk
+        .threads
+        .lines()
+        .map(|line| {
+            (
+                line.number,
+                line.projects
+                    .iter()
+                    .map(|project| project.id.clone())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Operator decision 2026-12-04 (drawing ⑫): a thread records its bot's
+/// working project as it is posted and keeps it: a later change of the
+/// bot's project leaves the threads before it, which a new thread does
+/// not, a project removed from Hide stays recorded, a working project gone
+/// from Hide starts a new thread in none, and the record outlives a start.
+#[test]
+fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
+    let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    let creator = crate::runtime::tests::workspace(
+        "ws-creator",
+        "creator",
+        "/work/creator",
+        vec![checkout("ws-creator", "/work/creator")],
+    );
+    let herdr = crate::runtime::tests::workspace(
+        "ws-herdr",
+        "herdr-ide",
+        "/work/herdr",
+        vec![checkout("ws-herdr", "/work/herdr")],
+    );
+    runtime.snapshot.navigator.workspaces = vec![creator.clone(), herdr];
+    make(&mut runtime, json!({"name": "Creator", "project": "ws-creator"})).unwrap();
+    post(&mut runtime, Some("b1"), "one").unwrap();
+    post(&mut runtime, None, "Hide's, with no working project").unwrap();
+
+    call(&mut runtime, json!({"bot_edit": {"id": "b1", "project": "ws-herdr"}})).unwrap();
+    post(&mut runtime, Some("b1"), "two").unwrap();
+    assert_eq!(
+        thread_projects(&runtime),
+        [
+            (1, vec!["ws-creator".to_owned()]),
+            (2, vec![]),
+            (3, vec!["ws-herdr".to_owned()]),
+        ],
+        "the change leaves the thread before it"
+    );
+    let row = rows(&runtime)
+        .into_iter()
+        .find(|row| row["number"] == 1)
+        .unwrap();
+    assert_eq!(
+        row["projects"],
+        json!([{"id": "ws-creator", "label": "creator"}])
+    );
+
+    // `creator` is the working project again, then removed from Hide: the
+    // threads keep it, and a new one starts in none.
+    call(&mut runtime, json!({"bot_edit": {"id": "b1", "project": "ws-creator"}})).unwrap();
+    runtime.snapshot.navigator.workspaces.retain(|workspace| workspace.id != "ws-creator");
+    runtime.compose_desk_sections();
+    post(&mut runtime, Some("b1"), "three").unwrap();
+    let recorded = thread_projects(&runtime);
+    assert_eq!(recorded[0], (1, vec!["ws-creator".to_owned()]));
+    assert_eq!(recorded[3], (4, vec![]));
+
+    let runtime = shared(runtime);
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard
+            .desk
+            .threads
+            .changed_written(4)
+            .expect("a store keeps the threads")
+            .wait(DISK)
+            .unwrap();
+    }
+    let (runtime, _received) = restart(root.path(), runtime);
+    assert_eq!(thread_projects(&runtime.lock().unwrap()), recorded);
+}

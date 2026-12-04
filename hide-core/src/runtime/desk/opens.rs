@@ -206,6 +206,11 @@ impl Runtime {
         let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
         self.mark_view_unseen(&key, &view);
+        // The thread worked in the project whose checkout holds what its bot
+        // opened, recorded once (operator decision 2026-12-04).
+        if let Some(thread) = thread {
+            self.desk_thread_worked_in(thread, &target.workspace_id);
+        }
         let id = self.note_desk_agent_open(slot);
         let answered = &mut self.desk.opens.answered;
         if answered.len() >= OPENS_ANSWERED {

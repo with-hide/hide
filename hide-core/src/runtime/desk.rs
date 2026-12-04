@@ -1112,13 +1112,22 @@ impl Runtime {
                 .threads
                 .after_next_index(Box::new(move || sink.capture(event)));
         }
-        let line = ThreadLine {
+        let mut line = ThreadLine {
             bot: named_bot,
             intent,
             model: selection.model,
             effort: selection.effort,
             ..ThreadLine::new(at_ms, Some(agent), &named, &files)
         };
+        // The thread belongs to the project its bot works in as it starts,
+        // and keeps it whatever the bot's settings say later (operator
+        // decision 2026-12-04).
+        if let Some(workspace) = self.desk_bot_working(line.bot.as_deref()) {
+            line.record_project(crate::desk::thread_store::ThreadProject {
+                id: workspace.id.clone(),
+                label: workspace.label.clone(),
+            });
+        }
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
