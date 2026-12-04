@@ -3,8 +3,11 @@ import { cn } from "../lib/utils";
 import { MARK_RESTING, MarkCircle } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
-// A mission card's state as a mark of the same family as an agent's status
-// mark (`StatusMark`, operator decision 2026-12-02): one circle of the same
+// A mission node's state as a mark of the same family as an agent's status
+// mark (`StatusMark`, operator decision 2026-12-02), where no border says it:
+// the node panel's head, the phone's step list and a plan's checklist. A map
+// card and its hover draw none, since the card's border and surface say the
+// state (operator decision 2026-12-04). One circle of the same
 // size in every state, a change of state moving its colour and fill. A filled
 // dot is a node someone moves or moved: in progress in the mission blue,
 // which a mission keeps for work in progress where an agent's mark is grey
@@ -17,12 +20,12 @@ import { Hint } from "./ui/tooltip";
 // gone in the faint resting ring; waiting to start, an outside node still
 // watching (its `↗` drawn beside its number on the card in every state),
 // cancelled in the cancelled colour, dropped dimmed. What someone has to look
-// at is the card's `!` tag, not a mark. The hover and the accessible name say
+// at is the card's `!` tag, not a mark. Its hint and accessible name say
 // the state word, which carries what the colours alone do not (PRD
 // mission-map-git-criteria D-02, B26). A reduced-motion setting keeps the dot
 // still.
 
-/** `hint` false draws the mark alone, where its word stands beside it already (the card's hover, D-58). */
+/** `hint` false draws the mark alone, where its word stands beside it already (the phone's step list, D-58). */
 /** `failed` draws a done node that ended on a failed verdict in the failed colour (PRD node-presets D-08). */
 export function MissionNodeMark({ look, label, pace = null, failed = false, hint = true, className }: { look: NodeLook; label: string; pace?: NodePace | null; failed?: boolean; hint?: boolean; className?: string }) {
   const moves = look === "working" ? (pace ?? "working") : null;
