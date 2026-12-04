@@ -30,8 +30,8 @@ The module makes the turn in two steps, both its own:
 2. Where the rows have their lineage (`agent_state::tally`), it adds the turns of the agent's working descendants to the turn's phase and its work left, so waiting on children is the descendants' turns, read once.
 
 Both steps read the same background work fact (`background_pending`) from the hook's task list and the session read.
-The first step uses it to settle a stopped turn when the screen alone appears blocked, and the second uses it to keep the row waiting on its work.
-An explicit hook wait or native question or approval still holds.
+The first step uses it to settle a stopped turn when a screen rule infers a block, and the second uses it to keep the row waiting on its work.
+A visible blocker, an explicit program block, a hook wait or a native question or approval still holds.
 
 ### The turn's shape
 

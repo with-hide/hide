@@ -41,7 +41,10 @@ use hide_node_link::panes::HookTurn;
 /// [`Screen::takes_keys`]); a place that needs to know whether the agent
 /// works reads the turn instead.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Screen(Option<String>);
+pub struct Screen {
+    status: Option<String>,
+    inferred_blocker: bool,
+}
 
 /// Kept as the engine named it, and as `unknown` where it named nothing, in
 /// a watch saved to the ledger (`delivery::watch::Watch::last_status`).
@@ -76,11 +79,23 @@ impl Screen {
     /// The state the engine reported, as it reported it: made only where
     /// the engine's answer enters the core.
     pub(crate) fn reported(status: Option<String>) -> Self {
-        Self(status.filter(|status| status != "unknown"))
+        Self {
+            status: status.filter(|status| status != "unknown"),
+            inferred_blocker: false,
+        }
+    }
+
+    /// A blocked status from a fallback rule without a visible blocker.
+    /// Input safety still treats the screen as blocked.
+    pub(crate) fn inferred_blocker() -> Self {
+        Self {
+            status: Some("blocked".to_owned()),
+            inferred_blocker: true,
+        }
     }
 
     fn named(&self) -> Option<&str> {
-        self.0.as_deref()
+        self.status.as_deref()
     }
 
     /// The engine reads the agent working.
@@ -332,7 +347,7 @@ pub(crate) fn screen_for_record_reader(_: RecordReader, screen: &Screen) -> Scre
 /// session's native state (`hide session show`'s `native_state`, a CLI
 /// contract), for the record's reader that writes it.
 pub(crate) fn screen_word_for_ledger(_: RecordReader, screen: &Screen) -> Option<String> {
-    screen.0.clone()
+    screen.status.clone()
 }
 
 /// Whether a pane beside the ones a close takes may still be closed with
@@ -646,13 +661,13 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 /// since the agent came to rest, such as `/model`, does not
 /// (`keyed_at_rest`, operator decision 2026-12-02); and a question or plan
 /// approval of the agent's own the session read holds on that screen stays
-/// the session's. A stopped turn with proven background work outranks a
-/// screen-only prompt.
+/// the session's. A stopped turn with proven background work outranks an
+/// inferred blocker from a screen fallback rule.
 fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     if reports_nothing(agent) {
         return false;
     }
-    let screen_prompt = || screen(agent).blocked() && !stopped_on_background(agent);
+    let screen_prompt = || screen(agent).blocked() && !background_beats_inference(agent);
     match hook_turn(agent) {
         Some(HookTurn::Waiting) => true,
         Some(HookTurn::Working) if hook_reports_waits(agent) => false,
@@ -798,9 +813,11 @@ pub(super) fn background_pending(hook: &Hook, facts: Option<&RowFacts>) -> bool 
     background_count(hook, facts) > 0 && !super::axes::turn_read_finished(facts)
 }
 
-/// The hook or session read proves the turn stopped even while the screen
-/// appears blocked. An explicit operator wait still holds through its source.
-fn stopped_on_background(agent: &SessionAgentPayload) -> bool {
+/// Whether a stopped turn's background work outranks an inferred blocker.
+fn background_beats_inference(agent: &SessionAgentPayload) -> bool {
+    if !screen(agent).inferred_blocker {
+        return false;
+    }
     let stopped = match hook_turn(agent) {
         Some(HookTurn::Done | HookTurn::Idle) => true,
         Some(HookTurn::Working | HookTurn::Waiting) => false,
@@ -903,7 +920,7 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     let screen = screen(agent);
     if screen.working() {
         AgentActivity::Working
-    } else if screen.resting() || screen.blocked() && stopped_on_background(agent) {
+    } else if screen.resting() || background_beats_inference(agent) {
         AgentActivity::Stopped
     } else {
         AgentActivity::Unknown

@@ -3669,9 +3669,39 @@ mod tests {
     }
 
     #[test]
-    fn background_work_does_not_tell_parents_of_a_screen_block_but_a_real_ask_does() {
-        use crate::agent_state::agent_turn::{Hook, Record};
+    fn background_work_quiets_an_inferred_blocker_and_preserves_real_asks_to_both_parents() {
+        use crate::agent_state::agent_turn::Screen;
         use hide_node_link::panes::HookTurn;
+
+        for (screen, hook, session_ask, tells_parent) in [
+            (
+                Screen::inferred_blocker(),
+                Some(HookTurn::Done),
+                false,
+                false,
+            ),
+            (Screen::inferred_blocker(), None, false, false),
+            (
+                Screen::inferred_blocker(),
+                Some(HookTurn::Waiting),
+                false,
+                true,
+            ),
+            (Screen::inferred_blocker(), Some(HookTurn::Done), true, true),
+            ("blocked".into(), Some(HookTurn::Done), false, true),
+            ("blocked".into(), None, false, true),
+        ] {
+            assert_background_wait_notice(screen, hook, session_ask, tells_parent);
+        }
+    }
+
+    fn assert_background_wait_notice(
+        screen: crate::agent_state::agent_turn::Screen,
+        hook: Option<hide_node_link::panes::HookTurn>,
+        session_ask: bool,
+        tells_parent: bool,
+    ) {
+        use crate::agent_state::agent_turn::{Hook, Record};
 
         let root = tempfile::tempdir().unwrap();
         let mut bot = parent::tests::Bot::new(root.path());
@@ -3686,18 +3716,20 @@ mod tests {
         .unwrap();
         runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
         let mut child = payload.agents[1].clone();
-        let background = Record::read(
+        child.agent_status = screen;
+        child.hook = Hook::reported(hook, false);
+        let record = Record::read(
             Some(2),
             Some(hide_session::turns::TurnEnded::Completed),
             Vec::new(),
         )
-        .wake(1, 0, false);
+        .wake(1, 0, false)
+        .awaiting_operator(session_ask);
         child.facts = Some(crate::request_view::RowFacts {
             end: Some(crate::labels::analysis::LabelEnd::Waiting),
-            record: background.clone(),
+            record,
             ..Default::default()
         });
-        child.hook = Hook::reported(Some(HookTurn::Done), false);
 
         let list_for_pane_parent = |runtime: &mut Runtime, child| {
             let mut row = crate::sidebar::project_agent(child).unwrap();
@@ -3719,27 +3751,21 @@ mod tests {
             runtime.desk_fold(1).map(|fold| fold.text)
         };
 
-        assert_eq!(list_for_bot_parent(runtime, child.clone()), None);
-        assert!(live(runtime).is_none(), "the bot stays at rest");
-        assert!(list_for_pane_parent(runtime, child.clone()).is_empty());
-
-        let mut recorded = child.clone();
-        recorded.hook = Hook::default();
-        assert_eq!(list_for_bot_parent(runtime, recorded.clone()), None);
-        assert!(list_for_pane_parent(runtime, recorded).is_empty());
-
-        let mut permission = child.clone();
-        permission.hook = Hook::reported(Some(HookTurn::Waiting), false);
-        let cells = list_for_pane_parent(runtime, permission);
-        assert_eq!(cells.len(), 1);
-        assert!(cells[0].line.contains("is blocked at a prompt"));
-
-        child.facts.as_mut().unwrap().record = background.awaiting_operator(true);
-        assert!(
-            list_for_bot_parent(runtime, child)
-                .unwrap()
-                .contains("is blocked at a prompt: read it with `hide pane read w1:p2`")
-        );
+        let bot_notice = list_for_bot_parent(runtime, child.clone());
+        let pane_notices = list_for_pane_parent(runtime, child);
+        if tells_parent {
+            assert!(
+                bot_notice
+                    .unwrap()
+                    .contains("is blocked at a prompt: read it with `hide pane read w1:p2`")
+            );
+            assert_eq!(pane_notices.len(), 1);
+            assert!(pane_notices[0].line.contains("is blocked at a prompt"));
+        } else {
+            assert_eq!(bot_notice, None);
+            assert!(live(runtime).is_none(), "the bot stays at rest");
+            assert!(pane_notices.is_empty());
+        }
     }
 
     #[test]

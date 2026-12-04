@@ -204,7 +204,8 @@ The Codex 0.163.0 start with another program's entries at the front of `hooks.js
 ## A blocked child
 
 A delegated child held at a blocked prompt is its parent's to handle first, and the operator's only once the parent had a minute (`hide-core/src/runtime/blocked_children.rs`).
-The prompt comes from the hook's wait for permission or an answer, the session read's question or plan approval, or the engine's screen when the stopped turn has no proven [background wait](../status-model/quiet-row-and-sources.md#a-quiet-row-that-waits).
+The prompt comes from the hook's wait for permission or an answer, the session read's question or plan approval, or the engine's blocked state.
+An inferred screen block yields when the stopped turn has a proven [background wait](../status-model/quiet-row-and-sources.md#a-quiet-row-that-waits).
 
 1. The parent hears at once.
    The session projection pass that first reads the child blocked records the block's start, and the next coordinator tick (250 ms) gives the parent its cell about the child (`child:<pane>`, [Hide's notices are status cells](notices-persistence-watch.md#hides-notices-are-status-cells)), which stands until the block ends, so a repeated evaluation is the same cell.
