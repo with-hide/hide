@@ -272,7 +272,7 @@ fn a_hide_bot_seat_gets_a_panes_answers_but_takes_no_letter_for_pi_and_omp() {
         );
         assert_eq!(
             answer["context"],
-            json!("GLOBAL\nMEMORY-SessionStart\nMEMORY-UserPromptSubmit"),
+            json!("GLOBAL\nMEMORY-SessionStart\nMEMORY-UserPromptSubmit\n"),
             "{agent}"
         );
         assert_eq!(answer["letters"], json!([]), "{agent}");
