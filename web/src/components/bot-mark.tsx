@@ -130,12 +130,12 @@ export function HideBotFace({ className = "" }: { className?: string }) {
 }
 
 /**
- * The operator's own face where a post or a message stands beside the bot's (Doop Avatar `me`): `나` on a quiet tile
- * the size of a `message` face. Decorative: the name `나` stands beside it.
+ * The operator's own face where a post or a message stands beside the bot's (Doop Avatar `me`): `나` on the face tile (`--face-tile`),
+ * a `message` face's size, radius and weight. Decorative: the name `나` stands beside it.
  */
 export function MyFace({ className }: { className?: string }) {
   const { t } = useInterfaceTranslation();
-  return <span aria-hidden="true" data-my-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground", className)}>{t("desk.list.me")}</span>;
+  return <span aria-hidden="true" data-my-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-face-tile text-caption font-semibold text-subtle-foreground", className)}>{t("desk.list.me")}</span>;
 }
 
 /**

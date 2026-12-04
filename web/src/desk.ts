@@ -64,6 +64,16 @@ export function handedSession(item: Extract<DeskItem, { kind: "handed" | "letter
   return { name: item.name, mark: item.mark, agent_kind: item.agent_kind, pane_id: item.pane_id };
 }
 
+/**
+ * The Hide Bot thread a letter came from, when its sender is one: a thread writes as `hide:thread:<number>`, the one
+ * identity it takes in the ledger (PRD Hide Bot 2 D-33, `Actor::desk_thread` in `hide-core/src/delivery/mod.rs`); null
+ * for a session's name.
+ */
+export function letterThread(sender: string): number | null {
+  const number = /^hide:thread:([1-9][0-9]*)$/.exec(sender)?.[1];
+  return number === undefined ? null : Number(number);
+}
+
 /** Every card Desk has (D-86): its jobs, their missions' workers, and the other sessions its conversation names or opened beside it. */
 export function laneCards(section: DeskJobsSection | null | undefined): DeskJob[] {
   if (!section) return [];

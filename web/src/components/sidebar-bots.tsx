@@ -67,8 +67,8 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                 <Hint label={reason ? [bot.name, reason].join(", ") : selected === bot.id && leave ? `${bot.name} · ${leave.label}` : label} shortcut={selected === bot.id && leave ? leave.chord : null}>
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
-                    className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-center gap-xxs whitespace-normal rounded-md px-xxs py-xs font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-                    {/* The dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
+                    className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
+                    {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
                     <span className="relative flex shrink-0">
                       <BotFace bot={bot} size="face" />
                       {dot ? <BotDot dot={dot} className="absolute -top-xxs -right-xxs ring-sidebar" /> : null}

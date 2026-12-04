@@ -286,7 +286,7 @@ function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply"
   ], [item.sessions, item.missions]);
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
-      {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
+      {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
       {item.truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}

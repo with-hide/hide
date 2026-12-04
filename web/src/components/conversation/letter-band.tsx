@@ -5,6 +5,7 @@
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
+import { cn } from "../../lib/utils";
 import { RowOverlayButton } from "../ui/row-button";
 import type { Letter } from "./rows";
 
@@ -21,15 +22,16 @@ const KIND_WORD = {
  * A letter's band: → when this session sent it, ← when it received it, then the other session's name (`name`, the
  * screen's own chip, or the name the record wrote; none for a reply whose letter the record does not hold), the kind's word (요청, 답장, 보고, 진행, 막힘; 편지 for one with no
  * kind), its first line while folded, and a chevron. Open, the band holds the whole letter under its head, words a
- * reader can select. The band spans the conversation's width, as the doorbell's rows span a terminal's. `trail` is a
+ * reader can select. The band spans the column it stands in: a message's body column on the desktop, from the words'
+ * left edge (operator 2026-12-04), the phone's row as its caller bleeds it (`className`). `trail` is a
  * screen's own word at the band's end, before the chevron (Desk's `읽음`/`안 읽음` on a letter it sent).
  */
-export function LetterBand({ letter, open, onToggle, name, trail }: { letter: Letter; open: boolean; onToggle: () => void; name?: ReactNode; trail?: ReactNode }) {
+export function LetterBand({ letter, open, onToggle, name, trail, className }: { letter: Letter; open: boolean; onToggle: () => void; name?: ReactNode; trail?: ReactNode; className?: string }) {
   const { t } = useInterfaceTranslation();
   const peer = letter.peer?.name ?? t("conversation.letter.someone");
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
-    <div className="relative -mx-md bg-terminal-letter-band px-md py-xs text-body text-terminal-letter-text" data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
+    <div className={cn("relative bg-terminal-letter-band px-md py-xs text-body text-terminal-letter-text", className)} data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
       <RowOverlayButton className="rounded-none" aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 items-center gap-sm">
         <span aria-hidden="true" className="w-(--size-icon) shrink-0 text-center font-bold">{letter.direction === "sent" ? "→" : "←"}</span>

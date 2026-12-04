@@ -234,6 +234,11 @@ export type AgentRow = {
   /** Work another agent delegated; ordinary children are Working or Seen, with core escalation as the exception (docs/status-model.md). */
   delegated?: boolean;
   lineage_parent_pane_id?: string | null;
+  /**
+   * The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26, D-33): a session the thread started, a lineage
+   * root, or one delegated below it; absent for every other row and while it conducts a mission (D-39).
+   */
+  bot_thread?: number | null;
   /** Present on a fork the operator made with Fork agent: where it came from (PRD fork-operator-root). */
   forked_from?: ForkSource | null;
   /** The ancestors from the lineage root down to the parent, root first. */

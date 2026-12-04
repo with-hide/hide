@@ -99,3 +99,32 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   await act(async () => name!.focus());
   expect(document.querySelector('[data-desk-session-card="w1:p3"]')?.textContent).toContain("노트 정리하는 중");
 });
+
+// Review of mission-124 polish round 2: over its pane, a session a bot's thread started reads that bot as the writer
+// of the task it handed even once its card is past the snapshot's newest cards, by the thread its row is the work of;
+// an ordinary session's first words stay mine.
+it("writes the task a bot's thread handed a session as that bot's past the cards, by the thread its row is the work of, and an ordinary session's as mine", async () => {
+  const bots = [{ id: "b2", name: "배포 점검", default: false, look: { animal: "penguin", color: "teal" }, photo: null }];
+  // The thread's request as the session reader writes a doorbell's line, `🦉 hide:thread:15 요청: …` (hide-session).
+  const bell = { sessionUpdate: "user_message_chunk", messageId: "bell", content: { type: "text", text: "🦉 hide:thread:15 요청: 첫 줄을 한 번 더 알려 줘" }, _meta: { hide: { origin: "letter", from: "hide:thread:15", kind: "request", summary: "첫 줄을 한 번 더 알려 줘" } } };
+  const tail = { ...section.tail!, updates: [...section.tail!.updates, bell, { sessionUpdate: "agent_message_chunk", messageId: "a2", content: { type: "text", text: "알려 드릴게요" } }] };
+  const draw = async (agent: AgentRow) => {
+    useShellStore.setState({
+      connection: "live", agents: [agent], deskJobs: null, sessionThread: { ...section, tail }, sessionThreadHistory: { generation: 1, pages: [] },
+      desk: { bots } as never, deskThreads: { rows: [{ number: 15, bot: "b2" }], live_rows: [] } as never,
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    mounted.push(root);
+    await act(async () => root.render(<TooltipProvider><PaneConversation paneId="w1:p2" actions={createActions(() => true)} /></TooltipProvider>));
+    await laidOut();
+    return Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((one) => !one.dataset.deskMessageGrouped)
+      .map((one) => [one.dataset.deskMessage, one.querySelector("[data-desk-message-head] b")?.textContent]);
+  };
+  // The handed task and the thread's later request are both the bot's.
+  expect(await draw({ ...row(null), bot_thread: 15, lineage_parent_pane_id: null } as AgentRow)).toEqual([["bot", "배포 점검"], ["agent", "Codex"], ["bot", "배포 점검"], ["agent", "Codex"]]);
+  document.body.innerHTML = "";
+  // An ordinary session's first words are mine; the thread's request is still its bot's, read by its sender.
+  expect((await draw(row(null)))[0]![0]).toBe("me");
+});
