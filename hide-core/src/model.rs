@@ -12550,7 +12550,6 @@ mod wire_enum_tests {
             &[
                 DeskAnswered::Typed,
                 DeskAnswered::Chose,
-                DeskAnswered::Approved,
                 DeskAnswered::Refused,
             ],
         );

@@ -649,7 +649,7 @@ export type PhoneItem =
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
-  /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` what it says, as the desktop's line (`answeredLine`). */
+  /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */
   | { kind: "answered"; id: number; name: string; sent: string; answer?: DeskAnswered; words?: string; at_ms: number }
   /** Hide's line for a session the thread started that ended its turn without a word to it. */
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }

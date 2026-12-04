@@ -25,19 +25,27 @@
 use super::calls::Pending;
 use super::projection::PhoneAgent;
 use hide_core::operator_input::{self, Ask, Screen};
-use hide_session::turns::UserTurnContent;
+use hide_session::turns::{UserTurnContent, UserTurnKind};
 use serde_json::{Value, json};
 
 /// What `agent` waits on that a choice answers, as its record says: its own
 /// question of one choice, its plan, or a tool call's permission. `None`
 /// while it asks nothing, or asks what the record does not hold.
 pub fn kind_of(agent: &PhoneAgent) -> Option<Ask> {
-    let asking = match agent.demand.as_str() {
-        "question" => Some(operator_input::Asking::Question),
-        "approval" => Some(operator_input::Asking::Approval),
-        _ => None,
-    };
-    operator_input::ask_of(asking, agent.user_turn.as_ref())
+    if !matches!(agent.demand.as_str(), "question" | "approval") {
+        return None;
+    }
+    match agent.user_turn.as_ref() {
+        Some(fact) => match (fact.kind, fact.content.as_ref()) {
+            (UserTurnKind::PlanApproval, _) => Some(Ask::PlanApproval),
+            (UserTurnKind::Question, Some(content)) => Some(Ask::Question(content.choices().len())),
+            // A question whose words the record does not hold is answered
+            // with a reply.
+            (UserTurnKind::Question, None) => None,
+        },
+        None if agent.demand == "approval" => Some(Ask::Permission),
+        None => None,
+    }
 }
 
 /// The turn an answer is written for: the agent's last change of state,

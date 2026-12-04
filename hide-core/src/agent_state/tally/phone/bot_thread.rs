@@ -152,7 +152,7 @@ pub enum PhoneItem {
     },
     /// What the bot typed or pressed in a session's prompt (B17): `sent`
     /// the text and keys a phone older than `answer` draws, `answer` what
-    /// the send did and `words` what it says, as the desktop's line.
+    /// the send did and `words` the text it typed, as the desktop's line.
     Answered {
         id: u64,
         name: String,

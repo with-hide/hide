@@ -3481,8 +3481,8 @@ export type ProjectSuggestions = {
 export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
 export type DeskAgentState = "checking" | "ready" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
-/** `desk_answered`: what the keys a Hide Bot thread's agent pressed in a session's prompt did. */
-export type DeskAnswered = "typed" | "chose" | "approved" | "refused";
+/** `desk_answered`: what a Hide Bot thread's agent did in a session's prompt: typed words, picked with Enter, or refused with Esc or Ctrl-C; which choice it picked is never named. */
+export type DeskAnswered = "typed" | "chose" | "refused";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
 export type DeskApprovalState = "waiting" | "allowed" | "rejected" | "closed";
 /** `desk_permission` (D-92): under Desk's box, `allow_all` (the default) answers every request with the agent's allow-once option, `agent` shows each request the agent makes as a card. */
@@ -3555,9 +3555,8 @@ export type DeskItem =
   | { kind: "session_end"; id: number; agent_id: string; pane_id: string; name: string; end: "done" | "interrupted" | "error" | "limit" | "exited"; turn: number; at_ms: number }
   /**
    * The thread's agent answered a prompt of one of its sessions in that session's pane (B17): `sent` the text and then
-   * each key by its name, what a reader older than `answer` draws; `answer` what the send did and `words` what it says,
-   * the text typed or the words of the choice its keys were proven to pick. A line kept before 2026-12-04 has only
-   * `sent` (`answeredLine`).
+   * each key by its name, what a reader older than `answer` draws; `answer` what the send did and `words` the text it
+   * typed. A line kept before 2026-12-04 has only `sent` (`answeredLine`).
    */
   | { kind: "answered"; id: number; agent_id: string | null; pane_id: string; name: string; sent: string; answer?: DeskAnswered; words?: string; at_ms: number }
   /**

@@ -291,7 +291,6 @@ impl Runtime {
             state_change: row.state_change_seq,
             changed_at_ms: row.changed_at_unix_ms,
             asked: row.asked.as_ref().map(|asked| asked.command.clone()),
-            offered: crate::pane_command::Offered::of(row),
         })
     }
 
@@ -347,17 +346,15 @@ impl Runtime {
     }
 
     /// A send the thread's agent typed into one of its sessions' panes
-    /// (D-34) in the prompt `answer` was admitted for: its one line, what it
-    /// typed or what its keys did ([`crate::pane_command::Offered::line`]),
-    /// stays in the thread (B17).
+    /// (D-34): its one line, what it typed or what its first answering key
+    /// did ([`crate::pane_command::AnsweredLine`]), stays in the thread (B17).
     pub(crate) fn desk_answered_line(
         &mut self,
-        answer: &crate::pane_command::ThreadAnswer,
+        thread: u64,
+        agent_id: Option<&str>,
         pane: &str,
         line: crate::pane_command::AnsweredLine,
     ) -> bool {
-        let thread = answer.thread;
-        let agent_id = answer.agent_id.as_deref();
         let name = self
             .agent_rows()
             .find(|row| row.pane_id == pane)
@@ -3438,22 +3435,12 @@ pub(super) mod tests {
     #[test]
     fn an_answered_line_keeps_the_keys_what_they_did_and_the_words() {
         use crate::model::DeskAnswered;
-        use crate::pane_command::{AnsweredLine, Offered, ThreadAnswer};
+        use crate::pane_command::AnsweredLine;
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let answer = ThreadAnswer {
-            thread: 1,
-            agent_id: None,
-            pane: CHILD_PANE.to_owned(),
-            session: None,
-            state_change: Some(1),
-            changed_at_ms: None,
-            asked: None,
-            offered: Offered::default(),
-        };
         let long = "말".repeat(crate::desk::MAX_ANSWERED_BYTES);
         for (sent, answered, words) in [
-            ("[down] [enter]", DeskAnswered::Chose, Some("2. 예, 이번만")),
+            ("[down] [enter]", DeskAnswered::Chose, None),
             ("[esc]", DeskAnswered::Refused, None),
             (long.as_str(), DeskAnswered::Typed, Some(long.as_str())),
         ] {
@@ -3462,7 +3449,7 @@ pub(super) mod tests {
                 answer: answered,
                 words: words.map(str::to_owned),
             };
-            assert!(bot.runtime.desk_answered_line(&answer, CHILD_PANE, line));
+            assert!(bot.runtime.desk_answered_line(1, None, CHILD_PANE, line));
         }
         let kept: Vec<_> = bot
             .runtime
@@ -3488,118 +3475,9 @@ pub(super) mod tests {
         assert_eq!(
             kept,
             [
-                (
-                    "[down] [enter]".to_owned(),
-                    Some(DeskAnswered::Chose),
-                    Some("2. 예, 이번만".to_owned())
-                ),
+                ("[down] [enter]".to_owned(), Some(DeskAnswered::Chose), None),
                 ("[esc]".to_owned(), Some(DeskAnswered::Refused), None),
                 (cut.clone(), Some(DeskAnswered::Typed), Some(cut)),
-            ]
-        );
-    }
-
-    /// Review round 2: a bot's send reads the session's screen right
-    /// before its keys, so an Enter on a highlight an earlier send moved to
-    /// the second row says that row's words; keys that only move say
-    /// nothing; a screen it cannot read leaves only what the key did.
-    #[test]
-    fn a_bot_send_says_the_row_its_session_screen_highlighted() {
-        use crate::model::DeskAnswered;
-        let root = tempfile::tempdir().unwrap();
-        let mut bot = Bot::new(root.path());
-        bot.row(|row| {
-            row.set_activity("stopped");
-            row.demand = "question".into();
-            row.blocked = true;
-            // One question of one pick, as the session's record reads it.
-            row.user_turn = Some(
-                serde_json::from_value(json!({"kind": "question", "content": {
-                    "text": "계속할까요?", "choices": ["예", "예, 이번만"],
-                    "pick_one": true, "truncated": false}}))
-                .unwrap(),
-            );
-        });
-        let node = bot.runtime.node.as_str().to_owned();
-        let answer = bot
-            .runtime
-            .desk_thread_send_target(1, &node, CHILD_PANE)
-            .unwrap();
-        assert_eq!(
-            answer.offered.ask,
-            Some(crate::operator_input::Ask::Question(2))
-        );
-        let shared = std::sync::Arc::new(std::sync::Mutex::new(bot.runtime));
-        let screen = std::sync::Arc::new(std::sync::Mutex::new(Some(
-            "● 계속할까요?\n   1. 예\n ❯ 2. 예, 이번만\n".to_owned(),
-        )));
-        let engine = {
-            let screen = screen.clone();
-            crate::engine::fake::FakeEngine::start(move |method, _| match method {
-                "read_pane" => match screen.lock().unwrap().clone() {
-                    Some(text) => crate::engine::fake::reply(crate::engine::PaneText {
-                        text,
-                        truncated: false,
-                    }),
-                    None => crate::engine::fake::refused("pane_not_found", "gone"),
-                },
-                _ => crate::engine::fake::reply(()),
-            })
-        };
-        let send =
-            |keys: Vec<crate::engine::keys::PaneKey>, enter: bool| crate::pane_command::Prepared {
-                engine: Some(engine.engine()),
-                step: crate::pane_command::Step::Send {
-                    pane: CHILD_PANE.into(),
-                    raw: CHILD_PANE.into(),
-                    text: None,
-                    keys,
-                    enter,
-                    paste: false,
-                },
-                noted: Some(CHILD_PANE.into()),
-                caller: String::new(),
-                gate: None,
-                agent_kind: None,
-                runtime: std::sync::Arc::downgrade(&shared),
-                thread_answer: Some(answer.clone()),
-            };
-        assert!(
-            send(vec![crate::engine::keys::PaneKey::Down], false)
-                .run()
-                .is_ok()
-        );
-        assert!(send(Vec::new(), true).run().is_ok());
-        *screen.lock().unwrap() = None;
-        assert!(send(Vec::new(), true).run().is_ok());
-        let runtime = shared.lock().unwrap();
-        let kept: Vec<_> = runtime
-            .desk
-            .threads
-            .body(1)
-            .unwrap()
-            .conversation
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                DeskItem::Answered {
-                    sent,
-                    answer,
-                    words,
-                    ..
-                } => Some((sent.clone(), *answer, words.clone())),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            kept,
-            [
-                (
-                    "[enter]".to_owned(),
-                    Some(DeskAnswered::Chose),
-                    Some("2. 예, 이번만".to_owned())
-                ),
-                ("[enter]".to_owned(), Some(DeskAnswered::Chose), None),
             ]
         );
     }

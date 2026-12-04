@@ -424,113 +424,6 @@ pub(crate) struct ThreadAnswer {
     pub state_change: Option<u64>,
     pub changed_at_ms: Option<u64>,
     pub asked: Option<String>,
-    /// What the prompt offered as the row showed it, which the thread's
-    /// line reads the keys that answer it by ([`Offered::line`]).
-    pub offered: Offered,
-}
-
-/// A Hide Bot thread's line for a send that answered one of its sessions'
-/// prompts (PRD Hide Bot 2 B17): `sent`, the text and then each key by its
-/// name, as a reader older than `answer` draws it; what the send did; and the
-/// words it says, the text typed or the words of the choice its keys were
-/// proven to pick (operator 2026-12-04: never a key's name).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AnsweredLine {
-    pub sent: String,
-    pub answer: crate::model::DeskAnswered,
-    pub words: Option<String>,
-}
-
-/// A prompt's ask and the words of its choices, as the session's row showed
-/// them when a send to it was admitted: the agent's kind, whose key table
-/// reads the keys, the ask (none when the record does not say it), and, for
-/// a question, its choices' words in their order and whether the record asks
-/// one question of one pick, the only one whose choices a place names.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Offered {
-    pub agent_kind: String,
-    pub ask: Option<crate::operator_input::Ask>,
-    pub choices: Vec<String>,
-    pub one_pick: bool,
-}
-
-impl Offered {
-    /// What `row` offers now.
-    pub(crate) fn of(row: &crate::model::SidebarAgentSnapshot) -> Self {
-        use crate::agent_state::AgentDemand;
-        use crate::operator_input::Asking;
-        let asking = match crate::agent_state::demand_of(row) {
-            AgentDemand::Question => Some(Asking::Question),
-            AgentDemand::Approval => Some(Asking::Approval),
-            _ => None,
-        };
-        let content = row
-            .user_turn
-            .as_ref()
-            .and_then(|fact| fact.content.as_ref());
-        Self {
-            agent_kind: row.agent_kind.clone(),
-            ask: crate::operator_input::ask_of(asking, row.user_turn.as_ref()),
-            choices: content
-                .map(|content| content.choices().to_vec())
-                .unwrap_or_default(),
-            one_pick: content.is_some_and(hide_session::turns::UserTurnContent::pick_one),
-        }
-    }
-
-    /// The line a send of `text` and then `pressed` leaves, `picked` the
-    /// choice the screen proved its keys picked ([`crate::operator_input::picked`]):
-    /// typed text as typed; a proven choice by its kind of answer, with a
-    /// question's words; else picked, or refused by Esc or Ctrl-C, the first
-    /// key that answers. `None` for keys that answer nothing, such as one
-    /// that only moves the highlight, which say nothing to the thread.
-    pub(crate) fn line(
-        &self,
-        text: Option<&str>,
-        pressed: &[PaneKey],
-        picked: Option<&str>,
-    ) -> Option<AnsweredLine> {
-        use crate::model::DeskAnswered;
-        use crate::operator_input::Ask;
-        let text = text.filter(|text| !text.is_empty());
-        let sent = text
-            .map(str::to_owned)
-            .into_iter()
-            .chain(pressed.iter().map(|key| format!("[{}]", key.name())))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let (answer, words) = match (text, self.ask.zip(picked)) {
-            (Some(text), _) => (DeskAnswered::Typed, Some(text.to_owned())),
-            (None, Some((Ask::Question(_), choice))) => {
-                let words = choice.parse::<usize>().ok().and_then(|place| {
-                    Some(format!(
-                        "{place}. {}",
-                        self.choices.get(place.checked_sub(1)?)?
-                    ))
-                });
-                (DeskAnswered::Chose, words)
-            }
-            (
-                None,
-                Some((Ask::PlanApproval, "approve") | (Ask::Permission, "allow" | "allow_always")),
-            ) => (DeskAnswered::Approved, None),
-            (None, Some((Ask::PlanApproval | Ask::Permission, _))) => (DeskAnswered::Refused, None),
-            (None, None) => match pressed.iter().find(|key| answers(**key))? {
-                PaneKey::Esc | PaneKey::CtrlC => (DeskAnswered::Refused, None),
-                _ => (DeskAnswered::Chose, None),
-            },
-        };
-        Some(AnsweredLine {
-            sent,
-            answer,
-            words,
-        })
-    }
-}
-
-/// Whether `key` answers a prompt rather than moving within it.
-fn answers(key: PaneKey) -> bool {
-    matches!(key, PaneKey::Enter | PaneKey::Esc | PaneKey::CtrlC)
 }
 
 impl ThreadAnswer {
@@ -546,6 +439,53 @@ impl ThreadAnswer {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         runtime.desk_thread_answer_still(self)
     }
+}
+
+/// A Hide Bot thread's line for a send that answered one of its sessions'
+/// prompts (PRD Hide Bot 2 B17): `sent`, the text and then each key by its
+/// name, as a reader older than `answer` draws it; what the send did; and the
+/// text it typed. Which choice keys picked is never named: nothing the core
+/// holds establishes the row they landed on (operator 2026-12-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnsweredLine {
+    pub sent: String,
+    pub answer: crate::model::DeskAnswered,
+    pub words: Option<String>,
+}
+
+/// The line a send of `text`, `keys` and then Enter when `enter` leaves:
+/// typed text as typed, else what its first key that answers did, refused
+/// for Esc or Ctrl-C and picked for Enter. `None` for keys that answer
+/// nothing, such as ones that only move the highlight.
+fn answered_line(text: Option<&str>, keys: &[PaneKey], enter: bool) -> Option<AnsweredLine> {
+    use crate::model::DeskAnswered;
+    let text = text.filter(|text| !text.is_empty());
+    let pressed: Vec<PaneKey> = keys
+        .iter()
+        .copied()
+        .chain(enter.then_some(PaneKey::Enter))
+        .collect();
+    let sent = text
+        .map(str::to_owned)
+        .into_iter()
+        .chain(pressed.iter().map(|key| format!("[{}]", key.name())))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let answer = match text {
+        Some(_) => DeskAnswered::Typed,
+        None => match pressed
+            .iter()
+            .find(|key| matches!(key, PaneKey::Enter | PaneKey::Esc | PaneKey::CtrlC))?
+        {
+            PaneKey::Esc | PaneKey::CtrlC => DeskAnswered::Refused,
+            _ => DeskAnswered::Chose,
+        },
+    };
+    Some(AnsweredLine {
+        sent,
+        answer,
+        words: text.map(str::to_owned),
+    })
 }
 
 impl Prepared {
@@ -627,9 +567,8 @@ impl Prepared {
                     answer: thread_answer.as_ref(),
                 };
                 let outcome = send.run(text.as_deref(), &keys, enter, paste);
-                let (landed, picked) = match &outcome {
-                    Ok((landed, picked)) => (*landed, picked.clone()),
-                    Err((_, landed)) => (*landed, None),
+                let landed = match &outcome {
+                    Ok(landed) | Err((_, landed)) => *landed,
                 };
                 crate::diagnostic!(
                     json!({"component":"pane_command","kind":"pane_command.sent",
@@ -639,16 +578,7 @@ impl Prepared {
                     "outcome":outcome.as_ref().err().map_or("sent", |(code, _)| code.as_str()),
                     "text_landed":landed.text,"keys_landed":landed.keys})
                 );
-                let pressed: Vec<PaneKey> = keys
-                    .iter()
-                    .copied()
-                    .chain(enter.then_some(PaneKey::Enter))
-                    .collect();
-                let line = thread_answer.as_ref().and_then(|answer| {
-                    answer
-                        .offered
-                        .line(text.as_deref(), &pressed, picked.as_deref())
-                });
+                let line = answered_line(text.as_deref(), &keys, enter);
                 let sent = PaneSent {
                     pane,
                     text_sent: landed.text,
@@ -662,7 +592,12 @@ impl Prepared {
                     let mut runtime = runtime
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    runtime.desk_answered_line(&answer, pane, line);
+                    runtime.desk_answered_line(
+                        answer.thread,
+                        answer.agent_id.as_deref(),
+                        pane,
+                        line,
+                    );
                 }
                 match outcome {
                     Ok(_) => serde_json::to_value(sent),
@@ -872,7 +807,7 @@ impl Send<'_> {
         keys: &[PaneKey],
         enter: bool,
         paste: bool,
-    ) -> Result<(Landed, Option<String>), (String, Landed)> {
+    ) -> Result<Landed, (String, Landed)> {
         let mut landed = Landed::default();
         let refused = |code: &str, landed: Landed| (code.to_owned(), landed);
         let subject = self.noted.unwrap_or(self.raw);
@@ -941,11 +876,7 @@ impl Send<'_> {
         if enter {
             pressed.push(PaneKey::Enter);
         }
-        let mut picked = None;
         if !pressed.is_empty() {
-            // Read after the fence, so input that moved the highlight since
-            // refuses the keys below rather than leaving a wrong choice.
-            picked = self.picked(text, &pressed);
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
             self.prompt_still().map_err(|code| refused(code, landed))?;
             let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
@@ -960,37 +891,7 @@ impl Send<'_> {
         }
         // Only a send that landed whole answered the agent's screen.
         self.with_runtime(|runtime, pane| runtime.note_pane_send_answered(pane));
-        Ok((landed, picked))
-    }
-
-    /// The choice of the prompt a Hide Bot thread answers that `pressed`
-    /// picks, read from the pane's screen right before they go
-    /// ([`crate::operator_input::picked`]); none for another send, typed
-    /// text, keys that answer nothing, or a screen that does not prove it.
-    fn picked(&self, text: Option<&str>, pressed: &[PaneKey]) -> Option<String> {
-        let answer = self.answer?;
-        let offered = &answer.offered;
-        let ask = offered.ask?;
-        if text.is_some_and(|text| !text.is_empty()) || !pressed.iter().any(|key| answers(*key)) {
-            return None;
-        }
-        let visible = match self.engine.read_pane(self.wait, self.raw, "visible", 0) {
-            Ok(read) => read.text,
-            Err(error) => {
-                // The line then says what the keys did in general words.
-                failed("answer_screen", self.raw, &error, "answer_unproven");
-                return None;
-            }
-        };
-        let names: Vec<&str> = pressed.iter().map(|key| key.name()).collect();
-        let on = crate::operator_input::PickedOn {
-            agent_kind: &offered.agent_kind,
-            ask,
-            labels: &offered.choices,
-            one_pick: offered.one_pick,
-            command: answer.asked.as_deref(),
-        };
-        crate::operator_input::picked(&on, &visible, &names)
+        Ok(landed)
     }
 
     /// `act` on the runtime and the observed pane, when there are both.
@@ -1097,34 +998,36 @@ fn wait_for_shell(engine: &dyn crate::engine::Engine, pane: &str) -> Result<(), 
 mod tests {
     use super::*;
 
-    /// Operator 2026-12-04, review round 2: a Hide Bot's answered line says
-    /// the typed words as typed, a proven choice by its words or kind, and
-    /// else only what its first answering key did; `sent` keeps the text and
-    /// keys an older reader draws.
+    /// Operator 2026-12-04: a Hide Bot's answered line says typed words as
+    /// typed and else only what its first answering key did, never a choice
+    /// and never a key's name; `sent` keeps the text and keys an older reader
+    /// draws, and keys that only move the highlight leave no line.
     #[test]
-    fn an_answered_line_says_what_was_typed_or_chosen_and_keeps_the_keys_for_older_readers() {
-        use crate::model::DeskAnswered::{Approved, Chose, Refused, Typed};
-        use crate::operator_input::Ask;
-        let offered = |ask: Option<Ask>| Offered {
-            agent_kind: "claude".to_owned(),
-            ask,
-            choices: vec!["예".to_owned(), "예, 이번만".to_owned()],
-            one_pick: true,
-        };
-        let line = |ask, text: Option<&str>, keys: &[PaneKey], picked: Option<&str>| {
-            offered(ask)
-                .line(text, keys, picked)
-                .map(|line| (line.sent, line.answer, line.words))
+    fn an_answered_line_says_the_typed_words_or_what_the_first_answering_key_did() {
+        use crate::model::DeskAnswered::{Chose, Refused, Typed};
+        let line = |text: Option<&str>, keys: &[PaneKey], enter: bool| {
+            answered_line(text, keys, enter).map(|line| (line.sent, line.answer, line.words))
         };
         let words = |text: &str| Some(text.to_owned());
-        let question = Some(Ask::Question(2));
         assert_eq!(
-            line(question, None, &[PaneKey::Down, PaneKey::Enter], Some("2")),
-            Some(("[down] [enter]".to_owned(), Chose, words("2. 예, 이번만")))
+            line(None, &[PaneKey::Down], true),
+            Some(("[down] [enter]".to_owned(), Chose, None))
         );
-        // Typed words stay whole, a bracket in them included.
         assert_eq!(
-            line(question, Some("Select [enter]"), &[PaneKey::Enter], None),
+            line(None, &[PaneKey::Enter, PaneKey::Down], false),
+            Some(("[enter] [down]".to_owned(), Chose, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::Down, PaneKey::Esc], false),
+            Some(("[down] [esc]".to_owned(), Refused, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::CtrlC], false),
+            Some(("[ctrl-c]".to_owned(), Refused, None))
+        );
+        // Typed words stay whole, brackets in them included.
+        assert_eq!(
+            line(Some("Select [enter]"), &[], true),
             Some((
                 "Select [enter] [enter]".to_owned(),
                 Typed,
@@ -1132,33 +1035,12 @@ mod tests {
             ))
         );
         assert_eq!(
-            line(None, Some("[down]"), &[], None),
+            line(Some("[down]"), &[], false),
             Some(("[down]".to_owned(), Typed, words("[down]")))
         );
-        assert_eq!(
-            line(
-                Some(Ask::PlanApproval),
-                None,
-                &[PaneKey::Down, PaneKey::Enter],
-                Some("approve")
-            ),
-            Some(("[down] [enter]".to_owned(), Approved, None))
-        );
-        assert_eq!(
-            line(Some(Ask::Permission), None, &[PaneKey::Esc], Some("deny")),
-            Some(("[esc]".to_owned(), Refused, None))
-        );
-        // Not proven: what the first answering key did, Enter then Down too.
-        assert_eq!(
-            line(question, None, &[PaneKey::Enter, PaneKey::Down], None),
-            Some(("[enter] [down]".to_owned(), Chose, None))
-        );
-        assert_eq!(
-            line(None, None, &[PaneKey::CtrlC], None),
-            Some(("[ctrl-c]".to_owned(), Refused, None))
-        );
         // Keys that only move the highlight say nothing.
-        assert_eq!(line(question, None, &[PaneKey::Down], None), None);
+        assert_eq!(line(None, &[PaneKey::Down, PaneKey::Up], false), None);
+        assert_eq!(line(Some(""), &[PaneKey::Tab], false), None);
     }
 
     #[test]
