@@ -281,7 +281,8 @@ export type RowGap = "none" | "turn" | "part" | "member" | "foot";
 type RowOf =
   /** The operator's words, or an interrupted turn's one quiet word; `handed` when Desk handed the session its task. */
   | { kind: "user"; line: UserLine; handed: boolean }
-  | { kind: "letter"; letter: Letter; open: boolean }
+  /** A letter's band; `at` is when a received one came, the time its writer's message heads with. */
+  | { kind: "letter"; letter: Letter; open: boolean; at: number | null }
   /** Hide's doorbell line for a delegated session's end, drawn as that end's line (`SessionEndLine`). */
   | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
@@ -345,7 +346,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
       if (turn.user.end) push({ key: turn.user.id, kind: "end", end: turn.user.end });
       else if (turn.user.origin === "letter") {
         const letter = receivedLetter(turn.user);
-        push({ key: letter.key, kind: "letter", letter, open: open.has(letter.key) });
+        push({ key: letter.key, kind: "letter", letter, open: open.has(letter.key), at: turn.user.atMs });
       } else push({ key: turn.user.id, kind: "user", line: turn.user, handed: handed && index === 0 });
     }
     const current = working && index === turns.length - 1;
@@ -372,7 +373,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           return;
         }
         case "letter":
-          push({ key: item.letter.key, kind: "letter", letter: item.letter, open: open.has(item.letter.key) });
+          push({ key: item.letter.key, kind: "letter", letter: item.letter, open: open.has(item.letter.key), at: null });
           return;
         case "part":
           push({ key: placeOf(item.line), kind: "part", line: item.line });

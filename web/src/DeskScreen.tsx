@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
-import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
+import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
@@ -51,7 +51,7 @@ import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, 
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
-import { ThreadMessage } from "./components/conversation/thread-message";
+import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { MyFace } from "./components/bot-mark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
@@ -66,7 +66,7 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBot, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskSection, type DeskThreadRow, type SessionPull, type SleepingSession } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SessionPull, type SleepingSession } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -611,14 +611,6 @@ function openNext(actions: Actions, list: readonly number[] | undefined, open: n
 const NO_ROWS: readonly DeskThreadRow[] = [];
 const NO_COUNTS = { asking: 0, active: 0 };
 const NO_SELECTION = { agent: null, model: null, effort: null };
-/** Hide's face on a core before many bots, whose one room is the default bot's. */
-const HIDE_FACE = { id: DEFAULT_BOT, default: true, name: "Hide", look: null, photo: null };
-
-/** A thread's bot as its box's `@` menu and its rows wear it: its own bot, else Hide's. */
-function rowBotFace(row: Pick<DeskThreadRow, "bot">, desk: DeskSection | null): DeskBot | typeof HIDE_FACE {
-  return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
-}
-
 /**
  * Where Desk's chips read their sessions (D-86): the sidebar's rows and
  * every card Desk has, so a chip in the chat or the session panel shows its
@@ -798,7 +790,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   }, [read.page, live]);
   const tabs = useMemo(() => sessionTabs(read.page, cards), [read.page, cards]);
   // A session tab past the snapshot's cards and records is drawn from the page's (D-28, B13).
-  const threadSessions = useMemo<ThreadSessions>(() => ({ cards: Object.values(cards), records: read.page?.records ?? NO_RECORDS }), [cards, read.page?.records]);
+  const threadSessions = useMemo<ThreadSessions>(() => ({ cards: Object.values(cards), records: read.page?.records ?? NO_RECORDS, row }), [cards, read.page?.records, row]);
   const gone = read.state === "gone";
   // A thread no longer kept is dimmed wherever this thread names it, its first post too (B20).
   const goneThreads = useMemo<ReadonlySet<number>>(() => new Set(read.page?.gone_threads ?? []), [read.page?.gone_threads]);
@@ -901,6 +893,8 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
  * holds the keyboard reads them (D-16).
  */
 function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; tabs: readonly ThreadSessionTab[]; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
+  // The queued posts are one message of mine, lit as one.
+  const queueHover = useMessageHover();
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const mentions = useShellStore((s) => s.deskMentions);
@@ -1012,10 +1006,10 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
               jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
-              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col pb-sm" data-desk-thread-queue={queued.length}>
+              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
                   <li key={one.id}>
-                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} data-desk-message="me">
+                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} data-desk-message="me">
                       <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
@@ -1222,7 +1216,8 @@ const NO_WIDTHS: import("./snapshot").DeskLane = { view_width: null, session_wid
  * card in its middle and no box (`ThreadPanel`).
  */
 /** The sessions a Hide Bot thread started, as its page carries them: their cards and the records of the gone ones (D-28). */
-type ThreadSessions = { cards: readonly DeskJob[]; records: readonly DeskRecord[] };
+/** A thread's sessions past the snapshot's caps, and the thread's own row, whose bot handed them their tasks. */
+type ThreadSessions = { cards: readonly DeskJob[]; records: readonly DeskRecord[]; row: DeskThreadRow | null };
 
 function DeskSessionPanel({ paneId, actions, deskActions, room, thread = null }: { paneId: string; actions: Actions; deskActions: Actions; room: RoomActions; /** A Hide Bot thread's session tab: its tab names it, so no `‹ 한눈에` line and a one-line head (PRD hide-bot-threads B13), and the thread's page knows it past the snapshot's caps. */ thread?: ThreadSessions | null }) {
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
@@ -1272,8 +1267,9 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
   const { t } = useInterfaceTranslation();
   const inThread = thread !== null;
   const job = useMemo(() => recordCard(record), [record]);
-  // A thread's session tab is a session Hide Bot started, whether the snapshot still lists it or only the page does.
-  const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === record.pane_id) ?? false) || inThread;
+  // The bot that handed it its task, by its card, the snapshot's or its thread page's, else its thread's row; the
+  // record's own card names no bot.
+  const handedBy = useShellStore((s) => handingCard(record.pane_id, s.deskJobs, thread));
   const node = useShellStore((s) => localDeviceId(s.rest));
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const workspaces = useShellStore((s) => s.rest?.navigator?.workspaces);
@@ -1315,7 +1311,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
       job={job}
       paneId={record.pane_id}
       actions={actions}
-      startedByDesk={ownJob}
+      handedBy={handedBy}
       head={
         inThread ? (
           <SessionTabHead {...recordTools} job={job} row={null} machine={machine} disconnected={false} ended={{ pulls: record.pull_requests }} onOutput={() => undefined} onPull={() => undefined} />
@@ -1344,6 +1340,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
   const job = listed ?? thread?.cards.find((one) => one.pane_id === paneId) ?? null;
   const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false) || (thread?.cards.some((one) => one.pane_id === paneId) ?? false);
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
+  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs, thread));
   const pane = useShellStore((s) => paneRowOf(s.rest, paneId));
   const checkoutPath = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
   // The session's own folder and machine, where its relative paths are read.
@@ -1403,7 +1400,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
       job={job}
       paneId={paneId}
       actions={actions}
-      startedByDesk={ownJob}
+      handedBy={handedBy}
       answer={answer}
       onAnswered={() => useUiStore.getState().setDeskRoom((now) => takeAnswer(now, paneId))}
       head={head}

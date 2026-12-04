@@ -1330,7 +1330,9 @@ impl Runtime {
             }
         }
         // The session whose thread the lane holds, wherever it was pressed
-        // (a thread's own parts included), so its head reads its row (D-87).
+        // (a thread's own parts included), so its head reads its row (D-87),
+        // and, past the cards' cap, the thread that started it with that
+        // thread's bot, whose task its record opens with (operator 2026-12-04).
         let open = self
             .snapshot
             .session_thread
@@ -1342,7 +1344,17 @@ impl Runtime {
             && seen.insert(pane)
             && let Some(row) = index.rows.get(pane)
         {
-            named.push(self.desk_row_card(row, index));
+            let mut card = self.desk_row_card(row, index);
+            // Named only with its bot: a thread whose bot is leaving hands
+            // nothing a face can name, never Hide's by default.
+            if card.thread.is_none()
+                && let Some(thread) = self.desk_thread_starting(row)
+                && let Some(bot) = self.desk_thread_bot(thread)
+            {
+                card.thread = Some(thread);
+                card.bot = Some(bot);
+            }
+            named.push(card);
         }
         // 한눈에's sessions that no card above is, so each of its rows reads
         // the session's card as a chip does.
@@ -3396,6 +3408,58 @@ pub(super) mod tests {
         let (state, asking, active, rested) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
         assert!(rested > asked);
+    }
+
+    /// Operator 2026-12-04 (review of mission-124 polish, round 3): the
+    /// session a conversation is open on carries, past the cards' cap and
+    /// whatever the thread rows hold, the thread whose line started it and
+    /// that thread's bot, so its record opens with that bot's task; an
+    /// ordinary session's card names none.
+    #[test]
+    fn the_open_session_past_the_cards_cap_names_the_thread_that_started_it() {
+        let root = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..MAX_CARDS + 6).map(|at| format!("b{at}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut runtime = desk(root.path(), 4, &names);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        runtime.snapshot.navigator.agents = vec![
+            session_row("p0", "s-b0", false, false),
+            // No session any thread started: the fixture's spawns hold p0 to p69.
+            session_row("p99", "s-own", false, false),
+        ];
+        runtime.refresh_desk_jobs();
+        assert!(
+            !runtime
+                .desk_jobs()
+                .iter()
+                .any(|card| card.pane_id.as_deref() == Some("p0")),
+            "the section's cards leave it out"
+        );
+        let opened = |runtime: &mut Runtime, pane: &str| {
+            assert!(runtime.open_session_thread(
+                crate::runtime::session_thread::ThreadOpenPayload {
+                    pane_id: pane.into(),
+                    pane_conversation: true,
+                }
+            ));
+            let card = runtime
+                .snapshot
+                .desk_jobs
+                .as_ref()
+                .unwrap()
+                .named
+                .iter()
+                .find(|card| card.pane_id.as_deref() == Some(pane))
+                .cloned()
+                .unwrap();
+            (card.thread, card.bot)
+        };
+        let bot = runtime.desk_thread_bot(thread);
+        assert!(bot.is_some());
+        assert_eq!(opened(&mut runtime, "p0"), (Some(thread), bot));
+        assert_eq!(opened(&mut runtime, "p99"), (None, None));
     }
 
     /// Operator 2026-12-03: a session whose own turn ended while its

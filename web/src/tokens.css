@@ -55,6 +55,7 @@
   --color-secondary: var(--secondary);
   --color-hairline: var(--hairline);
   --color-keycap-line: var(--keycap-line);
+  --color-face-tile: var(--face-tile);
   --color-code-block: var(--code-block);
   --color-segment-on: var(--segment-on);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -593,6 +594,7 @@
   --secondary: rgba(0, 0, 0, 0.045);
   --hairline: rgba(0, 0, 0, 0.07);
   --keycap-line: rgba(0, 0, 0, 0.15);
+  --face-tile: rgba(0, 0, 0, 0.055);
   --code-block: rgba(0, 0, 0, 0.025);
   --segment-on: rgba(255, 255, 255, 1);
   --secondary-foreground: var(--foreground);
@@ -728,6 +730,7 @@
   --secondary: rgba(255, 255, 255, 0.06);
   --hairline: rgba(255, 255, 255, 0.08);
   --keycap-line: rgba(255, 255, 255, 0.16);
+  --face-tile: rgba(255, 255, 255, 0.12);
   --code-block: rgba(255, 255, 255, 0.035);
   --segment-on: rgba(255, 255, 255, 0.16);
   --secondary-foreground: var(--foreground);

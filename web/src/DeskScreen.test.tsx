@@ -294,6 +294,10 @@ describe("Hide Bot's room", () => {
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     expect(row().querySelector("[data-desk-thread-preview]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", null]);
+    // Operator 2026-12-04: the mark is the face's corner dot, as a sidebar tile wears its own, out of the line's words.
+    expect(mark()?.getAttribute("data-bot-dot")).toBe("mark");
+    expect(mark()?.className).toContain("absolute");
+    expect(mark()?.previousElementSibling?.matches("[data-bot-face-agent], [data-bot-face]")).toBe(true);
     expect(row().textContent, "no state word for a question").not.toMatch(/Asking/);
     plain();
 
