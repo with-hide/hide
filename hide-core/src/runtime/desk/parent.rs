@@ -2075,7 +2075,8 @@ pub(super) mod tests {
     /// read and left open with a reply, leaves Needs You once the operator
     /// read that reply, its turn mark dimmed, and comes back when the reply
     /// is unread again; its agent's own question in the same steps stays
-    /// until answered, read or not (thread #10, 2026-12-04).
+    /// until answered, read or not (threads #10 and #11, 2026-12-04, where
+    /// the declining reply was a question Hide AI read as well).
     #[test]
     fn a_sessions_question_hide_ai_read_leaves_needs_you_once_the_thread_is_read() {
         fn ai_question(row: &mut SidebarAgentSnapshot) {
@@ -2115,6 +2116,17 @@ pub(super) mod tests {
             });
             ended(&mut bot.runtime, 0, tag);
             assert!(bot.sends().is_empty(), "the same question wakes it no more");
+            // Thread #11: Hide AI reads the declining reply as the thread's own
+            // question to the operator too, so both stand on the one line.
+            let reply = bot.runtime.desk.threads.line(1).unwrap().last_reply.unwrap();
+            bot.runtime.desk_report(Report::Verdict {
+                thread: 1,
+                reply,
+                read: Some(crate::labels::DeskReplyRead {
+                    line: "Which four facts?".into(),
+                    question: true,
+                }),
+            });
         };
 
         let root = tempfile::tempdir().unwrap();
