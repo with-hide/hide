@@ -24,7 +24,7 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
-import { JOINED_ROOM, messageGroups, MessageAside, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
+import { JOINED_ROOM, messageGroups, MessageAside, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { PostTools, type PostAction } from "./post-menu";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
@@ -766,6 +766,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
 } & ThreadPartActions) {
   const { t } = useInterfaceTranslation();
   const box = useRef<HTMLDivElement>(null);
+  const hover = useMessageHover();
   const selected = useSelectedRows(box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
@@ -881,15 +882,16 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
           <ol ref={scroller.list} className="relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0" style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
             {scroller.virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]!;
-              const { writer, grouped, ends, at } = groups[item.index]!;
+              const { writer, grouped, ends, at, head, timed } = groups[item.index]!;
               // A line of an opened run keeps its room inside the rail, so the rail runs on unbroken; a message's first
-              // row takes the message's own room, and a row that joins it from a turn of its own the joined room.
+              // row takes the message's own room, and a row that joins it from a turn of its own the joined room, each
+              // inside the message, so the message lights unbroken.
               const inRail = row.kind === "work" && row.gap === "member";
               const empty = drawsNothing(row);
               const body = <RowBody row={row} writer={writer} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />;
               const copy = copiedWords(row);
               return (
-                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", grouped && !inRail && (row.gap === "turn" ? JOINED_ROOM : GAP[row.gap]))} style={{ top: item.start }}>
+                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>
                   {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
@@ -897,6 +899,10 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                       at={at}
                       grouped={grouped}
                       ends={ends}
+                      room={inRail ? "" : row.gap === "turn" ? JOINED_ROOM : GAP[row.gap]}
+                      timed={timed}
+                      lit={hover.lit(head)}
+                      onHover={(on) => hover.hover(head, on)}
                       tools={copy ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
                       data-desk-message={writer.sender.kind}
                     >

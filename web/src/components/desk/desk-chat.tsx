@@ -33,7 +33,7 @@ import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
-import { JOINED_ROOM, messageGroups, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
+import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { LetterBand } from "../conversation/letter-band";
 import { SessionEndLine } from "../conversation/session-end-line";
 import { NewSessionLine } from "../conversation/new-session-line";
@@ -642,6 +642,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   working?: { phase: WorkingPhase; since: number | null } | null;
 } & DeskChatActions) {
   const { t } = useInterfaceTranslation();
+  const hover = useMessageHover();
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives a redraw.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
   const onToggle = useCallback((key: string) => setOpen((now) => {
@@ -792,7 +793,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {earlier ? <li className="flex justify-center py-sm">{earlier}</li> : null}
       {built.rows.map((row, index) => {
         const by = writers[index]!;
-        const { grouped, ends, at } = groups[index]!;
+        const { grouped, ends, at, head, timed } = groups[index]!;
         const body = row.kind === "item" ? own(row.item, row.index)
           : row.kind === "segment" ? row.segment.rows.map((one) => (
             <div key={one.key} className={cn("flex min-w-0 flex-col", !(one.kind === "work" && one.gap === "member") && GAP[one.gap])} data-thread-row={one.key}>
@@ -802,9 +803,10 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
           : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
         return (
-          // A grouped message of mine or a card stands a step under the one before; a reply's rows carry their own gaps.
-          <li key={row.key} className={cn("flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found", grouped && row.kind === "item" && JOINED_ROOM)} data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
+          // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
+          // carry their own gaps.
+          <li key={row.key} className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
+            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} room={row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
           </li>
         );
       })}

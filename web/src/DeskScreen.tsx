@@ -51,7 +51,7 @@ import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, 
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
-import { JOINED_ROOM, ThreadMessage } from "./components/conversation/thread-message";
+import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { MyFace } from "./components/bot-mark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
@@ -898,6 +898,8 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
  * holds the keyboard reads them (D-16).
  */
 function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; tabs: readonly ThreadSessionTab[]; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
+  // The queued posts are one message of mine, lit as one.
+  const queueHover = useMessageHover();
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const mentions = useShellStore((s) => s.deskMentions);
@@ -1011,8 +1013,8 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
-                  <li key={one.id} className={index > 0 ? JOINED_ROOM : undefined}>
-                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} ends={index === queued.length - 1} data-desk-message="me">
+                  <li key={one.id}>
+                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} data-desk-message="me">
                       <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>

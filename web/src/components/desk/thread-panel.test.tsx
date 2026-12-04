@@ -187,9 +187,12 @@ it("keeps two bots of one name apart, joins one writer's next letter with a grou
   // Two bots named alike each head what they wrote, each by its own face.
   expect(heads()).toEqual([["bot", "배포 점검"], ["agent", "Claude Code"], ["session", "리뷰어"], ["agent", "Claude Code"], ["bot", "배포 점검"], ["bot", "배포 점검"], ["agent", "Claude Code"]]);
   // A second letter from one session joins its message with the room a second post of mine takes in a bot's thread.
-  const joined = container.querySelector('[data-desk-message="session"][data-desk-message-grouped="true"]')!.closest("li")!;
+  const joined = container.querySelector<HTMLElement>('[data-desk-message="session"][data-desk-message-grouped="true"]')!;
   expect(joined.classList.contains("pt-sm")).toBe(true);
   expect(joined.classList.contains("pt-lg")).toBe(false);
+  // The pointer over the joined letter lights its whole message, its head too, and nothing else (operator 2026-12-04).
+  await act(async () => { joined.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })); });
+  expect(Array.from(container.querySelectorAll<HTMLElement>('[data-desk-message][data-lit="true"]')).map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["session", null], ["session", "true"]]);
   // The record's newest page, or one a find opened, begins after the handed task: its first typed words are mine.
   await shown({ has_older: true }, 40);
   expect(heads()[0]).toEqual(["me", "Me"]);
