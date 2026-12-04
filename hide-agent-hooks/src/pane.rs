@@ -98,7 +98,10 @@ mod tests {
         );
         // A seat names no pane and carries its reference; a pane's
         // reference never makes it a seat.
-        assert!(seat_named_by(env(&[(HIDE_CAP_REF, "/s/pane-capabilities/a.json")])));
+        assert!(seat_named_by(env(&[(
+            HIDE_CAP_REF,
+            "/s/pane-capabilities/a.json"
+        )])));
         assert!(!seat_named_by(env(&[
             (HIDE_PANE_ID, "w1:p2"),
             (HIDE_CAP_REF, "/s/pane-capabilities/a.json"),
