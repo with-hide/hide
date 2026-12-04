@@ -1378,6 +1378,22 @@ it("goes to a new session from anywhere on its line once Hide places it, its pro
   expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pane_id: "w1:p11" }));
 });
 
+it("leaves a new-session line still when a different listed session has its name", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  await shown({
+    record: "r1", start: 0, updates: [operator("세션 하나 띄워 줘"), shell("s1", "hide agent spawn --name release-check")],
+    parts: { s1: { kind: "spawn", name: "release-check", agent_id: "agent-11", intent: null } },
+    sessions: { "agent-11": { pane_id: "", machine: "mac", name: "release-check" } },
+  });
+  await act(async () => useShellStore.setState({ agents: [{ ...claudeRow, pane_id: "w1:p12", identity_label: "release-check" }] }));
+  const line = container.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
+  expect(line.textContent).toContain("release-check");
+  expect(line.querySelector("button, [tabindex], svg.lucide-chevron-right")).toBeNull();
+  await act(async () => line.click());
+  expect(onSession).not.toHaveBeenCalled();
+});
+
 it("reaches an ended session from its end's node, and draws the sessions and projects words and letters name as chips", async () => {
   const onSession = vi.fn();
   const { container } = await mount({ ...job, activity: "done" }, null, { onSession });

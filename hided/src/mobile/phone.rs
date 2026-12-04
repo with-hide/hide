@@ -569,6 +569,9 @@ fn spawn_detail(
                     });
                     match read.await {
                         Ok(Ok((page, sessions))) => {
+                            if let Some(open) = transcript.as_mut() {
+                                open.remember_replies(&page);
+                            }
                             let mut frame = conversation_frame(&key, "older", &page, form, sessions);
                             frame["before"] = json!(page.before);
                             if frames.send(frame).await.is_err() { return; }

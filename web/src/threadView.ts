@@ -124,9 +124,10 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
     case "spawn": {
       const named = part.agent_id ?? part.name;
       if (!named) return null;
-      const placed = found.session(named);
-      // A new session Hide cannot place is called by the name it was given, not its id, and told apart by its id.
-      return { kind: "spawn", session: placed.mark === null && part.name ? { ...placed, name: part.name } : placed, target: `spawn:${placed.pane_id ?? named}` };
+      // A spawn receipt identifies the session. The requested name only labels the line until Hide places it.
+      const placed = part.agent_id ? found.session(part.agent_id) : { name: named, mark: null, agent_kind: null };
+      const session = { ...placed, name: placed.mark === null ? (part.name ?? placed.name) : placed.name, nameIsLabel: true };
+      return { kind: "spawn", session, target: `spawn:${named}` };
     }
     case "letter": {
       // The core takes the addressee from the command's answer or from the exact reply's ledger entry.

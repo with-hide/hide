@@ -127,8 +127,10 @@ pub fn letter_addressee(output: &str) -> Option<String> {
         if answer["ok"] != true {
             return None;
         }
-        answered(&answer)["to"]
+        let letter = answered(&answer);
+        letter["sent_to"]
             .as_str()
+            .or_else(|| letter["to"].as_str())
             .filter(|to| !to.is_empty())
             .map(str::to_owned)
     })
@@ -457,6 +459,12 @@ mod tests {
         assert!(letter_refused("{\n  \"ok\": false,"));
         assert!(!letter_refused(r#"{"ok":true,"value":{"#));
         assert!(!letter_refused("Exit code 1"));
+    }
+
+    #[test]
+    fn a_repeated_reply_receipt_names_the_original_recipient_after_a_handoff() {
+        let receipt = r#"{"ok":true,"value":{"id":"letter-7","to":"agent-8","sent_to":"agent-5"}}"#;
+        assert_eq!(letter_addressee(receipt).as_deref(), Some("agent-5"));
     }
 
     #[test]

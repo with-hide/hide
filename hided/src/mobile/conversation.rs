@@ -46,6 +46,8 @@ const PAGE_UPDATES: usize = 600;
 /// One update with its part never reaches it ([`ITEM_BYTES`]), so every page
 /// carries at least one and nothing is passed over.
 const FRAME_BYTES: usize = 160 * 1024;
+/// The unfinished replies held for one open conversation, in memory bytes.
+const REPLY_HISTORY_BYTES: usize = 160 * 1024;
 /// The most bytes one update and its part take as sent, with its id and the
 /// part's key: a message's words at six bytes a character escaped
 /// (`\u0001`) and its marks, a call within [`CALL_BYTES`], or a Hide call's
@@ -372,6 +374,66 @@ struct Live {
     held: usize,
     /// What the phone holds of the rest, in order.
     sent: Vec<Entry>,
+    /// Unfinished replies the phone was sent, keyed by their entry ids so
+    /// the oldest can go first even when a page of older work is fetched.
+    /// Its byte budget is separate from the frame and its placements.
+    replies: BTreeMap<u64, (String, HideCall, usize)>,
+}
+
+impl Live {
+    fn remember_replies(&mut self, page: &Page) {
+        let ended: BTreeSet<_> = page
+            .entries
+            .iter()
+            .map(|entry| &entry.update)
+            .filter(|update| {
+                update["sessionUpdate"] == "tool_call_update"
+                    && matches!(update["status"].as_str(), Some("completed" | "failed"))
+            })
+            .filter_map(|update| update["toolCallId"].as_str())
+            .collect();
+        self.replies.retain(|entry_id, (call, _, _)| {
+            page.drop_from.is_none_or(|first| *entry_id < first) && !ended.contains(call.as_str())
+        });
+        let mut bytes: usize = self.replies.values().map(|(_, _, bytes)| bytes).sum();
+        for entry in &page.entries {
+            let Some(id) = entry.update["toolCallId"].as_str() else {
+                continue;
+            };
+            if entry.update["sessionUpdate"] != "tool_call" || ended.contains(id) {
+                continue;
+            }
+            let Some(
+                part @ HideCall::Letter {
+                    to: None,
+                    reply_to: Some(original),
+                    intent: Some(intent),
+                    body,
+                    letter_kind,
+                },
+            ) = page.parts.get(id)
+            else {
+                continue;
+            };
+            let size = std::mem::size_of::<(u64, String, HideCall, usize)>()
+                + id.len()
+                + original.len()
+                + intent.len()
+                + letter_kind.as_ref().map_or(0, String::len)
+                + body.as_ref().map_or(0, String::len);
+            if size > REPLY_HISTORY_BYTES {
+                continue;
+            }
+            self.replies
+                .insert(entry.id, (id.to_owned(), part.clone(), size));
+            bytes += size;
+            while bytes > REPLY_HISTORY_BYTES
+                && let Some((_, (_, _, removed))) = self.replies.pop_first()
+            {
+                bytes -= removed;
+            }
+        }
+    }
 }
 
 /// Which message an update belongs to, as `threadLines` joins chunks.
@@ -555,6 +617,7 @@ impl Transcript {
                 start: live_start,
                 held: 0,
                 sent: Vec::new(),
+                replies: BTreeMap::new(),
             },
             next_id: FIRST_ID,
             newest: None,
@@ -571,6 +634,7 @@ impl Transcript {
         let sent = page.entries.len().min(newest_len);
         open.live.held = newest_len - sent;
         open.live.sent = page.entries[page.entries.len() - sent..].to_vec();
+        open.remember_replies(&page);
         Ok((open, page))
     }
 
@@ -588,6 +652,14 @@ impl Transcript {
         Pager {
             reader: self.reader.clone(),
             older: Arc::clone(&self.older),
+        }
+    }
+
+    /// Remember unfinished replies in the page the phone is about to hold.
+    /// An older pull can carry a call whose result has yet to reach the live page.
+    pub(super) fn remember_replies(&mut self, page: &Page) {
+        if self.form != Form::Messages {
+            self.live.remember_replies(page);
         }
     }
 
@@ -621,7 +693,7 @@ impl Transcript {
             return Ok(Tail::Entries(Page::default()));
         }
         let mut entries = Vec::new();
-        let mut parts = BTreeMap::new();
+        let mut parts = BTreeMap::<String, HideCall>::new();
         let mut drop_from = None;
         for _ in 0..READS_PER_PAGE {
             let page = match self.reader.read(ThreadRead::From(self.live.start.clone())) {
@@ -647,9 +719,16 @@ impl Transcript {
                 self.live.sent.truncate(kept);
             }
             let fresh = rest[kept..].to_vec();
-            // The full raw page retains the calls that the phone already
-            // has. A completion can send a revised part under that call id.
-            let mut found = hide_core::thread_page_parts(&read, &parts);
+            // The raw page and the unfinished replies from earlier pages
+            // let a completion revise a part under its original call id.
+            let earlier = self
+                .live
+                .replies
+                .values()
+                .map(|(id, part, _)| (id.clone(), part.clone()))
+                .chain(parts.iter().map(|(id, part)| (id.clone(), part.clone())))
+                .collect();
+            let mut found = hide_core::thread_page_parts(&read, &earlier);
             let changed: BTreeSet<_> = fresh
                 .iter()
                 .filter_map(|update| update["toolCallId"].as_str())
@@ -672,20 +751,20 @@ impl Transcript {
             }
             if !page.more {
                 self.end = page.end;
-                return Ok(Tail::Entries(Page {
+                let sent = Page {
                     entries,
                     before: None,
                     parts,
                     drop_from,
-                }));
+                };
+                self.remember_replies(&sent);
+                return Ok(Tail::Entries(sent));
             }
             // The live page filled: the phone holds it whole, and the next
             // one starts where it ended.
-            self.live = Live {
-                start: page.end,
-                held: 0,
-                sent: Vec::new(),
-            };
+            self.live.start = page.end;
+            self.live.held = 0;
+            self.live.sent.clear();
         }
         Ok(Tail::Reset)
     }
@@ -1930,29 +2009,153 @@ mod tests {
 
     /// A reply's call on the phone, its cut answer read a poll later: the
     /// answer's update carries the reply again, under the call's id, so the
-    /// core can address it there and the phone's letter line takes the name
-    /// (review round 1, S2).
+    /// core can address it there and the phone's letter line takes the name.
+    /// In both cases the reader confirms the recorded session's owner.
     #[test]
     fn a_reply_answered_a_poll_after_its_call_is_carried_with_its_answer() {
+        reply_answered_on_later_poll(false);
+        reply_answered_on_later_poll(true);
+    }
+
+    fn reply_answered_on_later_poll(crosses_page: bool) {
         let session = Session::new(&[]);
-        let call = session.record(
+        let call = reply_call(&session);
+        let call = if crosses_page {
+            session.append(&[session.human("Please reply.", 0)]);
+            // Claude's raw page can be full between the call and its result,
+            // even though the phone sent only a small part for the call.
+            let mut record: Value = serde_json::from_str(&call).unwrap();
+            record["padding"] = json!("x".repeat(hide_session::thread::THREAD_TAIL_BYTES as usize));
+            record.to_string()
+        } else {
+            call
+        };
+        session.append(&[call]);
+        let (mut open, first) = session.open(Form::Thread);
+        assert_unsent_address(&first);
+        append_reply_result(&session);
+        let raw = open
+            .reader
+            .read(ThreadRead::From(open.live.start.clone()))
+            .unwrap();
+        assert_eq!(raw.more, crosses_page);
+        assert_updated_address(&mut open);
+    }
+
+    #[test]
+    fn a_reply_the_phone_read_in_older_history_is_updated_by_a_live_result() {
+        for fetch_older in [false, true] {
+            let session = Session::new(&[]);
+            session.append(&[session.human("Please reply.", 0), reply_call(&session)]);
+            let call_end = std::fs::metadata(&session.path).unwrap().len();
+            // An oversized snapshot separates the source pages but takes
+            // no room on screen. The live cursor begins in the small page
+            // of conversation after it.
+            let padding = json!({
+                "type": "file-history-snapshot",
+                "padding": "x".repeat(hide_session::thread::THREAD_PAGE_BYTES as usize),
+            })
+            .to_string();
+            session.append(&[padding]);
+            let visible = if fetch_older { PAGE_MESSAGES + 1 } else { 1 };
+            for index in 0..visible {
+                session.append(&[session.human("Another update.", 2 + index as u32)]);
+            }
+            let (mut open, first) = session.open(Form::Thread);
+            assert!(open.live.start.position() >= call_end);
+            if fetch_older {
+                assert!(!first.parts.contains_key("r1"));
+                let older = open.pager().before(first.before.unwrap()).unwrap();
+                assert_unsent_address(&older);
+                open.remember_replies(&older);
+            } else {
+                assert_unsent_address(&first);
+            }
+            append_reply_result(&session);
+            assert_updated_address(&mut open);
+        }
+    }
+
+    #[test]
+    fn pending_replies_keep_newer_calls_at_the_bound_and_leave_when_the_phone_lets_go() {
+        let session = Session::new(&[]);
+        session.append(&[session.human("Please reply.", 0)]);
+        let (mut open, _) = session.open(Form::Thread);
+        let call = |entry: u64, id: &str| Page {
+            entries: vec![Entry {
+                id: entry,
+                update: json!({"sessionUpdate": "tool_call", "toolCallId": id}),
+            }],
+            parts: BTreeMap::from([(
+                id.to_owned(),
+                HideCall::Letter {
+                    body: Some("x".repeat(REPLY_HISTORY_BYTES / 2)),
+                    to: None,
+                    letter_kind: None,
+                    reply_to: Some("letter-7".into()),
+                    intent: Some(id.into()),
+                },
+            )]),
+            ..Page::default()
+        };
+        open.remember_replies(&call(FIRST_ID, "first"));
+        open.remember_replies(&call(FIRST_ID + 1, "second"));
+        open.remember_replies(&call(FIRST_ID - 1, "older"));
+        assert_eq!(
+            open.live.replies.keys().copied().collect::<Vec<_>>(),
+            [FIRST_ID + 1]
+        );
+        open.remember_replies(&Page {
+            entries: vec![Entry {
+                id: FIRST_ID + 2,
+                update: json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "second",
+                    "status": "completed",
+                }),
+            }],
+            ..Page::default()
+        });
+        assert!(open.live.replies.is_empty());
+        open.remember_replies(&call(FIRST_ID + 3, "dropped"));
+        open.remember_replies(&Page {
+            drop_from: Some(FIRST_ID + 3),
+            ..Page::default()
+        });
+        assert!(open.live.replies.is_empty());
+        open.remember_replies(&call(FIRST_ID + 4, "held"));
+        assert!(!open.live.replies.is_empty());
+        drop(open);
+        let (reset, _) = session.open(Form::Thread);
+        assert!(reset.live.replies.is_empty());
+    }
+
+    fn reply_call(session: &Session) -> String {
+        session.record(
             "assistant",
             json!([{"type": "tool_use", "id": "r1", "name": "Bash",
                 "input": {"command": "hide letter reply letter-7 --intent ok --body OK | head -c 20"}}]),
             1,
-        );
-        session.append(&[call]);
-        let (mut open, first) = session.open(Form::Thread);
-        let sent = fields(&first, Form::Thread, json!({}));
+        )
+    }
+
+    fn assert_unsent_address(first: &Page) {
+        let sent = fields(first, Form::Thread, json!({}));
         assert_eq!(sent["parts"]["r1"]["reply_to"], "letter-7");
         assert!(sent["parts"]["r1"]["to"].is_null());
         // The key the core matches the ledger by never reaches the phone.
         assert!(sent["parts"]["r1"].get("intent").is_none());
+    }
+
+    fn append_reply_result(session: &Session) {
         session.append(&[session.record(
             "user",
             json!([{"type": "tool_result", "tool_use_id": "r1", "content": "{\"ok\":true,\"value\":{"}]),
-            2,
+            120,
         )]);
+    }
+
+    fn assert_updated_address(open: &mut Transcript) {
         let Tail::Entries(mut answered) = open.poll().unwrap() else {
             panic!("an append reads on");
         };
@@ -1967,8 +2170,14 @@ mod tests {
         }
         let frame = fields(&answered, Form::Thread, json!({}));
         let updates = frame["updates"].as_array().unwrap();
-        assert_eq!(updates.len(), 1);
-        assert_eq!(updates[0]["update"]["sessionUpdate"], "tool_call_update");
+        let mut reply_updates = updates
+            .iter()
+            .map(|entry| &entry["update"])
+            .filter(|update| update["toolCallId"] == "r1");
+        let result = reply_updates.next().expect("the original call's result");
+        assert_eq!(result["sessionUpdate"], "tool_call_update");
+        assert_eq!(result["status"], "completed");
+        assert!(reply_updates.next().is_none());
         assert_eq!(frame["parts"]["r1"]["to"], "agent-5");
     }
 

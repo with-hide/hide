@@ -576,7 +576,7 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
  * and the one thing to do at the line's end (`StartTrail`).
  */
 function DeskStartLine({ job, actions, link }: { job: DeskJob; actions: DeskChatActions; link: RailLink }) {
-  const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id };
+  const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id, nameIsLabel: true };
   // The press, its › and where it goes read one pane: the one the screen knows the session by, which an old pane id moved to.
   const target = sessionTarget(session, useSessionFacts(session));
   const open = target ? () => (job.activity === "asking" ? actions.onAnswer({ ...job, pane_id: target }) : actions.onOpen({ ...job, pane_id: target })) : undefined;

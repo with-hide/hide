@@ -2184,7 +2184,10 @@ pub(crate) fn address_replies(
                 ended.is_none_or(|at| letter.created_at_unix_ms <= at)
             };
             if before_end(letter) && !other.is_some_and(before_end) {
-                return Some((call.clone(), letter.to.clone()?));
+                return Some((
+                    call.clone(),
+                    letter.sent_to.as_ref().or(letter.to.as_ref())?.clone(),
+                ));
             }
             None
         })
@@ -2213,10 +2216,8 @@ pub(crate) fn page_sessions(
     node: &str,
 ) -> BTreeMap<String, ThreadSession> {
     let called = parts.values().filter_map(|part| match part {
-        HideCall::Letter { to, .. } => Some((to.as_deref()?, true)),
-        HideCall::Spawn { name, agent_id, .. } => {
-            Some((agent_id.as_deref().or(name.as_deref())?, false))
-        }
+        HideCall::Letter { to, reply_to, .. } => Some((to.as_deref()?, reply_to.is_none())),
+        HideCall::Spawn { agent_id, .. } => Some((agent_id.as_deref()?, false)),
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
     let place = |record: &crate::coordination::AgentRecord| {
@@ -2242,23 +2243,22 @@ pub(crate) fn page_sessions(
     // can receive a new reply, but does not inherit an older one's name.
     let mut exact = None;
     let mut sessions: BTreeMap<String, ThreadSession> = called
-        .filter_map(|(name, letter)| {
-            let recorded = letter
-                .then(|| {
-                    exact
-                        .get_or_insert_with(|| {
-                            ledger
-                                .agents
-                                .iter()
-                                .map(|record| (record.id.as_str(), record))
-                                .collect::<BTreeMap<_, _>>()
-                        })
-                        .get(name)
-                        .copied()
+        .filter_map(|(name, allow_name)| {
+            let recorded = exact
+                .get_or_insert_with(|| {
+                    ledger
+                        .agents
+                        .iter()
+                        .map(|record| (record.id.as_str(), record))
+                        .collect::<BTreeMap<_, _>>()
                 })
-                .flatten();
-            let record =
-                recorded.or_else(|| crate::coordination::registered_record(ledger, name))?;
+                .get(name)
+                .copied();
+            let record = recorded.or_else(|| {
+                allow_name
+                    .then(|| crate::coordination::registered_record(ledger, name))
+                    .flatten()
+            })?;
             Some((name.to_owned(), place(record)))
         })
         .collect();
@@ -4901,21 +4901,33 @@ mod tests {
         let mut first_recipient = record("agent-5", "bot-tile-working", "s5");
         first_recipient.ended = true;
         first_recipient.successor = Some("agent-6".into());
+        let successor = record("agent-6", "bot-tile-next", "s6");
+        let same_name = record("agent-12", "bot-tile-working", "s12");
+        let mut first_reply = letter("letter-8", "agent-1", "agent-5", "ok", "OK", "letter-7");
+        first_reply.state = crate::delivery::ledger::State::Pending;
+        first_reply.hand_to("agent-6", successor.actor.clone());
+        first_reply.hand_to("agent-12", same_name.actor.clone());
+        assert_eq!(first_reply.to.as_deref(), Some("agent-12"));
+        let retained = serde_json::to_value(first_reply).unwrap();
+        let receipt = json!({"ok": true, "value": &retained}).to_string();
+        assert_eq!(letter_addressee(&receipt).as_deref(), Some("agent-5"));
+        let first_reply = serde_json::from_value(retained).unwrap();
         let mut later_same_call = letter("letter-11", "agent-1", "agent-6", "ok", "OK", "letter-7");
         later_same_call.created_at_unix_ms = 18;
         let ledger = Ledger {
             agents: vec![
                 record("agent-1", "lead", "lead-session"),
                 first_recipient,
-                record("agent-6", "bot-tile-next", "s6"),
+                successor,
                 record("agent-9", "other", "s9"),
+                same_name,
             ],
             letters: vec![
                 // Another session's reply under the same letter, key and words.
                 letter("letter-20", "agent-9", "agent-9", "ok", "OK", "letter-7"),
                 // Two replies of this session under one key, with other words:
                 // the asker, then its successor.
-                letter("letter-8", "agent-1", "agent-5", "ok", "OK", "letter-7"),
+                first_reply,
                 letter(
                     "letter-9",
                     "agent-1",
@@ -5004,6 +5016,27 @@ mod tests {
                 ..Default::default()
             })
         );
+        let starts = BTreeMap::from([
+            (
+                "ended".into(),
+                HideCall::Spawn {
+                    agent_id: Some("agent-5".into()),
+                    name: Some("bot-tile-working".into()),
+                    intent: None,
+                },
+            ),
+            (
+                "unknown".into(),
+                HideCall::Spawn {
+                    agent_id: None,
+                    name: Some("bot-tile-working".into()),
+                    intent: None,
+                },
+            ),
+        ]);
+        let starts = page_sessions(&[], &starts, &ledger, "mac");
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts["agent-5"].pane_id, "");
         // Read as another session's conversation, the same calls take none
         // of these letters.
         let other = ReadPage::of(
