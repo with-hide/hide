@@ -1,7 +1,8 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
-import { askPlace, letterThread } from "../../desk";
+import { askPlace, letterFromHide, letterThread } from "../../desk";
+import { HIDE_FACE } from "../../deskBots";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -302,6 +303,8 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
 /** A received letter's writer: the bot whose thread sent it, else the session that did. */
 function letterWriter(peer: DeskSessionRef | null, at: number | null, bots: SessionBots): SessionWriter | null {
   if (peer === null) return null;
+  // Hide's own notices and letters are Hide's message, its face and name; `>_` stays for a sender nothing names.
+  if (letterFromHide(peer.name)) return botWriter(HIDE_FACE, at);
   const thread = letterThread(peer.name);
   if (thread === null) return { key: `session:${peer.pane_id ?? peer.name}`, at, sender: { kind: "session", session: peer } };
   const bot = bots.ofThread(thread);
