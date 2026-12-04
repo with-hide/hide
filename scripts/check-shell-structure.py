@@ -18,8 +18,9 @@ Each check fails when the text it guards breaks:
 - one module makes terminal instances and parks a left tab's in a hidden lot,
   so a tab switch never recreates one;
 - no position-derived or reverse-parsed tab label path is back in the shell;
-- `AGENTS.md` still states the view authority, the announcement rule and the
-  performance guide's vocabulary;
+- `hide-core/AGENTS.md` still states the view authority, the announcement
+  rule and the performance guide's vocabulary, and the root `AGENTS.md` still
+  sends a change to the runtime there;
 - one place in the daemon creates the core, and it is the owner-thread
   wrapper;
 - every practice chapter the shell offers is named in
@@ -146,24 +147,27 @@ NOTES_ARCHITECTURE = [
     "creates the core once",
 ]
 NOTES_PERFORMANCE = ["serialize_snapshot_delta", "ChangeNotifier", "idle", "driven"]
+NOTES_FILE = "hide-core/AGENTS.md"
 
 
 def check_agent_notes(root):
     """The agent notes are what the next person reads before they touch the
-    runtime, so the claims that matter are asserted, not trusted."""
-    path = root / "AGENTS.md"
+    runtime, so the claims that matter are asserted, not trusted. They live in
+    `hide-core/AGENTS.md`, which an agent working at the root loads only when
+    the root `AGENTS.md` sends it there, so that pointer is asserted too."""
+    path = root / NOTES_FILE
     if not path.is_file():
-        return ["AGENTS.md: the agent notes are missing"]
+        return [f"{NOTES_FILE}: the agent notes are missing"]
     notes = path.read_text()
     if "## Runtime Architecture" not in notes:
-        return ["AGENTS.md: a Runtime Architecture section is missing"]
+        return [f"{NOTES_FILE}: a Runtime Architecture section is missing"]
     rest = notes.split("## Runtime Architecture", 1)[1]
     if "\n## " not in rest:
-        return ["AGENTS.md: Runtime Architecture must be followed by another section"]
+        return [f"{NOTES_FILE}: Runtime Architecture must be followed by another section"]
     architecture = rest.split("\n## ", 1)[0]
     if "## Performance Guide" not in notes:
-        return ["AGENTS.md: a Performance Guide section is missing"]
-    performance = notes.split("## Performance Guide", 1)[1]
+        return [f"{NOTES_FILE}: a Performance Guide section is missing"]
+    performance = notes.split("## Performance Guide", 1)[1].split("\n## ", 1)[0]
     problems = []
     for name, section, wanted in (
         ("Runtime Architecture", architecture, NOTES_ARCHITECTURE),
@@ -171,11 +175,19 @@ def check_agent_notes(root):
     ):
         for phrase in wanted:
             if phrase not in section:
-                problems.append(f"AGENTS.md {name} does not say {phrase!r}")
+                problems.append(f"{NOTES_FILE} {name} does not say {phrase!r}")
     if "main thread spent 47% of wall time" in performance:
         problems.append(
-            "AGENTS.md Performance Guide keeps the stale 47% figure; "
+            f"{NOTES_FILE} Performance Guide keeps the stale 47% figure; "
             "measurements carry their load instead"
+        )
+    routes = root / "AGENTS.md"
+    routing = routes.read_text() if routes.is_file() else ""
+    if "## Runtime Architecture" not in routing or NOTES_FILE not in (
+        routing.split("## Runtime Architecture", 1)[1].split("\n## ", 1)[0]
+    ):
+        problems.append(
+            f"AGENTS.md Runtime Architecture does not send runtime changes to {NOTES_FILE}"
         )
     return problems
 
