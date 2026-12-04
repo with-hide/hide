@@ -339,7 +339,9 @@ impl Runtime {
         if row.human_turn.as_ref().is_some_and(|turn| turn.own) {
             return Err(crate::access::DESK_OPERATOR_STEP);
         }
-        if !own_prompt(row) {
+        // A question Hide read from a reported turn wakes the thread no
+        // more, and the thread still answers it when it chooses to.
+        if !own_prompt(row, false) {
             return Err(crate::access::DESK_NO_PROMPT);
         }
         Ok(row)
@@ -567,12 +569,15 @@ impl Runtime {
         {
             self.desk.parent.asks_reads += 1;
         }
+        let ledger = self.delivery_ledger.as_ref().ok();
         let mut asks: BTreeMap<u64, Vec<SessionAsk>> = BTreeMap::new();
         for row in self.reachable_agent_rows() {
             let Some(thread) = row.bot_thread.filter(|_| row.lineage_depth == 0) else {
                 continue;
             };
-            let found = session_asks(row);
+            let reported = crate::agent_state::turn::asked_in_words(row)
+                && ledger.is_some_and(|ledger| self.child_spoke_this_turn(ledger, row));
+            let found = session_asks(row, reported);
             if !found.is_empty() {
                 asks.entry(thread).or_default().extend(found);
             }
@@ -1249,17 +1254,20 @@ fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
 
 /// Whether the row's own agent shows a prompt that waits for an answer:
 /// a question, an approval or a block of its own, not one raised to it.
-/// A question Hide read from the words of a turn that ended
-/// (`turn::asked_in_words`) is no prompt: the thread hears that turn once,
-/// by the session's letter in it or else by its end line
-/// (`runtime::child_ends`), as a pane parent does.
-fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
+/// `reported` is a question Hide read from the words of a turn in which the
+/// session already wrote the thread (`turn::asked_in_words`,
+/// `Runtime::child_spoke_this_turn`): the thread heard that turn by its
+/// letter, as a pane parent does, so it is no prompt (thread 13, operator
+/// report 2026-12-04).
+fn own_prompt(row: &SidebarAgentSnapshot, reported: bool) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
-        || matches!(
-            demand,
-            crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval
-        ) && !crate::agent_state::turn::asked_in_words(row)
+        || !reported
+            && matches!(
+                demand,
+                crate::agent_state::AgentDemand::Question
+                    | crate::agent_state::AgentDemand::Approval
+            )
 }
 
 /// The threads whose entry differs between `before` and `after`.
@@ -1279,10 +1287,10 @@ fn moved_threads<T: PartialEq>(
 /// person's step, question, approval or block, and each ask raised to it
 /// from a session it delegated, named by that session's pane and title
 /// (where the prompt stands), a person's step there the operator's.
-fn session_asks(row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
+fn session_asks(row: &SidebarAgentSnapshot, reported: bool) -> Vec<SessionAsk> {
     let mut asks = Vec::new();
     let human = row.human_turn.as_ref().filter(|turn| turn.own);
-    if human.is_some() || own_prompt(row) {
+    if human.is_some() || own_prompt(row, reported) {
         let since_ms = human
             .and_then(|turn| turn.since_unix_ms)
             .or(row.changed_at_unix_ms)
@@ -3570,11 +3578,11 @@ pub(super) mod tests {
 
     /// mission-130 child-rewake (operator report 2026-12-04, thread 13): a
     /// session that reports to its thread and ends its turn wakes the thread
-    /// once, by its letter. What Hide reads from that turn's words after it
-    /// ended, Hide AI's end judged a question or the questions its record
-    /// keeps laid on the row, is the turn the thread already read, so it
-    /// wakes the thread no more and calls it to no prompt, as a pane parent
-    /// gets no cell for it (`tests::child_ends`).
+    /// once, by its letter. What Hide reads from that turn's words, Hide
+    /// AI's end judged a question or the questions its record keeps laid on
+    /// the row, before the core judged the end or after, is the turn the
+    /// thread already read, so it wakes the thread no more and calls it to no
+    /// prompt, as a pane parent gets no cell for it.
     #[test]
     fn a_session_that_reported_its_turn_wakes_its_thread_once_whatever_hide_reads_in_its_words() {
         use crate::model::TurnEnd;
@@ -3584,55 +3592,49 @@ pub(super) mod tests {
         ];
         let reads: [fn(&mut Bot); 2] = [judged_question, |bot| record_asks(bot, &DECISIONS)];
         for read in reads {
-            let root = tempfile::tempdir().unwrap();
-            let mut bot = Bot::new(root.path());
-            let child = bot.child.clone();
-            bot.letter("report", "조사 끝, 결정할 것 2건");
-            let sends = bot.sends();
-            assert_eq!(sends.len(), 1, "the report wakes the thread: {sends:?}");
-            ended(&mut bot.runtime, 0, sends[0].0);
+            for judged_first in [true, false] {
+                let root = tempfile::tempdir().unwrap();
+                let mut bot = Bot::new(root.path());
+                let child = bot.child.clone();
+                bot.letter("report", "조사 끝, 결정할 것 2건");
+                let sends = bot.sends();
+                assert_eq!(sends.len(), 1, "the report wakes the thread: {sends:?}");
+                ended(&mut bot.runtime, 0, sends[0].0);
 
-            bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
-            read(&mut bot);
-            assert_eq!(
-                bot.runtime.snapshot.navigator.agents[0].demand, "question",
-                "the row asks the operator what the words asked"
-            );
-            assert!(bot.sends().is_empty(), "no second wake");
-            assert!(bot.end_lines().is_empty(), "no line for a turn it reported");
-            assert!(
-                bot.runtime.desk.parent.asks.is_empty(),
-                "no prompt of the session's"
-            );
+                bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 5)]);
+                if judged_first {
+                    bot.settle();
+                }
+                read(&mut bot);
+                let case = format!("end judged first: {judged_first}");
+                assert_eq!(
+                    bot.runtime.snapshot.navigator.agents[0].demand, "question",
+                    "{case}: the row asks the operator what the words asked"
+                );
+                assert!(bot.sends().is_empty(), "{case}: no second wake");
+                assert!(
+                    bot.end_lines().is_empty(),
+                    "{case}: no line for a turn it reported"
+                );
+                assert!(
+                    bot.runtime.desk.parent.asks.is_empty(),
+                    "{case}: no prompt of the session's"
+                );
+            }
         }
     }
 
-    /// The same rule for a session that ends its turn without a letter: its
-    /// end line tells the thread once, never a prompt, whether Hide's reading
-    /// of its words came before the end was seen or after.
+    /// A session that ended its turn without writing the thread keeps the
+    /// question Hide read from its words for the thread to take up: only a
+    /// turn that spoke is heard by its letter alone.
     #[test]
-    fn a_session_whose_words_ask_without_a_letter_is_told_once_by_its_end_line() {
+    fn a_question_read_from_a_silent_turn_still_asks_the_thread() {
         use crate::model::TurnEnd;
-        for before in [true, false] {
-            let root = tempfile::tempdir().unwrap();
-            let mut bot = Bot::new(root.path());
-            let child = bot.child.clone();
-            bot.lay(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
-            if !before {
-                bot.settle();
-            }
-            judged_question(&mut bot);
-            let sends = bot.sends();
-            assert_eq!(sends.len(), 1, "before {before}: {sends:?}");
-            assert!(
-                sends[0].1.contains("ended its turn without a report")
-                    && !sends[0].1.contains("blocked at a prompt"),
-                "before {before}: {}",
-                sends[0].1
-            );
-            ended(&mut bot.runtime, 0, sends[0].0);
-            assert!(bot.sends().is_empty(), "before {before}: told once");
-            assert_eq!(bot.end_lines().len(), 1, "before {before}");
-        }
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let child = bot.child.clone();
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        judged_question(&mut bot);
+        assert_eq!(bot.runtime.desk.parent.asks.get(&1).map(Vec::len), Some(1));
     }
 }

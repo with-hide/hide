@@ -289,14 +289,9 @@ fn no_cell_for_a_child_that_spoke_works_asks_or_takes_part_in_a_mission() {
     family.child_row(Some(TurnEnd::Done), 20, |row| row.children_moving = true);
     assert!(!family.stands(), "its own children still work");
     family.child_row(Some(TurnEnd::Done), 20, |row| {
-        row.demand = "question".into();
-        row.turn.phase = crate::model::TurnPhase::Asking;
-        row.user_turn = Some(hide_session::turns::UserTurnFact {
-            kind: hide_session::turns::UserTurnKind::Question,
-            content: None,
-        });
+        row.demand = "question".into()
     });
-    assert!(!family.stands(), "it asks with its own prompt");
+    assert!(!family.stands(), "it asks");
     family.child_row(Some(TurnEnd::Done), 20, |_| {});
     assert!(family.stands(), "a progress letter is no report");
 
@@ -333,62 +328,6 @@ fn no_cell_for_a_child_that_spoke_works_asks_or_takes_part_in_a_mission() {
         family.runtime.status_cells(ledger.as_deref()).is_empty(),
         "the operator's own session tells no one"
     );
-}
-
-/// mission-130 child-rewake: a question Hide read from the words of a turn
-/// that ended (Hide AI judged the end a question, or the core laid a
-/// question of the session's record on the resting row) is what that turn
-/// said, not a prompt: a child that wrote its parent in the turn gives no
-/// cell for it, and one that did not is told by its end once, whether the
-/// reading came before the end was seen or after. A plan review the core
-/// lays is its own question and still holds the turn.
-#[test]
-fn a_question_read_from_a_childs_words_is_told_with_its_turns_end_once() {
-    let judged: fn(&mut SidebarAgentSnapshot) = |row| row.demand = "question".into();
-    let laid: fn(&mut SidebarAgentSnapshot) = |row| {
-        row.demand = "question".into();
-        row.user_turn = Some(hide_session::turns::UserTurnFact {
-            kind: hide_session::turns::UserTurnKind::Question,
-            content: None,
-        });
-        row.ask_subject = Some(crate::model::AskSubject::OpenAsk {
-            id: "m1".into(),
-            line: "Move the flaky issues to the private repository?".into(),
-            quote: None,
-        });
-    };
-    for (name, reading) in [("judged", judged), ("laid", laid)] {
-        let mut family = Family::new();
-        family.letter("report", 25);
-        family.child_row(Some(TurnEnd::Done), 20, reading);
-        assert!(!family.stands(), "{name}: its report was its word");
-
-        let mut family = Family::new();
-        family.child_row(Some(TurnEnd::Done), 20, reading);
-        let told = family.told();
-        assert_eq!(told.len(), 1, "{name}: read before the end: {told:?}");
-        assert!(
-            told[0].contains("ended its turn without a report"),
-            "{name}"
-        );
-
-        let mut family = Family::new();
-        family.child_row(Some(TurnEnd::Done), 20, |_| {});
-        assert_eq!(family.told().len(), 1, "{name}");
-        family.child_row(Some(TurnEnd::Done), 20, reading);
-        assert!(family.told().is_empty(), "{name}: read after the end");
-    }
-
-    let mut family = Family::new();
-    family.child_row(Some(TurnEnd::Done), 20, |row| {
-        row.demand = "question".into();
-        row.user_turn = Some(hide_session::turns::UserTurnFact {
-            kind: hide_session::turns::UserTurnKind::Question,
-            content: None,
-        });
-        row.ask_subject = Some(crate::model::AskSubject::PlanReview { steps: 3 });
-    });
-    assert!(!family.stands(), "a plan review waits");
 }
 
 /// c3: what the parent saw is the ledger's (`status_seen`), and the end is

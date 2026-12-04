@@ -652,26 +652,12 @@ pub(crate) fn has_work_in_progress(agent: &SidebarAgentSnapshot) -> bool {
 
 /// Whether the row's turn rests on nothing of its own: at rest, asking
 /// nothing (`asks`), and nothing it started still runs (its settled wait,
-/// `has_work_in_progress`). A mission's stopped worker
-/// (`Runtime::worker_row_stopped`) reads it; a child's end for its parent
-/// reads [`turn_over`].
+/// `has_work_in_progress`). The one reading a mission's stopped worker
+/// (`Runtime::worker_row_stopped`) and a delegated child's end
+/// (`runtime::child_ends`) share.
 pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
     agent.turn.phase == crate::model::TurnPhase::Resting
         && !asks(agent)
-        && !has_work_in_progress(agent)
-}
-
-/// Whether the row's turn is over for its parent (`runtime::child_ends`):
-/// [`rests_on_nothing`], except that a question Hide read from the turn's
-/// words ([`asked_in_words`]) does not hold it. That question is what the
-/// turn said; the parent hears the turn once, by the child's own letter in
-/// it or else by its end, and the question never wakes it again
-/// (docs/delivery/notices-persistence-watch.md, A child that ends without a
-/// word).
-pub(crate) fn turn_over(agent: &SidebarAgentSnapshot) -> bool {
-    agent.turn.phase == crate::model::TurnPhase::Resting
-        && !holds(agent)
-        && (agent.demand != "question" || asked_in_words(agent))
         && !has_work_in_progress(agent)
 }
 
@@ -694,14 +680,7 @@ pub(crate) fn asked_in_words(agent: &SidebarAgentSnapshot) -> bool {
 /// Whether the row waits on someone: a question or approval of its own, a
 /// block, a wait it declared, a person's turn or a sleep.
 fn asks(agent: &SidebarAgentSnapshot) -> bool {
-    agent.demand == "question" || holds(agent)
-}
-
-/// Whether the agent holds its row on someone besides a question: an
-/// approval or a prompt on its screen, a wait it declared, a person's turn
-/// or a sleep.
-fn holds(agent: &SidebarAgentSnapshot) -> bool {
-    agent.demand == "approval"
+    matches!(agent.demand.as_str(), "question" | "approval")
         || agent.blocked
         || agent.wait.is_some()
         || agent.human_turn.is_some()
@@ -717,14 +696,14 @@ pub(crate) fn exited_mid_turn(agent: &SidebarAgentSnapshot) -> bool {
     has_work_in_progress(agent) && !asks(agent)
 }
 
-/// How the row's last turn ended, once it is over for its parent
-/// ([`turn_over`]): refused by its provider (its hook's word, or an error
-/// the screen shows), stopped by a key or before it ran, or done. None while
-/// anything of it goes on, and for a rest that shows no end, such as a pane
-/// that never took a turn.
+/// How the row's last turn ended, once it rests on nothing
+/// (`rests_on_nothing`): refused by its provider (its hook's word, or an
+/// error the screen shows), stopped by a key or before it ran, or done.
+/// None while anything of it goes on, and for a rest that shows no end, such
+/// as a pane that never took a turn.
 pub(crate) fn turn_end(agent: &SidebarAgentSnapshot) -> Option<crate::model::SessionEnd> {
     use crate::model::{SessionEnd, TurnEnd};
-    if !turn_over(agent) {
+    if !rests_on_nothing(agent) {
         return None;
     }
     if let Some(refused) = &agent.refused {
