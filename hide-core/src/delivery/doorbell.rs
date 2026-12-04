@@ -1855,12 +1855,20 @@ fn bell_line(
     })
 }
 
-/// The name a bell gives the letter's writer (`bell_line`).
+/// The name a bell gives the letter's writer (`bell_line`). A Hide identity
+/// that writes for someone, a Hide Bot thread (`hide:thread:<n>`, D-33) or an
+/// external tool (`hide:access:<tool>`), is named by its own name, as its
+/// envelope names it: the agent can answer it, and a session's conversation
+/// reads a thread's letter as that thread's bot's (operator 2026-12-04), where
+/// the runtime's name would have been `hide` for both.
 fn bell_sender(owner: &Mutex<Runtime>, ledger: &Ledger, letter: &Letter) -> String {
     let about = letter
         .watch_warning
         .as_ref()
         .map_or(&letter.sender, |warning| &warning.target);
+    if about.desk_thread_number().is_some() || about.access_connection().is_some() {
+        return about.name.clone();
+    }
     let registered = ledger
         .agents
         .iter()
@@ -4750,6 +4758,49 @@ mod tests {
         assert_eq!(held(&logged), ["not_ready"], "logged once, not per retry");
         assert!(bell.typed().is_empty());
         assert_eq!(bell.attempts(), 0);
+    }
+
+    #[test]
+    fn the_bell_names_a_bot_thread_and_an_external_tool_by_their_own_names() {
+        use crate::delivery::{ledger::Ledger, mailbox};
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, sender, recipient, _) = crate::runtime::delivery::tests::fixture(root.path());
+        let ledger = Ledger::default();
+        let letter = mailbox::send(
+            &mut Ledger::default(),
+            &sender,
+            &recipient.actor,
+            "summary",
+            "\n첫 줄을 한 번 더 알려 줘",
+            "request",
+            None,
+            1,
+        )
+        .unwrap();
+        let from = |writer: crate::delivery::Actor| {
+            let mut letter = letter.clone();
+            letter.sender = writer;
+            bell_line(
+                &bell_sender(&runtime, &ledger, &letter),
+                &letter,
+                0,
+                crate::model::InterfaceLanguage::Korean,
+            )
+        };
+        let node = &sender.device_id;
+        assert_eq!(
+            from(crate::delivery::Actor::desk_thread(15, node)),
+            "🦉 hide:thread:15 요청: 첫 줄을 한 번 더 알려 줘"
+        );
+        assert_eq!(
+            from(crate::delivery::Actor::access("conn-1", "Cursor", node)),
+            "🦉 hide:access:Cursor 요청: 첫 줄을 한 번 더 알려 줘"
+        );
+        // The line reads back as that sender, which a session's conversation names.
+        assert_eq!(
+            hide_session::bell_line::bell_sender(&from(crate::delivery::Actor::desk_thread(15, node))),
+            Some("hide:thread:15")
+        );
     }
 
     #[test]
