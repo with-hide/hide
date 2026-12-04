@@ -92,11 +92,8 @@ pub(crate) fn answer(
     lineage: Option<Vec<ExecProcess>>,
     screens: &crate::server::Screens,
 ) -> Value {
-    let result = match &request.command {
-        command if seat_letters(cap, command) => Err((
-            "letters_with_thread_turn".to_owned(),
-            "Continue: the thread's letters come with its next turn",
-        )),
+    // Only what its caller may ask runs; the dispatch reads nothing else.
+    let result = admitted(cap, &request.command).and_then(|command| match command {
         HookCommand::WorkspaceInfo {} => workspace_info(core, cap, screens),
         // The caller's proof admitted it to a registered checkout.
         HookCommand::Registration {} => Ok(json!({})),
@@ -151,7 +148,7 @@ pub(crate) fn answer(
                 "Check hide command arguments and retry",
             )),
         },
-    };
+    });
     let answer = match result {
         Ok(result) => {
             json!({"type":"workspace_result","request_id":request.request_id,"ok":true,"result":result})
@@ -167,16 +164,23 @@ pub(crate) fn answer(
     }
 }
 
-/// Whether `command` asks for letters from a Hide Bot seat, whose letters
-/// come with its thread's next turn, which the core hands it
-/// (`runtime::desk::parent`): its hook takes none, so no letter reaches the
-/// bot twice (ADR 0068).
-fn seat_letters(cap: &Capability, command: &HookCommand) -> bool {
-    cap.is_desk()
+/// `command`, when its caller may ask it, else the refusal it gets before
+/// anything is read: a Hide Bot seat's letters come with its thread's next
+/// turn, which the core hands it (`runtime::desk::parent`), so its hook
+/// takes none and no letter reaches the bot twice (ADR 0068).
+fn admitted<'a>(cap: &Capability, command: &'a HookCommand) -> Result<&'a HookCommand, Failure> {
+    let seat_letters = cap.is_desk()
         && matches!(
             command,
             HookCommand::LetterPull { .. } | HookCommand::LetterConfirm { .. }
-        )
+        );
+    if seat_letters {
+        return Err((
+            "letters_with_thread_turn".to_owned(),
+            "Continue: the thread's letters come with its next turn",
+        ));
+    }
+    Ok(command)
 }
 
 /// A report names a known agent and, when it names one, a session id the
@@ -533,11 +537,45 @@ mod tests {
         let confirm = HookCommand::LetterConfirm {
             ids: vec!["letter-1".into()],
         };
-        assert!(seat_letters(&seat, &pull));
-        assert!(seat_letters(&seat, &confirm));
-        assert!(!seat_letters(&seat, &HookCommand::Registration {}));
-        assert!(!seat_letters(&pane, &pull));
-        assert!(!seat_letters(&pane, &confirm));
+        // Through the dispatch a hook request takes, so the refusal is the
+        // daemon's own, whatever the helper sends.
+        let core = crate::core::CoreHandle::bare(state.path());
+        let peers = tempfile::tempdir().unwrap();
+        let screens = crate::server::Screens {
+            renderers: Default::default(),
+            desktop_renderers: Default::default(),
+            page_renderers: Default::default(),
+            peers: crate::peer_host::PeerHost::new(
+                crate::peer_host::Settings {
+                    state_dir: peers.path().to_path_buf(),
+                    build: "1.3.0-test".to_owned(),
+                    device: "local".to_owned(),
+                    release: false,
+                    name: None,
+                    direct: None,
+                    relay: None,
+                    relay_only: false,
+                    wsl: None,
+                    ssh: None,
+                },
+                crate::ending::Ending::new(),
+            ),
+        };
+        let refused = |cap: &Capability, command: &HookCommand| {
+            let request = HookRequest {
+                request_id: "r-1".into(),
+                command: command.clone(),
+                token: None,
+            };
+            let answer = answer(&core, cap, &request, None, None, &screens);
+            answer["reason"].as_str().map(str::to_owned)
+        };
+        let thread_turn = Some("letters_with_thread_turn".to_owned());
+        assert_eq!(refused(&seat, &pull), thread_turn);
+        assert_eq!(refused(&seat, &confirm), thread_turn);
+        assert_eq!(refused(&seat, &HookCommand::Registration {}), None);
+        assert_ne!(refused(&pane, &pull), thread_turn);
+        assert_ne!(refused(&pane, &confirm), thread_turn);
     }
 
     /// B1, D-31: a session start with no Memory still gets the global
