@@ -14,6 +14,8 @@ public class ScannerFailureTest {
 
     @Test
     public void aModuleStillBeingFetchedIsToldApart() {
+        // The code the scanner answered on the emulator before Play services had fetched its module.
+        assertEquals("scanner_downloading", HideScannerPlugin.failure(ConnectionResult.SUCCESS, 200));
         assertEquals("scanner_downloading", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.UNAVAILABLE));
     }
 
@@ -23,11 +25,13 @@ public class ScannerFailureTest {
             assertEquals("play_services_missing", HideScannerPlugin.failure(state, MlKitException.UNAVAILABLE));
             assertEquals("play_services_missing", HideScannerPlugin.failure(state, HideScannerPlugin.NO_CODE));
         }
+        assertEquals("play_services_missing", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.CODE_SCANNER_GOOGLE_PLAY_SERVICES_VERSION_TOO_OLD));
     }
 
     @Test
     public void anyOtherFailureIsTheScannerFailing() {
         assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.INTERNAL));
+        assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, MlKitException.CODE_SCANNER_PIPELINE_INITIALIZATION_ERROR));
         assertEquals("scanner_failed", HideScannerPlugin.failure(ConnectionResult.SUCCESS, HideScannerPlugin.NO_CODE));
         assertEquals(HideScannerPlugin.NO_CODE, HideScannerPlugin.mlKitCode(new IllegalStateException("x")));
     }

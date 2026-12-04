@@ -80,11 +80,13 @@ public class HideScannerPlugin extends Plugin {
 
     /**
      * Why a scanner did not open, from Play services' state ({@link GoogleApiAvailability}'s answer) and the error's ML
-     * Kit code: Play services missing or too old outranks the error, since its module can then never come.
+     * Kit code: Play services missing or too old outranks the error, since its module can then never come. The scanner
+     * answers a module still being fetched with {@code CODE_SCANNER_UNAVAILABLE} ("Waiting for the Barcode UI module to
+     * be downloaded.", seen on the build machine's emulator), and ML Kit's general {@code UNAVAILABLE} means the same.
      */
     static String failure(int playServices, int mlKitCode) {
-        if (playServices != ConnectionResult.SUCCESS) return "play_services_missing";
-        if (mlKitCode == MlKitException.UNAVAILABLE) return "scanner_downloading";
+        if (playServices != ConnectionResult.SUCCESS || mlKitCode == MlKitException.CODE_SCANNER_GOOGLE_PLAY_SERVICES_VERSION_TOO_OLD) return "play_services_missing";
+        if (mlKitCode == MlKitException.CODE_SCANNER_UNAVAILABLE || mlKitCode == MlKitException.UNAVAILABLE) return "scanner_downloading";
         return "scanner_failed";
     }
 
