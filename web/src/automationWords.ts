@@ -287,10 +287,11 @@ export function runText(run: RunFacts, language: InterfaceLanguage, t: Translate
   }
 }
 
-/** The refusals a bot automation's post ends its run with when the post could not be placed (`desk_automation_post`). */
-const POST_REFUSALS = new Set(["desk_posts_full", "desk_threads_unreadable", "desk_command_left_out", "message_size", "desk_off"]);
+/** The codes a bot automation's run ends with when its post was not placed: `desk_automation_post`'s refusals, and a Hide Bot that never started (`drive_bot_run`). */
+const POST_REFUSALS = new Set(["desk_posts_full", "desk_threads_unreadable", "desk_command_left_out", "message_size", "desk_off", "desk_not_started"]);
 
 function postRefusalText(code: string, t: Translate): string {
+  if (code === "desk_not_started") return t("automation.record.botNotStarted");
   return code === "desk_posts_full" ? t("desk.send.desk_posts_full") : t("automationScreen.refusal.other");
 }
 

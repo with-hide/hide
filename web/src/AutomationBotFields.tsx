@@ -8,14 +8,16 @@ import { Button } from "./components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { botsOf } from "./deskBots";
 import { useInterfaceTranslation } from "./i18n/client";
+import { cn } from "./lib/utils";
 import type { DeskAgent, DeskBot, DeskSection, Workspace } from "./snapshot";
 
 // A bot automation's fields (PRD bot-automation B1, B2, D-04, D-15): the bot
 // whose room each time writes to, the agent, model and effort its posts take
 // (the bot's own unless changed here, with the bot's setting named beside
 // it and `봇 설정대로` to go back to it), and the project its posts go to
-// (the bot's default project unless one is picked). The core checks them
-// again when the form is sent (`checked_bot`).
+// (the bot's default project unless one is picked). A value taken from the
+// bot is drawn muted. The core checks them again when the form is sent
+// (`checked_bot`).
 
 const BOT_PROJECT = "__bot";
 
@@ -73,7 +75,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
             {t("automationScreen.form.botAgent")}
             <Badge variant="secondary">{t("automationScreen.form.botAgentFree")}</Badge>
           </span>
-          <div className="flex h-(--size-control) min-w-0 items-center rounded-sm border border-input bg-background px-xxs [&>[data-desk-agent-bar]]:w-full [&>[data-desk-agent-bar]]:justify-start" data-automation-field="bot-agent" data-automation-bot-own={bot.pick ? undefined : "true"}>
+          <div className="flex h-(--size-control) min-w-0 items-center rounded-sm border border-input bg-background px-xxs [&>[data-desk-agent-bar]]:w-full [&>[data-desk-agent-bar]]:justify-start data-[automation-bot-own=true]:[&_button]:text-muted-foreground" data-automation-field="bot-agent" data-automation-bot-own={bot.pick ? undefined : "true"}>
             {chosen ? (
               <DeskAgentBar
                 agents={desk.agents}
@@ -107,7 +109,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
       <div className="flex min-w-0 flex-col gap-xs">
         <span className="text-caption text-muted-foreground">{t("automationScreen.form.project")}</span>
         <Select value={bot.project ?? BOT_PROJECT} onValueChange={(value) => change({ ...bot, project: value === BOT_PROJECT ? null : value })}>
-          <SelectTrigger aria-label={t("automationScreen.form.project")} className="w-full min-w-0" data-automation-field="project"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label={t("automationScreen.form.project")} className={cn("w-full min-w-0", bot.project === null && "text-muted-foreground")} data-automation-field="project"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value={BOT_PROJECT}>
               {chosen?.project && !chosen.project.gone ? t("automationScreen.form.projectBot", { name: chosen.project.name }) : t("automationScreen.form.projectNone")}
