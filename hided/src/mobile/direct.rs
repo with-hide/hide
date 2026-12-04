@@ -601,7 +601,10 @@ impl Mobile {
                 matches!(
                     tailscale::ownership(&serve, name, DIRECT_PORT, Some(&record)),
                     Ok(Ownership::Free | Ownership::Unclaimed { .. })
-                        | Ok(Ownership::Foreign { ours_too: false, .. })
+                        | Ok(Ownership::Foreign {
+                            ours_too: false,
+                            ..
+                        })
                 )
             });
             if absent {

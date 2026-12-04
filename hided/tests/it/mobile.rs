@@ -714,7 +714,11 @@ async fn an_older_builds_443_record_survives_a_missing_cli_until_its_entry_goes(
         serde_json::from_slice(&std::fs::read(state.join("mobile.json")).unwrap()).unwrap()
     };
     daemon.running.mobile.reconcile().await;
-    assert_eq!(saved()["serve"]["port"], 40123, "kept while no CLI can be asked");
+    assert_eq!(
+        saved()["serve"]["port"],
+        40123,
+        "kept while no CLI can be asked"
+    );
     assert_eq!(
         daemon.fake.proxy(443),
         Some("http://127.0.0.1:40123".to_owned())
@@ -722,7 +726,10 @@ async fn an_older_builds_443_record_survives_a_missing_cli_until_its_entry_goes(
     std::fs::rename(&away, &daemon.fake.bin).unwrap();
     daemon.running.mobile.reconcile().await;
     assert!(daemon.fake.proxy(443).is_none(), "{}", daemon.fake.calls());
-    assert!(saved()["serve"].is_null(), "let go once its entry is removed");
+    assert!(
+        saved()["serve"].is_null(),
+        "let go once its entry is removed"
+    );
     daemon.stop();
 }
 
