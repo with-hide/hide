@@ -222,7 +222,7 @@ impl Runtime {
                 request_id,
             } => {
                 // A refusal sets the error the window shows, a change too.
-                self.desk_open_file_page(
+                let _ = self.desk_open_file_page(
                     &workspace_id,
                     &checkout_id,
                     device_id.as_deref(),
@@ -249,15 +249,15 @@ impl Runtime {
     /// checked the path only when it named this machine, so a name that is not
     /// the checkout's machine, or a path that is not absolute, opens nothing.
     /// Its receipt names the display, or why the checkout or the page was
-    /// refused. Whether the page opened.
-    fn desk_open_file_page(
+    /// refused; so does what it returns.
+    pub(in crate::runtime) fn desk_open_file_page(
         &mut self,
         workspace_id: &str,
         checkout_id: &str,
         named: Option<&str>,
         path: &str,
         request_id: Option<String>,
-    ) -> bool {
+    ) -> Result<String, &'static str> {
         let Some((device_id, checkout)) = self.workspace_key(workspace_id, checkout_id) else {
             self.set_error(
                 "file.invalid_context",
@@ -265,7 +265,7 @@ impl Runtime {
                 false,
             );
             self.desk_open_receipt(request_id, Err("desk_page_checkout_gone"));
-            return false;
+            return Err("desk_page_checkout_gone");
         };
         let named = named
             .filter(|device| !device.is_empty())
@@ -284,19 +284,18 @@ impl Runtime {
                 false,
             );
             self.desk_open_receipt(request_id, Err("desk_page_outside_checkout"));
-            return false;
+            return Err("desk_page_outside_checkout");
         }
         let url = hide_platform::path::to_file_url(path, "");
         let page = self.desk_open_page(
             &url,
-            ViewOrigin {
+            Some(ViewOrigin {
                 device_id,
                 path: checkout,
-            },
+            }),
         );
-        let opened = page.is_ok();
-        self.desk_open_receipt(request_id, page);
-        opened
+        self.desk_open_receipt(request_id, page.clone());
+        page
     }
 
     /// A file of the checkout `workspace_id`/`checkout_id` in front of Desk's
@@ -434,6 +433,7 @@ impl Runtime {
                         &display.path,
                         request_id,
                     )
+                    .is_ok()
                 }
                 None => {
                     self.desk_open_receipt(request_id, Err("desk_output_gone"));
@@ -517,7 +517,7 @@ impl Runtime {
                     device_id: key.0.clone(),
                     path: key.1.clone(),
                 };
-                let page = self.desk_open_page(&url, origin);
+                let page = self.desk_open_page(&url, Some(origin));
                 let opened = page.is_ok();
                 self.desk_open_receipt(request_id, page);
                 opened
@@ -578,11 +578,16 @@ impl Runtime {
         self.record_open_receipt(request_id, outcome);
     }
 
-    /// A new page of Desk's at `url` from the checkout `origin`, or the page
-    /// Desk's desk holds at it from there brought in front and loaded again.
-    /// Its display, or why it was refused, a refusal being the window's error.
-    fn desk_open_page(&mut self, url: &str, origin: ViewOrigin) -> Result<String, &'static str> {
-        let opened = self.open_browser_at(url, self.desk_key(), Some(origin));
+    /// A new page of Desk's at `url` from the checkout `origin`, or from the
+    /// core's machine with none, or the page Desk's desk holds at it from
+    /// there brought in front and loaded again. Its display, or why it was
+    /// refused, a refusal being the window's error.
+    pub(in crate::runtime) fn desk_open_page(
+        &mut self,
+        url: &str,
+        origin: Option<ViewOrigin>,
+    ) -> Result<String, &'static str> {
+        let opened = self.open_browser_at(url, self.desk_key(), origin);
         if let Err(kind) = &opened {
             crate::diagnostic!(serde_json::json!({
                 "component": "desk",

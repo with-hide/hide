@@ -2251,6 +2251,22 @@ fn open_control(display_id: &str, refusal: &serde_json::Value) -> serde_json::Va
     serde_json::json!({"state":"unavailable","reason":reason,"next_action":next_action})
 }
 
+/// Whether `answer` is a page Hide Bot's agent opened on its own desk, which
+/// is the operator's to read: no agent drives it and no `--wait` reads its
+/// load, so the answer says so where an open page's control goes, instead of
+/// asking for it (`desk/opens.rs` in the core).
+fn desk_page_answer(answer: &mut serde_json::Value) -> bool {
+    if answer["result"]["context"]["workspace_id"] != hide_core::workspace_control::DESK_CALLER {
+        return false;
+    }
+    answer["result"]["browser_control"] = serde_json::json!({
+        "state": "unavailable",
+        "reason": "desk_page_operator_only",
+        "next_action": "The page is on Hide Bot's desk for the operator to read; no agent drives it",
+    });
+    true
+}
+
 /// How long an open waits for the desktop window to make its page before it
 /// reads the window as not answering. A window makes it in about a tenth of
 /// a second.
@@ -2306,6 +2322,10 @@ fn browser_open(
         },
         request_id,
     )?;
+    if desk_page_answer(&mut answer) {
+        crate::cli_answer::print(&answer);
+        return Ok(());
+    }
     let display_id = answer["result"]["view_id"]
         .as_str()
         .ok_or("invalid_response")?
@@ -3945,6 +3965,34 @@ mod tests {
                 "Run hide browser connect --display v1"
             )
         );
+    }
+
+    /// A page Hide Bot's agent opened is the operator's: its answer says no
+    /// agent drives it, and a pane's open is left to ask for its control.
+    #[test]
+    fn a_page_hide_bot_opened_is_answered_as_the_operators_to_read() {
+        let answer = |workspace_id: &str| {
+            serde_json::json!({"ok": true, "request_id": "r1", "result": {
+                "context": {"device_id": "local", "workspace_id": workspace_id, "checkout_id": workspace_id, "checkout_path": ""},
+                "request_id": "r1", "changed": true, "view_id": "v1", "load": 3,
+            }})
+        };
+        let mut desk = answer("hide:desk");
+        assert!(desk_page_answer(&mut desk));
+        assert_eq!(
+            desk["result"]["browser_control"],
+            serde_json::json!({"state": "unavailable", "reason": "desk_page_operator_only", "next_action": "The page is on Hide Bot's desk for the operator to read; no agent drives it"})
+        );
+        assert_eq!(
+            (
+                desk["result"]["view_id"].as_str(),
+                desk["result"]["load"].as_u64()
+            ),
+            (Some("v1"), Some(3))
+        );
+        let mut pane = answer("workspace:a");
+        assert!(!desk_page_answer(&mut pane));
+        assert_eq!(pane, answer("workspace:a"));
     }
 
     /// The address is decided from the health the daemon answered when it
