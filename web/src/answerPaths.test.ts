@@ -45,7 +45,7 @@ describe("findAnswerPaths", () => {
       ],
     },
   } as unknown as SnapshotRest;
-  const files = new Set(["/work/hide/course/materials/part1/deck.html", "/work/hide/web/src/App.tsx", "/home/me/repo/notes.md", "C:/src/repo/out/run.log", "c:/src/repo/README.md"]);
+  const files = new Set(["/work/hide/course/materials/part1/deck.html", "/work/hide/web/src/App.tsx", "/home/me/repo/notes.md", "C:/src/repo/out/run.log", "c:/src/repo/README.md", "C:/src/repo/course/materials/part1/deck.html"]);
   const outside: Record<string, ProbedPath> = { "/Users/me/Downloads/crash.log": { real: "/Users/me/Downloads/crash.log", kind: "file" }, "/tmp/link.md": { real: "/work/hide/docs/link.md", kind: "file" }, "/work/hide": { real: "/work/hide", kind: "directory" } };
   const probe = vi.fn(async (paths: string[]) => paths.map((path) => outside[path] ?? null));
 
@@ -90,6 +90,17 @@ describe("findAnswerPaths", () => {
     expect(places.folders.map((folder) => folder.cwd)).toEqual(["/work/hide/course/materials/part1", "/work/hide/course/materials", "/work/hide/course", "/work/hide"]);
     const found = await findAnswerPaths(["materials/part1/deck.html", "materials/gone.html"], { device: "core", cwd: null, folders: places.folders }, rest, "core");
     expect([...found]).toEqual([["materials/part1/deck.html", { kind: "project", path: "/work/hide/course/materials/part1/deck.html", device: "core", root: "/work/hide" }]]);
+  });
+
+  // Review of #3532: a Windows path is held by its checkout in either case (`pathBelow`, the rule the root was found by),
+  // so a file the bot opened as c:/src/repo/... under the checkout C:/src/repo still gives the folders between, each
+  // spelled from the root as registered, and the bot's relative path is read under them.
+  it("gives a Windows file opened in another case than its checkout the folders between it and the root", async () => {
+    const opened: DeskOutput = { id: "d4", kind: "page", label: "deck.html", thumb: null, seen: true, pr_state: null, device_id: "winbox", checkout: "hide:desk", path: "c:/src/repo/course/materials/part1/deck.html", url: null };
+    const places = threadPlaces(rest, [], [opened]);
+    expect(places.folders).toEqual(["C:/src/repo/course/materials/part1", "C:/src/repo/course/materials", "C:/src/repo/course", "C:/src/repo"].map((cwd) => ({ device: "winbox", cwd })));
+    const found = await findAnswerPaths(["materials/part1/deck.html"], { device: "core", cwd: null, folders: places.folders }, rest, "core");
+    expect([...found]).toEqual([["materials/part1/deck.html", { kind: "project", path: "C:/src/repo/course/materials/part1/deck.html", device: "winbox", root: "C:/src/repo" }]]);
   });
 
   // Review of #3532: the folder cap keeps every checkout root before any folder between a file and its root, so a file
