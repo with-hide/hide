@@ -73,7 +73,7 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * whole up to six lines (bold while a reply is unread) and its files, then its reply bar; a press anywhere opens its
  * thread at the right, and `selected` is the thread open there (the fill and the primary edge). A post `grouped` with
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
- * Unread is the blue dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
+ * Unread is the green dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = false, cancelFailed = false, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;

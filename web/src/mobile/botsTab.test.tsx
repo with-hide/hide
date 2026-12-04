@@ -140,6 +140,8 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
     expect(q('[data-phone-tab="bots"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await click('[data-phone-tab="bots"]');
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);
+    // A reply not read is green, as the desktop's tile (operator 2026-12-04); blue means work in progress.
+    expect(document.querySelector('[data-phone-bot="notes"] [data-bot-dot="unread"]')?.className).toContain("bg-success");
     expect(q("[data-phone-bot=hide] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("hide");
     expect(q("[data-phone-bot=deploy] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("fox:teal");
     expect(q("[data-phone-start]")).toBeNull();

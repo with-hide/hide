@@ -7,8 +7,8 @@ import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
-/** One bot's tile: the bot, and its dot (B2): orange while a row of it is in 내 차례, else blue while a reply is unread. */
-export type BotTile = { bot: DeskBot; unread: boolean; turn: boolean };
+/** One bot's tile: the bot, and what its one dot reads (B2; operator 2026-12-04), 내 차례 before unread before at work. */
+export type BotTile = { bot: DeskBot; unread: boolean; turn: boolean; working: boolean };
 
 export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delete";
 
@@ -59,8 +59,8 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
         {tiles.map((tile) => {
           const { bot } = tile;
-          const dot = tile.turn ? "turn" : tile.unread ? "unread" : null;
-          const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : bot.name;
+          const dot = tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
+          const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : dot === "working" ? t("deskBots.working", { name: bot.name }) : bot.name;
           return (
             <EntryContextMenu key={bot.id} asChild label={bot.name} items={() => menu(bot)} onSelect={(action) => onAction(bot.id, action)} disabled={reason !== null}>
               <span className="flex min-w-0">
@@ -71,7 +71,8 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                     {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
                     <span className="relative flex shrink-0">
                       <BotFace bot={bot} size="face" />
-                      {dot ? <BotDot dot={dot} className="absolute -top-xxs -right-xxs ring-sidebar" /> : null}
+                      {/* At work is the status mark's own grey breathing dot, over the sidebar's ground as it fades. */}
+                      {dot === "working" ? <BotDot mark="going" className="absolute -top-xxs -right-xxs bg-sidebar ring-sidebar" /> : dot ? <BotDot dot={dot} className="absolute -top-xxs -right-xxs ring-sidebar" /> : null}
                     </span>
                     <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
                   </Button>

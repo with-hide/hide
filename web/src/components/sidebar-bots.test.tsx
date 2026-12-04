@@ -53,6 +53,14 @@ it("draws a tile per bot, Hide first, with its name and its dot alone, and opens
   expect(tile("b2").querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
   expect(tile("b1").dataset.sidebarBotDot).toBe("unread");
   expect(tile("b2").dataset.sidebarBotDot).toBe("turn");
+  // One dot by priority (operator 2026-12-04): b1 and b2 work too, and their unread and turn dots stand over it.
+  expect(tile("b1").querySelector('[data-bot-dot="unread"]')?.className).toContain("bg-success");
+  expect(tile("b3").dataset.sidebarBotDot).toBe("working");
+  expect(tile("b3").getAttribute("aria-label")).toBe("고객 문의 정리 · working");
+  const working = tile("b3").querySelectorAll("[data-bot-dot]");
+  expect([...working].map((dot) => dot.getAttribute("data-mark"))).toEqual(["going"]);
+  expect(working[0]!.querySelector("circle")!.getAttribute("class")).toContain("motion-safe:animate-working-pulse");
+  expect(tile("b4").querySelector("[data-bot-dot]")).toBeNull();
   expect(tile("hide").dataset.sidebarBotDot).toBeUndefined();
   expect(tile("b2").getAttribute("aria-current")).toBe("page");
   expect(tile("b1").getAttribute("aria-label")).toBe("리뷰 · new reply");

@@ -10,7 +10,7 @@ import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
-import { MyFace } from "../components/bot-mark";
+import { BotDot, MyFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
@@ -42,7 +42,7 @@ export function BotsTab() {
   return <BotsScreen />;
 }
 
-/** The tiles (Doop P1): each bot's face and name, a blue dot while a reply is unread, an orange one while its question waits. */
+/** The tiles (Doop P1): each bot's face and name, a green dot while a reply is unread, an orange one while its question waits. */
 export function BotsScreen({ hosted = hostedPhone() }: { hosted?: boolean }) {
   const { t } = useInterfaceTranslation();
   const macName = usePhone((s) => s.macName);
@@ -81,8 +81,8 @@ function BotTile({ bot }: { bot: PhoneBot }) {
       />
       <span className="pointer-events-none relative">
         <BotFace bot={bot} size="tile" />
-        {/* The desktop sidebar's dot (B2, B36): orange while a thread asks, blue while a reply is unread. */}
-        {dot ? <span aria-hidden="true" className={cn("absolute -top-xs -right-xs size-(--size-status-mark) rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : "bg-agent-working")} /> : null}
+        {/* The desktop sidebar's dot (B2, B36): orange while a thread asks, green while a reply is unread. */}
+        {dot ? <BotDot dot={dot} className="absolute -top-xs -right-xs size-(--size-status-mark)" /> : null}
       </span>
       <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-micro font-medium text-foreground wrap-anywhere">{bot.name}</span>
     </li>
@@ -190,7 +190,7 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
   return (
     <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
-      {row.unread ? <StatusMark mark={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm -translate-x-1/2 -translate-y-1/2" /> : null}
+      {row.unread ? <BotDot dot={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0" /> : null}
       <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
