@@ -27,7 +27,6 @@ import { configurePlaceVisits, expectPlace, expectSurface, focusSignature } from
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
-import { installDeskSides } from "./deskSides";
 import { useFetchLook, useGithubLook } from "./githubLook";
 import { PairingDialogs } from "./PairingDialogs";
 import { PeerUpdateNotice } from "./PeerUpdateNotice";
@@ -79,7 +78,6 @@ export function App() {
   // Every link a text draws opens through the one link rule (`linkWhere`).
   const linkOpener = useMemo<LinkOpener>(() => ({ open: (url, modifier) => actions.openClickedLink(url, modifier), modifier: holdsCommandKey }), [actions]);
   useUsageWindowHint(actions);
-  useEffect(() => installDeskSides((room) => actions.deskBotSide(room)), [actions]);
   useAgentNotifications(actions);
   useGithubLook(actions);
   useFetchLook(actions);

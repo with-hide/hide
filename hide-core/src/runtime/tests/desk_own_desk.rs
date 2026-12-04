@@ -1533,7 +1533,7 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
 fn show_desk(runtime: &mut Runtime, thread: Option<u64>) {
     runtime.dispatch_json(&explorer_event(
         "desk_front",
-        serde_json::json!({"thread": thread}),
+        serde_json::json!({"bot": "hide", "thread": thread}),
     ));
 }
 

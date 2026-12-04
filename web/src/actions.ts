@@ -103,12 +103,12 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, stepBack as stepDeskBack, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles, type DeskRoomWindow } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, stepBack as stepDeskBack, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
-import { comeToBot } from "./deskSides";
+import { comeToBot, type DeskRoomSide } from "./deskSides";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
 import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
@@ -1791,9 +1791,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     noteWindowFocus(screen: "workspace" | "desk" | null) {
       dispatch({ schema_version: 2, kind: "window_focus", payload: screen ? { focused: true, screen } : { focused: false } });
     },
-    /** The thread whose desk this window's room shows, null for the room's own: the core's desk in front (`desk_front`). */
-    noteDeskFront(thread: number | null) {
-      dispatch({ schema_version: 2, kind: "desk_front", payload: { thread } });
+    /**
+     * The room this window shows (`deskSides.ts`): the core keeps its right side for its bot and brings the desk of its
+     * thread in front (`desk_front`).
+     */
+    noteDeskFront({ bot, thread, session, from }: DeskRoomSide) {
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session, from } });
     },
     /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */
     noteWindowScreen() {
@@ -3151,11 +3154,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** `▯|` on 개요, or the same icon in the room's head: this bot room's 개요 folds or unfolds, which the core keeps. */
     deskGlanceFold(folded: boolean) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot: ui().deskRoom.bot, folded } } });
-    },
-
-    /** The right side the room in front now shows, which the core keeps for that bot (`deskSides.ts`). */
-    deskBotSide({ bot, thread, session, from }: DeskRoomWindow) {
-      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_side: { bot, thread, session, from } } });
     },
 
     /** `‹ 개요` above the session beside Desk: the session closes, kept for ⌘E, and 개요 stands there again, unfolded. */

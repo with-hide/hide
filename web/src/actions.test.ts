@@ -533,7 +533,7 @@ describe("input after a confirmed View close", () => {
     const reportDesk = vi.fn();
     const previousHost = window.hideHost;
     Object.assign(window, { hideHost: { kind: "electron", platform: "darwin", onCommand: (listener: typeof command) => { command = listener; return () => {}; }, reportBindings: vi.fn(), reportLanguage: vi.fn(), reportDesk } });
-    const desk = (enabled: boolean) => ({ settings: { enabled, default_agent: null, location: "desk", cap: 8 } }) as never;
+    const desk = (enabled: boolean) => ({ settings: { enabled, default_agent: null, location: "desk", cap: 8 }, lane: { view_width: null, session_width: null } }) as never;
     useUiStore.setState({ screen: { kind: "workspace" } });
     // Even a pane opened from Desk uses the general in-place conversation command.
     useShellStore.setState({ agents: [{ pane_id: "w1:p1", thread_capability: "ready", thread_identity: "session-one" }] as never, desk: desk(false), deskJobs: { jobs: [{ id: "job-1", pane_id: "w1:p1" }], workers: [] } as never, focusedPaneId: "w1:p1" });

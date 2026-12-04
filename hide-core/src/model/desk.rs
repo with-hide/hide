@@ -246,7 +246,10 @@ pub struct DeskLane {
     /// What stands at the right of each bot's room, by bot id, so a room
     /// comes back as it was left: after another bot's, another screen and a
     /// restart. A bot with no entry shows 개요, unfolded. An entry leaves
-    /// with its bot, so there are never more than the bots kept.
+    /// with its bot, deleted here or found gone at a start once the bots are
+    /// read (`Runtime::desk_sides_settle`), so there are never more than the
+    /// live bots ([`DESK_BOTS_MAX`]); while the bots' list cannot be read,
+    /// the entries stay as read.
     #[serde(
         skip_serializing_if = "std::collections::BTreeMap::is_empty",
         deserialize_with = "lane_field_leniently"
@@ -254,15 +257,19 @@ pub struct DeskLane {
     pub bot_sides: std::collections::BTreeMap<String, DeskBotSide>,
 }
 
-/// One bot room's right side (`desk.lane.bot_sides`): a thread (its replies
-/// tab, or the tab of `session`), a session beside the room (with `from`, a
-/// quick view out of that thread), or with neither, 개요.
+/// One bot room's right side (`desk.lane.bot_sides`), as the window's room
+/// last showed it (`desk_front`): a thread (its replies tab, or the tab of
+/// `session`), a session beside the room (with `from`, a quick view out of
+/// that thread), or with neither, 개요.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeskBotSide {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
-    /// The pane of the session open there.
+    /// The pane of the session open there; a connected device's pane id
+    /// spells the device (`DESK_MACHINE_FIELDS`). A session whose pane closed
+    /// stays: the panel draws it from its record (이어서 하기), asleep, or in
+    /// the pane it resumed in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

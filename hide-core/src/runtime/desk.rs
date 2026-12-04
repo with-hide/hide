@@ -369,9 +369,6 @@ pub(super) struct LanePayload {
     /// One bot room's 개요 folded (`▯|`) or unfolded.
     #[serde(default)]
     glance_fold: Option<GlanceFoldPayload>,
-    /// What one bot room's right side now shows (`desk.lane.bot_sides`).
-    #[serde(default)]
-    bot_side: Option<BotSidePayload>,
     /// The tab 한눈에 shows.
     #[serde(default)]
     glance_tab: Option<crate::model::GlanceTab>,
@@ -398,18 +395,6 @@ pub(super) struct BotFilterPayload {
 pub(super) struct GlanceFoldPayload {
     bot: String,
     folded: bool,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct BotSidePayload {
-    bot: String,
-    #[serde(default)]
-    thread: Option<u64>,
-    #[serde(default)]
-    session: Option<String>,
-    #[serde(default)]
-    from: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -603,6 +588,7 @@ impl Runtime {
         if bots_changed {
             self.desk_bots_save();
         }
+        self.desk_sides_settle();
         self.compose_desk_sections();
     }
 
@@ -947,10 +933,11 @@ impl Runtime {
         true
     }
 
-    /// The widths the operator dragged Desk's panels to (B22, B23), what each
-    /// bot room's right side shows and whether its 개요 is folded, and 한눈에's
-    /// tab and session groups' folds. One that names nothing, or a width
-    /// outside what the core keeps, is refused.
+    /// The widths the operator dragged Desk's panels to (B22, B23), whether
+    /// a bot room's 개요 is folded, and 한눈에's tab and session groups'
+    /// folds. One that names nothing, or a width outside what the core
+    /// keeps, is refused. What each bot room's right side shows comes with
+    /// the room in front (`desk_front`).
     fn desk_lane(&mut self, payload: LanePayload) -> bool {
         let valid = |width: Option<u32>| {
             width.is_none_or(|width| (1..=crate::model::DESK_LANE_WIDTH_MAX).contains(&width))
@@ -958,7 +945,6 @@ impl Runtime {
         if payload.view_width.is_none()
             && payload.session_width.is_none()
             && payload.glance_fold.is_none()
-            && payload.bot_side.is_none()
             && payload.glance_tab.is_none()
             && payload.glance_group.is_none()
             && payload.bots_folded.is_none()
@@ -986,50 +972,12 @@ impl Runtime {
         {
             return refused(code);
         }
-        // A side names a live bot and threads of its own.
-        if let Some(side) = &payload.bot_side {
-            if let Err(code) = self.desk.bots.live(Some(&side.bot)) {
-                return refused(code);
-            }
-            let own = |number: u64| {
-                self.desk
-                    .threads
-                    .line(number)
-                    .is_some_and(|line| self.desk.bots.owner(line.bot.as_deref()) == side.bot)
-            };
-            if side
-                .thread
-                .into_iter()
-                .chain(side.from)
-                .any(|number| !own(number))
-            {
-                return refused("desk_side_thread_unknown");
-            }
-            if side.session.as_ref().is_some_and(|pane| {
-                pane.is_empty() || pane.len() > crate::model::DESK_SIDE_PANE_BYTES
-            }) {
-                return refused("desk_side_pane_invalid");
-            }
-        }
         let lane = &mut self.desk.stored.lane;
         let before = lane.clone();
         lane.view_width = payload.view_width.or(lane.view_width);
         lane.session_width = payload.session_width.or(lane.session_width);
         if let Some(GlanceFoldPayload { bot, folded }) = payload.glance_fold {
             lane.change_side(bot, |side| side.glance_folded = folded);
-        }
-        if let Some(BotSidePayload {
-            bot,
-            thread,
-            session,
-            from,
-        }) = payload.bot_side
-        {
-            lane.change_side(bot, |side| {
-                side.thread = thread;
-                side.session = session;
-                side.from = from;
-            });
         }
         lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
         if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {

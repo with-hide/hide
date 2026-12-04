@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::super::parent::tests::Bot as Fixture;
 use super::super::tests::{event, opened, sent};
 use super::super::thread_call::tests::{call, rows, started};
-use crate::desk::AdapterId;
+use crate::desk::{AdapterId, DeskSlot};
 use crate::model::DeskSelection;
 use crate::product_analytics::{ActiveSurface, BotCount, DeskBotKind, Event};
 use crate::runtime::Runtime;
@@ -1788,8 +1788,9 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
 }
 
 /// Each bot room's right side (operator 2026-12-04: a room comes back as it
-/// was left) is the lane's, per bot, and survives a restart; it names only
-/// that bot's threads, and a deleted thread or bot takes its part with it.
+/// was left) comes with the room the window names in front (`desk_front`),
+/// whose thread's desk comes forward; it is kept per bot and survives a
+/// restart, and a deleted thread or bot takes its part with it.
 #[test]
 fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted() {
     let root = tempfile::tempdir().unwrap();
@@ -1798,43 +1799,41 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     post(&mut runtime, None, "first").unwrap();
     post(&mut runtime, Some("b1"), "second").unwrap();
     post(&mut runtime, Some("b1"), "third").unwrap();
-    let side = |runtime: &mut Runtime, value: Value| {
-        event(runtime, "desk_lane", json!({"bot_side": value}))
-    };
+    let front = |runtime: &mut Runtime, room: Value| event(runtime, "desk_front", room);
     let sides = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()["bot_sides"]
             .clone()
     };
 
-    assert!(side(
+    assert!(front(
         &mut runtime,
-        json!({"bot": "hide", "thread": 1, "session": "w1:p1"})
+        json!({"bot": "hide", "thread": 1, "session": "w1:p1", "from": null})
     ));
-    assert!(side(
-        &mut runtime,
-        json!({"bot": "b1", "thread": 2, "session": null, "from": null})
-    ));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(1));
+    let b1 = json!({"bot": "b1", "thread": 2, "session": null, "from": null});
+    assert!(front(&mut runtime, b1.clone()));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
+    assert!(!front(&mut runtime, b1), "the same room again moves nothing");
     assert!(event(
         &mut runtime,
         "desk_lane",
         json!({"glance_fold": {"bot": "b1", "folded": true}})
     ));
-    // Another bot's thread, an unknown bot and a pane id past its bound.
-    assert!(!side(&mut runtime, json!({"bot": "hide", "thread": 2})));
-    assert!(!side(
-        &mut runtime,
-        json!({"bot": "hide", "session": "w1:p2", "from": 3})
-    ));
-    assert!(!side(
-        &mut runtime,
-        json!({"bot": "b9", "session": "w1:p2"})
-    ));
-    assert!(!side(
+    // A thread that left and a pane id past its bound are refused whole.
+    assert!(!front(&mut runtime, json!({"bot": "hide", "thread": 9})));
+    assert!(!front(
         &mut runtime,
         json!({"bot": "hide", "session": "p".repeat(1025)})
     ));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
+    // A room that shows another bot's thread, drawn by a window that could
+    // not tell that thread's bot yet, keeps it in the room it opens in.
+    assert!(front(
+        &mut runtime,
+        json!({"bot": "hide", "thread": 3, "session": null, "from": null})
+    ));
     let kept = json!({
-        "b1": {"thread": 2, "glance_folded": true},
+        "b1": {"thread": 3, "glance_folded": true},
         "hide": {"thread": 1, "session": "w1:p1"},
     });
     assert_eq!(sides(&runtime), kept);
@@ -1846,7 +1845,7 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     );
 
     // The open thread is deleted: its replies and session tab go, the fold stays.
-    call(&mut runtime, json!({"delete": {"thread": 2}})).unwrap();
+    call(&mut runtime, json!({"delete": {"thread": 3}})).unwrap();
     assert_eq!(
         sides(&runtime),
         json!({"b1": {"glance_folded": true}, "hide": {"thread": 1, "session": "w1:p1"}})
@@ -1863,10 +1862,10 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
         places(&runtime),
         json!([{"kind": "desk", "bot": "hide"}, {"kind": "desk", "bot": "b1"}])
     );
-    // A quick view whose thread leaves stays beside the room with no way back.
-    assert!(side(
+    // A quick view out of a thread; the bot is deleted, and its side goes.
+    assert!(front(
         &mut runtime,
-        json!({"bot": "b1", "session": "w1:p3", "from": 3})
+        json!({"bot": "b1", "thread": null, "session": "w1:p3", "from": 2})
     ));
     delete(&mut runtime, "b1").unwrap();
     assert_eq!(
@@ -1874,9 +1873,49 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
         json!({"hide": {"thread": 1, "session": "w1:p1"}})
     );
     assert_eq!(places(&runtime), json!([{"kind": "desk", "bot": "hide"}]));
+    // A room of a bot no longer kept brings the room's own desk forward and
+    // keeps no side.
+    assert!(front(&mut runtime, json!({"bot": "b1"})));
+    assert_eq!(runtime.desk.front, DeskSlot::Room);
     // 개요 unfolded with nothing open keeps no entry.
-    assert!(side(&mut runtime, json!({"bot": "hide"})));
+    assert!(front(&mut runtime, json!({"bot": "hide"})));
     assert!(sides(&runtime).is_null());
+}
+
+/// The sides kept for bots this machine no longer keeps (an older Hide
+/// deleted them, or the read of the bots dropped them) go at the next start,
+/// however many there are, and a live bot's stays whatever its id sorts as
+/// (review O3): a start holds no more sides than live bots.
+#[test]
+fn a_start_lets_go_of_the_sides_of_bots_no_longer_kept_and_keeps_every_live_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    make(&mut runtime, json!({"name": "Docs"})).unwrap();
+    let folded = crate::model::DeskBotSide {
+        glance_folded: true,
+        ..Default::default()
+    };
+    // Forty gone bots' ids, every one sorting before the live `b2`.
+    let gone = (10..20).chain(100..130).map(|number| format!("b{number}"));
+    let lane = &mut runtime.desk.stored.lane;
+    for bot in gone.chain(["b1", "b2", "hide"].map(String::from)) {
+        lane.bot_sides.insert(bot, folded.clone());
+    }
+    assert!(lane.bot_sides.len() > crate::model::DESK_BOTS_MAX);
+    runtime.save_desk_written().unwrap().wait(DISK).unwrap();
+    drop(runtime);
+
+    let (runtime, _received) = started(root.path());
+    let kept: Vec<&str> = runtime
+        .desk
+        .stored
+        .lane
+        .bot_sides
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(kept, ["b1", "b2", "hide"]);
 }
 
 /// B4: a new bot's window sends the agent it starts on, the default bot's;

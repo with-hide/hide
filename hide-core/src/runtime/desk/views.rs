@@ -69,12 +69,18 @@ impl<'de> Deserialize<'de> for ViewOpen {
     }
 }
 
-/// `desk_front`: the thread whose desk the window's room shows, none for
-/// the room's own.
+/// `desk_front`: what the window's room shows now (operator decisions
+/// 2026-12-04): `bot`'s room with `thread` at the right (its replies, or the
+/// tab of `session`), a session beside the room (`session`, with `from`, a
+/// quick view out of that thread), or with neither, 개요. The desk of the
+/// thread it shows comes in front, and the side is kept for its bot.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::runtime) struct FrontPayload {
-    thread: Option<u64>,
+    pub(in crate::runtime) bot: String,
+    pub(in crate::runtime) thread: Option<u64>,
+    pub(in crate::runtime) session: Option<String>,
+    pub(in crate::runtime) from: Option<u64>,
 }
 
 /// `desk_view_open`: what a press in Desk's room opens on Desk's desk, in
@@ -452,11 +458,29 @@ impl Runtime {
         }
     }
 
-    /// `desk_front`: the window's room shows `thread`'s desk, or the room's
-    /// own. Returns whether the snapshot changed.
+    /// `desk_front`: the window's room shows `payload`. The desk of the
+    /// thread at its right, else of the one a quick view came out of, comes
+    /// in front, none for the room's own, and the side is kept for its bot
+    /// (`desk_bot_side_keep`). A thread that left or a pane id past its
+    /// bound is refused whole. Returns whether the snapshot changed.
     pub(in crate::runtime) fn desk_front(&mut self, payload: FrontPayload) -> bool {
-        let slot = DeskSlot::of_thread(payload.thread);
-        self.set_front_desk(slot)
+        if payload
+            .session
+            .as_ref()
+            .is_some_and(|pane| pane.is_empty() || pane.len() > crate::model::DESK_SIDE_PANE_BYTES)
+        {
+            return super::refused("desk_front_pane_invalid");
+        }
+        if payload
+            .thread
+            .into_iter()
+            .chain(payload.from)
+            .any(|thread| self.desk.threads.line(thread).is_none())
+        {
+            return super::refused("desk_front_thread_unknown");
+        }
+        let moved = self.set_front_desk(DeskSlot::of_thread(payload.thread.or(payload.from)));
+        self.desk_bot_side_keep(payload) | moved
     }
 
     /// Brings the desk `slot` in front, a thread that has left refused, and
