@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskJob, DeskMission } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { ThreadFilesButton, ThreadTabStrip, type ThreadFolder, type ThreadSessionTab } from "./desk-thread-panel";
+import { useShellStore } from "../../store";
+import { ThreadFilesButton, ThreadTabStrip, useThreadFilesRequest, type ThreadFolder, type ThreadSessionTab } from "./desk-thread-panel";
 
 // Expected answers are PRD Hide Bot 2 B39 and B48 (drawing tabs.html): `답글 n` stands outside the row that slides, every
 // session tab is in that row with none folded away, and a Conductor's tab leads with the mission mark in place of its
@@ -75,13 +76,19 @@ it("is the thread's top with its ✕ after the sliding tabs, and no line above i
 });
 
 // Doop 12-04 ⑨, 3: the replies tab's 파일 toggles its one project's folder; with several a press, or ⇧⌘E (`request`),
-// first opens `Open file tree`, one row per project.
+// first opens `Open file tree`, one row per project. Drawn as the replies tab's row draws it: the chord heard above the
+// button, which a thread with no project does not draw.
+function FilesRow({ folders, request, onToggle }: { folders: ThreadFolder[]; request: number; onToggle: (project: string) => void }) {
+  const { picking, onPicking } = useThreadFilesRequest(request, folders, onToggle);
+  return folders.length > 0 ? <ThreadFilesButton folders={folders} shown={null} chord={null} picking={picking} onPicking={onPicking} onToggle={onToggle} /> : null;
+}
 async function files(folders: ThreadFolder[], toggled: string[], request = 0) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  const draw = (count: number) => root.render(<TooltipProvider><ThreadFilesButton folders={folders} shown={null} chord={null} request={count} onToggle={(id) => toggled.push(id)} /></TooltipProvider>);
+  const toggle = (id: string) => void toggled.push(id);
+  const draw = (count: number) => root.render(<TooltipProvider><FilesRow folders={folders} request={count} onToggle={toggle} /></TooltipProvider>);
   await act(async () => draw(request));
   return { press: (count: number) => act(async () => draw(count)) };
 }
@@ -101,4 +108,22 @@ it("toggles a thread's one project's folder with a press or the chord, and asks 
   expect(Array.from(document.querySelectorAll<HTMLElement>("[data-desk-thread-folder]")).map((row) => row.textContent)).toEqual(["app/repo/app", "docs/repo/docs"]);
   await act(async () => document.querySelector<HTMLElement>('[data-desk-thread-folder="ws-docs"]')!.click());
   expect(toggled).toEqual(["ws-app", "ws-app", "ws-docs"]);
+  // One project's 파일 is a toggle and says so; several's is a menu's trigger, which says it is open instead.
+  const trigger = document.querySelector<HTMLElement>('[data-desk-thread-files="2"]')!;
+  expect([trigger.hasAttribute("aria-pressed"), trigger.getAttribute("aria-expanded")]).toEqual([false, "false"]);
+});
+
+it("leaves a diagnostic for the chord on a thread with no project, which draws no 파일", async () => {
+  const saved = useShellStore.getState();
+  const notes: string[] = [];
+  useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
+  try {
+    const toggled: string[] = [];
+    const none = await files([], toggled);
+    expect(document.querySelector("[data-desk-thread-files]")).toBeNull();
+    await none.press(1);
+    expect([toggled, notes]).toEqual([[], ["desk files: the thread's replies list no project's folder"]]);
+  } finally {
+    useShellStore.setState(saved, true);
+  }
 });

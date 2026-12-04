@@ -18,7 +18,7 @@ import { openSession, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
-import type { AgentRow, DeskOutput, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -104,9 +104,6 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
   };
 }
 
-/** An HTML file a session opened as its source, which the views list offers as its page (Doop 12-04 ⑨, 4). */
-const SLIDES_SOURCE: DeskOutput = { id: "o-slides", kind: "page", label: "slides.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/repo/herdr-ide", path: "/repo/herdr-ide/day1/slides.html", url: null };
-
 /** The projects a thread's sessions went to, as the catalog lists them: each at its own folder. */
 const PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-hide", label: "hide", path: "/Users/me/projects/hide" }];
 function projectRow(project: (typeof PROJECTS)[number]) {
@@ -167,7 +164,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const thread = OPEN[state] ?? null;
     const many = state === "tabs" || state === "conductor";
     const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : [];
-    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(card.id === "conductor" ? { outputs: [SLIDES_SOURCE, OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
+    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
     const sessions = many ? sessionRows(now, cards) : null;
     const opened = list.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {

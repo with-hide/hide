@@ -69,15 +69,21 @@ A Send names its own request id, and Retry names only that id (`to` `retry`): th
 
 ## Names on the wire and on screen
 
+A new agent may not register or spawn as `Hide`, regardless of case or surrounding spaces, and receives `reserved_name`.
+An earlier registration under that name can still send letters and be reached by its registration id.
+
 An agent has two kinds of name, and each is made in one place.
 
 - The wire name is what a program reads and compares: the envelope header, the `name` of a letter's or a watch's sender, recipient, target and observer, an agent's `name` in `hide agent show` and `list`, and the `parent_name` the label worker matches a parent's request against.
-  It is the name the agent registered under, else its registration id (`agent-12`), which is stable and which `hide letter send` and `--parent` already resolve; an agent that never registered is called by the only identifier the engine gave it, its agent name there or else its pane id.
+  It is the name the agent registered under, or its stable registration id (`agent-12`) if it has no name or had registered as `Hide`.
+  `hide letter send` and `--parent` already resolve that id; an agent that never registered is called by the only identifier the engine gave it, its agent name there or else its pane id.
   `coordination::wire_name` makes it, the writing side (`mailbox::send`, `watch::start`) and the reading side (`link_parent_facts`) both call it, and nothing else may spell it, because the label worker accepts a parent's request as the child's work only when the two strings are equal ([status-model.md](../status-model.md#task-identity)).
   It never follows a screen title, which changes every turn.
 - The screen name is what a person reads: the name it registered under, else the title Hide's screens give it while its pane hosts it, else its runtime's name (the bell line, the turn card's letters, the sidebar and Sessions rows).
   A name Hide made up for the pane (`hide-<kind>-<pane>`, a wake or a fork name, `fork::hide_made_name`) only spells a pane id, so it counts as none (`AgentRecord::screen_name`).
   It is derived when it is drawn and stored nowhere.
+  A pane whose name or title would read as `Hide` rings with its registration id, so the conversation can place the sender by that id.
+  A conversation record that only saved `Hide` or `hide` reads as a Hide notice.
 
 A registration stores a name only when it has one of its own.
 A parent that `hide agent spawn --parent here` registers for the caller takes the name the engine has for the pane, and none when it has none, so a pane id is never stored as a name (`AgentRecord::name` is optional, and an executor-made record drops a name that only restates its pane).

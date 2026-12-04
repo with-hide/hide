@@ -27,7 +27,7 @@ import { DeviceTag } from "./parts";
 import { readOlderRows } from "./botThreads";
 import { HostPicker } from "./HostPicker";
 import { ConnectionLine } from "./OfflineText";
-import { PageHead, ROW_INSET, ScreenHead, TwoLineRow } from "./layout";
+import { PageHead, ScreenHead, TwoLineRow } from "./layout";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { hostedPhone } from "./relayRuntime";
 import { closeBot, openBot, openThread, usePhone } from "./store";
@@ -256,8 +256,8 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
               <span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>
             </span>
           }
+          foot={computer ? <DeviceTag label={computer} computer /> : undefined}
         />
-        {computer ? <span className={ROW_INSET}><DeviceTag label={computer} computer /></span> : null}
       </div>
     </li>
   );

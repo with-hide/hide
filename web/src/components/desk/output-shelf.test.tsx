@@ -29,13 +29,13 @@ async function render(outputs: DeskOutput[], pulls: SessionPull[], opened: strin
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><OutputShelf outputs={outputs} more={more} pulls={pulls} onOpen={(one, options) => opened.push(options?.page ? `page ${one.id}` : one.id)} onPull={(one, external) => opened.push(`${external ? "github " : ""}#${one.number}`)} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><OutputShelf outputs={outputs} more={more} pulls={pulls} onOpen={(one) => opened.push(one.id)} onPull={(one, external) => opened.push(`${external ? "github " : ""}#${one.number}`)} /></TooltipProvider>));
   return host;
 }
 
-/** Opens a chip's floating list as a key press does (Radix opens a menu on pointer down or Enter). */
-async function openList(selector: string) {
-  await act(async () => document.querySelector<HTMLElement>(selector)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+/** Opens a chip's floating list as a key press does (Radix opens a menu on pointer down or Enter); `within` is the shelf it is on. */
+async function openList(selector: string, within: ParentNode = document) {
+  await act(async () => within.querySelector<HTMLElement>(selector)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
 }
 
 /** A pull request as the shelf names it, its number after `#`. */
@@ -48,7 +48,7 @@ it("is one 뷰 N chip with the 볼 것 mark while any View is not looked at, and
   expect([chip.dataset.deskViews, chip.textContent, chip.dataset.deskViewsUnseen]).toEqual(["3", "Views 3", "true"]);
   expect(chip.querySelector('[data-mark="look"]')).not.toBeNull();
   expect(host.querySelectorAll("[data-desk-shelf-group]")).toHaveLength(0);
-  expect(host.querySelector('[data-desk-pulls="1"]')?.textContent).toContain("#41");
+  expect(host.querySelector("[data-agent-pr]")?.textContent).toContain("#41");
 });
 
 it("floats its list over the conversation, those to look at first and those seen after, each in the order the core lists them (B22, B23)", async () => {
@@ -78,38 +78,35 @@ it("opens a row's View and closes the list (B25)", async () => {
   expect(document.querySelector("[data-desk-views-list]")).toBeNull();
 });
 
-// Operator decision 2026-12-04 (Doop 12-04 ⑨, 4): an HTML file a session opened as its source carries the Explorer
-// menu's `브라우저에서 열기`, which opens it as its page; the row itself still opens the View as it is, and a page has none.
-it("offers an HTML file shown as its source as its page, apart from opening the View itself", async () => {
-  const opened: string[] = [];
-  const source: DeskOutput = { ...output("slides.html", "doc", true, "/repo/day1/slides.html"), kind: "page" };
-  await render([source, output("page", "page", true)], [], opened);
-  await openList("[data-desk-views]");
-  expect(Array.from(document.querySelectorAll<HTMLElement>("[data-desk-view-page]")).map((one) => one.dataset.deskViewPage)).toEqual(["slides.html"]);
-  expect(document.querySelector('[data-desk-view-page="slides.html"]')?.textContent).toBe("Open in Browser");
-  await act(async () => document.querySelector<HTMLElement>('[data-desk-view-page="slides.html"]')!.click());
-  await openList("[data-desk-views]");
-  await act(async () => document.querySelector<HTMLElement>('[data-desk-view-row="slides.html"]')!.click());
-  expect(opened).toEqual(["page slides.html", "slides.html"]);
-});
-
 it("ends the list with a dim line when older Views were left out (B27)", async () => {
   await render([output("a.md", "doc", true)], [], [], true);
   await openList("[data-desk-views]");
   expect(document.querySelector("[data-desk-views-older]")?.textContent).toBe("Older views are not listed");
 });
 
-it("opens one pull request with a press, on its host with ⌘, and several from a PR n list (B26)", async () => {
+it("opens one pull request with a press, on its host with ⌘, and several from the PR mark's list (B26)", async () => {
   const opened: string[] = [];
   const one = await render([], [pull(2532)], opened);
-  await act(async () => one.querySelector<HTMLElement>('[data-desk-pulls="1"]')!.click());
-  await act(async () => one.querySelector<HTMLElement>('[data-desk-pulls="1"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
+  await act(async () => one.querySelector<HTMLElement>("[data-agent-pr]")!.click());
+  await act(async () => one.querySelector<HTMLElement>("[data-agent-pr]")!.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })));
   expect(opened).toEqual([pr(2532), `github ${pr(2532)}`]);
+  // Several are the same mark, the worst state's icon and how many are open, listing each worst first.
   const many = await render([], [pull(2537), pull(2536)], opened);
-  expect(many.querySelector('[data-desk-pulls="2"]')?.textContent).toBe("PR 2");
-  await openList('[data-desk-pulls="2"]');
-  await act(async () => document.querySelector<HTMLElement>('[data-desk-pull-row="pr:https://github.com/o/r/pull/2536"]')!.click());
+  expect(many.querySelector("[data-agent-pr] [data-pr-counts]")?.textContent).toBe("2");
+  await openList("[data-agent-pr]", many);
+  await act(async () => document.querySelector<HTMLElement>('[data-pr-list] [data-pr-list-item="2536"]')!.click());
   expect(opened.at(-1)).toBe(pr(2536));
+});
+
+it("opens a pull request only a View showed as that View, its number and title read from the core's label", async () => {
+  const opened: string[] = [];
+  const shown: DeskOutput = { id: "https://github.com/o/r/pull/77", kind: "pr", label: "#77 keep the head", thumb: null, seen: true, pr_state: "merged", device_id: null, checkout: null, path: null, url: "https://github.com/o/r/pull/77" };
+  const host = await render([shown], [pull(41)], opened);
+  await openList("[data-agent-pr]");
+  expect([...document.querySelectorAll("[data-pr-list] [data-pr-list-item]")].map((item) => item.textContent)).toEqual(["#41change 41", "#77keep the head"]);
+  await act(async () => document.querySelector<HTMLElement>('[data-pr-list] [data-pr-list-item="77"]')!.click());
+  expect(opened).toEqual([shown.id]);
+  expect(host.querySelector("[data-agent-pr]")?.getAttribute("aria-label")).not.toContain("undefined");
 });
 
 it("has no 뷰 chip for a session that opened no View, and draws nothing for one that made nothing (B21)", async () => {
