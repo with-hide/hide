@@ -1,6 +1,6 @@
 # Explorer, editor preview and file documents
 
-- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `web/src/Editor.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
+- Code: `web/src/explorer.ts`, `web/src/ExplorerTree.tsx`, `hide-core/src/changes.rs`, `hide-core/src/runtime/editor.rs`, `hide-core/src/runtime/html_views.rs`, `web/src/Editor.tsx`, `web/src/components/DocumentFormSwitch.tsx`, `web/src/viewers/FileViewer.tsx`, `web/src/editor/markdownLive.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Explorer file management
@@ -18,7 +18,7 @@ Under the light theme a mark the theme draws differently on a light background t
 The same marks stand beside a file in ⌘P, on a View tab and on a History row.
 A changed file's name takes its status mark's color; a folder's name stays plain and its dot carries the state.
 
-Clicking, double-clicking or pressing Enter on an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) opens it directly in a Browser View through the same device-scoped file boundary as Open in Browser.
+Clicking, double-clicking or pressing Enter on an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) opens it directly in a Browser View through the same device-scoped file boundary as Open in Browser, as every open of it does (An HTML file's one tab, below).
 Other file kinds keep their editor preview and pin behavior.
 The tree's context menu on a file row is Open to the side (and Open in Browser, then Open source for an HTML file), a separator, the reveal, a separator, Cut, Copy, Paste (only while the clipboard holds an item) and Duplicate, a separator, Copy Path and Copy Relative Path, a separator, Rename, a separator, Move to Trash.
 Open source opens HTML as an ordinary editor tab, and Open to the side keeps its editor behavior.
@@ -139,6 +139,14 @@ A replaced preview tab is not a close: its document, mode, and wrap state are dr
 Editor tabs stay ephemeral, so the preview flag is never persisted.
 The tooltip and the accessibility label read `name · Preview` while the tab is one and drop the suffix on promotion; the tab's colors, close button, and its Recent Panels row are the ordinary tab's.
 
+## An HTML file's one tab
+
+A checkout's HTML file opens as its page wherever it is opened: a terminal's link, the Explorer, a path chip in a conversation, a View in a session's list, Desk, and an agent's `hide file open`, decided in one place in the core (`page_of_file` in `hide-core/src/view_layout.rs`, operator decision 2026-12-04).
+An open that asks for its source shows its text instead: the Explorer's Open source, a terminal's Open source at the link's line, ⌘P, Open to the side, a draft brought back, a file the Explorer just made, and `hide file open --source`.
+The file has one tab, its page or its source, never both: the View's 서식 | 원문 switch, the one part a Markdown document uses (`DocumentFormSwitch`), turns that tab between the two in place, where it stands, focused, with the agent that opened it (`view_show_as`), and an open of either form turns the tab the file already has.
+A source with unsaved work does not turn into its page, which would show the saved file, and the switch says to save first.
+⌘-click (Ctrl off macOS) still hands the file to the system's default application ([terminal.md](terminal.md), Terminal links).
+
 ## File document toolbar and Markdown
 
 Web owner: `web/src/Editor.tsx`, `web/src/viewers/FileViewer.tsx`.
@@ -163,7 +171,7 @@ A PDF page is drawn again at the scale it is shown at and the screen's pixel den
 Only the pages in view and one view either side are drawn, ten at most, and a page that leaves gives its drawing back.
 The zoom belongs to the display showing the file: nothing on screen reports it, another display of the same file keeps its own, and opening a file, or a preview moving to another file, starts at the fit.
 
-Markdown files alone show the centered Live/Source choice, and Live is the default.
+Markdown files show the centered Live/Source choice, and Live is the default; an HTML file's View shows the same switch, the one part both use (`DocumentFormSwitch`), as below.
 Both are editors over the same draft: Live draws the formatting in place and hides the markup on every line the caret is not on (the way Obsidian's Live Preview does); Source is the monospaced editor with its line-number ruler and Wrap toggle.
 Live reads as a page: the interface's sans-serif font with a loose line, one column about 680 px wide centred in the display, no line numbers and no current-line band; headings take the text colour and differ by size and weight, a second-level heading with a hairline under it.
 A leading YAML frontmatter block shows in its own pane above the body, up to eight lines tall before it scrolls inside itself, as a list of properties lined up with the body's text: the `---` lines, the colon after each key and the quotes around a value are hidden, keys sit in a muted column, a one-word value (`draft`, `high-risk`) is a chip and a path is monospaced.
