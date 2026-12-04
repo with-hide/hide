@@ -63,7 +63,7 @@ A documents-only overlap (`*.md`, `*.pen`, `site/`) never stacks; it is resolved
 
 `main` takes pull-request merges only, and the `verify` workflow has to pass; this repository currently uses merge commits, and no one, maintainer included, can push around branch protection.
 `CONTRIBUTING.md` owns the rest, in the pieces its table names under `docs/contributing/`: the lanes to run first, the template and the order a reviewer reads it in, the `<type>: <imperative sentence>` title in English, waiting for CI, the merge queue, and what to do when main's push run fails.
-A pull request whose diff touches a screen (`web/src`, `site/`, `design/`) shows it, uploaded with the `ship` skill's `screenshots` command, or says `No screenshot: <reason>`; `docs/contributing/pull-requests.md`, Before you open a pull request, owns the steps.
+A pull request whose diff touches a screen (`web/src`, `site/`, `design/`) shows it, uploaded with the `ship` skill's `screenshots` command, or says `No screenshot: <reason>`, and `verify` refuses one that does neither; `docs/contributing/pull-requests.md`, Before you open a pull request, owns the steps.
 
 ## Leave The Machine And The Repository As You Found Them
 
