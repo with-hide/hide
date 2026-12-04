@@ -141,15 +141,15 @@ function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): 
 export const MAX_THREAD_FOLDERS = 8;
 
 /**
- * Where a Hide Bot thread's own words read a relative path, and the projects its replies tab's `파일` lists (operator
- * 2026-12-04): first each file the bot itself opened in the thread (`opened`, the thread's own Views), its own folder and
- * each above it up to the checkout that holds it, nearest first, since the bot's relative path is relative to where it
- * worked; then the projects its sessions went to, at their home checkouts. Every checkout root is kept before any folder
- * between a file and its root (`MAX_THREAD_FOLDERS` counts both), so a file opened deep inside a checkout never pushes a
- * root out; a file no listed checkout holds, or one not written as an absolute path, adds nothing.
+ * The folders a Hide Bot thread's own words read a relative path under (operator 2026-12-04): first each file the bot
+ * itself opened in the thread (`opened`, the thread's own Views), its own folder and each above it up to the checkout
+ * that holds it, nearest first, since the bot's relative path is relative to where it worked; then the projects the
+ * thread worked in (`DeskThreadRow.projects`, the core's record, which holds those files' projects too), at their home
+ * checkouts. Every checkout root is kept before any folder between a file and its root (`MAX_THREAD_FOLDERS` counts
+ * both), so a file opened deep inside a checkout never pushes a root out; a file no listed checkout holds, or one not
+ * written as an absolute path, adds nothing, and a project Hide no longer lists has no home to read under.
  */
-export function threadPlaces(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): { projects: ThreadProject[]; folders: AnswerFolder[] } {
-  const listed: ThreadProject[] = [...projects];
+export function threadFolders(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): AnswerFolder[] {
   const chains: { device: string; between: string[]; root: string }[] = [];
   for (const file of opened) {
     if (file.path === null || !absolutePathRoot(file.path)) continue;
@@ -161,8 +161,6 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
     const owner = listedRoot ? null : lexicalOwner(rest, device, path);
     const place = listedRoot ?? (owner ? checkoutAtRoot(rest, device, owner) : null);
     if (!place) continue;
-    const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
-    if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });
     const top = place.checkout.path.replace(/\/+$/u, "");
     const between: string[] = [];
     for (let folder = path.slice(0, path.lastIndexOf("/")); folder.length > top.length && folder.startsWith(`${top}/`); folder = folder.slice(0, folder.lastIndexOf("/"))) between.push(folder);
@@ -190,12 +188,12 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
     add({ device: chain.device, cwd: chain.root });
   }
   for (const home of homes) add(home);
-  return { projects: listed, folders: folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0)) };
+  return folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0));
 }
 
-/** The places' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
-export function threadPlacesKey(places: { projects: readonly ThreadProject[]; folders: readonly AnswerFolder[] }): string {
-  return [...places.projects.map((project) => `p\t${project.id}\t${project.label}`), ...places.folders.map((folder) => `f\t${folder.device}\t${folder.cwd}`)].join("\n");
+/** The folders' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
+export function threadFoldersKey(folders: readonly AnswerFolder[]): string {
+  return folders.map((folder) => `${folder.device}\t${folder.cwd}`).join("\n");
 }
 
 type Check = { exists: boolean; at: number };

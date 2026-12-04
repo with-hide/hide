@@ -628,14 +628,16 @@ export function installKeyboard(actions: Actions): () => void {
         actions.closeOverview();
         consume();
       }
-      // The session or thread beside Hide Bot covers nothing, so it is no layer: with none open, Escape steps back once
+      // The session, thread or bot settings beside Hide Bot cover nothing, so they are no layer: with none open, Escape steps back once
       // (PRD desk-2-ui B6, hide-bot-threads B11, Hide Bot 2 B24, `stepBack`): a quick view goes to the thread whose chip
       // opened it, a thread's session tab to its replies, the replies or a plain session to 개요. A terminal shown in
       // place of the conversation keeps the press: Escape is the agent's there (Claude's stop), and `‹` closes the
       // panel (operator decision 2026-12-01).
       const inTerminal = field?.closest(".xterm") != null;
       const room = ui().deskRoom;
-      if (ui().screen?.kind === "desk" && (room.session !== null || room.thread !== null) && !field?.value && !inTerminal) {
+      // The bot settings go back to 개요 from any of their fields, as a closed window would (drawing ⑪).
+      const inSettings = field?.closest("[data-bot-settings]") != null;
+      if (ui().screen?.kind === "desk" && (room.session !== null || room.thread !== null || room.settings !== null) && (!field?.value || inSettings) && !inTerminal) {
         actions.deskStepBack();
         consume();
       }

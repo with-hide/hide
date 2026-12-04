@@ -349,12 +349,13 @@ describe("Hide Bot's room", () => {
   // Operator decision 2026-11-27 (mission-109): leaving is the sidebar's row and the recent-tab chord, and a new
   // conversation has no entry on screen, so the head carries neither; it reads Hide Bot's face, its name and where a
   // new post goes (Doop frame ①), and a count stands only while a thread counts.
-  it("draws Hide Bot's face and where new posts go in its head, and no 새 대화 or 나가기", async () => {
+  // Drawing ⑪ ①: the agent a new post goes to is the box's agent bar's, so the head no longer says it.
+  it("draws Hide Bot's face in its head, and no agent words, 새 대화 or 나가기", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk());
     const head = document.body.querySelector("[data-desk-chat-head]")!;
     expect(head.querySelector("[data-hide-bot-face]")).not.toBeNull();
-    expect(head.querySelector("[data-desk-head-agent]")?.getAttribute("data-desk-head-agent")).toBe("Claude Code");
+    expect(head.querySelector("[data-desk-head-agent]")).toBeNull();
     expect(head.querySelectorAll("button")).toHaveLength(0);
   });
 
@@ -389,8 +390,10 @@ describe("Hide Bot's room", () => {
     await render(withBots());
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
     expect(listedRows()).toEqual(["1"]);
+    // Hide Bot has no working project, so the row names every project the thread worked in; one Hide no longer lists is dimmed (⑫ 2, 4).
     const project = document.body.querySelector<HTMLElement>("[data-desk-thread-row='1'] [data-desk-thread-project]")!;
-    expect(project.textContent).toBe("repo+1");
+    expect(project.textContent).toBe("repo, api");
+    expect(project.querySelector("[data-desk-thread-project-gone]")?.textContent).toBe("api");
     await act(async () => project.click());
     expect(sent("desk_lane")).toEqual([{ bot_filter: { bot: "hide", filter: { kind: "project", id: "w-repo" } } }]);
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
@@ -400,6 +403,36 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: null } });
     await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
     expect(listedRows()).toEqual(["2"]);
+  });
+
+  // Drawing ⑪ ①②: the room's filter shows in the head as a chip whose ✕ lifts it; 개요's `프로젝트` lists where the
+  // room's threads worked, a row's press filtering the room and its 📁 listing that project in the room desk's Explorer;
+  // ⚙ stands the bot's settings at the right, and ‹ 개요 brings 개요 back.
+  it("filters the room from 개요's projects, shows the filter as a head chip, opens a project's files on the room's desk, and stands the settings at the right", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    // repo's home checkout is on disk, so its 📁 has a folder to list.
+    const homes = structuredClone(rest);
+    (homes.navigator!.workspaces![0]!.checkouts[1] as { exists: boolean }).exists = true;
+    await act(async () => useShellStore.setState({ rest: homes, deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    const rows = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-project]")].map((row) => `${row.dataset.deskGlanceProject}${row.hasAttribute("data-desk-glance-project-gone") ? " gone" : ""}`);
+    expect(rows(), "one thread each, by name").toEqual(["w-api gone", "w-repo"]);
+    expect(document.body.querySelector("[data-desk-glance-project-files='w-api']")?.hasAttribute("disabled")).toBe(true);
+    await press("[data-desk-glance-project='w-repo'] button[aria-pressed]");
+    expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: { kind: "project", id: "w-repo" } } });
+    await show(withBots({ bot_filters: { hide: { kind: "project", id: "w-repo" } } }));
+    expect(document.body.querySelector("[data-desk-head-filter]")?.textContent).toBe("repo");
+    expect(document.body.querySelector("[data-desk-glance-project='w-repo']")?.hasAttribute("data-desk-glance-project-selected")).toBe(true);
+    await press("[data-desk-head-filter-clear]");
+    expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: null } });
+    await press("[data-desk-glance-project-files='w-repo']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, desk: true, explorer: true, folder: "w-repo" });
+    await press("[data-desk-head-settings]");
+    expect(useUiStore.getState().deskRoom.settings).toEqual({ kind: "edit", id: "hide" });
+    expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
+    await press("[data-desk-glance-back]");
+    expect(useUiStore.getState().deskRoom.settings).toBeNull();
+    expect(document.body.querySelector("[data-desk-glance-project='w-repo']")).not.toBeNull();
   });
 
   it("holds drawing ③'s menu on a thread row, whose 대화창에 @로 넣기 puts the thread's chip at the end of the box written last (B12, B13)", async () => {

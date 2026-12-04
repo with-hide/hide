@@ -8,6 +8,7 @@
 import { DEFAULT_BOT } from "./deskRoom";
 import type { DeskBotEdit } from "./deskThreadCall";
 import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -70,7 +71,7 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
   return section?.bots?.find((one) => one.bot === bot) ?? null;
 }
 
-/** Whether a row passes a room's project filter (B11): it went to that project, or to none. */
+/** Whether a row passes a room's project filter (B11): it worked in that project, or in none. */
 export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskBotFilter | null): boolean {
   if (filter === null) return true;
   const projects = row.projects ?? [];
@@ -82,27 +83,67 @@ export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: De
   return rows.filter((row) => rowBot(row) === bot && passesFilter(row, filter));
 }
 
-/** A room's project filter menu (B11): each project its rows went to, with how many, then how many went to none. */
-export type FilterChoices = { projects: { id: string; label: string; count: number }[]; none: number; all: number };
+/** The catalog's current name of each project Hide lists, by id: a project a thread recorded that is not here is gone. */
+export type ListedProjects = ReadonlyMap<string, string>;
 
-export function filterChoices(rows: readonly DeskThreadRow[], bot: string, picked: { id: string; label: string } | null = null): FilterChoices {
-  const projects = new Map<string, { id: string; label: string; count: number }>();
+export function listedProjects(rest: SnapshotRest | null): ListedProjects {
+  return new Map(catalogWorkspaces(rest).map((workspace) => [workspace.id, workspace.label]));
+}
+
+/**
+ * A project a thread worked in, as a row and 개요 name it (operator decision 2026-12-04, drawing ⑫): the catalog's name
+ * while Hide lists it, else the name it was recorded under, `gone` so it is drawn dimmed.
+ */
+export type NamedProject = { id: string; label: string; gone: boolean };
+
+function named(project: { id: string; label: string }, listed: ListedProjects): NamedProject {
+  const label = listed.get(project.id);
+  return label === undefined ? { id: project.id, label: project.label, gone: true } : { id: project.id, label, gone: false };
+}
+
+/**
+ * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
+ * project, `add` (`+ herdr-ide`) when it worked in that one too, and every one when the bot has no working project; a
+ * thread that worked only where its bot works names none.
+ */
+export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: string | null, listed: ListedProjects): { add: boolean; projects: NamedProject[] } {
+  const all = row.projects ?? [];
+  const others = all.filter((project) => project.id !== working).map((project) => named(project, listed));
+  return { add: working !== null && others.length > 0 && all.some((project) => project.id === working), projects: others };
+}
+
+/** A project of a bot's room as 개요 lists it, with how many of the room's threads worked in it. */
+export type RoomProject = NamedProject & { count: number; working: boolean };
+
+/**
+ * 개요's `프로젝트` (drawing ⑪ ②, ⑫): the bot's working project first, marked, even with no thread, then the other
+ * projects its threads worked in by how many, then how many threads worked in none (`none`). The project the room is
+ * filtered to stays listed while none of the rows the window holds went there. Counted over the rows the window holds.
+ */
+export function roomProjects(
+  rows: readonly DeskThreadRow[],
+  bot: string,
+  working: { id: string; name: string } | null,
+  listed: ListedProjects,
+  picked: string | null = null,
+): { projects: RoomProject[]; none: number } {
+  const counts = new Map<string, RoomProject>();
+  const add = (project: { id: string; label: string }, count: number) => {
+    const known = counts.get(project.id);
+    if (known) known.count += count;
+    else counts.set(project.id, { ...named(project, listed), count, working: project.id === working?.id });
+  };
+  if (working) add({ id: working.id, label: working.name }, 0);
   let none = 0;
-  let all = 0;
   for (const row of rows) {
     if (rowBot(row) !== bot) continue;
-    all += 1;
     const went = row.projects ?? [];
     if (went.length === 0) none += 1;
-    for (const project of went) {
-      const known = projects.get(project.id);
-      if (known) known.count += 1;
-      else projects.set(project.id, { ...project, count: 1 });
-    }
+    for (const project of went) add(project, 1);
   }
-  // The project the room is filtered to stays a choice, by its name, while none of the rows listed went there (B11).
-  if (picked && !projects.has(picked.id)) projects.set(picked.id, { ...picked, count: 0 });
-  return { projects: [...projects.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)), none, all };
+  if (picked !== null && !counts.has(picked)) add({ id: picked, label: listed.get(picked) ?? picked }, 0);
+  const projects = [...counts.values()].sort((a, b) => Number(b.working) - Number(a.working) || b.count - a.count || a.label.localeCompare(b.label));
+  return { projects, none };
 }
 
 /**

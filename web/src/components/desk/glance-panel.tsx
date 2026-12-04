@@ -1,18 +1,20 @@
 import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PanelRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { glanceGroup, glanceSessions, type DeskJob } from "../../desk";
-import { startedBy } from "../../deskBots";
+import { startedBy, type RoomProject } from "../../deskBots";
 import { DEFAULT_BOT } from "../../deskRoom";
 import { oneRowPerShown } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
+import type { DeskBotFilter, DeskGlance, DeskGlanceFile, DeskMission } from "../../snapshot";
 import { Elapsed } from "../elapsed";
 import { MissionRowFace } from "../mission-chip";
 import { Button } from "../ui/button";
-import { RowButton } from "../ui/row-button";
+import { Badge } from "../ui/badge";
+import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { JobLead, JobLine, UnseenMark } from "./desk-job-card";
+import { FilesButton } from "./desk-session";
 import { ViewMark } from "./output-shelf";
 import { PreviewTile, tileOf } from "./preview-tile";
 
@@ -47,13 +49,30 @@ export function botGlance(glance: DeskGlance, cards: readonly DeskJob[], bot: st
 }
 
 /**
- * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
- * drawing ⑬): with no tabs, from the top its 미션, 세션 and 파일, each under its count; a mission or session that ended
- * and the files past the newest three fold behind one line that opens them in place, a section with nothing is not
- * drawn, and with nothing at all one line says so. `▯|` folds the whole panel, so the room's list takes the room.
+ * 개요's `프로젝트` (drawing ⑪ ②, ⑫): the room's projects (`roomProjects`), how many threads worked in none, the room's
+ * filter, the project whose folder the Explorer lists now, which projects have a folder to open, and the presses.
  */
-export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile, onFold }: {
+export type GlanceProjects = {
+  listed: readonly RoomProject[];
+  none: number;
+  filter: DeskBotFilter | null;
+  shown: string | null;
+  opens: (project: string) => boolean;
+  onFilter: (filter: DeskBotFilter | null) => void;
+  onFiles: (project: string) => void;
+};
+
+/**
+ * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
+ * drawings ⑬, ⑪ ②): with no tabs, from the top its 프로젝트, 미션, 세션 and 파일, each under its count; a mission or
+ * session that ended and the files past the newest three fold behind one line that opens them in place, a section with
+ * nothing is not drawn, and with nothing at all one line says so. `▯|` folds the whole panel, so the room's list takes
+ * the room.
+ */
+export function GlancePanel({ glance, projects = null, threadLabel, onMission, onSession, onFile, onFold }: {
   glance: BotGlance;
+  /** The room's projects; null on a core before many bots, whose one room has no project part. */
+  projects?: GlanceProjects | null;
   /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
   threadLabel: (thread: number) => string;
   /** A mission row: its Conductor's card, whose thread opens with that tab in front and the map beside it (B50). */
@@ -65,7 +84,8 @@ export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile,
 }) {
   const { t } = useInterfaceTranslation();
   const { missions, sessions, files, filesMore, names } = glance;
-  const nothing = missions.length + sessions.length + files.length === 0;
+  const projectRows = projects && projects.listed.length > 0 ? projects : null;
+  const nothing = missions.length + sessions.length + files.length === 0 && projectRows === null;
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("desk.glance.title")} data-desk-glance={sessions.length}>
       <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-md pr-xs">
@@ -76,6 +96,7 @@ export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile,
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-xs py-sm">
         {nothing ? <Quiet data-desk-glance-empty="true">{t("desk.glance.empty")}</Quiet> : null}
+        {projectRows ? <ProjectsPart projects={projectRows} /> : null}
         {missions.length > 0 ? (
           <Part label={t("desk.glance.missions", { count: missions.length })} kind="missions">
             <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
@@ -97,6 +118,47 @@ export function GlancePanel({ glance, threadLabel, onMission, onSession, onFile,
         ) : null}
       </div>
     </section>
+  );
+}
+
+/**
+ * `프로젝트 n` (drawing ⑪ ②, ⑫): one row per project the room's threads worked in, the bot's working project first
+ * with `일하는 곳`, then `프로젝트 없음` for the threads that worked in none. A row's press shows its threads alone in
+ * the room, and pressed again every thread (the core's filter); its `파일` lists that project's folder in the
+ * Explorer of the room's own desk, as a thread's does, and is off for a project gone from Hide, whose row is dimmed.
+ */
+function ProjectsPart({ projects }: { projects: GlanceProjects }) {
+  const { t } = useInterfaceTranslation();
+  const { listed, none, filter, shown, opens, onFilter, onFiles } = projects;
+  const picked = filter === null ? null : filter.kind === "no_project" ? NO_PROJECT_ROW : filter.id;
+  const toggle = (row: string) => onFilter(picked === row ? null : row === NO_PROJECT_ROW ? { kind: "no_project" } : { kind: "project", id: row });
+  const count = listed.length + (none > 0 ? 1 : 0);
+  return (
+    <Part label={t("desk.glance.projects", { count })} kind="projects">
+      {listed.map((project) => (
+        <ProjectRow key={project.id} id={project.id} label={project.label} count={project.count} working={project.working} gone={project.gone} selected={picked === project.id} onPress={() => toggle(project.id)}
+          files={<FilesButton open={shown === project.id} disabled={!opens(project.id)} className="pointer-events-auto relative shrink-0" data-desk-glance-project-files={project.id} onClick={() => onFiles(project.id)} />} />
+      ))}
+      {none > 0 ? <ProjectRow id={NO_PROJECT_ROW} label={t("deskBots.filter.none")} count={none} working={false} gone={false} quiet selected={picked === NO_PROJECT_ROW} onPress={() => toggle(NO_PROJECT_ROW)} files={null} /> : null}
+    </Part>
+  );
+}
+
+/** `프로젝트 없음`'s row: no project's id is this. */
+const NO_PROJECT_ROW = "";
+
+function ProjectRow({ id, label, count, working, gone, quiet = false, selected, onPress, files }: { id: string; label: string; count: number; working: boolean; gone: boolean; quiet?: boolean; selected: boolean; onPress: () => void; files: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className={cn("relative flex h-(--size-control) items-center gap-xs rounded-sm px-xs text-body", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : "hover:bg-accent")} data-desk-glance-project={id || "none"} data-desk-glance-project-selected={selected ? "true" : undefined} data-desk-glance-project-gone={gone ? "true" : undefined}>
+      <RowOverlayButton aria-label={t("deskBots.project.filter", { name: label })} aria-pressed={selected} hover={false} className="rounded-sm" onClick={onPress} />
+      <span className={cn("pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs", (gone || quiet) && "text-muted-foreground", gone && "opacity-(--opacity-dimmed)")}>
+        <span className="min-w-0 truncate">{label}</span>
+        {working ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-project-working="true">{t("desk.glance.working")}</Badge> : null}
+      </span>
+      <span className="pointer-events-none relative shrink-0 text-caption tabular-nums text-muted-foreground">{t("desk.glance.threads", { count })}</span>
+      {files ?? <span aria-hidden="true" className="w-(--size-control-sm) shrink-0" />}
+    </div>
   );
 }
 

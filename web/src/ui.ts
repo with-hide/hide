@@ -32,8 +32,6 @@ import type { SessionThreadSection, SessionThreadHistorySection } from "./snapsh
 export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
 
 /** What the bot settings window shows: a new bot, or the bot `id`'s settings with `rename` putting the keyboard in its name. */
-export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
-
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -371,12 +369,6 @@ type UiStore = {
   setDeskDraft: (bot: string, draft: DeskDraft) => void;
   /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
   deskLastBox: DeskBox | null;
-  /**
-   * The bot settings window (PRD Hide Bot 2 B4, B6, B8, B9): making a bot, or one bot's settings, its name field
-   * taking the keyboard for `이름 바꾸기`; null while closed.
-   */
-  botSettings: BotSettingsOpen | null;
-  setBotSettings: (open: BotSettingsOpen | null) => void;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
@@ -681,8 +673,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
     return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
   }),
   deskLastBox: null,
-  botSettings: null,
-  setBotSettings: (botSettings) => set({ botSettings }),
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   deskThreadDrafts: {},

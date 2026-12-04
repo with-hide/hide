@@ -21,6 +21,7 @@ import { THREAD_STATE, groupsWith, sameDay, threadStateWord } from "../../deskTh
 import { AgentLogo } from "../../AgentLogo";
 import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
+import { rowProjectNames, type ListedProjects, type NamedProject } from "../../deskBots";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
@@ -65,6 +66,8 @@ function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>
   }
 }
 
+const NO_LISTED: ListedProjects = new Map();
+
 /** The face a room with no bot named stands its replies under: the default bot's, Hide's. */
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
 
@@ -75,12 +78,14 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * Unread is the blue dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
  */
-export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = false, cancelFailed = false, onOpen, onCancel, onFilter }: {
+export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
   /** The room's bot, whose face stands at its reply bar (PRD Hide Bot 2 B6); Hide's when null. */
   bot?: DeskBotFaceOf | null;
+  /** What its bar names of the projects it worked in (`rowProjectNames`, drawing ⑫). */
+  places?: RowNames;
   grouped?: boolean;
   cancelFailed?: boolean;
   onOpen: () => void;
@@ -116,7 +121,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
-        <ReplyBar row={row} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
+        <ReplyBar row={row} places={places} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
       </div>
     </div>
   );
@@ -130,8 +135,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, grouped = f
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press opens
  * the thread; hovered it lights with a thin edge and `›`.
  */
-function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, onFilter }: {
+function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
+  places: RowNames;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf;
   selected: boolean;
@@ -145,7 +151,6 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
   const stopped = row.state === "stopped";
   const waiting = row.state === "waiting";
   const showReplyTime = !waiting && row.replies > 0;
-  const projects = row.projects ?? [];
   return (
     <div className="group/bar pointer-events-auto relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={t("deskBots.row.open")} tabIndex={-1} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-bar-open={row.number} />
@@ -172,7 +177,7 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
           <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>
         ) : null}
         {cancelFailed ? <span className="shrink-0 text-warning" data-desk-thread-cancel-failed={row.number}>{t("desk.list.cancelFailed")}</span> : null}
-        {projects.length > 0 ? <RowProjects projects={projects} onFilter={onFilter} /> : null}
+        {places.projects.length > 0 ? <RowProjects places={places} onFilter={onFilter} /> : null}
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 opacity-0 group-hover/bar:opacity-100" />
       </span>
     </div>
@@ -218,23 +223,39 @@ function RowPost({ thread, text, cut, unread }: { thread: number; text: string; 
  * Where a thread's sessions went (PRD Hide Bot 2 D-14, B10): the first registered project's name with `+n` for the
  * rest, after the counts; a press shows that project's threads alone (B11), the rest in its hint.
  */
-function RowProjects({ projects, onFilter }: { projects: readonly { id: string; label: string }[]; onFilter?: (project: string) => void }) {
+/** What a thread row's bar names of its projects: those other than its bot's working project (drawing ⑫). */
+type RowNames = { add: boolean; projects: readonly NamedProject[] };
+
+const NO_NAMES: RowNames = { add: false, projects: [] };
+
+/**
+ * The projects at the bar's right end (drawing ⑫): `+ herdr-ide` when the thread also worked where its bot works,
+ * the names alone otherwise, a project gone from Hide dimmed; a press shows the first one's threads (B11).
+ */
+function RowProjects({ places, onFilter }: { places: RowNames; onFilter?: (project: string) => void }) {
   const { t } = useInterfaceTranslation();
-  const first = projects[0]!;
-  const rest = projects.length - 1;
+  const first = places.projects[0]!;
   const words = (
     <>
       <FolderIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-      <span className="min-w-0 truncate">{first.label}</span>
-      {rest > 0 ? <span className="shrink-0 tabular-nums">+{rest}</span> : null}
+      <span className={cn("min-w-0 truncate", places.add ? "text-foreground" : "text-subtle-foreground")}>
+        {places.add ? "+ " : null}
+        {places.projects.map((project, index) => (
+          <Fragment key={project.id}>
+            {index > 0 ? ", " : null}
+            <span className={cn(project.gone && "opacity-(--opacity-dimmed)")} data-desk-thread-project-gone={project.gone ? "true" : undefined}>{project.label}</span>
+          </Fragment>
+        ))}
+      </span>
     </>
   );
-  const all = projects.map((project) => project.label).join(", ");
+  const all = places.projects.map((project) => project.label).join(", ");
+  const label = places.projects.length > 1 ? all : t("deskBots.project.filter", { name: first.label });
   return onFilter ? (
-    <Hint label={rest > 0 ? all : t("deskBots.project.filter", { name: first.label })}>
-      <Button variant="text-link" size="inline" className="pointer-events-auto min-w-0 gap-xxs text-caption font-normal text-muted-foreground" data-desk-thread-project={first.id} onClick={() => onFilter(first.id)}>{words}</Button>
+    <Hint label={label}>
+      <Button variant="text-link" size="inline" className="pointer-events-auto min-w-0 gap-xxs text-caption font-normal text-muted-foreground" data-desk-thread-project={first.id} data-desk-thread-project-add={places.add ? "true" : undefined} onClick={() => onFilter(first.id)}>{words}</Button>
     </Hint>
-  ) : <span className="flex min-w-0 items-center gap-xxs" title={all} data-desk-thread-project={first.id}>{words}</span>;
+  ) : <span className="flex min-w-0 items-center gap-xxs" title={all} data-desk-thread-project={first.id} data-desk-thread-project-add={places.add ? "true" : undefined}>{words}</span>;
 }
 
 /** What a thread row's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ③). */
@@ -270,11 +291,15 @@ function DayCaption({ at }: { at: number }) {
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
-export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, empty, filtered = null, onMore, onOpen, onCancel, onFilter, onAction }: {
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, listed = NO_LISTED, empty, filtered = null, onMore, onOpen, onCancel, onFilter, onAction }: {
   rows: readonly DeskThreadRow[];
   more: boolean;
   /** The room's bot (PRD Hide Bot 2 D-06). */
   bot?: DeskBotFaceOf | null;
+  /** The bot's working project, by id, which its rows leave unnamed (drawing ⑫); null for a bot with none. */
+  working?: string | null;
+  /** The projects Hide lists now, by id with their names: a project a row recorded that is not here is drawn dimmed. */
+  listed?: ListedProjects;
   /** The room's project filter left no row: the list says so with the way back to every project (B11). */
   filtered?: { onClear: () => void } | null;
   onFilter?: (project: string) => void;
@@ -315,7 +340,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         const before = index > 0 ? rows[index - 1]! : null;
         const day = before === null || !sameDay(before.at_unix_ms, row.at_unix_ms);
         const fresh = index === firstUnread;
-        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} grouped={!day && !fresh && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
+        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} places={rowProjectNames(row, working, listed)} grouped={!day && !fresh && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}

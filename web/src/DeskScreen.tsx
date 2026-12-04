@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
+import { answerPlace, threadFolders, threadFoldersKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
-import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, roomRows, rowBot, rowBotFace } from "./deskBots";
+import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, listedProjects, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
@@ -49,6 +49,7 @@ import { commandLabel } from "./shortcutLabels";
 import { projectPlace } from "./projects";
 import { AnswerFolders } from "./components/desk/file-path-chip";
 import { leaveDesk } from "./keyboard";
+import { BotSettingsPanel } from "./BotWindows";
 import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
@@ -68,7 +69,7 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -373,9 +374,17 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const listed = useMemo(() => (threads ? listRows(older?.rows ?? NO_ROWS, threads) : NO_ROWS), [threads, older]);
   const rows = useMemo(() => roomRows(listed, botId, filter), [listed, botId, filter]);
   const rest = useShellStore((s) => s.rest);
-  // A filter to a project no listed row went to still names it: the catalog's name, else the bot's own project's.
-  const picked = filter?.kind === "project" ? { id: filter.id, label: catalogWorkspaces(rest).find((one) => one.id === filter.id)?.label ?? (bot?.project?.id === filter.id ? bot.project.name : filter.id) } : null;
-  const choices = useMemo(() => filterChoices(listed, botId, picked), [listed, botId, picked?.id, picked?.label]);
+  // What Hide lists now, by which a project a thread recorded and Hide no longer has is drawn dimmed (drawing ⑫).
+  const names = useMemo(() => listedProjects(rest), [rest]);
+  const workingProject = bot?.project ?? null;
+  // The head's chip names the project the room is filtered to as 개요's row does, the bot's own one included.
+  const picked = useMemo(() => {
+    if (filter === null) return null;
+    if (filter.kind === "no_project") return { label: t("deskBots.filter.none"), gone: false };
+    const found = roomProjects(listed, botId, workingProject, names, filter.id).projects.find((one) => one.id === filter.id)!;
+    return { label: found.label, gone: found.gone };
+  }, [filter, listed, botId, workingProject, names, t]);
+  const settingsOpen = useUiStore((s) => s.deskRoom.settings !== null);
   const own = botThreads(threads, botId);
   const more = older ? older.more : (own?.more ?? threads?.more ?? false);
   const rowOf = (number: number) => threadRow(number, threads, older?.rows ?? NO_ROWS);
@@ -491,7 +500,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
   // 한눈에 folded with nothing at the right: the head carries the way to unfold it.
-  const glanceFolded = useShellStore((s) => s.desk?.lane.glance_folded ?? false) && place.session === null && place.thread === null;
+  const glanceFolded = useShellStore((s) => s.desk?.lane.glance_folded ?? false) && place.session === null && place.thread === null && place.settings === null;
   useDeskAgentOpens();
 
   if (!desk) return null;
@@ -530,10 +539,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const head = (
     <DeskChatHead
       bot={named ? bot : null}
-      agent={agent?.label ?? null}
-      model={agent && selection.model ? (agent.models.find((one) => one.id === selection.model)?.label ?? selection.model) : null}
       counts={own?.counts ?? threads?.counts ?? NO_COUNTS}
-      filter={named ? { value: filter, choices, onChange: (next: DeskBotFilter | null) => actions.deskBotFilter(botId, next) } : null}
+      picked={named && picked ? { ...picked, onClear: () => actions.deskBotFilter(botId, null) } : null}
+      settings={named ? { open: settingsOpen, onOpen: () => (settingsOpen ? actions.deskCloseSession() : actions.openBotSettings({ kind: "edit", id: botId })) } : null}
       onActive={() => openNext(actions, named ? botNumbers(threads?.active, botId, rowOf) : (threads?.active ?? []), place.thread)}
       onAsking={() => openNext(actions, named ? botNumbers(threads?.asking, botId, rowOf) : (threads?.asking ?? []), place.thread)}
       onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null}
@@ -559,6 +567,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 filtered={filter !== null && rows.length === 0 && !empty ? { onClear: () => actions.deskBotFilter(botId, null) } : null}
                 onMore={loadOlder}
                 bot={bot}
+                working={workingProject?.id ?? null}
+                listed={names}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
                 onAction={(row, action) => rowAction(actions, row, action, cancel, (one) => setDeleting({ row: one, busy: false, failed: false, ask: 0 }))}
@@ -759,7 +769,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       widths={lane}
       expanded={place.expanded}
       glance={side === "glance"}
-      session={side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.kind === "edit" ? place.settings.id : "create"} open={place.settings} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
@@ -804,18 +814,19 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     // A swept thread takes no more replies, so its unsent words go with it.
     useUiStore.getState().setDeskThreadDraft(thread, EMPTY_DRAFT);
   }, [gone, actions, thread]);
-  // The projects the thread worked in and the folders its bot's own words read a relative path under: its sessions'
-  // projects, then what the bot opened in it (`threadPlaces`, operator 2026-12-04).
+  // The projects the thread worked in are the core's record (`row.projects`); the folders its bot's own words read a
+  // relative path under are what the bot opened in it, then those projects' homes (`threadFolders`, operator 2026-12-04).
   const snapshot = useShellStore((s) => s.rest);
   const glance = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
-  const latest = useMemo(() => threadPlaces(snapshot, row?.projects ?? NO_PROJECTS, glance.filter((file) => file.thread === thread)), [snapshot, row?.projects, glance, thread]);
+  const projects = row?.projects ?? NO_PROJECTS;
+  const latest = useMemo(() => threadFolders(snapshot, projects, glance.filter((file) => file.thread === thread)), [snapshot, projects, glance, thread]);
   // Kept while its content holds (its key names it all), so each reply reads its relative paths again only when the folders change.
-  const placesKey = threadPlacesKey(latest);
-  const places = useMemo(() => latest, [placesKey]);
+  const foldersKey = threadFoldersKey(latest);
+  const folders = useMemo(() => latest, [foldersKey]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   return (
-    <AnswerFolders.Provider value={places.folders}>
+    <AnswerFolders.Provider value={folders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} />
@@ -823,7 +834,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
         <>
-          <ThreadShelfLine thread={thread} projects={places.projects} tabs={tabs} actions={actions} deskActions={deskActions} />
+          <ThreadShelfLine thread={thread} projects={projects} tabs={tabs} actions={actions} deskActions={deskActions} />
           <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} box={box} posts={posts} />
         </>
       )}
@@ -858,7 +869,7 @@ function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thr
   const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
   const request = useUiStore((s) => s.deskFilesRequest);
   const chord = useShellStore((s) => commandLabel("toggle_lane_explorer", s.rest?.ui_state)) || null;
-  const toggle = useCallback((project: string) => actions.deskToggleThreadFiles(project), [actions]);
+  const toggle = useCallback((project: string) => actions.deskToggleProjectFiles(project), [actions]);
   const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
   if (missions.length === 0 && shelfCount(shelf.outputs, shelf.pulls) === 0 && folders.length === 0) return null;
   return (
@@ -1167,6 +1178,17 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  // 개요's `프로젝트` (drawing ⑪ ②, ⑫): the bot's working project, then where its threads worked, over the rows the
+  // window holds; a row's press is the room's filter, the core's, and its 📁 the room's own desk's Explorer.
+  const desk = useShellStore((s) => s.desk);
+  const named = desk?.bots !== undefined;
+  const working = botOf(desk, bot)?.project ?? null;
+  const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
+  const rest = useShellStore((s) => s.rest);
+  const names = useMemo(() => listedProjects(rest), [rest]);
+  const rows = useMemo(() => (threads ? listRows(older, threads) : NO_ROWS), [threads, older]);
+  const listed = useMemo(() => roomProjects(rows, bot, working, names, filter?.kind === "project" ? filter.id : null), [rows, bot, working, names, filter]);
+  const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
   if (!glance) return null;
   const threadLabel = (number: number) => {
     const row = threadRow(number, threads, older);
@@ -1180,6 +1202,15 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
+      projects={named ? {
+        listed: listed.projects,
+        none: listed.none,
+        filter,
+        shown,
+        opens: (project) => projectPlace(rest, project) !== null,
+        onFilter: (next) => actions.deskBotFilter(bot, next),
+        onFiles: (project) => actions.deskToggleProjectFiles(project),
+      } : null}
       threadLabel={threadLabel}
       onMission={(card, mission) => {
         openCard(card);

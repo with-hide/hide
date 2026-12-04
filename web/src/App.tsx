@@ -367,7 +367,7 @@ export function App() {
     ["confirm_views_close", <ConfirmViewsClose actions={actions} />],
     ["confirm_guest_close", <ConfirmGuestPaneClose actions={actions} />],
     ["confirm_trash", <ConfirmTrash actions={actions} />],
-    ["bot_windows", <BotWindows actions={actions} />],
+    ["bot_windows", <BotWindows />],
     ["confirm_archive", <ConfirmArchive actions={actions} />],
     ["confirm_archive_delete", <ConfirmArchiveDelete actions={actions} />],
     ["palette", <Palette actions={actions} />],

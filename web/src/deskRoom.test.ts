@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, deskThread, openBot, rightSide, toggleThreadFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, deskThread, openBot, openSettings, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -278,18 +278,33 @@ describe("a thread at the right", () => {
     expect(openThread(room, 3).desk, "the oldest one kept").toBe(true);
   });
 
+  // Drawing ⑪ (operator decision 2026-12-04): the bot settings stand at the right where 개요, a thread or a session does,
+  // in the room of the bot they edit, and every other open, a step back and leaving the room close them.
+  it("stands the bot settings at the right in their bot's room, closed by a step back and every other open", () => {
+    const thread = openThread(DESK_ROOM_CLOSED, 12, "b1");
+    const edit = openSettings(thread, { kind: "edit", id: "b2" });
+    expect(edit).toMatchObject({ bot: "b2", thread: null, session: null, settings: { kind: "edit", id: "b2" } });
+    expect(rightSide(edit, true), "a folded 개요 does not hide them").toBe("settings");
+    expect(openSettings(thread, { kind: "create" }), "a new bot's stand in the room in front").toMatchObject({ bot: "b1", settings: { kind: "create" } });
+    expect(stepBack(edit)).toMatchObject({ bot: "b2", settings: null });
+    expect(rightSide(stepBack(edit), false)).toBe("glance");
+    for (const moved of [openThread(edit, 3), openSession(edit, "p4"), openBot(edit, "b1"), closeSession(edit), leaveRoom(edit)]) expect(moved.settings).toBeNull();
+  });
+
   // Doop 12-04 ⑨, 3: the replies tab's 파일 lists a project's folder in the Explorer column, toggled, and only there.
   it("lists a project's folder from the replies tab's 파일, and lets it go with every move that closes the column", () => {
     const replies = openThread(DESK_ROOM_CLOSED, 12);
-    const open = toggleThreadFiles(replies, "ws-app", 0);
+    const open = toggleProjectFiles(replies, "ws-app", 0);
     expect(open).toMatchObject({ desk: true, explorer: true, folder: "ws-app" });
     expect(deskShown(open, 0)).toBe(true);
-    expect(toggleThreadFiles(open, "ws-docs", 0), "another project switches").toMatchObject({ explorer: true, folder: "ws-docs" });
-    expect(toggleThreadFiles(open, "ws-app", 0), "the same project closes it, a desk with no tab hiding").toMatchObject({ desk: false, explorer: false, folder: null });
-    expect(toggleThreadFiles(open, "ws-app", 2)).toMatchObject({ desk: true, explorer: false, folder: null });
-    expect(toggleThreadFiles(DESK_ROOM_CLOSED, "ws-app", 0), "no thread").toBe(DESK_ROOM_CLOSED);
+    expect(toggleProjectFiles(open, "ws-docs", 0), "another project switches").toMatchObject({ explorer: true, folder: "ws-docs" });
+    expect(toggleProjectFiles(open, "ws-app", 0), "the same project closes it, a desk with no tab hiding").toMatchObject({ desk: false, explorer: false, folder: null });
+    expect(toggleProjectFiles(open, "ws-app", 2)).toMatchObject({ desk: true, explorer: false, folder: null });
+    expect(toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0), "개요's row lists it on the room's own desk").toMatchObject({ thread: null, desk: true, explorer: true, folder: "ws-app" });
+    const settings = openSettings(DESK_ROOM_CLOSED, { kind: "create" });
+    expect(toggleProjectFiles(settings, "ws-app", 0), "the bot settings have none").toBe(settings);
     const tab = openSession(replies, "p4", { thread: 12 });
-    expect(toggleThreadFiles(tab, "ws-app", 0), "a session tab has its own").toBe(tab);
+    expect(toggleProjectFiles(tab, "ws-app", 0), "a session tab has its own").toBe(tab);
     for (const moved of [openSession(open, "p4", { thread: 12 }), openThread(open, 3), closeSession(open), hideDesk(open), leaveRoom(open), openBot(open, "creator")]) expect(moved.folder).toBeNull();
   });
 
