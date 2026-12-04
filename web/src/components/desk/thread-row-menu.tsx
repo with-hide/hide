@@ -20,15 +20,18 @@ import { useInterfaceTranslation } from "../../i18n/client";
 /** What a thread's menu offers. */
 export type ThreadRowAction = "open" | "read" | "unread" | "mention" | "copy" | "stop" | "cancel" | "delete";
 
+type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
+  & Partial<Pick<DeskThreadRow, "text" | "text_cut">>;
+
 /**
  * The thread's menu, each pick dimmed with its reason where it cannot apply. `읽음으로 표시` is a 내 차례 line's
  * 무시하기: a question Hide AI read leaves 내 차례 for 쉬는 중, and `안 읽음으로 표시` brings it back.
  */
-export function threadRowMenu(row: DeskThreadRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
+export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<ThreadRowAction>[] {
   return [
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },
-    { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread ? t("deskBots.row.unreadAlready") : null },
+    { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread && !row.mark_read ? t("deskBots.row.unreadAlready") : null },
     { id: "mention", label: t("deskBots.row.mention"), unavailable: null, separated: true },
     { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
     { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
@@ -43,8 +46,8 @@ export function threadRowMenu(row: DeskThreadRow, t: ReturnType<typeof useInterf
  * post back in its box; a line drawn outside the room passes none, where `대기 취소` cannot apply, since a thread that
  * asks does not wait for a seat.
  */
-export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => void): { select: (row: DeskThreadRow, action: ThreadRowAction) => void; dialog: ReactNode } {
-  const [deleting, setDeleting] = useState<{ row: DeskThreadRow; busy: boolean; failed: boolean; ask: number } | null>(null);
+export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => void): { select: (row: ThreadMenuRow, action: ThreadRowAction) => void; dialog: ReactNode } {
+  const [deleting, setDeleting] = useState<{ row: ThreadMenuRow; busy: boolean; failed: boolean; ask: number } | null>(null);
   const deleteAsks = useRef(0);
   const confirmDelete = () => {
     if (!deleting || deleting.busy) return;
@@ -64,7 +67,7 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
       if (useUiStore.getState().deskRoom.thread === row.number) actions.deskCloseSession();
     });
   };
-  const select = (row: DeskThreadRow, action: ThreadRowAction) => {
+  const select = (row: ThreadMenuRow, action: ThreadRowAction) => {
     switch (action) {
       case "open":
         return actions.openDeskThread(row.number, rowBot(row));
@@ -89,9 +92,9 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
 }
 
 /** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */
-async function copyFirstPost(actions: Actions, row: DeskThreadRow): Promise<void> {
+async function copyFirstPost(actions: Actions, row: ThreadMenuRow): Promise<void> {
   let text = row.text;
-  if (row.text_cut) {
+  if (text === undefined || row.text_cut) {
     const page = await callDeskThreads({ read: { thread: row.number } });
     if (!page.ok) return useShellStore.getState().noteDiagnostic(`desk thread copy: ${page.code}`);
     text = page.value.head.text;
@@ -103,7 +106,7 @@ async function copyFirstPost(actions: Actions, row: DeskThreadRow): Promise<void
  * `스레드 지우기…`'s one question (operator 2026-12-03): the thread's conversation goes and cannot come back, and the
  * sessions it started that still run keep running. The window stays until the core answers, so a refusal is said here.
  */
-export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { row: DeskThreadRow | null; busy: boolean; failed: boolean; onConfirm: () => void; onClose: () => void }) {
+export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { row: ThreadMenuRow | null; busy: boolean; failed: boolean; onConfirm: () => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const running = row?.running ?? 0;
   return (

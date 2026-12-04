@@ -4009,6 +4009,8 @@ export type DeskThreadAsk = {
   bot?: string;
   title: string;
   since_unix_ms: number;
+  /** The desktop menu can outlive the thread's full row in the bounded lists. */
+  menu?: { replies: number; unread: boolean; running: number };
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the

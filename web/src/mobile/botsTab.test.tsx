@@ -63,6 +63,33 @@ function page(): PhoneThreadPage {
 
 const BOTS: ServerFrame = { type: "bots", bots: [bot("hide"), bot("deploy", { turn: true, counts: { asking: 1, active: 0 } }), bot("notes", { unread: true })], rows: [row(12)], asks: [ASK] };
 
+it.each([false, true])("applies the shared bot ask read state in the phone (native question: %s)", async (native) => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "Signing", line: "Which key?" } };
+    const unread = row(12, { unread: true });
+    await serve({ ...BOTS, rows: [unread], asks: [ask] });
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), row: unread, items: [
+      { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
+    ] } satisfies PhoneThreadPage });
+    expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
+    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(false);
+
+    const read = row(12, { unread: false, mark_read: !native, rev: 4 });
+    await serve({ ...BOTS, rows: [read], asks: native ? [ask] : [] });
+    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(!native);
+    await click('[data-phone-back="bot"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
+    await click('[data-phone-back="bots"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-ask]") !== null).toBe(native);
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
+  } finally {
+    await unmount();
+  }
+});
+
 async function connect() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);

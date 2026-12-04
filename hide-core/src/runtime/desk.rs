@@ -827,7 +827,7 @@ impl Runtime {
         let Some(thread) = loaded else {
             return;
         };
-        let facts = self.desk_thread_facts(thread);
+        let facts = self.desk_thread_facts_of(thread);
         if let Some(line) = self.desk.threads.line(thread)
             && !threads::has_work(line, &facts)
         {
@@ -850,19 +850,25 @@ impl Runtime {
         true
     }
 
-    /// Thread `thread`'s last reply is unread again (PRD Hide Bot 2 B12,
-    /// `안 읽음으로 표시`): `seen` steps back to just before it, in every
-    /// window. A thread with no reply has nothing to be unread.
+    /// A resting ask's reply, or the last reply, is unread again (PRD Hide
+    /// Bot 2 B12): `seen` steps back to just before it, in every window.
     fn desk_thread_unseen(&mut self, thread: u64) -> bool {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let facts = self.desk_thread_facts(thread);
+        let resting = self
+            .desk_thread_ask(line, &facts)
+            .and_then(|(_, reply)| reply);
+        let Some(reply) = resting.or(line.last_reply) else {
+            return false;
+        };
+        if !line.question_read(Some(reply)) {
+            return false;
+        }
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
-        let Some(reply) = line.last_reply else {
-            return false;
-        };
-        if line.unread() {
-            return false;
-        }
         line.seen = reply.saturating_sub(1);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
@@ -2252,11 +2258,11 @@ impl Runtime {
             let text = turn.answer.text().to_owned();
             // A reply with words, finished as the agent meant it, is read
             // for a question once the lock is let go.
-            if state == DeskReplyState::Done
+            let answered = state == DeskReplyState::Done
                 && !turn.cut
                 && turn.kind != hide_desk::commands::Kind::Command
-                && !text.trim().is_empty()
-            {
+                && !text.trim().is_empty();
+            if answered {
                 let operator = turn
                     .message
                     .and_then(|message| {
@@ -2295,6 +2301,9 @@ impl Runtime {
                 mentions,
                 missions,
             });
+            if answered {
+                self.desk_asks_replied(thread, &turn.read, id);
+            }
             self.desk.threads.changed(thread);
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();

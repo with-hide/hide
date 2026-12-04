@@ -278,6 +278,9 @@ A thread that could not be read says so with `다시 읽기`; one already shown 
 The box at a thread's foot replies in it; a reply or an answer goes to the core under one request id and goes again under it when the words did not change, so the thread is the desktop's, and a phone out of reach keeps the box's words and says it did not send.
 Each box keeps its unanswered send's id and intent whatever another box sends meanwhile; none is forgotten while unanswered, so with sixteen boxes waiting a new send is refused with its own line until one of them is answered.
 A bot's question is one line of 내 차례 too, above the automations, with the bot's face, the thread's title and the question, counted only there and in the 에이전트 tab; it opens the thread at the card, and goes when the core takes the ask away.
+Reading the reply that carries a question Hide AI read removes it from 내 차례 and dims the turn mark in the room and the thread header.
+A native question or approval stays until answered; the phone makes the same decision from the core's state as the desktop.
+The phone's agent list has no bot-thread 쉬는 중 group or thread row menu; the read thread stays available in its bot room.
 In 모두 the questions of this computer and of every other one whose frames came stand there with their computer's mark and count in 내 차례's number; another computer's opens that computer at the card. The 에이전트 tab's number stays the open computer's, as it is for every other line.
 
 The phone's bottom bar has five places, 에이전트, 미션, 봇 (while the computer sends bots), 자동화 (once the computer says or sends automations) and PR (PRD Hide Bot 2 B35).

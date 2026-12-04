@@ -956,6 +956,16 @@ impl Runtime {
     }
 
     pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
+        let ask = self.desk_thread_ask(line, facts);
+        self.desk_thread_row_with_ask(line, facts, ask.as_ref())
+    }
+
+    fn desk_thread_row_with_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+        ask: Option<&(DeskThreadAsk, Option<u64>)>,
+    ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
         DeskThreadRow {
             number: line.number,
@@ -992,9 +1002,7 @@ impl Runtime {
             mark: thread_mark(state),
             mark_read: state == DeskThreadState::Asking
                 && !(facts.spawned_calling
-                    || self
-                        .desk_thread_ask(line, facts)
-                        .is_some_and(|(_, read)| !read)),
+                    || ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
         }
@@ -1024,11 +1032,12 @@ impl Runtime {
         let mut resting = Vec::new();
         for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
-            let row = self.desk_thread_row_of(line, facts);
+            let ask = self.desk_thread_ask(line, facts);
+            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref());
             states.push((line.number, row.state));
-            match self.desk_thread_ask(line, facts) {
-                Some((ask, false)) => asks.push(ask),
-                Some((ask, true)) => resting.push(ask),
+            match ask {
+                Some((ask, None)) => asks.push(ask),
+                Some((ask, Some(_))) => resting.push(ask),
                 None => {}
             }
             if at >= newest {
@@ -1196,14 +1205,18 @@ impl Runtime {
         self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
     }
 
-    /// The 내 차례 line thread `line` puts up (D-29), and whether the
-    /// operator read it: its agent's own question, a card that waits, its
+    /// The 내 차례 line thread `line` puts up (D-29), and the reply the
+    /// operator read if it rests: its agent's own question, a card that waits, its
     /// sessions' call, else a reply Hide AI read as a question. A question
     /// Hide AI read, the thread's own or a session's the thread left open at
     /// rest, comes read once the operator read the reply it stands on
     /// (`ThreadLine::question_read`): it has left Needs You and rests in the
     /// 태스크 list's 쉬는 중; every other line stays until answered.
-    fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<(DeskThreadAsk, bool)> {
+    pub(super) fn desk_thread_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<(DeskThreadAsk, Option<u64>)> {
         let ask = |item: u64, since_unix_ms: u64, ask: DeskThreadAskKind| DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
@@ -1211,12 +1224,17 @@ impl Runtime {
             title: thread_title(line),
             since_unix_ms,
             ask,
+            menu: crate::model::DeskThreadAskMenu {
+                replies: line.replies,
+                unread: line.unread(),
+                running: facts.running,
+            },
         };
         // Its agent's own question first: it stays until answered, and a
         // card or a session's ask under it is the bot's to take up (B18).
         if let Some(own) = &line.ask {
             let kind = DeskThreadAskKind::Bot { line: own.line() };
-            return Some((ask(own.item, own.at_ms, kind), false));
+            return Some((ask(own.item, own.at_ms, kind), None));
         }
         if facts.approval {
             let seat = self.desk.seats.of(line.number)?;
@@ -1224,19 +1242,24 @@ impl Runtime {
             let kind = DeskThreadAskKind::Approval {
                 card: approval.card,
             };
-            return Some((ask(approval.item, approval.since_ms, kind), false));
+            return Some((ask(approval.item, approval.since_ms, kind), None));
         }
-        if let Some(call) = self.desk_session_call(line, facts) {
+        let call = self.desk_session_call(line, facts);
+        let verdict = line.verdict.as_ref().filter(|_| line.asks());
+        if let Some(call) = call.filter(|call| {
+            call.read_reply.is_none()
+                || verdict.is_none_or(|verdict| line.question_read(Some(verdict.reply)))
+        }) {
             let kind = self.desk_session_call_kind(call.of);
-            return Some((ask(call.since_ms, call.since_ms, kind), call.read));
+            return Some((ask(call.since_ms, call.since_ms, kind), call.read_reply));
         }
-        let verdict = line.verdict.as_ref().filter(|_| line.asks())?;
+        let verdict = verdict?;
         let kind = DeskThreadAskKind::Question {
             line: verdict.line.clone(),
         };
         Some((
             ask(verdict.reply, line.last_at_ms, kind),
-            line.question_read(Some(verdict.reply)),
+            Some(verdict.reply).filter(|reply| line.question_read(Some(*reply))),
         ))
     }
 
@@ -1475,14 +1498,14 @@ impl Runtime {
             message.once = false;
             message
         });
-        let Some(fold) = fold else {
+        let Some(mut fold) = fold else {
             let Some(message) = message else {
                 return false;
             };
             self.desk_start_turn(seat, number, agent, Some(message), answer, Read::default());
             return true;
         };
-        self.desk_fold_told(number, &fold);
+        self.desk_fold_told(number, &mut fold.read);
         let sent = match (&message, answer) {
             (_, Some(answer)) => format!("{}\n{answer}", fold.text),
             (Some(message), None) => format!("{}\n{}", fold.text, message.text),
@@ -1763,6 +1786,41 @@ mod tests {
         let line = line(3);
         assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
         assert!(runtime.desk_thread_ask(&line, &facts).is_none());
+    }
+
+    #[test]
+    fn an_ask_keeps_its_menu_facts_past_the_live_row_cap() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = super::super::tests::runtime(root.path());
+        let total = (DESK_THREAD_ROWS + DESK_LIVE_ROWS + 1) as u64;
+        for number in 1..=total {
+            let mut thread = line(number);
+            thread.replies = 1;
+            thread.last_reply = Some(2);
+            thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                reply: 2,
+                line: "Which build?".into(),
+                question: true,
+            });
+            runtime.desk.threads.lines.insert(number, thread);
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        assert_eq!(section.live_more, 1);
+        assert!(
+            !section
+                .rows
+                .iter()
+                .chain(&section.live_rows)
+                .any(|row| row.number == 1)
+        );
+        let ask = section
+            .asks
+            .iter()
+            .find(|ask| ask.thread == 1)
+            .expect("retained ask");
+        assert!(ask.menu.unread);
+        assert_eq!(ask.menu.replies, 1);
     }
 
     #[test]

@@ -90,7 +90,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
       <PageHead
         back={{ label: t("common.back"), onClick: closeThread, tag: "bot" }}
-        lead={<>{row?.state === "asking" ? <StatusMark mark="turn" /> : null}<BotFace bot={bot} size="line" /></>}
+        lead={<>{row?.state === "asking" ? <StatusMark mark={row.mark} read={row.mark_read} /> : null}<BotFace bot={bot} size="line" /></>}
         // One line, as every page's head: the whole first post is the page's first line below.
         title={<span className="block truncate" data-phone-bot-thread-title="true">{title}</span>}
         line={bot.name}

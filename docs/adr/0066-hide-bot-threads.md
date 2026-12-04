@@ -91,14 +91,21 @@ What the sessions a thread started do is read once a pass, when the rows or Desk
 When that read moves for a thread, its row's `rev` moves and the section is composed again, so its state, the counts and a window's tabs follow; every other read takes the last pass's facts.
 A spawn is the thread's once Desk admits it, queued or started, and a session cancelled while it waited is not counted among the thread's sessions (D-16).
 Unread is the last reply against the one the operator last read in a thread's reply tab, kept in the index, so it is the same in every window and after a restart (D-16); the section reads unread over every thread, a row the live rows' cap left out included.
-A window moves it with `desk_thread_seen`: `{thread, through}` as the replies tab shows them, `{thread, unread: true}` to make the last reply unread again (the read mark steps back to just before it; a thread with no reply has none to make unread), and `{bot}` to read every thread of one bot in one index write (PRD Hide Bot 2 B12), any other mix refused `invalid_request`.
-A thread that asks the operator is one Needs You line (`agent_scope.desk_asks`, counted like `automation_asks`, never sent to the phone): a waiting card until it is answered or closes, else a question until its reply is read; a session's own question stays on the session's line and is not counted again (D-29).
+A window moves it with `desk_thread_seen`: `{thread, through}` as the replies tab shows them, `{thread}` to mark through the last reply from the menu, `{thread, unread: true}` to step back before the resting question's reply or the last reply, and `{bot}` to read every thread of one bot in one index write (PRD Hide Bot 2 B12); any other mix is refused `invalid_request`.
+The phone sends `bot_seen` with the thread and the item it read, which hided passes to the same core event.
+A thread that calls the operator contributes one line to `desk_threads.asks` and `agent_scope.desk_asks`; the phone consumes that list in the agents tab's Needs You group.
+The core keeps a card, a native prompt or an unanswered request ahead of a read question, and an unread thread verdict also takes precedence over a read child question.
+For a session question Hide AI read, the core remembers the reply item from its thread's first turn told of that question, if that turn completed with words; a silent turn leaves no reply to read.
+Once the operator reads the associated item and nothing else calls them, the core puts the ask in `desk_threads.resting` for the desktop task list and sends the dimmed mark as `mark_read` to both clients.
 
 ### Reading threads
 
 A row carries the first post's first three files with the count of all of them, kept on the index line when the post is made, so the list draws them without a body.
 It carries the registered projects its sessions went to, each once in the order they started (`projects`, PRD Hide Bot 2 D-14, B10): each session's place is read from its card in the same pass that reads what it does and kept on its spawned entry in the index (`ThreadSpawned::project`), so the row still names it once the card is gone; a session in no registered project, such as a bot's own folder, names none, and one cancelled while it waited went nowhere.
-The snapshot section `desk_threads` carries the newest 50 rows, the live rows past them that still have work (at most 200), the counts, the asks and a sweep mark; a body never rides the snapshot.
+The snapshot section `desk_threads` carries the newest 50 rows, the older live rows, the counts, the active and resting asks and a sweep mark.
+Above 200 older live rows, it drops the oldest rows with only an unread reply or a question first and keeps every row with work in progress.
+A body never rides the snapshot.
+Each active or resting ask carries its desktop menu's reply count, unread flag and running-session count even when the full row was cut; the first post is fetched through the existing page call when copied from such a menu.
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`, `delete`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
 `hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
 A read names a chip by its name, never its hidden form, and carries no guide.

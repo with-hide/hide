@@ -67,8 +67,8 @@ export function AskFace({ bot }: { bot: DeskBot | null }) {
 export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, rest = false, task = false, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string; rest?: boolean; task?: boolean } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
-  // The thread's row, which its menu reads; a line whose row the section no longer carries has no menu.
-  const row = useShellStore((s) => threadRow(ask.thread, s.deskThreads));
+  const full = useShellStore((s) => threadRow(ask.thread, s.deskThreads));
+  const row = full ?? (ask.menu && { number: ask.thread, title: ask.title, bot: ask.bot, state: "asking" as const, mark_read: rest, ...ask.menu });
   const menu = useThreadRowMenu(actions);
   const name = [ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ");
   const label = t("deskBots.row.menu");

@@ -629,7 +629,7 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
 };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask"> & { bot: string; ask: DeskAskWords };
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =

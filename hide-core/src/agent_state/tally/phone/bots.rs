@@ -460,6 +460,7 @@ mod tests {
                 bot: "b1".into(),
                 title: "thread 2".into(),
                 since_unix_ms: 3,
+                menu: Default::default(),
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
@@ -509,7 +510,7 @@ mod tests {
             }
         );
         let wire = serde_json::to_string(&bots).unwrap();
-        for private in ["secret", "/desk/", "face.png"] {
+        for private in ["secret", "/desk/", "face.png", "\"menu\""] {
             assert!(!wire.contains(private), "{private} in {wire}");
         }
     }
@@ -616,6 +617,7 @@ mod tests {
                 bot: "hide".into(),
                 title: "t".into(),
                 since_unix_ms: 1,
+                menu: Default::default(),
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

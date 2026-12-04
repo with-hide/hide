@@ -1889,6 +1889,16 @@ pub struct DeskThreadAsk {
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
+    pub menu: DeskThreadAskMenu,
+}
+
+/// The menu facts for each ask/resting row, including the ones beyond
+/// the thread row cap. The phone ask projection does not use these.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskThreadAskMenu {
+    pub replies: u32,
+    pub unread: bool,
+    pub running: u32,
 }
 
 /// The head's counts (D-11): threads asking, and threads thinking, waiting

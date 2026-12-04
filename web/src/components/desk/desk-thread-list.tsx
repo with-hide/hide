@@ -316,4 +316,3 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
     </PicturePreview>
   );
 }
-
