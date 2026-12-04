@@ -17,6 +17,8 @@ ext {
     androidxEspressoCoreVersion = '3.7.0'
     cordovaAndroidVersion = '14.0.1'
     codeScannerVersion = '16.1.0'
+    // The version Firebase Cloud Messaging already brings, so naming it for ModuleInstallClient adds nothing to the app.
+    playServicesBaseVersion = '18.9.0'
     firebaseMessagingVersion = '26.0.1'
     orgJsonVersion = '20250517'
 }

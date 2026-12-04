@@ -57,6 +57,7 @@ android {
 }
 
 // The whole list of what the app links: Capacitor's library, the AndroidX parts the shell calls, Google's code scanner
+// with Play services' base (its ModuleInstallClient fetches the scanner's module before the first scan)
 // and Firebase Cloud Messaging (no analytics, no advertising id). mobile/scripts/check-versions.mjs holds this list too,
 // so a new dependency is a change to both, and the app does not apply `capacitor.build.gradle`, the file through which
 // `cap sync` would link an npm plugin. The JVM tests read JSON with the reference org.json, which a phone has built in
@@ -66,6 +67,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "com.google.android.gms:play-services-code-scanner:$codeScannerVersion"
+    implementation "com.google.android.gms:play-services-base:$playServicesBaseVersion"
     implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
     testImplementation "junit:junit:$junitVersion"
     testImplementation "org.json:json:$orgJsonVersion"

@@ -8,10 +8,12 @@ import { appPlatform } from "./appHost";
 import { nativeCode, scanQr } from "./appBridge";
 
 /**
- * Why a scan gave no pairing, each a `mobile.relay.*` line: the camera could not be used or was busy, or the code it read is
- * not a Hide QR, an older Hide's QR (the Tailscale `/m/` page, which this app cannot open) or a Hide link that does not decode.
+ * Why a scan gave no pairing, each a `mobile.relay.*` line: the camera could not be used or was busy; on Android, where
+ * Google Play services draws the scanner and the app holds no camera permission, the scanner's module is still arriving,
+ * Play services cannot give the scanner, or it would not open for another reason; or the code it read is not a Hide QR,
+ * an older Hide's QR (the Tailscale `/m/` page, which this app cannot open) or a Hide link that does not decode.
  */
-export type ScanError = "cameraError" | "cameraBusy" | ScanRefusal;
+export type ScanError = "cameraError" | "cameraBusy" | "scannerDownloading" | "scannerMissing" | "scannerError" | ScanRefusal;
 /** A code was read and refused: the page offers 다시 스캔. */
 export type ScanRefusal = "qrError" | "notHideQr" | "oldHideQr";
 const REFUSALS: ReadonlySet<string> = new Set<ScanRefusal>(["qrError", "notHideQr", "oldHideQr"]);
@@ -28,6 +30,12 @@ export function readScanned(text: string): PairingQr | ScanRefusal {
   return new TextEncoder().encode(text).length <= 1024 && OLD_HIDE_QR.test(text) ? "oldHideQr" : "notHideQr";
 }
 
+/** What the app's scanner rejects with (`scanQr`), as the line the page shows; any other code is the camera's line, or on Android the scanner's. */
+const SCAN_FAILURES: Readonly<Record<string, ScanError>> = {
+  busy: "cameraBusy", not_hide_qr: "notHideQr", old_hide_qr: "oldHideQr",
+  scanner_downloading: "scannerDownloading", play_services_unavailable: "scannerMissing", unavailable: "scannerError",
+};
+
 /** The app's own camera view: it asks for the camera when the person taps, reads one code and closes, and gives a Hide link's text to the same decoder; any other code comes back only as why it is not one. */
 export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void, fail: (error: ScanError) => void): Promise<void> {
   let text: string;
@@ -39,7 +47,7 @@ export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void,
   } catch (error) {
     const code = nativeCode(error);
     if (code === "cancelled") return;
-    fail(code === "busy" ? "cameraBusy" : code === "not_hide_qr" ? "notHideQr" : code === "old_hide_qr" ? "oldHideQr" : "cameraError");
+    fail(SCAN_FAILURES[code] ?? (appPlatform() === "android" ? "scannerError" : "cameraError"));
     return;
   }
   try { await relayReady(); onPair(decodeQr(text)); }

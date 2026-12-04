@@ -60,6 +60,10 @@
             </intent-filter>
         </service>
 
+        <!-- Google's code scanner draws its screen from a Play services module: an install from Play fetches it with the
+             app, and HideScannerPlugin asks for it before a scan on any other install. -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
+
         <!-- No token is made before the person turns notifications on for a computer (HidePushPlugin.enable). -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
     </application>

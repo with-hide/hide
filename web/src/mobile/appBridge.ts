@@ -50,7 +50,11 @@ export const keychain = {
 /** The words the native scanner draws (`ScannerText`): it owns no catalog, so the page sends them in its language. */
 export interface ScannerWords { title: string; hint: string; whereTitle: string; whereBody: string; deniedTitle: string; deniedBody: string; openSettings: string; close: string }
 
-/** The camera scanner: the text of one Hide pairing link, or a rejection with `cancelled`, `busy` or `invalid_text`, or, for a code that is not a pairing link, only why: `not_hide_qr` or `old_hide_qr` (an older Hide's Tailscale QR). The camera permission is asked here, on the person's tap, and a camera that is refused or unusable is the scanner's own guidance screen, closed by the person. */
+/**
+ * The camera scanner: the text of one Hide pairing link, or a rejection with `cancelled`, `busy` or `invalid_text`, or, for a code that is not a pairing link, only why: `not_hide_qr` or `old_hide_qr` (an older Hide's Tailscale QR).
+ * On iOS the camera permission is asked here, on the person's tap, and a camera that is refused or unusable is the scanner's own guidance screen, closed by the person.
+ * On Android Google Play services draws the scanner and the app holds no camera permission; a scanner that would not open rejects with why (`ScanFailure`): `scanner_downloading` (its module is on its way, the next tap may work), `play_services_unavailable` (Play services missing, disabled or too old) or `unavailable`.
+ */
 export async function scanQr(text: ScannerWords): Promise<string> {
   const answer = await bridge().nativePromise("HideScanner", "scan", { text: { ...text } }) as { value?: unknown };
   if (typeof answer.value !== "string") throw new Error("scan_invalid");

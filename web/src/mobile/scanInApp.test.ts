@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readScanned, scanInApp } from "./ScanQr";
+import { mobileRelayCatalogs } from "../i18n/resources/mobileRelay";
 
 const t = ((key: string) => key) as never;
 
-function scannerRejects(code: string) {
-  vi.stubGlobal("location", { ...window.location, protocol: "capacitor:" });
-  vi.stubGlobal("Capacitor", { nativePromise: async () => { throw Object.assign(new Error(code), { code }); }, addListener: () => ({ remove: () => undefined }) });
+function scannerRejects(code: string, platform: "ios" | "android" = "ios") {
+  const nativePromise = async () => { throw Object.assign(new Error(code), { code }); };
+  if (platform === "ios") {
+    vi.stubGlobal("location", { ...window.location, protocol: "capacitor:" });
+    vi.stubGlobal("Capacitor", { nativePromise, addListener: () => ({ remove: () => undefined }) });
+  } else {
+    vi.stubGlobal("location", { ...window.location, protocol: "https:", origin: "https://localhost" });
+    vi.stubGlobal("Capacitor", { getPlatform: () => "android", nativePromise, addListener: () => ({ remove: () => undefined }) });
+  }
 }
 beforeEach(() => vi.unstubAllGlobals());
 afterEach(() => vi.unstubAllGlobals());
@@ -28,6 +35,34 @@ describe("the app's QR scanner failures", () => {
     scannerRejects("cancelled");
     await scanInApp(t, vi.fn(), fail);
     expect(fail).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Android app's scanner, which Google Play services draws", () => {
+  it("says the scanner is still arriving, or that Play services cannot give it, instead of a camera permission the app does not have", async () => {
+    const fail = vi.fn();
+    scannerRejects("scanner_downloading", "android");
+    await scanInApp(t, vi.fn(), fail);
+    expect(fail).toHaveBeenLastCalledWith("scannerDownloading");
+    scannerRejects("play_services_unavailable", "android");
+    await scanInApp(t, vi.fn(), fail);
+    expect(fail).toHaveBeenLastCalledWith("scannerMissing");
+    for (const code of ["unavailable", "invalid_text", "unknown"]) {
+      scannerRejects(code, "android");
+      await scanInApp(t, vi.fn(), fail);
+      expect(fail).toHaveBeenLastCalledWith("scannerError");
+    }
+  });
+
+  it("words none of its failures as a permission to turn on, in every language", () => {
+    const keys = ["mobile.relay.scannerDownloading", "mobile.relay.scannerMissing", "mobile.relay.scannerError"] as const;
+    for (const [language, catalog] of Object.entries(mobileRelayCatalogs)) {
+      for (const key of keys) expect((catalog as Record<string, string>)[key], `${language} ${key}`).toBeTruthy();
+    }
+    for (const key of keys) {
+      expect(mobileRelayCatalogs.en[key]).not.toMatch(/permission|allow/i);
+      expect(mobileRelayCatalogs.ko[key]).not.toMatch(/권한/);
+    }
   });
 });
 
