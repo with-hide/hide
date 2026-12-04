@@ -2315,18 +2315,18 @@ impl Runtime {
     /// brought forward: Desk's desk opening a session's page (PRD
     /// desk-own-desk D-12). The page keeps the machine and checkout it came
     /// from (`origin`, D-10), whose loopback and files it loads from as the
-    /// session's own page does. A refusal is the window's error to show.
+    /// session's own page does. A refusal is its caller's to show, or not.
     pub(super) fn open_browser_at(
         &mut self,
         url: &str,
         key: WorkspaceKey,
         origin: Option<ViewOrigin>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<String, LayoutRefusal> {
         let workspace = ViewWorkspace {
             device_id: key.0,
             path: key.1,
         };
-        match self.place_browser(
+        self.place_browser(
             url,
             Some(workspace),
             None,
@@ -2335,13 +2335,8 @@ impl Runtime {
             false,
             crate::view_feedback::OpenedBy::Operator,
             origin,
-        ) {
-            Ok((_, display_id)) => Ok(display_id),
-            Err(refusal) => {
-                self.set_error(refusal.kind, refusal.message, false);
-                Err(refusal.kind)
-            }
-        }
+        )
+        .map(|(_, display_id)| display_id)
     }
 
     /// The receipt a sender that named its open waits for.

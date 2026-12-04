@@ -9,7 +9,7 @@
 // own, which the threads node reads from the session record.
 
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentState, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentState, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
 
 export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine } from "./snapshot";
 
@@ -45,6 +45,32 @@ export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: s
  * `exited`; null when it finished or the line gives none), and when, where Hide knows it.
  */
 export type SessionEnd = { session: DeskSessionRef; stopped: boolean; reason: string | null; atMs: number | null };
+
+/**
+ * The keys a line kept before 2026-12-04 named after its text, by `PaneKey`'s names, where the line's cap may have cut
+ * one short (`[en…`) or cut the rest after one (`[enter]…`, `[enter] …`), and those that only move a prompt's highlight.
+ */
+const OLD_KEYS = /^(.*?)((?:\s*\[(?:esc|enter|tab|shift-tab|up|down|left|right|backspace|ctrl-c)\])*)(\s*(?:\[[a-z-]*)?…)?$/s;
+const MOVING_KEYS = new Set(["up", "down", "left", "right", "tab", "shift-tab", "backspace"]);
+
+/**
+ * What a bot's answered line says after `Hide Bot이 답함 ·` (B17, operator 2026-12-04): the text it typed, else what the
+ * send did, for the reader to word, never a key's name and never a choice, which nothing establishes. A line kept
+ * before 2026-12-04 has only `sent`, its text and then its keys as `[name]`, whole or cut by the line's cap: its text
+ * when it has any, else what its first answering key did (Esc or Ctrl-C refused, Enter or a cut key picked), and
+ * nothing (`null`, no line) for keys that only moved the highlight.
+ */
+export function answeredLine(item: { sent: string; answer?: DeskAnswered; words?: string }): { words: string } | { answer: DeskAnswered } | null {
+  if (item.answer) return item.answer === "typed" && item.words ? { words: item.words } : { answer: item.answer };
+  const old = OLD_KEYS.exec(item.sent);
+  // A bare `…` after no key is the cap cutting the text itself, which stays as it is.
+  if (!old || (!old[2] && !old[3]?.includes("["))) return { words: item.sent };
+  const text = old[1]!.trim();
+  if (text) return { words: text };
+  const answering = Array.from(old[2]!.matchAll(/\[([a-z-]+)\]/g), (key) => key[1]!).find((key) => !MOVING_KEYS.has(key));
+  if (answering === undefined) return old[3] ? { answer: "chose" } : null;
+  return { answer: answering === "esc" || answering === "ctrl-c" ? "refused" : "chose" };
+}
 
 /** How a session's turn ended, as the core names it (`contracts/snapshot-wire-enums.json`: `session_end`). */
 export type SessionEndKind = Extract<DeskItem, { kind: "session_end" }>["end"];
@@ -812,6 +838,33 @@ function markedName(kind: string, inside: string): string {
   }
   const space = inside.indexOf(" ");
   return space < 0 ? inside : inside.slice(space + 1);
+}
+
+/** A code span holding one session's or project's mention and nothing else, as an agent quotes the token it was taught. */
+const QUOTED_MENTION = /`(@(?:session|project)\([^)`\n]*\))`/g;
+
+/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``) unquoted, so it is drawn as its chip. */
+export function unquotedMentions(text: string): string {
+  return text.replace(QUOTED_MENTION, "$1");
+}
+
+/**
+ * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
+ * session or project token its words hold, read from the token alone (`markedName`), so words that came with no list
+ * of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a session
+ * Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04).
+ */
+export function textMentions(text: string, own: readonly DeskMention[]): DeskMention[] {
+  const seen = new Set(own.map(markedMention));
+  const found = [...own];
+  for (const match of text.matchAll(MARKED)) {
+    const [token, kind, inside] = [match[0], match[1]!, match[2]!];
+    if (kind === "thread" || seen.has(token)) continue;
+    seen.add(token);
+    const name = markedName(kind, inside);
+    found.push({ kind: kind as "session" | "project", id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+  }
+  return found;
 }
 
 /**

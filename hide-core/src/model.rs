@@ -12546,6 +12546,16 @@ mod wire_enum_tests {
         checked.insert("desk_approval_state");
         assert_wire(
             &contract,
+            "desk_answered",
+            &[
+                DeskAnswered::Typed,
+                DeskAnswered::Chose,
+                DeskAnswered::Refused,
+            ],
+        );
+        checked.insert("desk_answered");
+        assert_wire(
+            &contract,
             "desk_notice",
             &[
                 DeskNotice::Preparing,
