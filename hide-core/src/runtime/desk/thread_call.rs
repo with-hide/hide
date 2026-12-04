@@ -2118,6 +2118,7 @@ pub(super) mod tests {
                     resume_failed: false,
                     choices: hide_desk::session::Choices::default(),
                     grant: late,
+                    folder: "/desk/work".into(),
                 },
             );
             report(

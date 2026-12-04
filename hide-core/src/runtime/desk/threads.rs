@@ -1641,6 +1641,7 @@ mod tests {
             model: None,
             effort: None,
             session: None,
+            folder: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),
             text_cut: false,
             files: 0,

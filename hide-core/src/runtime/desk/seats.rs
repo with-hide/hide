@@ -93,7 +93,7 @@ pub(super) struct Seat {
     /// (`hide_desk::Guide`). It joins the thread's line only once that
     /// message's turn ended done in an open session, so a session loaded
     /// again is always one that was told; it lives in memory only.
-    pub(super) untold: Option<(AdapterId, String)>,
+    pub(super) untold: Option<(AdapterId, String, String)>,
 }
 
 impl Seat {

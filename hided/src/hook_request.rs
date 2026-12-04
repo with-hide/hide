@@ -93,6 +93,15 @@ pub(crate) fn answer(
     screens: &crate::server::Screens,
 ) -> Value {
     let result = match &request.command {
+        // A Hide Bot seat's letters come with its thread's next turn, which
+        // the core hands it (`runtime::desk::parent`): its hook takes none,
+        // so no letter reaches the bot twice (ADR 0068).
+        HookCommand::LetterPull { .. } | HookCommand::LetterConfirm { .. } if cap.is_desk() => {
+            Err((
+                "letters_with_thread_turn".to_owned(),
+                "Continue: the thread's letters come with its next turn",
+            ))
+        }
         HookCommand::WorkspaceInfo {} => workspace_info(core, cap, screens),
         // The caller's proof admitted it to a registered checkout.
         HookCommand::Registration {} => Ok(json!({})),

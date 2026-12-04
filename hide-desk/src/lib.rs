@@ -127,6 +127,9 @@ pub struct BotBrief {
     /// What the bot's Memory gives a new session, already in Memory's own
     /// envelope; none while its Memory is off or holds nothing.
     pub memory: Option<String>,
+    /// The session runs in `project`'s folder, so it works there itself
+    /// as an agent in a pane of that project does (ADR 0068).
+    pub in_project: bool,
 }
 
 /// A bot's default project as its brief names it.
@@ -147,10 +150,13 @@ fn bot_block(brief: &BotBrief) -> Option<String> {
     }
     if let Some(project) = &brief.project {
         block.push_str(&format!(
-            "\nThis bot's default project: {} at `{}`. A `hide agent spawn` without `--repo` starts in the project the operator's message names with @, else here; give `--branch <name>` when the project is a Git repository.\n",
+            "\nThis bot's working project: {} at `{}`. A `hide agent spawn` without `--repo` starts in the project the operator's message names with @, else here; give `--branch <name>` when the project is a Git repository.\n",
             recent_line(&project.name),
             recent_line(&project.path)
         ));
+        if brief.in_project {
+            block.push_str("You run in its folder: work in it as an agent in a Hide pane of it does.\n");
+        }
     }
     let words = brief.words.trim();
     if !words.is_empty() {
@@ -391,7 +397,8 @@ mod tests {
     }
 
     /// PRD Hide Bot 2 B9, B25, B26: a made bot's new session is told its
-    /// name, default project, words and Memory before the threads, and the
+    /// name, working project and that it runs there, words and Memory
+    /// before the threads, and the
     /// default bot with nothing set is told nothing more than before.
     #[test]
     fn a_made_bot_s_new_session_is_told_its_brief_and_the_default_bot_nothing_more() {
@@ -403,12 +410,14 @@ mod tests {
                 path: "/work/app".into(),
             }),
             memory: Some("<memory>runs nextest</memory>".into()),
+            in_project: true,
         };
         let mut guide = Guide::new_session(None, Recent::default()).with_bot(brief);
         let first = guide.message(Placement::PerTask, Kind::Message, "review it");
         for told in [
             "You are \"Reviewer\", one of the operator's bots",
-            "default project: app at `/work/app`",
+            "working project: app at `/work/app`",
+            "You run in its folder: work in it as an agent in a Hide pane of it does.",
             "<bot-words>\nAnswer in English.\n</bot-words>",
             "(its Memory):\n<memory>runs nextest</memory>",
         ] {

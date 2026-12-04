@@ -1000,8 +1000,8 @@ fn guard_refusal(
     {
         return Some(reason);
     }
-    // Outside a pane there is nothing to redirect.
-    let pane = pane?;
+    // Outside a pane and a Hide Bot seat there is nothing to redirect.
+    let pane = pane.or_else(hide_agent_hooks::pane::caller)?;
     // Every shell call comes through here: this search decides the rest.
     if !hide_agent_hooks::opener_guard::may_hold_opening(payload) {
         return None;
@@ -1194,8 +1194,11 @@ fn run_hook(arguments: &[String], started: Instant) {
     };
     // Claude Code's hook inside Grok leaves the letters where they are: the
     // session that runs it is not the pane's Claude Code.
-    let takes_letters = runtime != Some(AgentRuntime::ClaudeCode)
-        || hide_agent_hooks::runtime::takes_letters(|name| std::env::var_os(name));
+    // A Hide Bot seat's letters come with its thread's next turn, which the
+    // core hands it, so its hook never takes one (ADR 0068).
+    let takes_letters = !hide_agent_hooks::pane::in_seat()
+        && (runtime != Some(AgentRuntime::ClaudeCode)
+            || hide_agent_hooks::runtime::takes_letters(|name| std::env::var_os(name)));
     let pulls = event == HookEvent::UserPromptSubmit && prompt_hook && takes_letters;
     let memory_runtime = runtime.filter(|_| memory_injection);
     // What the session's start did not give it, which this prompt asks for

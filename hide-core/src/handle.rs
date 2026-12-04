@@ -1697,6 +1697,16 @@ impl Core {
             .is_ok()
     }
 
+    /// The checkout the hooks of the Hide Bot seat holding `grant` are
+    /// answered for (ADR 0068), none when its bot has no working project
+    /// on this machine or no seat holds the grant.
+    pub fn desk_seat_context(&self, grant: u64) -> Option<crate::workspace_control::Context> {
+        if !check_owner_thread(self, "desk_seat_context") {
+            return None;
+        }
+        lock_recover(&self.runtime).desk_seat_context(grant)
+    }
+
     /// The paths of the files Desk's waiting messages and its turn under way
     /// still name, which Desk's folder keeps whatever its cap says.
     pub fn desk_files_in_use(&self) -> Vec<String> {
