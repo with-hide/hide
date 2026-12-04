@@ -356,6 +356,7 @@ fn send_written(
         // hand over to the next agent in the pane (`coordination::succeed`).
         from: crate::coordination::registered_id(ledger, sender),
         to: crate::coordination::registered_id(ledger, recipient),
+        sent_to: None,
         sender: crate::coordination::named(ledger, sender),
         recipient: crate::coordination::named(ledger, recipient),
         kind: kind.to_owned(),

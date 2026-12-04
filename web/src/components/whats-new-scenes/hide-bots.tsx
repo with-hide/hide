@@ -14,7 +14,7 @@ import type { DeskJob } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import type { DeskBot, DeskGlance, DeskGlanceFile, DeskMission, DeskThreadRow } from "../../snapshot";
 import { BotFace } from "../bot-mark";
-import { botGlance, GlancePanel } from "../desk/glance-panel";
+import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
 import { DeskThreadRowView } from "../desk/desk-thread-list";
 import { SidebarBots } from "../sidebar-bots";
 import { ScenePointer } from "./pointer";
@@ -122,7 +122,7 @@ export function HideBotsScene({ at }: SceneProps) {
       )}
       {opened ? (
         <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance={glance.missions.length + glance.sessions.length + glance.files.length}>
-          <GlancePanel glance={glance} threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
+          <GlancePanel glance={glance} projects={sceneProjects(glance, DEPLOY_ID)} threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
         </div>
       ) : null}
       <ScenePointer {...pointer} />

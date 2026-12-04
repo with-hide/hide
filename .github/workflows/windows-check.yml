@@ -402,9 +402,16 @@ jobs:
         run: python3 scripts/ci-flaky-report.py --suite rust --junit target/nextest/ci/junit*.xml
 
   web:
-    name: web unit
+    name: web unit ${{ matrix.shard }}/2
     runs-on: windows-latest
-    # The web suite took 3.2 to 5.7 minutes, the relay WebAssembly build in it.
+    # The web shell suite grew to 7.4 to 11.9 minutes on main (issue #3458), at
+    # its step's 10-minute limit, so it fails about every other run with no test
+    # failing. Vitest's own `--shard` deals its files over two jobs; the desktop
+    # app suite runs in the first. A higher limit alone would only move the wall.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     timeout-minutes: 25
     steps:
       - name: Keep line endings as committed
@@ -442,8 +449,10 @@ jobs:
         timeout-minutes: 10
         # Typecheck and lint are OS-independent and run in Linux `checks`.
         # Vitest stays here: its platform and process tests must run on Windows.
-        run: bash scripts/verify-web.sh web test
+        env:
+          WEB_UNIT_SHARD: ${{ matrix.shard }}/2
+        run: bash scripts/verify-web.sh web test --shard="$WEB_UNIT_SHARD"
       - name: Desktop app unit suite
-        if: ${{ !cancelled() && steps.web-deps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.web-deps.outcome == 'success' && matrix.shard == 1 }}
         timeout-minutes: 10
         run: bash scripts/verify-web.sh desktop test

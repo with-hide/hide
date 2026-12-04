@@ -14,11 +14,11 @@ import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openSession, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { openBot, openSession, openSettings, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
-import type { AgentRow, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, DeskBot, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -39,6 +39,15 @@ export const HIDE_BOT_SCENES = [
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
   { state: "settings", label: "⑥ Settings › Labs › Hide Bot: the session cap and, beside it, the conversation cap (B27)" },
   { state: "bots", label: "⑥ Settings › Bots: the built-in Hide Bot row above the connected bots (B49)" },
+  { state: "projects-1", label: "⑫ 1 / 개요 A: start folder creator; only the thread that also touched hide-app names it with +; 개요 stands creator first with 시작 폴더, its sessions, files and newest threads, then hide-app with its session and mission" },
+  { state: "projects-2", label: "⑫ 2: Hide with no start folder; each row names every project it worked in, 개요 ends with 프로젝트 없음" },
+  { state: "projects-3", label: "⑫ 3: moved from creator to hide-app; old threads keep creator, 시작 폴더 moves to hide-app even with fewer threads" },
+  { state: "projects-4", label: "⑫ 4: creator removed from Hide; it stays recorded, dimmed, its 📁 off, and new threads start with no project" },
+  { state: "projects-new", label: "개요 B: a new bot's start folder with nothing yet says where a post starts" },
+  { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
+  { state: "projects-filter", label: "⑪ ①②: the room filtered to hide-app from 개요, the head's chip with ✕ and the row selected" },
+  { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
+  { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
 ] as const;
 
 type SceneState = (typeof HIDE_BOT_SCENES)[number]["state"];
@@ -98,7 +107,7 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: first + "끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null,
       ...(state === "compaction" ? { compactions: [{ at: new TextEncoder().encode(first).length, before: 0, at_ms: at(5) }] } : {}),
     },
-    ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/herdr-ide/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
+    ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
@@ -115,6 +124,73 @@ const PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator
 function projectRow(project: (typeof PROJECTS)[number]) {
   const checkout = { id: `${project.id}:main`, workspace_id: project.id, label: project.label, path: project.path, branch: "main", purpose: null, is_worktree: false, is_primary: true, exists: true, has_panes: false, pull_request: null, tabs: [], active_tab_id: null, strip: [], next_tab_label: "Tab 1" };
   return { id: project.id, label: project.label, path: project.path, device_id: "local", registered: true, temporary: false, checkouts: [checkout] };
+}
+
+/**
+ * Drawing ⑫'s four cases, each a room of 크리에이터 (or Hide, with no start folder), the projects each thread
+ * recorded as the core keeps them, and what the catalog lists: creator at ~/creator, hide-app at ~/projects/hide-app.
+ */
+const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-hide-app", label: "hide-app", path: "/Users/me/projects/hide-app" }];
+const CREATOR = { id: "ws-creator", label: "creator" };
+const APP = { id: "ws-hide-app", label: "hide-app" };
+type ProjectCase = { bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS; filter?: string; /** Sessions, a mission and files the bot's threads started and opened (개요 A). */ work?: boolean };
+
+function creatorBot(project: DeskBot["project"]): DeskBot {
+  const selection = { agent: "claude" as const, model: "opus", effort: "high" };
+  return { id: "creator", name: "크리에이터", default: false, look: { animal: "frog", color: "sage" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high", selection, project, words: "", memory: true, memory_problem: null, threads: 4, running: 0 };
+}
+const HIDE: DeskBot = { ...creatorBot(null), id: "hide", name: "Hide", default: true, look: null, look_picked: false };
+
+function projectCase(state: SceneState): ProjectCase | null {
+  switch (state) {
+    case "projects-1":
+    case "projects-filter":
+    case "bot-settings":
+      return {
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, filter: state === "projects-filter" ? APP.id : undefined, work: state === "projects-1",
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]],
+      };
+    case "projects-2":
+      return {
+        bot: HIDE, listed: CASE_PROJECTS,
+        rows: [["이번 주 릴리즈 노트 초안", [APP]], ["어제 회의 메모 정리", []], ["현재 이슈들 몇개 모아서 미션으로…", [APP]], ["링크드인 글 좀 다듬어볼래?", [CREATOR]], ["CI 빨간 거 원인만 봐 줘", [APP]], ["지금 돌고 있는 세션들 뭐뭐있어?", []]],
+      };
+    case "projects-3":
+      return {
+        bot: creatorBot({ id: APP.id, name: "hide-app", gone: false }), listed: CASE_PROJECTS,
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]],
+      };
+    case "projects-new":
+      return { bot: { ...creatorBot({ id: APP.id, name: "hide-app", gone: false }), id: "new", name: "새 봇", look: { animal: "rabbit", color: "lavender" }, threads: 0 }, listed: CASE_PROJECTS, rows: [] };
+    case "projects-none":
+      return { bot: HIDE, listed: CASE_PROJECTS, rows: [["블로그 글 초안 써줘", []], ["이번 주 할 일 정리", []]] };
+    case "projects-4":
+    case "bot-settings-gone":
+      return {
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: true }), listed: CASE_PROJECTS.filter((one) => one.id !== CREATOR.id),
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 글 하나 써줘", []]],
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * 개요 A's work: in creator a session that asks and one at work with the files they opened, in hide-app a session at
+ * work and the mission a Conductor leads, each started by one of the room's threads.
+ */
+function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { cards: DeskJob[]; files: DeskGlanceFile[] } {
+  const at = (project: { id: string; label: string }) => ({ workspace_id: project.id, label: project.label });
+  const cards: DeskJob[] = [
+    { ...jobs.gallery!, title: "part3 커리큘럼 손보기", question: "3부를 두 장으로 나눌까요?", bot, thread: 51, project: at(CREATOR) },
+    { ...jobs.mention!, title: "1-4 덱 html 내보내기", now: "슬라이드 내보내는 중", pull_requests: [], bot, thread: 52, project: at(CREATOR) },
+    { ...jobs["1a"]!, title: "Hide 강의 데모 버그 고치기", bot, thread: 53, project: at(APP) },
+    { ...jobs.conductor!, bot, thread: 53, project: at(APP), mission: { ...MISSION, id: "mission-131", title: "데모 정리", done: 2, total: 4 } },
+  ];
+  const file = (id: string, name: string, pane: string, minutes: number): DeskGlanceFile =>
+    ({ ...OUTPUTS.notes, id, label: name, seen: true, device_id: "local", checkout: "/Users/me/creator", path: `/Users/me/creator/${name}`, pane_id: pane, bot, opened_at_unix_ms: now - minutes * MINUTE });
+  const files = [file("deck", "deck-1-4.html", cards[1]!.pane_id!, 4), file("plan", "part3/plan.md", cards[0]!.pane_id!, 15), file("outline", "part3/outline.md", cards[0]!.pane_id!, 22), file("notes", "notes.md", cards[0]!.pane_id!, 40)];
+  return { cards, files };
 }
 
 const OPEN: Partial<Record<SceneState, number>> = { thread: 42, compaction: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
@@ -188,6 +264,24 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   ], [now]);
 
   useLayoutEffect(() => {
+    const shown = projectCase(state);
+    if (shown) {
+      const drawn = shown.rows.map(([text, projects], index) => row(51 + index, now, text, { bot: shown.bot.id, replies: 1 + ((index * 3) % 7), summary: null, projects }));
+      const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
+      const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
+      useShellStore.setState({
+        connection: "live", agents: [],
+        desk: { ...DESK, bots, lane: { ...DESK.lane, bot_filters: shown.filter ? { [shown.bot.id]: { kind: "project", id: shown.filter } } : {} } },
+        deskThreads: section(drawn), deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files, files_more: 0 } }, deskLive: null,
+        rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
+        access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+      } as never);
+      const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
+      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { kind: "edit", id: shown.bot.id }) : front } as never);
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      document.documentElement.classList.toggle("light", theme === "light");
+      return undefined;
+    }
     const thread = state === "workspace" ? WORKSPACE_THREAD : (OPEN[state] ?? null);
     const many = state === "tabs" || state === "conductor";
     const tabbed = state === "workspace";

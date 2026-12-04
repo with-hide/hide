@@ -10,36 +10,37 @@ import { BotFace } from "../bot-mark";
 import { Note } from "../settings-rows";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { DeskAgentBar } from "./desk-composer";
+import { GlanceCrumb } from "./glance-panel";
 
 /** A bot's name, in characters (`DESK_BOT_NAME_CHARS`). */
 export const BOT_NAME_CHARS = 24;
-/** The Select's value for no default project; a project's id is never empty. */
+/** The Select's value for no working project; a project's id is never empty. */
 const NO_PROJECT = "none";
 
 /**
- * The bot settings window (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawing ⑤): the name with its count, the face
+ * The bot settings (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawings ⑤ and ⑪), standing at the room's right where
+ * 개요, a thread or a session does, under `‹ 개요`, which goes back (Escape does not): the name with its count, the face
  * (the animal and tile colour picked, a picture, or the ones the name gives), the agent and model a new post takes,
- * the default project, the words always added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the
- * default bot) and the one primary action. A refusal is said under the fields; the window stays until the core
- * takes the save. Drawn from props: the caller owns the core calls (`BotWindows`).
+ * the project the bot works in (`일하는 프로젝트`: where it starts and what its threads belong to), the words always
+ * added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the default bot) and the one primary
+ * action. A refusal is said under the fields; they stay until the core takes the save. Drawn from props: the caller
+ * owns the core calls (`BotSettingsPanel`).
  */
-export function BotSettingsDialog({ open, bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onClose, onAgentSettings }: {
-  open: boolean;
+export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack, onAgentSettings }: {
   /** The bot whose settings these are; null makes a new one. */
   bot: DeskBot | null;
   /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
   rename?: boolean;
   draft: BotDraft;
   agents: readonly DeskAgent[];
-  /** The registered projects of this machine, a bot's default project among them. */
-  projects: readonly { id: string; name: string }[];
+  /** The registered projects of this machine, a bot's working project among them, each with its folder. */
+  projects: readonly { id: string; name: string; path: string }[];
   busy: boolean;
   /** The refusal's words, or null. */
   error: string | null;
@@ -47,16 +48,18 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
   onPhoto: () => void;
   onSave: () => void;
   onDelete: () => void;
-  onClose: () => void;
+  /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go. */
+  onBack: () => void;
   onAgentSettings: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
+  // A new bot starts from its name, and `이름 바꾸기` with its name selected; `⚙` takes no keyboard of its own.
   useEffect(() => {
-    if (!open || !rename) return;
-    const frame = requestAnimationFrame(() => name.current?.select());
+    if (bot && !rename) return;
+    const frame = requestAnimationFrame(() => (rename ? name.current?.select() : name.current?.focus()));
     return () => cancelAnimationFrame(frame);
-  }, [open, rename]);
+  }, [bot === null, rename]);
   const set = (part: Partial<BotDraft>) => onDraft({ ...draft, ...part });
   const look = draft.look ?? botLook(draft.name.trim() || bot?.name || "");
   const photo = draft.photo.kind === "new" ? { url: draft.photo.url } : draft.photo.kind === "keep" && bot?.photo && draft.look === (bot.look_picked ? bot.look : null) ? { stored: bot.photo } : null;
@@ -67,13 +70,11 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
   const chars = [...draft.name].length;
   const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort };
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
+  const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
-      <DialogContent showCloseButton initialFocus={rename ? "container" : "first"} className="w-(--size-add-device-sheet-w)" data-bot-settings={bot ? "edit" : "create"}>
-        <DialogHeader>
-          <DialogTitle>{bot ? t("deskBots.settings.editTitle", { name: bot.name }) : t("deskBots.settings.createTitle")}</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="flex flex-col gap-md">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-body" aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
+      <GlanceCrumb title={title} onBack={onBack} />
+      <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-md py-md">
           <section className="flex flex-col gap-sm" aria-label={t("deskBots.settings.nameFace")}>
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.nameFace")}</span>
             <div className="flex items-center gap-sm">
@@ -134,11 +135,16 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
               <SelectContent>
                 <SelectItem value={NO_PROJECT}>{t("deskBots.settings.projectNone")}</SelectItem>
                 <SelectSeparator />
-                {projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
+                {projects.map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    <span className="shrink-0">{project.name}</span>
+                    <span className="min-w-0 truncate text-caption text-muted-foreground">{project.path}</span>
+                  </SelectItem>
+                ))}
                 {gone && draft.project === gone.id ? <SelectItem value={gone.id} disabled>{gone.name}</SelectItem> : null}
               </SelectContent>
             </Select>
-            {gone && draft.project === gone.id ? <Note tone="warn" data-bot-settings-project-gone="true">{t("deskBots.settings.projectGone", { name: gone.name })}</Note> : <Note>{t("deskBots.settings.projectNote")}</Note>}
+            {gone && draft.project === gone.id ? <Note tone="warn" data-bot-settings-project-gone="true">{t("deskBots.settings.projectGone")}</Note> : <Note>{t("deskBots.settings.projectNote")}</Note>}
           </section>
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.words")}</span>
@@ -152,17 +158,16 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
             <Switch checked={draft.memory} onCheckedChange={(memory) => set({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
           </section>
           {error ? <Note tone="error" data-bot-settings-error="true">{error}</Note> : null}
-        </DialogBody>
-        <DialogFooter className={bot ? "justify-between" : undefined}>
+      </div>
+      <div className={cn("flex shrink-0 items-center gap-sm border-t border-border px-md py-sm", bot ? "justify-between" : "justify-end")}>
           {bot ? (
             isDefault
               ? <span className="text-caption text-muted-foreground opacity-(--opacity-disabled)" data-bot-settings-delete="unavailable">{t("deskBots.menu.defaultKept")}</span>
               : <Button variant="text" size="inline" className="text-destructive" onClick={onDelete} data-bot-settings-delete="true">{t("deskBots.settings.delete")}</Button>
           ) : null}
           <Button disabled={busy} onClick={onSave} data-bot-settings-save="true">{busy ? t("deskBots.settings.saving") : bot ? t("deskBots.settings.save") : t("deskBots.settings.create")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
   );
 }
 

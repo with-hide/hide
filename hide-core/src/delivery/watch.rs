@@ -1738,6 +1738,7 @@ mod tests {
             handed: false,
             handed_at_unix_ms: None,
             from: None,
+            sent_to: None,
             to: None,
             immediate: false,
             forced: false,

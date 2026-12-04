@@ -22,7 +22,6 @@ import {
 } from "./search";
 import { checkoutPlaces } from "./navigation";
 import type { Checkout, SnapshotRest, Workspace } from "./snapshot";
-import type { Screen } from "./ui";
 
 /** One checkout's group: its head and the rows under it, in the order they are drawn. */
 export type RelationGroup = { head: SearchEntry; rows: SearchEntry[] };
@@ -58,10 +57,9 @@ function group(scope: SearchDevice, workspace: Workspace, checkout: Checkout, fr
  * An agent's are its checkout's issues, its checkout's group with its pull
  * request and lineage, and a group for each other checkout it delegated work
  * to; a checkout's are its issues, itself and its pull request; a pull
- * request's or an issue's are those of the checkouts that carry it. `anchor`
- * marks the agent the operator is in front of with the `here` tag.
+ * request's or an issue's are those of the checkouts that carry it.
  */
-export function relationsOf(rest: SnapshotRest | null, target: RelationTarget, t: TFunction<"translation">, anchor = false): Relations | null {
+export function relationsOf(rest: SnapshotRest | null, target: RelationTarget, t: TFunction<"translation">): Relations | null {
   if (!rest) return null;
   const front = frontDeviceId(rest);
   const scopes = searchDevices(rest);
@@ -82,7 +80,7 @@ export function relationsOf(rest: SnapshotRest | null, target: RelationTarget, t
           const entry = agentEntry(scope, agent, places.get(row.pane_id) ?? null, front, t);
           const parent = row.caption_parent ? byPane.get(row.caption_parent) : null;
           if (parent === undefined) throw new Error(`Missing relation parent: ${row.caption_parent}`);
-          const tag = row.tag === "here" && !anchor ? null : row.tag;
+          const tag = row.tag === "parent" ? row.tag : null;
           return { ...entry, depth: row.depth, ...(tag ? { tag } : {}), ...(parent ? { subtitle: `↑ ${parent.identity_label} · ${entry.subtitle}` } : {}) };
         });
         return group(scope, workspace, checkout, front, rows, t);
@@ -125,24 +123,4 @@ export function relationsOf(rest: SnapshotRest | null, target: RelationTarget, t
 /** Every row of `relations` in the order it is drawn: issues, then each group's head and rows. */
 export function relationRows(relations: Relations): SearchEntry[] {
   return [...relations.issues, ...relations.groups.flatMap((entry) => [entry.head, ...entry.rows])];
-}
-
-/**
- * What is in front, as the thing ⌘K's empty list relates to (PRD B2, B5, B7):
- * an agent pane when the keyboard is in one, else the Workspace's checkout,
- * and nothing on a screen that has no thing in front.
- */
-export function frontTarget(
-  rest: SnapshotRest | null,
-  screen: Screen["kind"] | "overview" | null,
-  over: boolean,
-  focusedPaneId: string | null,
-  fromAgent: boolean,
-  frontCheckoutId: string | null,
-): RelationTarget | null {
-  if (!rest || over || screen !== "workspace") return null;
-  if (fromAgent && focusedPaneId && searchDevices(rest).some((scope) => scope.agents.some((agent) => agent.pane_id === focusedPaneId))) {
-    return { kind: "agent", paneId: focusedPaneId };
-  }
-  return frontCheckoutId ? { kind: "checkout", checkoutId: frontCheckoutId } : null;
 }

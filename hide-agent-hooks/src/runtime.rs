@@ -52,6 +52,42 @@ macro_rules! intent_table {
     };
 }
 
+/// The start text for a caller of `$caller`'s kind (`pane` or `seat`),
+/// from the one list of lines both are made of: a part marked `pane` names
+/// what only an agent in a pane has (its checkout, a pane beside it, a diff
+/// shown beside it), and a Hide Bot seat's agent, which has none, is not
+/// told it (ADR 0068).
+macro_rules! start_text {
+    ($caller:ident) => {
+        concat!(
+            "Inside Hide, read more when you need it:\n",
+            "- `hide guide <topic>` prints one part of the guide to working in Hide, such as `agents`, `letters`, `panes`, `operators-screen`, `automations` or `devices`; `hide guide` lists every topic.\n",
+            start_text!(@pane $caller "- `hide checkout show` shows this checkout and the commands this pane may run.\n"),
+            "- `hide --help` lists the topics, and `hide <topic> --help` prints one topic's commands.\n",
+            "- `hide session list` lists this Project's sessions, and `hide session show <id>` reads one.\n",
+            "- `hide memory show <id>` reads a Project Memory card in full, and `hide memory search <words>` finds others.\n",
+            "| The operator asks | Run |\n",
+            "| --- | --- |\n",
+            "| show a file",
+            start_text!(@pane $caller ", a diff"),
+            " or a page, or you made one for them to look at | `hide file open <path>`",
+            start_text!(@pane $caller ", `hide diff open <path>`"),
+            " or `hide browser open <url-or-path>`, as soon as it is ready and without asking, then say in one line what you opened; never the system opener (`open`, `xdg-open`, `start`) |\n",
+            start_text!(@pane $caller "| an agent beside you | `hide agent spawn --beside …`; read `hide guide agents` before your first spawn |\n"),
+            "| hand work to an agent and collect its result | `hide agent spawn --parent here …` |\n",
+            "| tell another agent something | `hide letter send <agent> …`, never by typing into its pane |\n",
+            "| complex work: planning or review first, several PRs or parallel work, another agent reviewing | first ask in one line: Shall I run this as a mission, or do it directly? A mission is `hide mission help` |\n",
+            "| Hide itself misbehaves | `hide issue help` |"
+        )
+    };
+    (@pane pane $line:literal) => {
+        $line
+    };
+    (@pane seat $line:literal) => {
+        ""
+    };
+}
+
 /// What a session start gives every agent inside Hide besides the core's
 /// answer: where to read more when it needs it, and the few requests the
 /// operator makes most, each with its command. It is short on purpose:
@@ -59,21 +95,42 @@ macro_rules! intent_table {
 /// more to a file and gives the model only its first 2,000, so every rule
 /// the agent needs only sometimes lives in `hide guide <topic>`, and the
 /// operator's global instruction and the Project Memory index come before
-/// this ([`session_start_context`]).
-pub const START_CONTEXT: &str = "Inside Hide, read more when you need it:\n\
-- `hide guide <topic>` prints one part of the guide to working in Hide, such as `agents`, `letters`, `panes`, `operators-screen`, `automations` or `devices`; `hide guide` lists every topic.\n\
-- `hide checkout show` shows this checkout and the commands this pane may run.\n\
-- `hide --help` lists the topics, and `hide <topic> --help` prints one topic's commands.\n\
-- `hide session list` lists this Project's sessions, and `hide session show <id>` reads one.\n\
-- `hide memory show <id>` reads a Project Memory card in full, and `hide memory search <words>` finds others.\n\
-| The operator asks | Run |\n\
-| --- | --- |\n\
-| show a file, a diff or a page, or you made one for them to look at | `hide file open <path>`, `hide diff open <path>` or `hide browser open <url-or-path>`, as soon as it is ready and without asking, then say in one line what you opened; never the system opener (`open`, `xdg-open`, `start`) |\n\
-| an agent beside you | `hide agent spawn --beside …`; read `hide guide agents` before your first spawn |\n\
-| hand work to an agent and collect its result | `hide agent spawn --parent here …` |\n\
-| tell another agent something | `hide letter send <agent> …`, never by typing into its pane |\n\
-| complex work: planning or review first, several PRs or parallel work, another agent reviewing | first ask in one line: Shall I run this as a mission, or do it directly? A mission is `hide mission help` |\n\
-| Hide itself misbehaves | `hide issue help` |";
+/// this ([`session_start_context`]). This is a pane's; a Hide Bot seat gets
+/// [`SEAT_START_CONTEXT`] ([`start_context`]).
+pub const START_CONTEXT: &str = start_text!(pane);
+
+/// [`START_CONTEXT`] without its pane-only lines, for a Hide Bot seat's
+/// agent (ADR 0068).
+pub const SEAT_START_CONTEXT: &str = start_text!(seat);
+
+/// Who a session start's text is for: an agent in a Hide pane, or a Hide
+/// Bot seat's agent, which has no pane (ADR 0068). An agent outside both
+/// reads as a pane's, as every start did before seats.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Caller {
+    Pane,
+    Seat,
+}
+
+impl Caller {
+    /// This process's: a seat when [`crate::pane::in_seat`] says it runs in
+    /// one.
+    pub fn current() -> Self {
+        if crate::pane::in_seat() {
+            Self::Seat
+        } else {
+            Self::Pane
+        }
+    }
+}
+
+/// The start text `caller` gets.
+pub fn start_context(caller: Caller) -> &'static str {
+    match caller {
+        Caller::Pane => START_CONTEXT,
+        Caller::Seat => SEAT_START_CONTEXT,
+    }
+}
 
 /// The characters a session start's whole context keeps at most, the one
 /// string the hook prints with everything in it: under the 10,000 or so
@@ -109,7 +166,8 @@ pub fn workspace_note(checkout_path: &str) -> String {
 /// A session start's whole context, the one string the hook prints: first
 /// the parts whose length is fixed or capped, the operator's global
 /// instruction and the Project Memory index (each only when the core
-/// answered with it) and [`START_CONTEXT`], then the parts whose length
+/// answered with it) and the start text `caller` gets ([`start_context`]),
+/// then the parts whose length
 /// follows their input, the Workspace note of a live pane
 /// ([`workspace_note`]) and the Project's open sessions. Every agent with a
 /// session-start route gets this text.
@@ -123,6 +181,7 @@ pub fn workspace_note(checkout_path: &str) -> String {
 /// with every part at its cap and the longest checkout path a request
 /// takes).
 pub fn session_start_context(
+    caller: Caller,
     global: Option<&str>,
     memory: Option<&str>,
     sessions: Option<&str>,
@@ -135,10 +194,11 @@ pub fn session_start_context(
     let compose = |start: &str, workspace: Option<&str>, sessions: Option<&str>| {
         joined([global, memory, Some(start), workspace, sessions])
     };
+    let start = start_context(caller);
     [
-        (START_CONTEXT, workspace, sessions),
-        (START_CONTEXT, workspace, sessions_left_out),
-        (START_CONTEXT, workspace_left_out, sessions_left_out),
+        (start, workspace, sessions),
+        (start, workspace, sessions_left_out),
+        (start, workspace_left_out, sessions_left_out),
     ]
     .into_iter()
     .map(|(start, workspace, sessions)| compose(start, workspace, sessions))
@@ -194,8 +254,8 @@ pub fn hook_stdout(runtime: AgentRuntime, event: HookEvent) -> Option<String> {
 
 /// The runtime's envelope for `event` with `context`: at `SessionStart` the
 /// whole start context, as [`session_start_context`] composed it, and
-/// [`START_CONTEXT`] alone when the core gave nothing; at a prompt, the
-/// context itself.
+/// the start text this process's caller gets alone when the core gave
+/// nothing; at a prompt, the context itself.
 pub fn hook_stdout_with_context(
     runtime: AgentRuntime,
     event: HookEvent,
@@ -204,7 +264,7 @@ pub fn hook_stdout_with_context(
     let additional_context = match event {
         HookEvent::SessionStart => match memory_context {
             Some(context) if !context.is_empty() => context.to_owned(),
-            _ => START_CONTEXT.to_owned(),
+            _ => start_context(Caller::current()).to_owned(),
         },
         HookEvent::UserPromptSubmit => memory_context.filter(|value| !value.is_empty())?.to_owned(),
         HookEvent::SubagentStart
@@ -740,12 +800,43 @@ mod tests {
         );
     }
 
+    /// ADR 0068: a Hide Bot seat's start text is a pane's less what only a
+    /// pane has: its checkout, a pane beside it and a diff shown beside it;
+    /// and its whole start is made the same way.
+    #[test]
+    fn a_seat_s_start_text_is_a_pane_s_without_the_pane_s_own_parts() {
+        let expected = START_CONTEXT
+            .lines()
+            .filter(|line| !line.contains("`hide checkout show`") && !line.contains("--beside"))
+            .map(|line| {
+                line.replace("show a file, a diff or a page", "show a file or a page")
+                    .replace(
+                        "`hide file open <path>`, `hide diff open <path>` or",
+                        "`hide file open <path>` or",
+                    )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(SEAT_START_CONTEXT, expected);
+        for pane_only in ["checkout show", "--beside", "diff open", "a diff"] {
+            assert!(START_CONTEXT.contains(pane_only), "{pane_only}");
+            assert!(!SEAT_START_CONTEXT.contains(pane_only), "{pane_only}");
+        }
+        assert_eq!(start_context(Caller::Pane), START_CONTEXT);
+        assert_eq!(start_context(Caller::Seat), SEAT_START_CONTEXT);
+        assert_eq!(
+            session_start_context(Caller::Seat, Some("<global/>\n"), None, None, None),
+            format!("<global/>\n\n{SEAT_START_CONTEXT}")
+        );
+    }
+
     /// The operator's instruction, the Memory index and the start text come
     /// first, then the Workspace note and the open sessions, and a part
     /// left out leaves no gap.
     #[test]
     fn a_session_start_reads_the_global_instruction_and_memory_first() {
         let context = session_start_context(
+            Caller::Pane,
             Some("<global/>\n"),
             Some("<memory/>\n"),
             Some("<sessions/>\n"),
@@ -755,9 +846,18 @@ mod tests {
             context,
             format!("<global/>\n\n<memory/>\n\n{START_CONTEXT}\n\n<workspace/>\n\n<sessions/>\n")
         );
-        assert_eq!(session_start_context(None, None, None, None), START_CONTEXT);
         assert_eq!(
-            session_start_context(None, Some(""), Some("<sessions/>\n"), Some("")),
+            session_start_context(Caller::Pane, None, None, None, None),
+            START_CONTEXT
+        );
+        assert_eq!(
+            session_start_context(
+                Caller::Pane,
+                None,
+                Some(""),
+                Some("<sessions/>\n"),
+                Some("")
+            ),
             format!("{START_CONTEXT}\n\n<sessions/>\n")
         );
     }
@@ -772,7 +872,13 @@ mod tests {
         let sessions = format!("<sessions>{}</sessions>\n", "s".repeat(3_000));
         let workspace = workspace_note(&"w".repeat(1_000));
         let start = |memory: &str, workspace: &str, sessions: Option<&str>| {
-            session_start_context(Some(&global), Some(memory), sessions, Some(workspace))
+            session_start_context(
+                Caller::Pane,
+                Some(&global),
+                Some(memory),
+                sessions,
+                Some(workspace),
+            )
         };
         assert_eq!(
             start(&memory, &workspace, Some(&sessions)),
@@ -794,7 +900,7 @@ mod tests {
         );
         // Nothing stands in for a part there was none of.
         assert_eq!(
-            session_start_context(Some(&global), Some(&memory), None, None),
+            session_start_context(Caller::Pane, Some(&global), Some(&memory), None, None),
             format!("{global}\n{memory}\n{START_LEFT_OUT}")
         );
         // The first-prompt route of Pi and omp keeps its sessions

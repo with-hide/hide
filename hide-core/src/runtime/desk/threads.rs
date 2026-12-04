@@ -20,8 +20,8 @@ use super::worker::Order;
 use crate::delivery::Actor;
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
-    MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadProject, ThreadSpawned, ThreadStore,
-    ThreadsMigrated, ThreadsRestored,
+    MAX_THREAD_PROJECTS, MAX_THREADS, Recorded, ThreadBody, ThreadIndex, ThreadLine, ThreadProject,
+    ThreadSpawned, ThreadStore, ThreadsMigrated, ThreadsRestored,
 };
 use crate::model::{
     DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity,
@@ -36,6 +36,19 @@ pub(super) const TITLE_CHARS: usize = 120;
 /// New posts that may wait for a seat; the next is refused
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
+
+/// The catalog's project ids at one record, read by [`GoneProjects::holds`].
+pub(super) struct GoneProjects {
+    listed: HashSet<String>,
+}
+
+impl GoneProjects {
+    /// Whether project `id` is one of this machine's the catalog no longer
+    /// lists; a device's never is.
+    pub(super) fn holds(&self, id: &str) -> bool {
+        !crate::address::is_device_scoped(id) && !self.listed.contains(id)
+    }
+}
 
 /// Every thread, by number, oldest first.
 pub(super) struct Threads {
@@ -96,10 +109,10 @@ pub(super) struct ThreadCard<'a> {
 pub(super) struct ThreadSessionsRead {
     facts: BTreeMap<u64, SpawnedFacts>,
     seen: Vec<(u64, String, NamedSession)>,
-    /// The registered project each session's card names now, where its
-    /// line holds another (D-14, B10); none for a session cancelled while
-    /// it waited, which went nowhere.
-    placed: Vec<(u64, String, Option<ThreadProject>)>,
+    /// The registered project a session's card names once it left the seat
+    /// line, where its thread does not record it yet (D-14, B10): a session
+    /// still waiting may yet be cancelled and go nowhere.
+    placed: Vec<(u64, ThreadProject)>,
 }
 
 impl Default for Threads {
@@ -367,13 +380,15 @@ impl Threads {
     }
 
     /// Keeps the session each thread's started session runs now (D-28), so
-    /// its tab finds that session's row once the ledger no longer names it;
-    /// the index is saved once when any moved.
+    /// its tab finds that session's row once the ledger no longer names it,
+    /// and records the projects they went to; the index is saved once when
+    /// any moved. Whether a thread's projects moved, which its row shows.
     fn sessions_seen(
         &mut self,
         seen: Vec<(u64, String, NamedSession)>,
-        placed: Vec<(u64, String, Option<ThreadProject>)>,
-    ) {
+        placed: Vec<(u64, ThreadProject)>,
+        gone: impl Fn(&str) -> bool,
+    ) -> bool {
         let mut moved = false;
         for (number, intent, session) in seen {
             let Some(spawned) = self.spawned_mut(number, &intent) else {
@@ -385,20 +400,65 @@ impl Threads {
             }
         }
         // Where a session went is on its thread's row, so a thread whose
-        // project moved moves its `rev` (B10).
-        for (number, intent, project) in placed {
-            let Some(spawned) = self.spawned_mut(number, &intent) else {
-                continue;
-            };
-            if spawned.project != project {
-                spawned.project = project;
-                moved = true;
-                self.bump(number);
+        // projects moved moves its `rev` (B10).
+        let mut placed_any = false;
+        for (number, project) in placed {
+            if self.record_project_unsaved(number, project, &gone) {
+                placed_any = true;
             }
         }
+        if moved || placed_any {
+            self.save_index();
+        }
+        placed_any
+    }
+
+    /// Records that thread `number` worked in `project` (operator decision
+    /// 2026-12-04), saved with the index; whether its line changed.
+    pub(super) fn record_project(
+        &mut self,
+        number: u64,
+        project: ThreadProject,
+        gone: impl Fn(&str) -> bool,
+    ) -> bool {
+        let moved = self.record_project_unsaved(number, project, gone);
         if moved {
             self.save_index();
         }
+        moved
+    }
+
+    /// The one record of a thread's project ([`ThreadLine::record_project`]):
+    /// a line full at [`MAX_THREAD_PROJECTS`] that dropped a gone project or
+    /// left the new one out says so in the diagnostic log, once a line for
+    /// the second, and its row carries `projects_cut` (review round 1, O1).
+    fn record_project_unsaved(
+        &mut self,
+        number: u64,
+        project: ThreadProject,
+        gone: impl Fn(&str) -> bool,
+    ) -> bool {
+        let Some(line) = self.lines.get_mut(&number) else {
+            return false;
+        };
+        let id = project.id.clone();
+        let recorded = line.record_project(project, gone);
+        match &recorded {
+            Recorded::Replaced { dropped } => crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_project_dropped",
+                "thread": number, "project": id, "dropped": dropped.id, "cap": MAX_THREAD_PROJECTS,
+            })),
+            Recorded::Full { first: true } => crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_projects_full",
+                "thread": number, "project": id, "cap": MAX_THREAD_PROJECTS,
+            })),
+            Recorded::Added | Recorded::Already | Recorded::Full { first: false } => {}
+        }
+        let moved = recorded.moved();
+        if moved {
+            self.bump(number);
+        }
+        moved
     }
 
     fn spawned_mut(&mut self, number: u64, intent: &str) -> Option<&mut ThreadSpawned> {
@@ -844,20 +904,27 @@ impl Runtime {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
                 };
-                // The registered project its card names; a session that
-                // starts in no registered project names none, and one
-                // cancelled while it waited went nowhere (D-14, B10).
-                let project = (found.card.state != DeskJobState::Cancelled)
-                    .then(|| {
-                        let id = found.card.project.workspace_id.clone()?;
-                        Some(ThreadProject {
-                            id,
+                // The registered project its card names once it left the
+                // seat line, recorded once and kept (D-14, B10): a session
+                // that starts in no registered project names none, one
+                // still waiting may be cancelled and go nowhere, and a card
+                // that no longer names its project (removed from Hide)
+                // takes nothing off the record.
+                let started = !matches!(
+                    found.card.state,
+                    DeskJobState::Queued | DeskJobState::Cancelled
+                );
+                if started
+                    && let Some(id) = &found.card.project.workspace_id
+                    && !line.holds_project(id)
+                {
+                    placed.push((
+                        line.number,
+                        ThreadProject {
+                            id: id.clone(),
                             label: found.card.project.label.clone(),
-                        })
-                    })
-                    .flatten();
-                if spawned.project != project {
-                    placed.push((line.number, spawned.intent.clone(), project));
+                        },
+                    ));
                 }
                 // A session the thread keeps asks the thread, not the
                 // operator: its thread's own line says when it calls them
@@ -912,8 +979,16 @@ impl Runtime {
     /// saved, and when what a thread's sessions do moved, its row moves and
     /// the section is composed again.
     pub(super) fn desk_take_thread_sessions(&mut self, read: ThreadSessionsRead) {
-        self.desk.threads.sessions_seen(read.seen, read.placed);
-        if self.desk.threads.read_spawned(read.facts) {
+        // Read only when a session brings a project a line lacks, which is
+        // rare; a pass with none reads nothing more.
+        let gone = (!read.placed.is_empty()).then(|| self.desk_gone_projects());
+        let placed = self
+            .desk
+            .threads
+            .sessions_seen(read.seen, read.placed, |id| {
+                gone.as_ref().is_some_and(|gone| gone.holds(id))
+            });
+        if self.desk.threads.read_spawned(read.facts) || placed {
             self.compose_desk_threads();
         }
     }
@@ -947,6 +1022,44 @@ impl Runtime {
         }
     }
 
+    /// Records that thread `thread` worked in the catalog's project
+    /// `workspace_id` (a file its bot opened there), once; its row moves
+    /// when that is new.
+    pub(super) fn desk_thread_worked_in(&mut self, thread: u64, workspace_id: &str) {
+        let Some(workspace) = self
+            .catalog_workspaces()
+            .find(|workspace| workspace.id == workspace_id)
+        else {
+            return;
+        };
+        let project = ThreadProject {
+            id: workspace.id.clone(),
+            label: workspace.label.clone(),
+        };
+        let gone = self.desk_gone_projects();
+        if self
+            .desk
+            .threads
+            .record_project(thread, project, |id| gone.holds(id))
+        {
+            self.compose_desk_threads();
+        }
+    }
+
+    /// Which projects Hide knows are gone (review round 1, O1), read once
+    /// for a record: one of this machine's that its catalog, built from the
+    /// registrations it reads at launch, no longer lists. A device's
+    /// (`remote:<device>:project:…`, see `node_migration`) never is, since
+    /// its list is away while the device is.
+    pub(super) fn desk_gone_projects(&self) -> GoneProjects {
+        GoneProjects {
+            listed: self
+                .catalog_workspaces()
+                .map(|workspace| workspace.id.clone())
+                .collect(),
+        }
+    }
+
     /// The facts of thread `thread` alone.
     pub(super) fn desk_thread_facts_of(&self, thread: u64) -> Facts {
         self.desk_all_thread_facts()
@@ -974,13 +1087,14 @@ impl Runtime {
             summary: line.summary().map(str::to_owned),
             replies: line.replies,
             projects: line
-                .projects()
-                .into_iter()
+                .projects
+                .iter()
                 .map(|project| DeskThreadProject {
                     id: project.id.clone(),
                     label: project.label.clone(),
                 })
                 .collect(),
+            projects_cut: line.projects_cut,
             sessions: u32::try_from(line.spawned.len())
                 .unwrap_or(u32::MAX)
                 .saturating_sub(facts.spawned_cancelled),
@@ -1124,6 +1238,15 @@ impl Runtime {
     /// The newest threads but `thread`, which a new session of it is told
     /// of (D-04): each one's state, title and last reply's line, cut by the
     /// guide.
+    /// Whether one of bot `bot`'s threads records project `id`, the record
+    /// being the one owner of where a thread worked, a removed project too.
+    pub(super) fn desk_bot_records_project(&self, bot: &str, id: &str) -> bool {
+        self.desk
+            .threads
+            .lines()
+            .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
+    }
+
     pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
@@ -1630,6 +1753,23 @@ mod tests {
     use crate::desk::AdapterId;
     use crate::desk::thread_store::ThreadStopped;
 
+    /// Review round 1, O1: only a project of this machine that the catalog
+    /// no longer lists is gone; a device's, whose list is away while the
+    /// device is, never is, and one still listed is not.
+    #[test]
+    fn only_this_machine_s_project_the_catalog_no_longer_lists_is_gone() {
+        let gone = GoneProjects {
+            listed: HashSet::from(["ws-app".to_owned(), "remote:mini:project:p".to_owned()]),
+        };
+        assert!(gone.holds("ws-removed"));
+        assert!(!gone.holds("ws-app"));
+        assert!(!gone.holds("remote:mini:project:p"));
+        assert!(
+            !gone.holds("remote:away:project:q"),
+            "a device not connected lists nothing"
+        );
+    }
+
     fn line(number: u64) -> ThreadLine {
         ThreadLine {
             number,
@@ -1642,6 +1782,7 @@ mod tests {
             model: None,
             effort: None,
             session: None,
+            guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),
             text_cut: false,
             files: 0,
@@ -1649,6 +1790,8 @@ mod tests {
             preview: None,
             replies: 0,
             spawned: Vec::new(),
+            projects: Vec::new(),
+            projects_cut: false,
             last_reply: None,
             last_reply_at_ms: None,
             seen: 0,

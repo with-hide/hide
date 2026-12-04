@@ -2,19 +2,20 @@ import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
+import { botTileDot } from "../deskBots";
 import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
 /** One bot's tile: the bot, and what its one dot reads (B2; operator 2026-12-04), 내 차례 before unread before at work. */
-export type BotTile = { bot: DeskBot; unread: boolean; turn: boolean; working: boolean };
+export type BotTile<Bot = DeskBot> = { bot: Bot; unread: boolean; turn: boolean; working: boolean };
 
 export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delete";
 
 /**
  * The sidebar's bot section (PRD Hide Bot 2 D-07, B1-B6, B12): under the tool rows and over the 프로젝트 | 태스크 |
- * PR switch, a head that folds it to the head alone and a `+` that opens the bot settings window to make one, then a
+ * PR switch, a head that folds it to the head alone and a `+` that opens a new bot's settings at the room's right, then a
  * tile per bot, its face and its name in up to two lines, as many columns as the width holds. A tile carries no
  * state words, only its dot; the one in front is selected, and pressing it again leaves Hide Bot. `off` is why the device in front has no bots here (an
  * SSH device's sidebar), drawn dimmed with that reason. Drawn from props, so a test renders it without the stores.
@@ -59,7 +60,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
         {tiles.map((tile) => {
           const { bot } = tile;
-          const dot = tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
+          const dot = botTileDot(tile);
           const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : dot === "working" ? t("deskBots.working", { name: bot.name }) : bot.name;
           return (
             <EntryContextMenu key={bot.id} asChild label={bot.name} items={() => menu(bot)} onSelect={(action) => onAction(bot.id, action)} disabled={reason !== null}>

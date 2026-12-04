@@ -95,12 +95,7 @@ impl Runtime {
         let state = self.agent_definitions.as_ref()?;
         // This machine's engine, and every device's on the core's own
         // engine, start and read agents by the same definitions.
-        let engines: Vec<_> = self
-            .live
-            .iter()
-            .map(|live| std::sync::Arc::clone(&live.engine))
-            .chain(self.own_device_engines())
-            .collect();
+        let engines = self.every_engine();
         (!engines.is_empty()).then(|| (engines, std::sync::Arc::new(state.catalog.clone())))
     }
 

@@ -35,6 +35,7 @@ import {
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
+import { useAppNotices } from "./useAppNotices";
 import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
@@ -48,6 +49,7 @@ import { ComputerChoice, GatheredList, useConnectableHosts, type Watch } from ".
 
 export function App() {
   const demo = usePhone((s) => s.demo);
+  useAppNotices(!demo);
   if (!demo) return <Screens />;
   // The bar sits over the screen the sample host draws, which scrolls beneath it as it does alone.
   return (
@@ -175,11 +177,12 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
   const offered = deviceConnect ?? open?.deviceConnect === true;
   const computers = offered && hosted && open && hosts && hosts.length > 1 ? hosts : null;
-  // A notice of a line that is no agent's stands while its own frame lists it (PRD Hide Bot 2 B37).
+  // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
+  // agent's while the list left agents out.
   const listed = usePhone((s) => JSON.stringify(ownListed(s)));
   useEffect(() => {
-    if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed);
-  }, [groups, connected, listed]);
+    if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed, omitted === 0);
+  }, [groups, connected, listed, omitted]);
   const dim = unreachable && !connected;
   return (
     <main className="flex min-h-full flex-col">

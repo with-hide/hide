@@ -23,7 +23,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hide_agent_adapter::definition::{Asks, Catalog, Definition, Source};
+use hide_agent_adapter::definition::{Asks, Catalog, Definition, Screen, Source};
 use hide_agent_hooks::hook_request::ExecProcess;
 use hide_node_link::holders::{
     ForegroundProgram, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules, ScreenState,
@@ -140,27 +140,46 @@ pub(super) fn screen_rules(definition: &Definition) -> Option<ScreenRules> {
             })),
         }
     };
-    if let Some(screen) = &definition.screen {
+    for screen in screen_definitions(definition) {
         push(&screen.rules, &screen.source);
-    }
-    // The built-in rules stand behind the operator's, for a holder whose
-    // evaluator is too old for theirs.
-    if definition
-        .screen
-        .as_ref()
-        .is_some_and(|screen| screen.source != Source::Builtin)
-    {
-        let base = definition.based_on.as_deref().unwrap_or(&definition.id);
-        if let Some(builtin) = hide_agent_adapter::definition::builtin(base)
-            && let Some(screen) = &builtin.screen
-        {
-            push(&screen.rules, &screen.source);
-        }
     }
     (!sets.is_empty()).then(|| ScreenRules {
         agent: definition.id.clone(),
         sets,
     })
+}
+
+/// The built-in rules stand behind the operator's for an older holder.
+fn screen_definitions(definition: &Definition) -> impl Iterator<Item = &Screen> {
+    let fallback = definition.screen.as_ref().and_then(|screen| {
+        if screen.source == Source::Builtin {
+            return None;
+        }
+        let base = definition.based_on.as_deref().unwrap_or(&definition.id);
+        hide_agent_adapter::definition::builtin(base)?
+            .screen
+            .as_ref()
+    });
+    definition.screen.iter().chain(fallback)
+}
+
+/// The holder names the rule it matched. Where both rule sets give that id
+/// a meaning, only infer a blocker if neither declares a visible prompt.
+fn inferred_screen_blocker(screen: &ScreenRead, definition: Option<&Definition>) -> bool {
+    let ScreenRead::Read {
+        state: ScreenState::Blocked,
+        rule: Some(id),
+    } = screen
+    else {
+        return false;
+    };
+    let mut matching = definition
+        .into_iter()
+        .flat_map(screen_definitions)
+        .flat_map(|screen| screen.rules.rules())
+        .filter(|rule| rule.id == *id && rule.state == Some(hide_screen_rules::State::Blocked));
+    matching.next().is_some_and(|rule| !rule.visible_blocker)
+        && matching.all(|rule| !rule.visible_blocker)
 }
 
 /// The words a start of `definition` types: its program, its `[start]`
@@ -359,7 +378,9 @@ pub(super) struct Live {
     /// and kept through a read the holder could not make.
     pub(super) asks: Option<Asks>,
     pub(super) status: Status,
-    /// One more each time its status changed, from the engine's own count.
+    /// Blocked by a fallback rule without a visible prompt or a program report.
+    pub(super) inferred_blocker: bool,
+    /// One more each time its state or blocker evidence changed.
     pub(super) seq: u64,
     /// The sequence its current stop finished work at, while it rests after
     /// working.
@@ -633,6 +654,9 @@ impl PaneLive {
 pub(super) struct Applied {
     /// The session as a snapshot projects it moved.
     pub(super) changed: bool,
+    /// An agent's session was named, which is saved before anyone hears of
+    /// it ([`super::store::SaveSignal::changed_now`]).
+    pub(super) session_named: bool,
     /// The pane's holder is due another agent's rules (or none).
     pub(super) rules_for: Option<Option<String>>,
     /// A start of this agent kind settled while the holder could not say
@@ -823,12 +847,16 @@ pub(super) fn apply(
             applied.changed |= current.live.started.is_some();
         }
         let screen_status = status_of(&facts.screen, current.live.status);
+        let reported = reported_status(facts, &current.kind, current.live.status);
+        let inferred_blocker = screen_status == Status::Blocked
+            && reported != Some(Status::Blocked)
+            && inferred_screen_blocker(&facts.screen, known);
         // Some visible setup and selection menus have no explicit blocked
         // report. Keep their input gate even when the program reports ready.
         let mut status = if screen_status == Status::Blocked {
             Status::Blocked
         } else {
-            reported_status(facts, &current.kind, current.live.status).unwrap_or(screen_status)
+            reported.unwrap_or(screen_status)
         };
         // A screen no rules read never says the agent rests, so once its
         // program takes input it reads idle, and its integration's turns say
@@ -849,13 +877,14 @@ pub(super) fn apply(
         {
             current.live.settles_from = Some(now);
         }
-        if status != current.live.status {
+        if status != current.live.status || inferred_blocker != current.live.inferred_blocker {
             *seq += 1;
             current.live.completion = match status {
                 Status::Done => Some(current.live.completion.unwrap_or(*seq)),
                 _ => None,
             };
             current.live.status = status;
+            current.live.inferred_blocker = inferred_blocker;
             current.live.seq = *seq;
             applied.changed = true;
         }
@@ -1299,6 +1328,55 @@ mod tests {
             assert!(agent.launch_pending(Instant::now()), "{reported:?}");
             assert!(!agent.takes_input(Instant::now()), "{reported:?}");
             assert_eq!(applied.settled_unread, None);
+        }
+    }
+
+    #[test]
+    fn a_visible_dialog_or_program_report_replaces_an_inferred_blocker() {
+        let catalog = catalog();
+        let definition = definition(&catalog, "claude-code").unwrap();
+        let rules = &definition.screen.as_ref().unwrap().rules;
+        let facts = |screen, program_state: Option<ProgramState>| {
+            let matched = rules
+                .evaluate(hide_screen_rules::Input::screen(screen))
+                .unwrap();
+            assert_eq!(matched.state, hide_screen_rules::State::Blocked);
+            PaneFacts {
+                foreground: program("claude"),
+                screen: ScreenRead::Read {
+                    state: ScreenState::Blocked,
+                    rule: Some(matched.rule.to_owned()),
+                },
+                program_status: program_state.map(|state| {
+                    Box::new(hide_node_link::holders::ProgramStatus {
+                        app: definition.id.clone(),
+                        state,
+                    })
+                }),
+                ..Default::default()
+            }
+        };
+        let earlier_output =
+            "The log says waiting for permission. The background lookup is still running.";
+        let dialog = concat!(
+            " Bash command\n╌╌╌╌╌╌\n ls\n╌╌╌╌╌╌\n",
+            " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+        );
+        for confirmed in [
+            facts(dialog, None),
+            facts(earlier_output, Some(ProgramState::Blocked)),
+        ] {
+            let mut pane = Pane::new();
+            pane.facts(facts(earlier_output, None));
+            let agent = pane.agent.as_ref().unwrap();
+            assert!(agent.live.inferred_blocker);
+            let inferred_at = agent.live.seq;
+
+            assert!(pane.facts(confirmed).changed);
+            let agent = pane.agent.as_ref().unwrap();
+            assert!(!agent.live.inferred_blocker);
+            assert_eq!(agent.live.status, Status::Blocked);
+            assert!(agent.live.seq > inferred_at);
         }
     }
 

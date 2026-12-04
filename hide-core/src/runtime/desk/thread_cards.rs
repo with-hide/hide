@@ -162,6 +162,7 @@ mod tests {
                         ThreadSession {
                             pane_id: (*pane).to_owned(),
                             machine: "mac".to_owned(),
+                            ..Default::default()
                         },
                     )
                 })

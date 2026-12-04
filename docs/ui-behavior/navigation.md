@@ -68,9 +68,9 @@ A browser tab has no default chord for either, because Chrome keeps both pairs f
 
 ## Search keyboard navigation
 
-Web owner: `web/src/SearchPalette.tsx` (⌘K), `web/src/search.ts`, `web/src/relations.ts`, `web/src/searchDetail.ts`, `web/src/searchGithub.ts`, `web/src/Palette.tsx` (⌘P and the diff palette), `web/src/components/sidebar-header.tsx`; core owner for the GitHub search: `hide-core/src/runtime/issues.rs`.
+Web owner: `web/src/SearchPalette.tsx` (⌘K), `web/src/search.ts`, `web/src/searchStart.ts`, `web/src/recent.ts`, `web/src/relations.ts`, `web/src/searchDetail.ts`, `web/src/searchGithub.ts`, `web/src/Palette.tsx` (⌘P and the diff palette), `web/src/components/sidebar-header.tsx`; core owner for the GitHub search: `hide-core/src/runtime/issues.rs`.
 
-⌘K goes to things; it runs no command except `에이전트 시작…` and `브라우저에서 URL 열기`.
+⌘K finds things to open and offers commands to start a session and open a URL.
 On the web, the Search half of the sidebar's top line, which shows `Search` and the bound chord, opens the same palette Command+K opens, and the query row carries an `Esc` keycap.
 Its own wide layout is a list on the left and the highlighted row's detail on the right, one and a half times the width ⌘P, the shortcut sheet and the start panel share; a dialog under 800 px, too narrow for both, draws the list alone.
 
@@ -88,7 +88,10 @@ After them come the agents the core links to a pull request of that number (its 
 An agent is found by its title, by the name the engine knows it by (`hide agent spawn --name`), by its place and by its state sentence; the core carries that name on the agent row (`given_name` on the wire), on this machine and on a device alike, and leaves it out when the engine has none or has only a name Hide made up from a pane id (a task's `hide-claude-w9j-p52`, a wake's or a fork's), which would print the id the rule below keeps off every row.
 A query holding `:`, as every pane's id does (`w9J:p52`, as Copy name and ID carries it or `$HERDR_PANE_ID` gives it), lists first the agents whose id holds it in its case, on every device, the whole id before longer ones (`:p5` lists `w9J:p5`, then `w9J:p52`); without a `:` no id matches, and no row prints the id.
 Only digits in the query match a number by substring on other rows.
-The rows are `Issues`, `Pull requests`, `Agents`, `Projects`, `Checkouts` and `Devices` (while another device is registered), then `Commands` holding `에이전트 시작…` and `GitHub`; a group stands where its best result ranked and keeps its results in rank order, so grouping never moves the best match off the first row.
+Search groups together its matching issues, pull requests, agents, projects, checkouts, devices, and the start-session command.
+It adds missions over Desk and threads and bots while Hide Bot is on.
+Each of these groups stands where its best result ranked and keeps its results in rank order.
+Matching saved sessions and results from a requested GitHub search follow those groups.
 Search covers every connected device; a result not on the device in front carries that device's chip after its title, and choosing it brings that device forward with it.
 On this computer's own window `Agents` also lists the Needs You and Done rows a connected computer that runs its own Hide told of its own agents (`peerAgentEntry` in `web/src/search.ts`), found by title, place and why it waits as any agent is, and by the pane id that computer knows it by, with that computer's mark and chip, except in Desk's ⌘K, which lists none; choosing one opens it as its row in the sidebar lists does, on that computer's screen with the agent's pane chosen, or that computer's tile in a window that draws no screen of it (`openComputerAgent`, D-78). The other agents that computer runs are not listed, since it tells this one only those rows (`docs/INSTALL.md`, What each system supports).
 An agent row is the agent's status mark, its title, and under it its name, place and state (`observer-instant-pane-topology · hide › main · Working`); a name the title already reads as, ignoring case, or no name at all draws nothing for it; an issue or pull request row carries its number, state and, for a pull request, its CI.
@@ -97,35 +100,49 @@ An agent row is the agent's status mark, its title, and under it its name, place
 Enter opens the address as a browser display in the Workspace in front, in its active View area, as New tab does.
 Pages are drawn by the desktop app, so in a browser tab, and on a screen with no Workspace in front, the row stays listed, dimmed, with the reason under its title, and Enter does nothing.
 
+`스레드` matches a thread by title, exact number, first-post excerpt or the words of its open question, using the window's snapshot.
+A thread result shows its bot's face and tile dot, number and title, bot name and last activity, and Return opens the thread.
+When the thread has an open question, Return focuses its reply box.
+`봇` matches bot names, and Return opens the room.
+Typing filters in-memory bot and thread rows without reading thread bodies or asking for more rows.
+
 ### What an empty query shows
 
-Nothing typed lists what is connected to the thing in front: the issues the thing works on or closes on top, then one group per checkout with a head, the checkout's pull request, and the agent lineage under it.
-The agent the keyboard was in is tagged `여기` and choosing it does nothing; a parent that works in another checkout is one `↑ 부모` line under the agent, and a child delegated to another checkout stands in that checkout's own group.
-In front of an agent pane the thing is that agent; in the Workspace elsewhere it is the checkout in front; a connection the snapshot does not name has no row.
+The list starts with at most three lines from the sidebar's `내 차례`, in the same order, including a bot's question.
+A bot question opens its thread with the reply box focused.
+A connected computer's line opens on that computer, as in the sidebar, including when empty search is opened over Desk.
+The group is absent when there is no line.
 
-Under Related, `Recent` lists the checkouts last brought to the front (PRD cmdk-recent), newest first, at most five, as the same checkout row Related uses: the branch over the project, and the device's chip after the title while the checkout is not on the device in front.
-It leaves out the checkout in front and every checkout Related already lists, and fills the five from the rest of the record.
-The core keeps the record (`ui_state.recent_checkouts`, ten checkouts, newest first, saved with the rest of the UI state and so still there after a restart): a checkout is recorded whenever it comes to the front by any path (the sidebar, ⌥1-9, ⌘K, the engine's own focus, a device's focus), moves to the top if it is already there, and the oldest leaves past ten.
+`이어서` shows three recently visited sessions, bot threads and branches, newest first.
+The window combines visits as they happen, using the existing saved session and checkout orders to fill out its first list.
+Visited delegated sessions fold into their visible ancestor or parent thread's line as `↳ n`.
+A branch assigned to a mission change is left out of recent visits.
+A saved disconnected checkout keeps its branch, project and device names on a dimmed line that cannot open, and returns to its live row when the device reconnects.
 
-Choosing a Recent row opens that checkout, bringing its device forward when it is on another one.
-A checkout of a connected device is that device's live row; one a connected catalog no longer lists is not drawn, and the core drops the record of a project unregistered, a worktree removed through Hide or a device removed (a worktree deleted outside Hide only stops being drawn, and its record ages out of the ten).
-A checkout of a device that is not connected stays as a dimmed row drawn from the names the record kept (the branch, the project and the device's name): arrows pass over it, its detail names the checkout and offers nothing, and Enter does nothing and says nothing.
-Its row is the live one again when the device reconnects.
-A typed query hides Recent and searches as before, and recency does not rank results.
-Recent does not hold pull requests, issues or agents; ⌃Tab stays the recent place cycle and Recent is the way back to a checkout. Unlike Recent Panels and Recent Projects, which the page holds for the session, it is the core's saved record and is still there after a restart.
-On a screen with nothing in front, such as Settings, the palette shows Recent alone; with no record and nothing in front it is the input alone with the placeholder `이름이나 #번호를 입력하세요`.
+`봇` shows the bots as chips with their sidebar tile dots.
+Return on a chip opens its room.
+The heading uses the front project's name, followed by its PRs and branches, up to three with a row to expand the rest in place.
+The heading shows the branch and PR counts.
+The project group leaves out checkouts and associated PRs for branches a mission assigned to its own change nodes on that device.
+It keeps checkouts with no creation owner in the window's snapshot, including existing branches used for a delegated session.
+The project group is absent when there is no front project or no eligible row.
+`명령` offers `새 세션`.
+There is one list and a typed query replaces its empty groups.
+The empty list sets the height of both columns up to the scroll limit, leaving 6 px between its last row and the footer.
 
 ### The detail
 
 The highlighted row says what it is with the facts the snapshot carries and no others (a missing value has no line): a pull request's review, branch and the issues it closes, an issue's owner checkout and closing pull request, an agent's checkout, the pull requests the core links to it (`#275, #260`) and last words, and `N분 전 읽음` for the GitHub-backed ones.
-A pull request or an issue with sessions in the link record adds `세션 N`, the count the record's summary carries (PRD link-graph B35); with none there is no line, and the list and Related are unchanged.
-Under `관계` it draws the same groups the empty list draws for the row, when it has more than itself; the footer line says what ↵ does.
+A pull request or an issue with sessions in the link record adds the count the record summary carries (PRD link-graph B35).
+Under `관계` it shows the highlighted item’s related issues and checkouts, including their PRs and session lineage, when it has more than itself.
+The thread preview shows its first post, last available reply line and reply and session counts.
+The footer line says what ↵ does and has 6 px of padding above and below its key hints.
 
 ### GitHub
 
 Typing never calls GitHub.
 Opening ⌘K asks once per app run for the project in front when nothing has read it (one of the core's own, or one of a node that dials the core; never a dialed device's), and a checkout row shows a spinner while that read has no answer and a warning mark with the last value's age when it failed; the reason is in the log.
-A query with a GitHub project the core reads (its own or a node's that dials it) ends with `GitHub에서 "…" 검색`; choosing it sends one `github_search`, and the row shows a spinner, then the pull requests and issues GitHub holds under `GitHub` (an exact match to one already held is not listed twice), `GitHub에도 없음` (or `검색 결과 없음 · 일부 저장소만 검색` when the core covered only some of the projects), or `GitHub 검색 실패 · 다시 시도`.
+A query with a GitHub project the core reads (its own or a node's that dials it) offers `GitHub에서 "…" 검색`; choosing it sends one `github_search`, and the row shows a spinner, then the pull requests and issues GitHub holds under `GitHub` (an exact match to one already held is not listed twice), `GitHub에도 없음` (or `검색 결과 없음 · 일부 저장소만 검색` when the core covered only some of the projects), or `GitHub 검색 실패 · 다시 시도`.
 A pull request's row, held or found on GitHub, leads with its PR mark without the number and says its state in the muted word; a found one's state is the core's (`pr_state`), as a held one's is.
 The query's words match like a search box, and a query is capped at 200 characters.
 The same query already searching is not started again, and an answer for an older query is dropped.

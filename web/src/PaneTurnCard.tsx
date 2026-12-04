@@ -17,6 +17,7 @@ import { type AgentRow, type LabelEnd, type LetterLine, type LetterMark, type Pa
 import { useShellStore } from "./store";
 import { lettersBefore, peerCount } from "./turnCard";
 import { OpenAskList } from "./components/open-asks";
+import { LETTER_ARROW } from "./components/letter-mark";
 
 /** The handlers a turn card's trigger wears. */
 export type TurnCardTrigger = {
@@ -227,10 +228,10 @@ function Clock({ at }: { at: number }) {
   );
 }
 
-/** Which way a letter went, as a glyph in its direction's colour. */
+/** Which way a letter went, as a glyph in its direction's colour: the arrows every letter line draws, `→` sent and `←` received. */
 const DIRECTION: Record<LetterLine["direction"], { glyph: string; tone: string }> = {
-  sent: { glyph: "↗", tone: "text-agent-working" },
-  received: { glyph: "↙", tone: "text-success" },
+  sent: { glyph: LETTER_ARROW.sent, tone: "text-agent-working" },
+  received: { glyph: LETTER_ARROW.received, tone: "text-success" },
   started: { glyph: "+", tone: "text-subtle-foreground" },
 };
 
