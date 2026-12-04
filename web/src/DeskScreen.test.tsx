@@ -2139,6 +2139,47 @@ describe("Hide Bot's room", () => {
     expect(reads).toEqual(expect.arrayContaining([expect.objectContaining({ path: "/home/me/repo/note-pi.txt", device_id: "deepbox", root: "/home/me/repo" })]));
   });
 
+  // The operator's install 2026-12-04 (bfd24120): thread 10's bot opened a file beside the thread and nothing showed,
+  // its desk having folded on the thread switch. A bot's open on the desk of the thread the window shows unfolds that
+  // desk, however it was left; an open made on a thread's desk while it was behind waits.
+  it("unfolds the shown thread's folded desk for its bot's open, and leaves an open made behind waiting", async () => {
+    await render(desk("ready", false), undefined, thread());
+    stubTabStripTokens();
+    const card = (id: string, label: string) => ({ id, tab_id: null, path: "", label, kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: { kind: "mission" as const, mission: `mission-${id}` } });
+    /** The core's desk in front: `thread`'s, its tabs, the last in front, and how many opens asked to show it. */
+    const front = (on: number, opened: number, tabs: string[]) => act(async () => {
+      const displays = tabs.map((label, at) => card(`d${at + 1}`, label));
+      const layout = { root: { area: { id: "a1", active: displays.at(-1)!.id, displays } }, active_area: "a1", display_count: displays.length, limits: { areas: 6, depth: 3, displays: 32 } };
+      useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: `hide:desk/thread/${on}`, thread: on, layout, opened } } });
+    });
+    const room = () => useUiStore.getState().deskRoom;
+    // The tabs the shown desk draws; which one is in front is the core's (`a_seats_open_lands_on_its_threads_desk…`).
+    const shown = () => document.body.querySelector("[data-desk-tab-panel] [data-desk-desk]")?.getAttribute("data-desk-desk") ?? null;
+
+    // Thread 1's desk holds a tab and is folded, as a switch back to the thread finds it.
+    await front(1, 3, ["part2"]);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 2)));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
+    expect([room().thread, room().desk]).toEqual([1, false]);
+    expect(document.body.querySelector("[data-desk-tab-panel]")).toBeNull();
+
+    // Its bot opens a file: the core counts the open on thread 1's desk, which is in front.
+    await front(1, 4, ["part2", "part3-lessons"]);
+    expect(room().desk).toBe(true);
+    expect(shown()).toBe("2");
+
+    // Folded, then thread 2, whose desk took a bot's open while it was behind: it waits, folded, until asked for.
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: false })));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 2)));
+    await front(2, 5, ["release-notes"]);
+    expect([room().thread, room().desk]).toEqual([2, false]);
+    expect(shown()).toBeNull();
+    // Its next open, made while it is shown, unfolds it.
+    await front(2, 6, ["release-notes", "draft"]);
+    expect(room().desk).toBe(true);
+    expect(shown()).toBe("2");
+  });
+
   // Mission-109's walk on main efd23d6fff: 답하기 on the card of a session not open opened it beside Desk with the keyboard
   // left on the button, so typed letters landed nowhere (a regression of pull request 3076). The card left the
   // conversation (mockup v3 section 8): the asking session's name on its `＋ 새 세션` line is that press now, and in a

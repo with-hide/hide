@@ -171,6 +171,9 @@ test("a thread's session that leads a mission wears the mission mark on its tab,
 test("each thread keeps its own desk: a file opened in one stands only on its desk, and coming back finds it folded as it was left (operator decision 2026-12-04) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
+  // What the core sends the window, to wait for the desk it puts in front when the window moves to a thread.
+  const frames: string[] = [];
+  page.on("websocket", (ws) => ws.on("framereceived", (frame) => frames.push(String(frame.payload))));
   const { engine, daemon } = await startRooms(page, "hide-bot-rooms-desks", 2);
   try {
     const folder = path.join(engine.root, "fixture");
@@ -178,11 +181,12 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     fs.writeFileSync(path.join(folder, "beta-notes.md"), "# beta\n");
     const panel = page.locator("[data-desk-tab-panel]");
     const tabs = panel.locator('[role="tab"]');
-    // How many tabs the desk of the thread in front holds, shown or folded.
-    const held = page.locator("[data-desk-desk]");
+    /** Opens thread `number` and waits for the core to put its desk in front. */
     const toThread = async (number: number) => {
+      const since = frames.length;
       await page.locator(`[data-desk-thread-row="${number}"]`).click();
       await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+      await expect.poll(() => frames.slice(since).some((frame) => frame.includes(`"path":"hide:desk/thread/${number}"`))).toBe(true);
     };
     const openFile = async (name: string) => {
       await page.keyboard.press(chord("open_file"));
@@ -202,9 +206,9 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     await page.keyboard.press(chord("toggle_lane"));
     await expect(panel).toHaveCount(0);
 
-    // Thread 2 opened nothing, so it has no desk; what it opens stands on its own.
+    // Thread 2's desk is its own: what it opens stands there alone, and thread 1's tab is not among them.
     await toThread(2);
-    await expect(held).toHaveAttribute("data-desk-desk", "0");
+    await expect(panel).toHaveCount(0);
     await openFile("beta-notes");
     await expect(tabs).toHaveCount(1);
     await expect(tabs).toContainText("beta-notes.md");
@@ -212,9 +216,8 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     await page.keyboard.press(chord("toggle_lane"));
     await expect(panel).toHaveCount(0);
 
-    // Back in thread 1, its desk holds its own tab only and is folded, as it was left; ⌘E shows it.
+    // Back in thread 1, its desk is folded, as it was left, and holds its own tab only; ⌘E shows it.
     await toThread(1);
-    await expect(held).toHaveAttribute("data-desk-desk", "1");
     await expect(panel).toHaveCount(0);
     await page.keyboard.press(chord("toggle_lane"));
     await expect(tabs).toHaveCount(1);
