@@ -111,7 +111,7 @@ describe("letters (mockup v3 section 5)", () => {
       ],
       { l1: sent("실행 부분 맨 앞에서도 확인해 주세요.\n둘째 줄"), l2: sent("하나 더요") },
     );
-    expect(shape(rows)).toEqual(["text:한 곳만 더 막으라고 할게요.", "letter:sent:request:실행 부분 맨 앞에서도 확인해 주세요.", "letter:sent:request:하나 더요", "run:c1", "letter:received:reply:1) 지웠어요", "text:확인했어요."]);
+    expect(shape(rows)).toEqual(["progress:한 곳만 더 막으라고 할게요.", "letter:sent:request:실행 부분 맨 앞에서도 확인해 주세요.", "letter:sent:request:하나 더요", "run:c1", "letter:received:reply:1) 지웠어요", "text:확인했어요."]);
     const band = rows.find((row) => row.kind === "letter" && row.letter.direction === "sent")!;
     expect(band.kind === "letter" && band.letter.text).toBe("실행 부분 맨 앞에서도 확인해 주세요.\n둘째 줄");
   });
