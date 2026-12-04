@@ -145,6 +145,11 @@ pub const MAX_READ_LINES: u16 = 2000;
 /// left out and the answer is marked truncated.
 pub const MAX_READ_BYTES: usize = 1024 * 1024;
 
+/// The most styled screen bytes sent with an ordinary read. An oversized
+/// screen is omitted so a caller keeps the plain body and reports an
+/// unknown input author; a partial screen could hide the composer.
+pub const MAX_READ_SCREEN_BYTES: usize = u16::MAX as usize;
+
 /// The most processes one [`Answer::Processes`] names, and the most bytes of
 /// one process's name.
 pub const MAX_PROCESSES: usize = 256;
@@ -955,6 +960,9 @@ pub enum Ask {
     /// The last `lines` rows of the screen and its scrollback, as text with
     /// soft wraps joined, at most [`MAX_READ_LINES`].
     Read { lines: u16 },
+    /// The same text and the current (unscrolled) styled screen, captured
+    /// together. A holder built before this ask refuses it `hello_invalid`.
+    ReadWithScreen { lines: u16 },
     /// The pane's shell and the processes in its terminal's foreground.
     Processes,
     /// The rows the screen shows now, wherever it is scrolled to, with
@@ -1018,6 +1026,11 @@ pub enum Answer {
         /// Whether rows the ask reached were left out: more than it asked
         /// for exist, or the text passed [`MAX_READ_BYTES`].
         truncated: bool,
+    },
+    ReadWithScreen {
+        text: String,
+        truncated: bool,
+        screen: Option<String>,
     },
     Processes {
         /// The pane's program, the one the holder started.
@@ -1411,6 +1424,29 @@ impl Payload<'_> {
     }
 }
 
+fn put_read_text(payload: &mut Vec<u8>, text: &str, truncated: bool) -> io::Result<()> {
+    if text.len() > MAX_READ_BYTES {
+        return Err(too_long("text", text.len(), MAX_READ_BYTES));
+    }
+    payload.push(u8::from(truncated));
+    payload.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    payload.extend_from_slice(text.as_bytes());
+    Ok(())
+}
+
+fn read_text(payload: &mut Payload<'_>) -> Result<(String, bool), FrameError> {
+    let truncated = payload.u8()? != 0;
+    let length = payload.u32()? as usize;
+    if length > MAX_READ_BYTES {
+        return Err(FrameError::Malformed(format!(
+            "a text of {length} bytes is past its bound"
+        )));
+    }
+    let text = String::from_utf8(payload.take(length)?.to_vec())
+        .map_err(|_| FrameError::Malformed("a text is not UTF-8".to_owned()))?;
+    Ok((text, truncated))
+}
+
 fn put_text(payload: &mut Vec<u8>, text: &str) {
     payload.extend_from_slice(&(text.len() as u16).to_le_bytes());
     payload.extend_from_slice(text.as_bytes());
@@ -1586,6 +1622,10 @@ pub fn write_ask(writer: &mut impl Write, ask: &Ask, version: u16) -> io::Result
         }
         Ask::Scroll => payload.push(5),
         Ask::Visible => payload.push(7),
+        Ask::ReadWithScreen { lines } => {
+            payload.push(8);
+            payload.extend_from_slice(&lines.to_le_bytes());
+        }
         Ask::ScrollTo { offset_from_bottom } => {
             payload.push(6);
             payload.extend_from_slice(&offset_from_bottom.to_le_bytes());
@@ -1646,6 +1686,9 @@ pub fn read_opening(reader: &mut impl Read) -> Result<Opening, FrameError> {
                 offset_from_bottom: payload.u64()?,
             }),
             7 => Opening::Ask(Ask::Visible),
+            8 => Opening::Ask(Ask::ReadWithScreen {
+                lines: payload.u16()?,
+            }),
             other => {
                 return Err(FrameError::Malformed(format!("an unknown ask {other}")));
             }
@@ -1660,7 +1703,7 @@ impl Ask {
     /// it.
     pub fn check(&self) -> Result<(), Closed> {
         match self {
-            Self::Read { lines } | Self::Rows { lines }
+            Self::Read { lines } | Self::Rows { lines } | Self::ReadWithScreen { lines }
                 if *lines == 0 || *lines > MAX_READ_LINES =>
             {
                 Err(Closed::new(
@@ -1810,13 +1853,27 @@ pub fn write_holder(writer: &mut impl Write, message: &HolderMessage) -> io::Res
             let mut payload = Vec::new();
             match answer {
                 Answer::Text { text, truncated } => {
-                    if text.len() > MAX_READ_BYTES {
-                        return Err(too_long("text", text.len(), MAX_READ_BYTES));
-                    }
                     payload.push(1);
-                    payload.push(u8::from(*truncated));
-                    payload.extend_from_slice(&(text.len() as u32).to_le_bytes());
-                    payload.extend_from_slice(text.as_bytes());
+                    put_read_text(&mut payload, text, *truncated)?;
+                }
+                Answer::ReadWithScreen {
+                    text,
+                    truncated,
+                    screen,
+                } => {
+                    payload.push(4);
+                    put_read_text(&mut payload, text, *truncated)?;
+                    payload.push(u8::from(screen.is_some()));
+                    if let Some(screen) = screen {
+                        if screen.len() > MAX_READ_SCREEN_BYTES {
+                            return Err(too_long(
+                                "styled screen",
+                                screen.len(),
+                                MAX_READ_SCREEN_BYTES,
+                            ));
+                        }
+                        put_text(&mut payload, screen);
+                    }
                 }
                 Answer::Processes { shell, foreground } => {
                     payload.push(2);
@@ -1960,16 +2017,25 @@ fn read_holder_agreed(
         }
         kind::ANSWER => HolderMessage::Answer(match payload.u8()? {
             1 => {
-                let truncated = payload.u8()? != 0;
-                let length = payload.u32()? as usize;
-                if length > MAX_READ_BYTES {
-                    return Err(FrameError::Malformed(format!(
-                        "a text of {length} bytes is past its bound"
-                    )));
-                }
-                let text = String::from_utf8(payload.take(length)?.to_vec())
-                    .map_err(|_| FrameError::Malformed("a text is not UTF-8".to_owned()))?;
+                let (text, truncated) = read_text(&mut payload)?;
                 Answer::Text { text, truncated }
+            }
+            4 => {
+                let (text, truncated) = read_text(&mut payload)?;
+                let screen = match payload.u8()? {
+                    0 => None,
+                    1 => Some(payload.text(MAX_READ_SCREEN_BYTES)?),
+                    other => {
+                        return Err(FrameError::Malformed(format!(
+                            "unknown styled screen flag {other}"
+                        )));
+                    }
+                };
+                Answer::ReadWithScreen {
+                    text,
+                    truncated,
+                    screen,
+                }
             }
             2 => {
                 let shell = payload.u32()?;
@@ -2975,6 +3041,42 @@ mod tests {
             assert_eq!(refused.reason, CloseReason::AskInvalid);
             let refused = Ask::Rows { lines }.check().unwrap_err();
             assert_eq!(refused.reason, CloseReason::AskInvalid);
+            let refused = Ask::ReadWithScreen { lines }.check().unwrap_err();
+            assert_eq!(refused.reason, CloseReason::AskInvalid);
+        }
+    }
+
+    #[test]
+    fn read_with_screen_is_additive_to_the_v1_read() {
+        // The opening and answer read and written by the node on main.
+        let old_read = b"\x0e\0\0\0\x18HIDEHOLD\x01\0\x01\x02\0";
+        let old_answer = b"\x09\0\0\0\x91\x01\0\x02\0\0\0ok";
+        let read = Ask::Read { lines: 2 };
+        let answer = HolderMessage::Answer(Answer::Text {
+            text: "ok".to_owned(),
+            truncated: false,
+        });
+        assert_eq!(
+            read_opening(&mut &old_read[..]).unwrap(),
+            Opening::Ask(read.clone()),
+        );
+        assert_eq!(read_holder(&mut &old_answer[..]).unwrap(), answer);
+        let mut bytes = Vec::new();
+        write_ask(&mut bytes, &read, 1).unwrap();
+        assert_eq!(bytes, old_read);
+        bytes.clear();
+        write_holder(&mut bytes, &answer).unwrap();
+        assert_eq!(bytes, old_answer);
+
+        let read = Opening::Ask(Ask::ReadWithScreen { lines: 2 });
+        assert_eq!(round_opening(read.clone()), read);
+        for screen in [None, Some("\x1b[2mok\x1b[0m".to_owned())] {
+            let answer = HolderMessage::Answer(Answer::ReadWithScreen {
+                text: "ok".to_owned(),
+                truncated: true,
+                screen,
+            });
+            assert_eq!(round_holder(answer.clone()), answer);
         }
     }
 
@@ -2984,7 +3086,7 @@ mod tests {
     fn an_ask_this_holder_does_not_know_is_not_read() {
         let mut payload = MAGIC.to_vec();
         payload.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
-        payload.push(8);
+        payload.push(u8::MAX);
         let mut bytes = Vec::new();
         write_frame(&mut bytes, kind::ASK, &payload).unwrap();
         assert!(matches!(

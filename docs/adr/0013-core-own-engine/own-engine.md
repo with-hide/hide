@@ -33,6 +33,8 @@ All starts, including restores and synchronous creations, share one admission ga
 A full queue refuses `holder_start_queue_full`; an asynchronous pane keeps that refusal in its visible failure state, and a synchronous creation returns it to its caller.
 Waiting for admission uses the existing holder `START_LIMIT`; completion, timeout and thread-start failure release admission.
 The pane's in-memory `Starting` holds its actual start result and wakes its readers on completion, so `pane_processes`, foreground and identity lookup and plain or styled reads immediately after creation wait outside the topology lock, up to `START_LIMIT`, and return the original start failure if it failed.
+A read that asks for text and its styled active screen shares the caller's deadline across the start wait and the node link.
+The link sends the remaining budget in an optional field of the normal read, so an older node still returns the plain body, which leaves input authorship unknown.
 This adds one bounded wait to an early read, no work per input byte, no success snapshot publication, and no change to the node's existing input buffer or attach ownership.
 The view can attach before a holder's start is registered, for a new pane or a saved pane while recovery judges the records: constructing `LocalPanes` first tells the shared attach owner (`Known` in `hide-node/src/terminal/holder.rs`) that every pane on this node belongs to its holders.
 An unseen pane then waits in the same bounded start lookup as a registered starting pane, without adding a map entry, until the holder is ready; a deadline reports a holder failure and never falls through to another path.

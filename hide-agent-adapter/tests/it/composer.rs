@@ -197,8 +197,13 @@ fn claude_reads_its_suggestion_as_empty_and_anything_typed_or_taken_as_text() {
     }
     let pasted = screen("claude-2.1.332-suggest-4-pasted");
     assert!(claude.holds(&pasted, "line one\nline two\nline three\nline four\n"));
+    let suggested = screen("claude-2.1.332-suggest-0-suggested");
+    assert_eq!(
+        claude.draft_or_empty(&suggested, "CI 결과 알려줘"),
+        Ok(false)
+    );
     let taken = screen("claude-2.1.332-suggest-6-taken");
-    assert!(claude.holds(&taken, "CI 결과 알려줘"));
+    assert_eq!(claude.draft_or_empty(&taken, "CI 결과 알려줘"), Ok(true));
 }
 
 /// omp 19.2.1 in the agent journey's pane at 80 columns on Linux on

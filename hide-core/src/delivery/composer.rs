@@ -30,7 +30,7 @@ use std::time::Duration;
 use hide_agent_adapter::composer::{Composer, Input, Miss, Verdict};
 use serde_json::json;
 
-use crate::engine::{Engine, EngineError, PaneText, Wait};
+use crate::engine::{Engine, EngineError, Wait};
 use crate::runtime::{Runtime, delivery::Observation};
 
 use super::Actor;
@@ -322,11 +322,9 @@ pub(crate) fn shows(
     text: &str,
 ) -> Result<Shows, &'static str> {
     let (composer, screen) = read(engine, pane, kind)?;
-    if composer.holds(&screen, text) {
-        return Ok(Shows::Typed);
-    }
-    match composer.explain(&screen) {
-        Ok(()) => Ok(Shows::Empty),
+    match composer.draft_or_empty(&screen, text) {
+        Ok(true) => Ok(Shows::Typed),
+        Ok(false) => Ok(Shows::Empty),
         Err(miss) if miss.verdict() == Verdict::Holds => Ok(Shows::Other),
         Err(_) => Err(UNCONFIRMED),
     }
@@ -347,36 +345,26 @@ pub(crate) fn left(
     composer.shown(&screen).map_err(|_| UNREADABLE)
 }
 
-/// Who put what `pane`'s composer shows there (`Composer::input`), for
-/// `hide pane read`: its visible screen read with styling, as [`left`] reads
-/// it, off the runtime lock and within the same bound.
-pub(crate) fn input(engine: &dyn Engine, pane: &str, kind: &str) -> Input {
-    let screen = engine.read_screen(Wait::Small(READ_TIMEOUT), pane).ok();
-    input_on(screen.as_ref(), pane, kind)
+/// Judge the input box on the same styled screen as its read. Missing
+/// evidence should give a useful body with unknown authorship. A missing
+/// declaration is checked before asking for the extra styling.
+pub(crate) fn input_on(composer: &Composer, screen: &str, pane: &str, kind: &str) -> Input {
+    match composer.input(screen) {
+        Input::Unknown(None) => unread(pane, kind, "not_found"),
+        input => input,
+    }
 }
 
-/// [`input`] of a screen already read with styling, `None` for a failed
-/// read. A failed read, a kind with no declaration and a cut screen, which
-/// may have lost the composer's rows, have no author Hide can name, and the
-/// reason is logged.
-pub(crate) fn input_on(screen: Option<&PaneText>, pane: &str, kind: &str) -> Input {
-    let judged = match (screen, declaration(kind)) {
-        (None, _) => Err("read_failed"),
-        (_, None) => Err("kind_undeclared"),
-        (Some(screen), _) if screen.truncated => Err("read_truncated"),
-        (Some(screen), Some(composer)) => Ok(composer.input(&screen.text)),
-    };
-    judged.unwrap_or_else(|reason| {
-        crate::diagnostic!(
-            json!({"component":"pane_command","kind":"pane_command.input_unread",
-            "pane_id":pane,"agent":kind,"reason":reason})
-        );
-        Input::Unknown(None)
-    })
+pub(crate) fn unread(pane: &str, kind: &str, reason: &str) -> Input {
+    crate::diagnostic!(
+        json!({"component":"pane_command","kind":"pane_command.input_unread",
+        "pane_id":pane,"agent":kind,"reason":reason})
+    );
+    Input::Unknown(None)
 }
 
 /// The declaration of `kind`'s composer, if it has one.
-fn declaration(kind: &str) -> Option<Composer> {
+pub(crate) fn declaration(kind: &str) -> Option<Composer> {
     hide_agent_adapter::adapter(kind).and_then(|row| row.composer.supported())
 }
 

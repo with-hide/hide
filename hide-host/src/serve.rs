@@ -2908,6 +2908,18 @@ mod tests {
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
             unreachable!()
         }
+        fn read_with_screen(
+            &self,
+            pane: &str,
+            lines: u16,
+            _: std::time::Duration,
+        ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+            let (text, truncated) = self.read(pane, lines)?;
+            Ok(hide_node_link::holders::PaneRead {
+                body: hide_node_link::holders::PaneText { text, truncated },
+                screen: None,
+            })
+        }
         fn read_styled(&self, _: &str, _: StyledRead) -> Result<(String, bool), HolderError> {
             unreachable!()
         }

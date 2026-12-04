@@ -21,8 +21,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::delivery::composer;
 use crate::engine::keys::PaneKey;
-use crate::engine::{EngineError, SharedEngine, Wait};
+use crate::engine::{Engine, EngineError, PaneText, SharedEngine, Wait};
 
 /// How many of a pane's last lines a read prints when it names none.
 pub const DEFAULT_LINES: u32 = 120;
@@ -42,6 +43,9 @@ pub const COMMAND_LIMIT: usize = 1_000;
 
 /// How long one engine call of these commands waits.
 const CALL_WAIT: Duration = Duration::from_secs(5);
+/// How long the combined plain and styled read may wait. On expiry the
+/// command asks for plain text alone, with the rest of its normal exchange.
+const READ_WITH_SCREEN_WAIT: Duration = Duration::from_secs(1);
 /// How long another machine's core has to answer a read asked of it.
 const CORE_WAIT: Duration = Duration::from_secs(15);
 /// How long a pane `hide pane open` made gets for its shell to take the
@@ -578,9 +582,15 @@ impl Prepared {
                 let read = engine
                     .read_screen(wait, &raw)
                     .map_err(|error| failed("read_screen", &raw, &error, "pane_unavailable"))?;
-                // The styled screen is the one the input box is judged on.
                 let input = agent_kind.as_deref().map(|kind| {
-                    crate::delivery::composer::input_on(Some(&read), &raw, kind).into()
+                    let input = match composer::declaration(kind) {
+                        None => composer::unread(&raw, kind, "kind_undeclared"),
+                        Some(_) if read.truncated => composer::unread(&raw, kind, "read_truncated"),
+                        Some(declaration) => {
+                            composer::input_on(&declaration, &read.text, &raw, kind)
+                        }
+                    };
+                    input.into()
                 });
                 serde_json::to_value(PaneRead {
                     pane,
@@ -590,12 +600,7 @@ impl Prepared {
                 })
             }
             Step::Read { pane, raw, lines } => {
-                let read = engine
-                    .read_pane(wait, &raw, "recent_unwrapped", lines)
-                    .map_err(|error| failed("read", &raw, &error, "pane_unavailable"))?;
-                let input = agent_kind
-                    .as_deref()
-                    .map(|kind| crate::delivery::composer::input(engine, &raw, kind).into());
+                let (read, input) = read_recent(engine, wait, &raw, lines, agent_kind.as_deref())?;
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
@@ -1015,6 +1020,41 @@ impl Send<'_> {
         };
         failed(step, self.raw, error, code)
     }
+}
+
+/// Prefer a single terminal capture. If it fails, discard the attempt
+/// altogether; the fallback's text supplies no evidence about styling.
+fn read_recent(
+    engine: &dyn Engine,
+    wait: Wait,
+    pane: &str,
+    lines: u32,
+    kind: Option<&str>,
+) -> Result<(PaneText, Option<PaneInput>), String> {
+    let input = if let Some(kind) = kind {
+        let reason = if let Some(declaration) = composer::declaration(kind) {
+            match engine.read_pane_with_screen(Instant::now() + READ_WITH_SCREEN_WAIT, pane, lines)
+            {
+                Ok((body, screen)) => {
+                    let input = match screen {
+                        Some(screen) => composer::input_on(&declaration, &screen, pane, kind),
+                        None => composer::unread(pane, kind, "screen_unavailable"),
+                    };
+                    return Ok((body, Some(input.into())));
+                }
+                Err(_) => "read_failed",
+            }
+        } else {
+            "kind_undeclared"
+        };
+        Some(composer::unread(pane, kind, reason).into())
+    } else {
+        None
+    };
+    engine
+        .read_pane(wait, pane, "recent_unwrapped", lines)
+        .map(|body| (body, input))
+        .map_err(|error| failed("read", pane, &error, "pane_unavailable"))
 }
 
 /// A failed engine call, logged with the pane or workspace it was about and

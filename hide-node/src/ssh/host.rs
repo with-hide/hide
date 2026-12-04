@@ -3236,6 +3236,73 @@ mod tests {
         assert!(matches!(&heard[0].1, NodeEvent::Revoke { token } if token == "t"));
     }
 
+    #[test]
+    fn a_delayed_styled_read_leaves_the_device_link_free_for_plain_text() {
+        use hide_node_link::holders::{PaneCall, PaneHolders};
+        use hide_node_link::link_panes::LinkPanes;
+        use std::io::{BufRead, Write};
+
+        const WAIT: Duration = Duration::from_millis(750);
+        let (link, mut writer, mut reader, _ended) = silent_node_link();
+        let panes = LinkPanes::new(Arc::new(link), Arc::new(drop));
+        let node = std::thread::spawn(move || {
+            let mut request = || loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line.as_bytes() != PING_LINE {
+                    break serde_json::from_str::<Request>(&line).unwrap();
+                }
+            };
+            let styled = request();
+            assert!(matches!(
+                styled.call,
+                Call::Pane {
+                    call: PaneCall::Read {
+                        screen_within_ms: Some(750),
+                        ..
+                    }
+                }
+            ));
+            // The device has plain text immediately and doesn't answer the
+            // styled read until the plain request has arrived.
+            let plain = request();
+            assert!(matches!(
+                plain.call,
+                Call::Pane {
+                    call: PaneCall::Read {
+                        screen_within_ms: None,
+                        ..
+                    }
+                }
+            ));
+            for (id, body) in [
+                (
+                    styled.id,
+                    json!({"text": "late", "truncated": false, "screen": "late"}),
+                ),
+                (plain.id, json!({"text": "device body", "truncated": true})),
+            ] {
+                writeln!(writer, "{}", json!({"id": id, "ok": {"Ok": body}})).unwrap();
+            }
+        });
+        let start = Instant::now();
+        let error = panes.read_with_screen("p1", 10, WAIT).unwrap_err();
+        assert!(
+            error.to_string().contains("did not answer in time"),
+            "{error:?}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the styled read took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(
+            panes.read("p1", 10).unwrap(),
+            ("device body".to_owned(), true)
+        );
+        node.join().unwrap();
+    }
+
     /// A link over a local stream whose node end the test holds, with the
     /// node's reader bounded past one heartbeat, and the reasons it ends by.
     fn silent_node_link() -> (
