@@ -338,8 +338,18 @@ mod tests {
             last_at += 10;
             thread(&mut runtime, "b1", last_at, &went);
         }
-        thread(&mut runtime, "b1", last_at + 10, &[project("ws-zstart", "zstart")]);
-        thread(&mut runtime, "b1", last_at + 20, &[project("ws-zpicked", "zpicked")]);
+        thread(
+            &mut runtime,
+            "b1",
+            last_at + 10,
+            &[project("ws-zstart", "zstart")],
+        );
+        thread(
+            &mut runtime,
+            "b1",
+            last_at + 20,
+            &[project("ws-zpicked", "zpicked")],
+        );
         thread(&mut runtime, "b1", last_at + 30, &[]);
         event(
             &mut runtime,
