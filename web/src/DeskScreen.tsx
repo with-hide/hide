@@ -702,7 +702,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       widths={lane}
       expanded={place.expanded}
       glance={side === "glance"}
-      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.kind === "edit" ? place.settings.id : "create"} open={place.settings} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.kind === "edit" ? place.settings.id : "create"} open={place.settings} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}

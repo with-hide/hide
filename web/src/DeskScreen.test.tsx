@@ -480,6 +480,22 @@ describe("Hide Bot's room", () => {
     expect([...heads[0]!.querySelectorAll<HTMLElement>("[data-desk-glance-recent]")].map((row) => row.textContent)).toEqual([expect.stringContaining("옛 글"), expect.stringContaining("더 옛 글")]);
   });
 
+  // What a part of 개요 opened in place is not kept (desk.md): another bot's room comes with its parts folded, though it
+  // lists the same project.
+  it("comes to another bot's 개요 with its parts folded, though the room before opened the same project's", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots());
+    const repo = { project: { id: "w-repo", label: "repo", gone: false }, start: false, threads: 5, recent: [5, 4, 3, 2, 1].map((number) => recent(number, `글 ${number}`)) };
+    const bots = ROOM_BOTS.map((one) => ({ ...one, parts: [repo] }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS, bots } }));
+    const shown = () => document.body.querySelectorAll("[data-desk-glance-project='w-repo'] [data-desk-glance-recent]").length;
+    expect(shown()).toBe(3);
+    await press("[data-desk-glance-project='w-repo'] [data-desk-glance-more='threads']");
+    expect(shown()).toBe(5);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    expect(shown()).toBe(3);
+  });
+
   // Review round 1, S2: the settings' `‹ 개요` and a save the core took bring 개요 back unfolded, as `‹ 개요` above a
   // session does, when ⚙ was pressed with 개요 folded.
   it("brings 개요 back unfolded when the settings opened over a folded 개요 go back or save", async () => {
