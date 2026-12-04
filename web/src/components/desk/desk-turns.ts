@@ -5,7 +5,8 @@
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
 import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
-import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
+import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
+import { markdownSyntax } from "../../markdownSyntax";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
@@ -89,6 +90,30 @@ function readCalls(sources: readonly DeskTurnSource[]): ReadCalls {
   return lines;
 }
 
+/** A displayed background end inside raw words goes after the whole block.
+ *  This also keeps an open fence whole while the next chunk is still coming.
+ *  Lezer uses string offsets, so walk its top-level blocks once in byte order. */
+function backgroundCuts(source: DeskTurnSource, calls: ReadCalls, byteLength: number): Map<number, number> {
+  const cuts = new Map<number, number>();
+  const marks = source.lines.filter((line) => line.at > 0 && line.at < byteLength && calls.get(line)?.kind === "background")
+    .map((line) => line.at).sort((a, b) => a - b);
+  if (!marks.length) return cuts;
+
+  let mark = 0;
+  let chars = 0;
+  let bytes = 0;
+  for (let block = markdownSyntax.parse(source.text).topNode.firstChild; block && mark < marks.length; block = block.nextSibling) {
+    const from = bytes + encoder.encode(source.text.slice(chars, block.from)).length;
+    bytes = from + encoder.encode(source.text.slice(block.from, block.to)).length;
+    chars = block.to;
+    while (mark < marks.length && marks[mark]! < bytes) {
+      const at = marks[mark++]!;
+      if (at > from) cuts.set(at, bytes);
+    }
+  }
+  return cuts;
+}
+
 /**
  * A turn's words and lines as lines of the rule, cut into segments wherever one of Desk's own items that the rule does
  * not draw (an approval card, a notice) came: words between two `at`s are one piece, a call is its thread line, a
@@ -99,15 +124,20 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
   const pieces: (ThreadLine[] | DeskItem)[] = [];
   let segment: ThreadLine[] = [];
   let at = 0;
-  const closing = source.live ? source.lines.findLast((line) => line.kind === "tool" && line.call.sessionUpdate === "tool_call")?.at ?? 0 : 0;
+  const closing = source.live ? source.lines.findLast((line) => {
+    if (line.kind !== "tool" || line.call.sessionUpdate !== "tool_call") return false;
+    const meta = (line.call as AcpToolCallFields)._meta?.hide;
+    return !meta?.background_end && !meta?.background_start;
+  })?.at ?? 0 : 0;
   const words = (until: number) => {
     const end = Math.min(Math.max(until, at), bytes.length);
-    const text = decoder.decode(bytes.subarray(at, end)).trim();
-    if (text) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null, progress: end <= closing } satisfies AgentLine);
+    const text = decoder.decode(bytes.subarray(at, end)).replace(/^[\r\n]+|[\r\n]+$/g, "");
+    if (text.trim()) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null, progress: end <= closing } satisfies AgentLine);
     at = end;
   };
-  source.lines.forEach((line, index) => {
-    words(line.at);
+  const place = (line: DeskTurnLine, index: number, cut: number) => {
+    if (line.kind === "tool" && (line.call as AcpToolCallFields)._meta?.hide?.background_start) return;
+    words(cut);
     switch (line.kind) {
       case "tool": {
         const update = line.call as AcpSessionUpdate;
@@ -148,7 +178,14 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
         return;
       }
     }
-  });
+  };
+  const cuts = backgroundCuts(source, calls, bytes.length);
+  if (cuts.size) {
+    const ordered = source.lines.map((line, index) => ({ line, index, cut: calls.get(line)?.kind === "background" ? cuts.get(line.at) ?? line.at : line.at }));
+    ordered.sort((a, b) => a.cut - b.cut).forEach(({ line, index, cut }) => place(line, index, cut));
+  } else {
+    source.lines.forEach((line, index) => place(line, index, line.at));
+  }
   words(bytes.length);
   if (segment.length) pieces.push(segment);
   return pieces;

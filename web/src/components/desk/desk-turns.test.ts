@@ -67,6 +67,17 @@ describe("deskRows", () => {
     expect({ command: line.line.command, durationMs: line.line.durationMs, end: line.line.end }).toEqual({ command: "make candidate", durationMs: 15_000, end: { result: "failed", kind: "command", exit_code: 2, description: "Build the candidate", call: "toolu_1" } });
   });
 
+  it("keeps streamed code whole when a background command ends while the live turn writes it", () => {
+    const opening = "확인 중이에요.\n\n```sh";
+    const body = `${opening}\n  printf ok`;
+    const code = `${body}\n\`\`\``;
+    const end: DeskTurnLine = { kind: "tool", at: bytes(opening), call: { sessionUpdate: "tool_call", toolCallId: "bg:1", title: "", _meta: { hide: { at_ms: 105, background_end: { result: "ended", kind: "command", description: "Build the candidate" } } } } };
+    const live: DeskTurnSource = { key: "live", text: body, lines: [end], cut: 0, thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    const working = { ...closed, working: true };
+    expect(shape(deskRows([], live, working).rows)).toEqual([`text:${body}`, "background", "foot:"]);
+    expect(shape(deskRows([], { ...live, text: `${code}\n\n다음 확인.` }, working).rows)).toEqual([`text:${code}`, "background", "text:다음 확인.", "foot:"]);
+  });
+
   it("opens a run the operator unfolded under its gray line", () => {
     const items = [reply(1, "끝.", [call(0, "a"), call(0, "b")])];
     const first = deskRows(items, null, closed).rows[0];

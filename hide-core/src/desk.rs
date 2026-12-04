@@ -300,9 +300,7 @@ const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
 pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
     use serde_json::{Map, Value, json};
     let hide = update.pointer("/_meta/hide")?;
-    let (mark, facts) = ["background_end", "background_start"]
-        .into_iter()
-        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+    let (mark, facts) = background_facts(hide)?;
     let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
     let mut kept_facts = Map::new();
     for (key, value) in facts {
@@ -354,6 +352,14 @@ pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::
     }
     kept.insert("_meta".into(), json!({"hide": Value::Object(kept_hide)}));
     Some(Value::Object(kept))
+}
+
+fn background_facts(
+    hide: &serde_json::Value,
+) -> Option<(&'static str, &serde_json::Map<String, serde_json::Value>)> {
+    ["background_end", "background_start"]
+        .into_iter()
+        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))
 }
 
 /// When a kept call or mark was seen (`_meta.hide.at_ms`).
@@ -416,8 +422,36 @@ fn progress_line(
     })
 }
 
+/// A background mark can split between Markdown blocks. If its time falls
+/// inside one, it goes after the whole block. Both screens parse each line
+/// on its own, so an incomplete fence, quote or list changes what they draw.
+fn after_markdown_block(text: &str, offset: usize) -> usize {
+    use pulldown_cmark::{Event, Options, Parser};
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut depth = 0;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    if range.start >= offset {
+                        break;
+                    }
+                    if range.end > offset {
+                        return range.end;
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    offset
+}
+
 /// Where a stored progress span straddles a background mark's time. The
-/// original line stays whole unless a mark actually has to go inside it.
+/// original line stays whole unless a mark can sit between two of its blocks.
 fn split_progress(line: &DeskTurnLine, when: u64) -> Option<[Option<DeskTurnLine>; 2]> {
     let DeskTurnLine::Tool { call, .. } = line else {
         return None;
@@ -432,6 +466,14 @@ fn split_progress(line: &DeskTurnLine, when: u64) -> Option<[Option<DeskTurnLine
         })
     };
     let (right_at, offset) = starts().find(|(began, _)| *began > when)?;
+    let offset = after_markdown_block(text, offset);
+    if offset == text.len() {
+        return None;
+    }
+    let right_at = starts()
+        .take_while(|&(_, at)| at <= offset)
+        .last()
+        .map_or(right_at, |(began, _)| began);
     let before = progress_line(
         &text[..offset],
         seen_at(call),
@@ -563,6 +605,7 @@ impl TurnLines {
         let mut cursor = 0;
         let mut words = self.words.iter().copied().peekable();
         let mut lines = Vec::new();
+        let mut marks = Vec::new();
         let mut at_ms = None;
         let mut progress = |until: usize, lines: &mut Vec<DeskTurnLine>| {
             let until = until.min(boundary);
@@ -581,10 +624,24 @@ impl TurnLines {
             at_ms = starts.last().map(|&(when, _)| when).or(at_ms);
             cursor = until;
         };
-        for mut line in std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.lines)) {
-            progress(line.at(), &mut lines);
-            line.rebase(start);
-            lines.push(line);
+        for line in std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.lines)) {
+            match line {
+                DeskTurnLine::Tool { at, call }
+                    if at <= boundary
+                        && seen_at(&call).is_some()
+                        && call
+                            .pointer("/_meta/hide")
+                            .and_then(background_facts)
+                            .is_some() =>
+                {
+                    marks.push(call);
+                }
+                mut line => {
+                    progress(line.at(), &mut lines);
+                    line.rebase(start);
+                    lines.push(line);
+                }
+            }
         }
         progress(boundary, &mut lines);
         self.bytes = lines.iter().map(DeskTurnLine::bytes).sum();
@@ -594,6 +651,12 @@ impl TurnLines {
         self.words.retain(|(_, offset)| *offset >= boundary);
         for (_, at) in &mut self.words {
             *at = at.saturating_sub(start);
+        }
+        // The same placement rule serves marks that reach an active turn
+        // and marks that reach the stored reply. Settle the original
+        // Markdown first, then place the marks between intact blocks.
+        for mark in marks {
+            self.background(mark, closing.len());
         }
         self.trim();
         closing
@@ -2458,6 +2521,88 @@ mod tests {
         assert_eq!(seen_at(progress), Some(100));
         assert_eq!(progress["content"]["text"], "```sh\n  printf ok\n```");
         assert_eq!(call["toolCallId"], "call:1");
+    }
+
+    #[test]
+    fn background_ends_go_after_an_intact_markdown_block_at_either_read_time() {
+        use serde_json::json;
+
+        let ends = [("bg:2", 115), ("bg:1", 105)].map(|(id, at_ms)| {
+            kept_background(&json!({"sessionUpdate": "tool_call", "toolCallId": id,
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        });
+        for (block, chunks) in [
+            (
+                "```sh\n  printf ok\n```",
+                ["```sh", "\n  printf ok", "\n```"],
+            ),
+            (
+                "> Résumé\n> a second line\n> a third line",
+                ["> Résumé", "\n> a second line", "\n> a third line"],
+            ),
+        ] {
+            for early in [true, false] {
+                let mut turn = TurnLines::default();
+                let mut text = String::new();
+                for (when, chunk) in [100, 110, 120].into_iter().zip(chunks) {
+                    turn.words(when, text.len(), chunk.starts_with('\n'));
+                    text.push_str(chunk);
+                }
+                turn.words(130, text.len(), true);
+                text.push_str("\n\nMore progress.");
+                turn.call(text.len(), kept_call(&json!({"toolCallId": "call:1"}), 140));
+                turn.words(150, text.len(), true);
+                text.push_str("\n\nWhich option?");
+                if early {
+                    for end in &ends {
+                        assert!(turn.background(end.clone(), text.len()));
+                    }
+                }
+                let closing = turn.finish(&text);
+                assert_eq!(closing, "Which option?");
+                let words = turn.word_starts();
+                let mut saved = reply(7, std::sync::Arc::unwrap_or_clone(turn.lines));
+                let DeskItem::Reply { text, .. } = &mut saved else {
+                    unreachable!()
+                };
+                *text = closing.to_owned();
+                let mut conversation = Conversation::default();
+                conversation.push(saved);
+                if !early {
+                    for end in &ends {
+                        assert!(conversation.background(7, words.clone(), end.clone()));
+                    }
+                }
+                let DeskItem::Reply { lines, .. } = conversation.items.last().unwrap() else {
+                    unreachable!()
+                };
+                let shown: Vec<_> = lines
+                    .iter()
+                    .map(|line| {
+                        let DeskTurnLine::Tool { call, .. } = line else {
+                            unreachable!()
+                        };
+                        let label = call
+                            .pointer("/content/text")
+                            .or_else(|| call.get("toolCallId"))
+                            .unwrap();
+                        (seen_at(call).unwrap(), label.as_str().unwrap())
+                    })
+                    .collect();
+                assert_eq!(
+                    shown,
+                    [
+                        (100, block),
+                        (105, "bg:1"),
+                        (115, "bg:2"),
+                        (130, "More progress."),
+                        (140, "call:1")
+                    ],
+                    "early={early}"
+                );
+            }
+        }
     }
 
     #[test]
