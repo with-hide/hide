@@ -1268,7 +1268,7 @@ function SessionCrumb({ title, kind, pane, actions }: { title: string; kind: str
   const threads = useShellStore((s) => s.deskThreads);
   if (from !== null) {
     const row = threadRow(from, threads);
-    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.deskStepBack()} onOwnTab={() => actions.openListedAgent(pane)} />;
+    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.openDeskThread(from)} onOwnTab={() => actions.openListedAgent(pane)} />;
   }
   return <GlanceCrumb title={title} lead={kind ? <AgentMark kind={kind} /> : null} onBack={() => actions.deskGlanceBack()} />;
 }

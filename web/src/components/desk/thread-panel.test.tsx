@@ -1839,13 +1839,13 @@ it("folds several questions to 확인할 것 N and the first, unfolds them under
   expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
 });
 
-it("folds the unfolded question list on Esc before Esc reaches the panel it stands in", async () => {
+it("folds the unfolded question list on Esc before Esc reaches what is under it", async () => {
   const asks: AskLine[] = [
     { id: "missed-1-0", text: "다크도 찍을지", at_unix_ms: 1_500 },
     { id: "missed-2-0", text: "본인 확인을 직접 해 줄 수 있는지", at_unix_ms: 2_500 },
   ];
-  const panel = vi.fn();
-  const pop = useUiStore.getState().pushEscape(panel);
+  const under = vi.fn();
+  const pop = useUiStore.getState().pushEscape(under);
   try {
     const { container } = await mount(job, null, { asks });
     await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
@@ -1855,9 +1855,9 @@ it("folds the unfolded question list on Esc before Esc reaches the panel it stan
     // Esc runs the innermost layer, as keyboard.ts does.
     await act(async () => useUiStore.getState().escapeLayers.at(-1)!());
     expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
-    expect(panel).not.toHaveBeenCalled();
-    // Folded, the next Esc is the panel's again.
-    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(panel);
+    expect(under).not.toHaveBeenCalled();
+    // Folded, the next Esc is the layer's under it again.
+    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(under);
   } finally {
     pop();
   }
@@ -2203,7 +2203,7 @@ it("draws no working line and no ■ while the agent rests and its row waits on 
 // while it asks. Beside Desk it reaches ■ from anywhere on the screen, through the shell's one Escape owner; over a pane,
 // whose screen holds other agents' terminals, only from the box.
 it.each(["desk", "workspace"] as const)("stops the turn with Escape as ■ does while the agent works, and does nothing at rest or while it asks (%s)", async (screen) => {
-  await act(async () => useUiStore.setState({ screen: { kind: screen }, escapeLayers: [], escapeStop: null }));
+  await act(async () => useUiStore.setState({ screen: { kind: screen }, escapeLayers: [], escapeStops: [] }));
   const { actions, box } = await mount();
   const remove = installKeyboard(createActions(() => true));
   // The box's focus is drawn before the press, as a person's is.

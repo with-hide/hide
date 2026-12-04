@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.stubGlobal("HTMLTextAreaElement", class {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
   useShellStore.setState({ rest: null, desk: { settings: { enabled: true } } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
-  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStop: null, workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
+  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
   remove = installKeyboard(actions);
 });
 
@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 // Operator decision 2026-12-04: in Hide Bot, Escape never closes or steps back. It is ■'s press while the shown
-// thread's bot or session works (`escapeStop`), and nothing at rest; closing is `‹` and `✕`. The session beside the
+// thread's bot or session works (`escapeStops`), and nothing at rest; closing is `‹` and `✕`. The session beside the
 // room covers nothing, so ⌥'s keycaps, the Overview and ⌘W act as they do with nothing beside it.
 describe("Desk with a session open beside it", () => {
   const room = () => useUiStore.getState().deskRoom;
@@ -83,7 +83,7 @@ describe("Desk with a session open beside it", () => {
     ["a thread's session tab", { thread: 4, session: "w1:p2" }],
     ["a quick view", { session: "w1:p2", from: 4 }],
   ])("closes and steps back from nothing on Escape: %s", (_, open) => {
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, ...open }, escapeStop: null });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, ...open }, escapeStops: [] });
     const before = room();
     emit("keydown", "Escape");
     emit("keydown", "Escape", {}, field("[data-desk-composer]"));
@@ -103,6 +103,16 @@ describe("Desk with a session open beside it", () => {
     emit("keydown", "Escape", {}, field("[data-desk-composer]"));
     expect(answered).toEqual(["layer", "stop", "stop"]);
     expect(room().session).toBe("w1:p2");
+  });
+
+  it("keeps an earlier ■ reachable once a later one is gone", () => {
+    const answered: string[] = [];
+    useUiStore.getState().holdEscapeStop(() => answered.push("first"));
+    const release = useUiStore.getState().holdEscapeStop(() => answered.push("second"));
+    emit("keydown", "Escape");
+    release();
+    emit("keydown", "Escape");
+    expect(answered).toEqual(["second", "first"]);
   });
 
   it("leaves Escape to a terminal and to another text field", () => {

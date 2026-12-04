@@ -631,7 +631,7 @@ export function installKeyboard(actions: Actions): () => void {
       // On Hide Bot's screen Escape never closes or steps back (operator decision 2026-12-04): with no layer open it is
       // ■'s press while the shown thread's bot or session works (`useEscapeStop`), and nothing at rest. A terminal keeps
       // its Escape, as does a field other than a composer box, which answers its own.
-      const stop = ui().escapeStop;
+      const stop = ui().escapeStops.at(-1);
       if (stop && (!field || field.closest("[data-desk-composer]"))) {
         stop();
         consume();
