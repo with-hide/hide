@@ -85,7 +85,7 @@ export function ConnectScene({ at }: SceneProps) {
     onSwitch: noop,
   };
   return (
-    <div ref={scene} className={cn("wns-ways relative overflow-hidden bg-dialog text-foreground", STAGE_SHAPE)} style={{ "--wns-picture-at": `-${Math.round(pictureAt(at))}ms` } as React.CSSProperties} data-whats-new-scene="connect" data-scene-beat={beat} aria-hidden inert>
+    <div ref={scene} className={cn("wns-ways relative overflow-hidden bg-popover text-foreground", STAGE_SHAPE)} style={{ "--wns-picture-at": `-${Math.round(pictureAt(at))}ms` } as React.CSSProperties} data-whats-new-scene="connect" data-scene-beat={beat} aria-hidden inert>
       <style>{SCENE_CSS}{SCRUB_CSS}</style>
       <div data-scene-page>
         <Row
