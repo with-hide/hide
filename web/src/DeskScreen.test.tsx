@@ -234,16 +234,19 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  // PRD B7, B8, B30 (Doop `가독성 (Slack처럼) 12-03`, ReplyBar): a thread answering a follow-up keeps its reply count
-  // and the answering agent's badge on the bot's face; a new post shows its state's dot alone.
-  it("keeps a thinking thread's reply count and agent badge once it has replies, and shows a new post's state alone", async () => {
+  it("shows the answering agent after the reply time and omits both while waiting for a seat", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
+    const bar = () => row().querySelector("[data-desk-thread-bar]")!;
     await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    // The agent that answered is the badge on the bot's face, read from its definition, and named for a screen reader.
-    expect(row().querySelector("[data-desk-thread-bar] [data-bot-face-agent='claude']")).not.toBeNull();
-    expect(row().querySelector("[data-desk-thread-bar]")?.textContent).toContain("Claude Code");
+    const logo = bar().querySelector("[data-agent-mark='claude']");
+    expect(logo?.previousElementSibling?.tagName).toBe("TIME");
+    expect(logo?.closest("[data-bot-face]")).toBeNull();
+    expect(bar().textContent).toContain("Claude Code");
+    await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2 } }));
+    expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
@@ -2137,6 +2140,47 @@ describe("Hide Bot's room", () => {
     // The path its words name is a file chip, read on the same device.
     await vi.waitFor(() => expect(document.body.querySelector("[data-desk-file-chip='project']")?.textContent).toBe("note-pi.txt"));
     expect(reads).toEqual(expect.arrayContaining([expect.objectContaining({ path: "/home/me/repo/note-pi.txt", device_id: "deepbox", root: "/home/me/repo" })]));
+  });
+
+  // The operator's install 2026-12-04 (bfd24120): thread 10's bot opened a file beside the thread and nothing showed,
+  // its desk having folded on the thread switch. A bot's open on the desk of the thread the window shows unfolds that
+  // desk, however it was left; an open made on a thread's desk while it was behind waits.
+  it("unfolds the shown thread's folded desk for its bot's open, and leaves an open made behind waiting", async () => {
+    await render(desk("ready", false), undefined, thread());
+    stubTabStripTokens();
+    const card = (id: string, label: string) => ({ id, tab_id: null, path: "", label, kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: { kind: "mission" as const, mission: `mission-${id}` } });
+    /** The core's desk in front: `thread`'s, its tabs, the last in front, and how many opens asked to show it. */
+    const front = (on: number, opened: number, tabs: string[]) => act(async () => {
+      const displays = tabs.map((label, at) => card(`d${at + 1}`, label));
+      const layout = { root: { area: { id: "a1", active: displays.at(-1)!.id, displays } }, active_area: "a1", display_count: displays.length, limits: { areas: 6, depth: 3, displays: 32 } };
+      useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: `hide:desk/thread/${on}`, thread: on, layout, opened } } });
+    });
+    const room = () => useUiStore.getState().deskRoom;
+    // The tabs the shown desk draws; which one is in front is the core's (`a_seats_open_lands_on_its_threads_desk…`).
+    const shown = () => document.body.querySelector("[data-desk-tab-panel] [data-desk-desk]")?.getAttribute("data-desk-desk") ?? null;
+
+    // Thread 1's desk holds a tab and is folded, as a switch back to the thread finds it.
+    await front(1, 3, ["part2"]);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 2)));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
+    expect([room().thread, room().desk]).toEqual([1, false]);
+    expect(document.body.querySelector("[data-desk-tab-panel]")).toBeNull();
+
+    // Its bot opens a file: the core counts the open on thread 1's desk, which is in front.
+    await front(1, 4, ["part2", "part3-lessons"]);
+    expect(room().desk).toBe(true);
+    expect(shown()).toBe("2");
+
+    // Folded, then thread 2, whose desk took a bot's open while it was behind: it waits, folded, until asked for.
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: false })));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 2)));
+    await front(2, 5, ["release-notes"]);
+    expect([room().thread, room().desk]).toEqual([2, false]);
+    expect(shown()).toBeNull();
+    // Its next open, made while it is shown, unfolds it.
+    await front(2, 6, ["release-notes", "draft"]);
+    expect(room().desk).toBe(true);
+    expect(shown()).toBe("2");
   });
 
   // Mission-109's walk on main efd23d6fff: 답하기 on the card of a session not open opened it beside Desk with the keyboard

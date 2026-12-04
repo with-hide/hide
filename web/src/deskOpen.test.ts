@@ -104,12 +104,6 @@ describe("what Desk opens on its own desk", () => {
     sent = [];
     actions.deskOpen(file("/repo/out/mockup.html"), { preview: true, source: true });
     expect(opens()).toEqual([{ kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false }]);
-    // A session's View of that source, asked as its page (the views list's 브라우저에서 열기): its file as its page, not the View.
-    sent = [];
-    const listed = output({ kind: "page", label: "mockup.html", path: "/repo/out/mockup.html" });
-    useShellStore.setState({ deskJobs: { jobs: [{ id: "j1", outputs: [listed] }], workers: [], named: [], records: [], moved: [] } as never });
-    actions.deskOpen({ kind: "output", output: listed }, { page: true });
-    expect(opens()).toEqual([page]);
   });
 
   // Operator decision 2026-12-04: each thread has its own desk; an open in a thread names it, so the core brings that
@@ -143,6 +137,16 @@ describe("what Desk opens on its own desk", () => {
     actions.deskToggleExplorer();
     expect(useUiStore.getState().deskRoom.explorer).toBe(false);
     expect(sent).toEqual([]);
+  });
+
+  // Doop 12-04 ⑨, 3: on a thread's replies tab the chord (⇧⌘E, `toggle_lane_explorer`) is that tab's 파일, which knows
+  // the thread's projects; it asks the tab and moves nothing itself.
+  it("hands the Explorer chord on a thread's replies tab to that tab's 파일, moving no room and sending nothing", () => {
+    const replies = { ...DESK_ROOM_CLOSED, thread: 7 };
+    useUiStore.setState({ deskRoom: replies });
+    const before = useUiStore.getState().deskFilesRequest;
+    actions.deskToggleExplorer();
+    expect([useUiStore.getState().deskFilesRequest - before, useUiStore.getState().deskRoom, sent]).toEqual([1, replies, []]);
   });
 
   it("keeps the desk shown through a session change, and hides it with its tabs kept (B13, B18)", () => {

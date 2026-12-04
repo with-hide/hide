@@ -74,13 +74,9 @@ export function letterThread(sender: string): number | null {
   return number === undefined ? null : Number(number);
 }
 
-/**
- * Whether a letter is Hide's own (operator 2026-12-04, "Hide는 Hide로"): its notices and progress letters ring as
- * `Hide` (`🦉 Hide 진행: …`), and a line a bot thread or a tool rang before the doorbell named them
- * (`bell_sender`, `hide-core/src/delivery/doorbell.rs`) still reads `hide`; Hide wrote both, so both are Hide's.
- */
-export function letterFromHide(sender: string): boolean {
-  return sender === "Hide" || sender === "hide";
+/** Hide's sender name in the record, including the lowercase spelling of older bells. */
+export function letterFromHide(from: string | null | undefined): boolean {
+  return from === "Hide" || from === "hide";
 }
 
 /** Every card Desk has (D-86): its jobs, their missions' workers, and the other sessions its conversation names or opened beside it. */
@@ -479,10 +475,11 @@ export type ThreadHidePart = (
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
   /**
-   * `peer` is a letter's sender, when the record names it; `letterKind` its kind, and `summary` the first line a
+   * `from` is the sender as the record wrote it, and `peer` is how the session reference draws it.
+   * `letterKind` is the kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
   | { kind: "thought"; id: string; message: string | null; text: string }
@@ -602,8 +599,6 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
       });
     }
   };
-  // A letter's sender as the record wrote it, so its chunks join by who wrote them, not by how the chip names them.
-  const senders = new Map<ThreadLine, string | null>();
   const fold = (line: Extract<ThreadLine, { kind: "tool" }>, fields: AcpToolCallFields) => {
     if (fields.title !== undefined) line.title = fields.title;
     if (fields.kind !== undefined) line.toolKind = fields.kind;
@@ -625,18 +620,17 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     const message = "messageId" in update ? (update.messageId ?? null) : null;
     switch (update.sessionUpdate) {
       case "user_message_chunk": {
-        const origin = update._meta?.hide?.origin ?? "operator";
-        const from = update._meta?.hide?.from ?? null;
-        if (last?.kind === "user" && last.origin === origin && last.message === message && (senders.get(last) ?? null) === from) {
+        const hide = update._meta?.hide;
+        const origin = hide?.origin ?? "operator";
+        const from = hide?.from ?? undefined;
+        if (last?.kind === "user" && last.origin === origin && last.message === message && last.from === from) {
           last.text += textOf(update.content);
           if (update.content.type === "image") last.images.push(update.content);
         } else {
-          const hide = update._meta?.hide;
           const atMs = hide?.at_ms ?? null;
           const notice = hide?.notice;
           const end = notice ? { session: session(notice.name), stopped: notice.stopped, reason: notice.reason, atMs } : null;
-          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end, atMs };
-          senders.set(line, from);
+          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, from, peer: from === undefined ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end, atMs };
           lines.push(line);
         }
         return;

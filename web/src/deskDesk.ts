@@ -86,10 +86,8 @@ export type DeskOpenSend =
 /**
  * How a file opens on Desk's desk: `preview` in the area's italic tab, `beside` in the area to the right, and `source`
  * an HTML file as its source, where a caller chose that as the Workspace's does (the Explorer's Open source, ⌘P).
- * `page`, a View a session lists as an HTML file's source opens as its page instead, by its file, not the session's
- * View (the views list's `브라우저에서 열기`, operator 2026-12-04).
  */
-export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean; page?: boolean };
+export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: boolean };
 
 export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOpen, listed: (output: DeskOutput) => boolean, options: DeskOpenOptions = {}): DeskOpenSend {
   if (open.kind === "card") return { send: { kind: "card", card: open.card }, focus: { card: open.card } };
@@ -106,7 +104,7 @@ export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOp
     }
     return url ? { link: url } : { refused: "desk open: a pull request with no address" };
   }
-  if (!options.page && output.device_id !== null && output.checkout !== null && listed(output)) {
+  if (output.device_id !== null && output.checkout !== null && listed(output)) {
     // The core places it under a display id the window cannot know ahead,
     // and names it in the open's receipt, which the keyboard follows.
     return { send: { kind: "output", device_id: output.device_id, checkout: output.checkout, id: output.id }, focus: { receipt: true } };
@@ -141,7 +139,7 @@ function checkoutHolding(rest: SnapshotRest | null | undefined, device: string, 
 }
 
 /** A pull request's number from its address's last part (`…/pull/12`, `…/merge_requests/12`). */
-function pullNumber(url: string): number | null {
+export function pullNumber(url: string): number | null {
   const found = /\/(\d+)\/?(?:[?#].*)?$/u.exec(url);
   return found ? Number(found[1]) : null;
 }

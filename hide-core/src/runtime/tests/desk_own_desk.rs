@@ -1400,8 +1400,27 @@ fn a_seats_open_lands_on_its_threads_desk_and_shows_only_where_that_thread_is_in
     let active = layout.active_area().active.clone().expect("a tab in front");
     assert_eq!(
         layout.display(&active).map(|display| display.path.clone()),
-        Some(path),
+        Some(path.clone()),
         "in front of its desk"
+    );
+
+    // With its thread in front, the next open moves the number a window
+    // showing that thread unfolds its desk by, in front of that desk
+    // (the operator's install 2026-12-04: a folded desk swallowed it).
+    let before = desk_in_front(&runtime).2;
+    let next = other.join("part3-lessons.md");
+    let next_path = write(&next);
+    agent_open(&mut runtime, "r-2", &next).expect("a second open");
+    assert_eq!(desk_paths(&mut runtime), [path, next_path.clone()]);
+    assert!(
+        desk_in_front(&runtime).2 > before,
+        "the open asks to show it"
+    );
+    let layout = runtime.desk_views().expect("the seat's thread's desk");
+    let active = layout.active_area().active.clone().expect("a tab in front");
+    assert_eq!(
+        layout.display(&active).map(|display| display.path.clone()),
+        Some(next_path)
     );
 }
 

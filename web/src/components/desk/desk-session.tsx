@@ -16,7 +16,7 @@ import { AncestorPath, usePaneMenu } from "../../PaneRelations";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { AgentRow, PaneRow, SessionPull } from "../../snapshot";
 import { rowPulls } from "../../prMark";
-import { ShelfChips, type OpenView } from "./output-shelf";
+import { ShelfChips } from "./output-shelf";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PrMark } from "../pr-mark";
@@ -142,7 +142,7 @@ export function SessionTabHead({ job, row, machine, disconnected, ended = null, 
   disconnected: boolean;
   /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
   ended?: { pulls: readonly DeskPullRequest[] } | null;
-  onOutput: OpenView;
+  onOutput: (output: DeskOutput) => void;
   /** Opens one of the session's pull requests; `external` (⌘-press) on its host. */
   onPull: (pull: SessionPull, external: boolean) => void;
 }) {
@@ -150,7 +150,7 @@ export function SessionTabHead({ job, row, machine, disconnected, ended = null, 
   const { paneId, sleeping, deskActions } = tools;
   const pulls = useMemo(() => (row ? rowPulls(row) : []), [row]);
   return (
-    <header className="flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")} data-desk-session-tab-head="true">
+    <header className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")} data-desk-session-tab-head="true">
       <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-session-made="true">
         {ended ? (
           <>
@@ -213,9 +213,10 @@ function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, termina
  * `파일` as an icon, drawn pressed while its Explorer column shows on Desk's desk: a session's, and a Hide Bot thread's
  * replies tab's (Doop 12-04 ⑨, 3), one part so the two read alike. A menu's trigger passes its own props through.
  */
-export function FilesButton({ open, className, ...props }: ComponentProps<typeof Button> & { open: boolean }) {
+export function FilesButton({ open, menu = false, className, ...props }: ComponentProps<typeof Button> & { open: boolean; menu?: boolean }) {
   const { t } = useInterfaceTranslation();
-  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={open} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
+  // A menu's trigger says it is open by `aria-expanded`, which the menu sets; `aria-pressed` is a toggle's.
+  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={menu ? undefined : open} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
 }
 
 /**

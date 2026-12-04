@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, type AnswerFolder, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
+import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -24,7 +24,7 @@ import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, r
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
-import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
+import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, useThreadFilesRequest, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
 import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
@@ -40,7 +40,7 @@ import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf, ShelfChips, shelfCount, type OpenView } from "./components/desk/output-shelf";
+import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { rowPulls } from "./prMark";
@@ -804,16 +804,18 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     // A swept thread takes no more replies, so its unsent words go with it.
     useUiStore.getState().setDeskThreadDraft(thread, EMPTY_DRAFT);
   }, [gone, actions, thread]);
-  // The bot's own words read a relative path under the projects its sessions went to, the folders `파일` lists (operator 2026-12-04).
+  // The projects the thread worked in and the folders its bot's own words read a relative path under: its sessions'
+  // projects, then what the bot opened in it (`threadPlaces`, operator 2026-12-04).
   const snapshot = useShellStore((s) => s.rest);
-  const answerFolders = useMemo<AnswerFolder[]>(() => (row?.projects ?? NO_PROJECTS).flatMap((project) => {
-    const place = projectPlace(snapshot, project.id);
-    return place ? [{ device: place.device, cwd: place.checkout.path }] : [];
-  }), [row?.projects, snapshot]);
+  const glance = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const latest = useMemo(() => threadPlaces(snapshot, row?.projects ?? NO_PROJECTS, glance.filter((file) => file.thread === thread)), [snapshot, row?.projects, glance, thread]);
+  // Kept while its content holds (its key names it all), so each reply reads its relative paths again only when the folders change.
+  const placesKey = threadPlacesKey(latest);
+  const places = useMemo(() => latest, [placesKey]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   return (
-    <AnswerFolders.Provider value={answerFolders}>
+    <AnswerFolders.Provider value={places.folders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} />
@@ -821,7 +823,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
         <>
-          <ThreadShelfLine thread={thread} projects={row.projects ?? NO_PROJECTS} tabs={tabs} actions={actions} deskActions={deskActions} />
+          <ThreadShelfLine thread={thread} projects={places.projects} tabs={tabs} actions={actions} deskActions={deskActions} />
           <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} box={box} posts={posts} />
         </>
       )}
@@ -838,7 +840,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
  * their pull requests, and at its right end `파일` for the projects the catalog lists of those its sessions went to.
  * Each opens as it would from its session's tab, and with nothing gathered there is no row.
  */
-function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thread: number; projects: NonNullable<DeskThreadRow["projects"]>; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions }) {
+function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thread: number; projects: readonly ThreadProject[]; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions }) {
   const agents = useShellStore((s) => s.agents);
   const remote = useShellStore((s) => s.rest?.status?.remote);
   const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
@@ -857,18 +859,22 @@ function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thr
   const request = useUiStore((s) => s.deskFilesRequest);
   const chord = useShellStore((s) => commandLabel("toggle_lane_explorer", s.rest?.ui_state)) || null;
   const toggle = useCallback((project: string) => actions.deskToggleThreadFiles(project), [actions]);
+  const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
   if (missions.length === 0 && shelfCount(shelf.outputs, shelf.pulls) === 0 && folders.length === 0) return null;
   return (
-    <section className="flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border pl-md pr-sm" data-desk-shelf={shelfCount(shelf.outputs, shelf.pulls)}>
+    <section className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs border-b border-border pl-md pr-sm" data-desk-shelf={shelfCount(shelf.outputs, shelf.pulls)}>
+      {/* The made parts give way at a narrow width (the pane head's container, so a mission chip takes its narrow forms); `파일` stays. */}
+      <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">
       <ShelfChips
         outputs={shelf.outputs}
         pulls={shelf.pulls}
         size="head"
         work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
-        onOpen={(output, options) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null }, options)}
+        onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
         onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
       />
-      {folders.length > 0 ? <><span className="min-w-0 flex-1" /><ThreadFilesButton folders={folders} shown={shown} chord={chord} request={request} onToggle={toggle} /></> : null}
+      </div>
+      {folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null}
     </section>
   );
 }
@@ -1404,7 +1410,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
     onTerminal: () => actions.deskTerminal(),
     onOwnTab: () => actions.openListedAgent(paneId),
   };
-  const openOutput: OpenView = (output, options) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null }, options);
+  const openOutput = (output: DeskOutput) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null });
   const openPull = (pull: SessionPull, external: boolean) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }));
   // A thread's session tab is one row of the pane head's parts; the session beside Desk keeps its head and the shelf under it.
   const head = inThread ? (

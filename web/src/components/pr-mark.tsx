@@ -112,14 +112,19 @@ export const PR_MARK_PRESS = "flex shrink-0 items-center rounded-xs px-xxs outli
  * 프로젝트 tree child row's own. One PR opens on a press, several list each
  * PR, worst first, and choosing one opens it; ⌘-press opens one PR on
  * GitHub. Under the pointer or focus it shows what the 프로젝트 row's mark
- * shows: the PR card for one PR, the list for several.
+ * shows: the PR card for one PR, the list for several. With no `agent` it is
+ * the same mark over pull requests no one row holds: a Hide Bot thread's,
+ * gathered across its sessions, and those only a View showed; its words and
+ * its list then name no session.
  */
-export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onExternal }: { agent: AgentRow; pulls: SessionPull[]; disabled?: boolean; side?: "right" | "bottom"; onOpen: (pull: SessionPull) => void; onExternal?: (pull: SessionPull) => void }) {
+export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onExternal }: { agent: AgentRow | null; pulls: readonly SessionPull[]; disabled?: boolean; side?: "right" | "bottom"; onOpen: (pull: SessionPull) => void; onExternal?: (pull: SessionPull) => void }) {
   const { t } = useInterfaceTranslation();
   const parts = prMarkParts(pulls);
   const staleness = pullsStaleness(pulls);
   const baseLabel = useMarkLabel(parts, staleness);
-  const label = [baseLabel, recordWords(t, agent)].filter(Boolean).join(" · ");
+  const label = [baseLabel, agent ? recordWords(t, agent) : ""].filter(Boolean).join(" · ");
+  const pending = agent !== null && recordPending(agent);
+  const mark = agent?.pane_id ?? "";
   if (!parts) return null;
   const open = (pull: SessionPull, external: boolean) => (external && onExternal ? onExternal(pull) : onOpen(pull));
   const openUrl = (url: string, external: boolean) => {
@@ -131,7 +136,7 @@ export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onEx
   if (only) {
     return (
       <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} side={side} onOpenPullRequest={openUrl}>
-        <button type="button" disabled={disabled} aria-label={label} data-agent-pr={agent.pane_id} className={cn(PR_MARK_PRESS, recordPending(agent) && "opacity-(--opacity-dimmed)")} data-record-provisional={recordPending(agent) || undefined}
+        <button type="button" disabled={disabled} aria-label={label} data-agent-pr={mark} className={cn(PR_MARK_PRESS, pending && "opacity-(--opacity-dimmed)")} data-record-provisional={pending || undefined}
           onClick={(event) => {
             event.stopPropagation();
             open(only, event.metaKey || event.ctrlKey);
@@ -145,12 +150,12 @@ export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onEx
     <DropdownMenu>
       <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} side={side} onOpenPullRequest={openUrl}>
         <DropdownMenuTrigger asChild>
-          <button type="button" disabled={disabled} aria-label={label} data-agent-pr={agent.pane_id} onClick={(event) => event.stopPropagation()} className={cn(PR_MARK_PRESS, recordPending(agent) && "opacity-(--opacity-dimmed)")} data-record-provisional={recordPending(agent) || undefined}>
+          <button type="button" disabled={disabled} aria-label={label} data-agent-pr={mark} onClick={(event) => event.stopPropagation()} className={cn(PR_MARK_PRESS, pending && "opacity-(--opacity-dimmed)")} data-record-provisional={pending || undefined}>
             <PartsMark parts={parts} stale={staleness?.stale} />
           </button>
         </DropdownMenuTrigger>
       </PrHoverCard>
-      <DropdownMenuContent align="start" className="w-(--size-pr-popover)" onClick={(event) => event.stopPropagation()} data-pr-list={agent.pane_id}>
+      <DropdownMenuContent align="start" className="w-(--size-pr-popover)" onClick={(event) => event.stopPropagation()} data-pr-list={mark}>
         <PrListHead agent={agent} count={pulls.length} />
         {pulls.map((pull) => (
           <DropdownMenuItem key={pull.url} aria-label={[`${pullLabel(pull)} ${t(PR_LOOK[pull.state].word)}`, pull.title, holderNames(pull)].filter(Boolean).join(" · ")} onSelect={() => onOpen(pull)} data-pr-list-item={pull.number}>
@@ -162,12 +167,12 @@ export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onEx
   );
 }
 
-function PrListHead({ agent, count }: { agent: AgentRow; count: number }) {
+function PrListHead({ agent, count }: { agent: AgentRow | null; count: number }) {
   const { t } = useInterfaceTranslation();
   return (
     <DropdownMenuLabel className="flex min-w-0 items-baseline gap-xs">
       <span className="shrink-0">{t("agentSessions.pr.count", { count })}</span>
-      <AgentRecordTitle agent={agent} className="font-normal text-muted-foreground" />
+      {agent ? <AgentRecordTitle agent={agent} className="font-normal text-muted-foreground" /> : null}
     </DropdownMenuLabel>
   );
 }
@@ -216,7 +221,7 @@ export function AgentPrHover({ agent, pulls, card }: { agent: AgentRow; pulls: S
  * last read if it cannot be read now. Choosing a PR opens it; the list stays
  * open while the pointer moves into it.
  */
-function PrHoverList({ agent, pulls, staleness, side = "right", onOpen, children }: { agent: AgentRow; pulls: SessionPull[]; staleness?: PrStaleness; side?: "right" | "bottom"; onOpen: (pull: SessionPull) => void; children: ReactNode }) {
+function PrHoverList({ agent, pulls, staleness, side = "right", onOpen, children }: { agent: AgentRow | null; pulls: readonly SessionPull[]; staleness?: PrStaleness; side?: "right" | "bottom"; onOpen: (pull: SessionPull) => void; children: ReactNode }) {
   const { t, i18n } = useInterfaceTranslation();
   const { open, onOpenChange, triggerProps } = useHintOpen();
   const stale = staleLabel(staleness, t, requireInterfaceLanguage(i18n.language));
@@ -225,7 +230,7 @@ function PrHoverList({ agent, pulls, staleness, side = "right", onOpen, children
       <TooltipTrigger asChild {...triggerProps}>
         {children}
       </TooltipTrigger>
-      <TooltipContent side={side} align="start" aria-label={t("agentSessions.pr.list", { name: agent.identity_label })} className="pointer-events-auto flex w-(--size-pr-popover) flex-col gap-xxs rounded-md p-xs text-left" data-pr-list={agent.pane_id}>
+      <TooltipContent side={side} align="start" aria-label={agent ? t("agentSessions.pr.list", { name: agent.identity_label }) : t("agentSessions.pr.count", { count: pulls.length })} className="pointer-events-auto flex w-(--size-pr-popover) flex-col gap-xxs rounded-md p-xs text-left" data-pr-list={agent?.pane_id ?? ""}>
         {pulls.map((pull) => (
           <button key={pull.url} type="button" onClick={() => onOpen(pull)} data-pr-list-item={pull.number} className="flex min-w-0 items-center gap-xs rounded-xs px-xs py-xxs text-left outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring">
             <PrListItem pull={pull} />
@@ -243,9 +248,9 @@ function PrHoverList({ agent, pulls, staleness, side = "right", onOpen, children
  * family naming who holds each. The 프로젝트 row, the 태스크 row and the pane
  * header draw the same card.
  */
-export function PrHoverCard({ agent, pulls, staleness, side, onOpenPullRequest, children }: { agent: AgentRow; pulls: SessionPull[]; staleness?: PrStaleness; side?: "right" | "bottom"; onOpenPullRequest: (url: string, external: boolean) => void; children: ReactNode }) {
+export function PrHoverCard({ agent, pulls, staleness, side, onOpenPullRequest, children }: { agent: AgentRow | null; pulls: readonly SessionPull[]; staleness?: PrStaleness; side?: "right" | "bottom"; onOpenPullRequest: (url: string, external: boolean) => void; children: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const trigger = <span className="relative z-10 flex shrink-0" data-pr-hover={agent.pane_id}>{children}</span>;
+  const trigger = <span className="relative z-10 flex shrink-0" data-pr-hover={agent?.pane_id ?? ""}>{children}</span>;
   const single = pulls.length === 1 ? pulls[0]! : null;
   const pr = useShellStore((s) => (single ? catalogWorkspaces(s.rest).flatMap((project) => project.pull_requests ?? []).find((row) => row.url === single.url) : undefined));
   if (pr && !staleness?.stale) {

@@ -46,7 +46,7 @@ export const runKeys = (run: Pick<ToolRun, "lines">): string[] => run.lines.map(
  * delivered as a prompt), the other session when the record names it, its kind, its first line and its whole text.
  * `command` is what the session typed to send it.
  */
-export type Letter = { key: string; direction: "sent" | "received"; peer: DeskSessionRef | null; kind: LetterKind | null; first: string; text: string; command: string | null };
+export type Letter = { key: string; direction: "sent" | "received"; from?: string; peer: DeskSessionRef | null; kind: LetterKind | null; first: string; text: string; command: string | null };
 
 /** One thing a turn holds, in the order the session wrote it. */
 export type TurnItem =
@@ -154,7 +154,7 @@ function sentLetter(line: HideLine & { part: Extract<ThreadHidePart, { kind: "le
 /** A letter delivered to the session as a prompt, as its band draws it: a doorbell's line by the first line it names. */
 export function receivedLetter(line: UserLine): Letter {
   const text = line.text.trim();
-  return { key: line.id, direction: "received", peer: line.peer, kind: line.letterKind, first: line.summary ?? firstLine(text), text, command: null };
+  return { key: line.id, direction: "received", from: line.from, peer: line.peer, kind: line.letterKind, first: line.summary ?? firstLine(text), text, command: null };
 }
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";

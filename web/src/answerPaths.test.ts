@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, writtenPaths } from "./answerPaths";
+import { CHECK_WAIT_MS, CHECKING, clearAnswerPathChecks, findAnswerPaths, MAX_PATHS, MAX_THREAD_FOLDERS, threadPlaces, writtenPaths } from "./answerPaths";
+import type { DeskOutput } from "./desk";
 import { requestFileBytesWithTotal } from "./fileBytes";
 import { hostBridge, type ProbedPath } from "./host";
 import type { SnapshotRest } from "./snapshot";
@@ -38,13 +39,13 @@ describe("findAnswerPaths", () => {
     navigator: {
       devices: [{ id: "core", kind: "local" }, { id: "deepbox", kind: "remote" }, { id: "winbox", kind: "remote" }],
       workspaces: [
-        { id: "w1", device_id: "core", checkouts: [{ id: "c1", path: "/work/hide", exists: true, tabs: [{ panes: [{ id: "p1", cwd: "/work/hide/web" }] }] }] },
+        { id: "w1", label: "hide", device_id: "core", checkouts: [{ id: "c1", path: "/work/hide", exists: true, tabs: [{ panes: [{ id: "p1", cwd: "/work/hide/web" }] }] }] },
         { id: "w2", device_id: "deepbox", checkouts: [{ id: "c2", path: "/home/me/repo", exists: true, tabs: [{ panes: [{ id: "p2", cwd: "/home/me/repo" }] }] }] },
         { id: "w3", device_id: "winbox", checkouts: [{ id: "c3", path: "C:/src/repo", exists: true, tabs: [{ panes: [{ id: "p3", cwd: "C:/src/repo" }] }] }] },
       ],
     },
   } as unknown as SnapshotRest;
-  const files = new Set(["/work/hide/web/src/App.tsx", "/home/me/repo/notes.md", "C:/src/repo/out/run.log", "c:/src/repo/README.md"]);
+  const files = new Set(["/work/hide/course/materials/part1/deck.html", "/work/hide/web/src/App.tsx", "/home/me/repo/notes.md", "C:/src/repo/out/run.log", "c:/src/repo/README.md"]);
   const outside: Record<string, ProbedPath> = { "/Users/me/Downloads/crash.log": { real: "/Users/me/Downloads/crash.log", kind: "file" }, "/tmp/link.md": { real: "/work/hide/docs/link.md", kind: "file" }, "/work/hide": { real: "/work/hide", kind: "directory" } };
   const probe = vi.fn(async (paths: string[]) => paths.map((path) => outside[path] ?? null));
 
@@ -76,6 +77,31 @@ describe("findAnswerPaths", () => {
       "src/App.tsx": { kind: "project", path: "/work/hide/web/src/App.tsx", device: "core", root: "/work/hide" },
       "notes.md": { kind: "project", path: "/home/me/repo/notes.md", device: "deepbox", root: "/home/me/repo" },
     });
+  });
+
+  // Operator's install 2026-12-04: a thread that started no session, whose bot opened
+  // /work/hide/course/materials/part1/deck.html (a plain folder inside the checkout /work/hide) and wrote
+  // `materials/part1/deck.html`, relative to where it worked: the thread lists that checkout's project, and the path is a chip.
+  // The View is on Hide Bot's desk, so the core names the desk's key as its checkout (`view_output`), not a folder.
+  it("reads a bot's relative path under the folders of a file it opened in the thread, and lists that file's project", async () => {
+    const opened: DeskOutput = { id: "d1", kind: "page", label: "deck.html", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "hide:desk", path: "/work/hide/course/materials/part1/deck.html", url: null };
+    const places = threadPlaces(rest, [], [opened]);
+    expect(places.projects).toEqual([{ id: "w1", label: "hide" }]);
+    expect(places.folders.map((folder) => folder.cwd)).toEqual(["/work/hide/course/materials/part1", "/work/hide/course/materials", "/work/hide/course", "/work/hide"]);
+    const found = await findAnswerPaths(["materials/part1/deck.html", "materials/gone.html"], { device: "core", cwd: null, folders: places.folders }, rest, "core");
+    expect([...found]).toEqual([["materials/part1/deck.html", { kind: "project", path: "/work/hide/course/materials/part1/deck.html", device: "core", root: "/work/hide" }]]);
+  });
+
+  // Review of #3532: the folder cap keeps every checkout root before any folder between a file and its root, so a file
+  // opened deep inside a checkout never pushes a root out, and a path that is not absolute adds nothing.
+  it("keeps every checkout root when a deep file fills the folder cap, and skips a View with no absolute path", () => {
+    const deep: DeskOutput = { id: "d2", kind: "doc", label: "x.md", thumb: null, seen: true, pr_state: null, device_id: "core", checkout: "hide:desk/thread/10", path: "/work/hide/a/b/c/d/e/f/g/h/i/x.md", url: null };
+    const loose: DeskOutput = { ...deep, id: "d3", checkout: null, path: "relative/x.md" };
+    const places = threadPlaces(rest, [{ id: "w2", label: "repo" }], [deep, loose]);
+    expect(places.folders).toHaveLength(MAX_THREAD_FOLDERS);
+    expect(places.folders[0]!.cwd).toBe("/work/hide/a/b/c/d/e/f/g/h/i");
+    expect(places.folders).toContainEqual({ device: "core", cwd: "/work/hide" });
+    expect(places.folders).toContainEqual({ device: "deepbox", cwd: "/home/me/repo" });
   });
 
   it("makes a file of this computer outside every project an outside chip, and one a symlink leads into a project that project's file", async () => {
