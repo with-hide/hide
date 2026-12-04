@@ -1,6 +1,8 @@
 package me.grab.hide.android;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -118,8 +120,17 @@ public class HidePushServiceTest {
         return tags;
     }
 
+    /** The notification the computer tagged {@code tag}: a computer's notification keeps its tag in its extras, the app's own in the system's tag. */
     private static StatusBarNotification tagged(List<StatusBarNotification> active, String tag) {
-        for (StatusBarNotification notification : active) if (tag.equals(notification.getTag())) return notification;
+        return tagged(active, null, tag);
+    }
+
+    private static StatusBarNotification tagged(List<StatusBarNotification> active, String room, String tag) {
+        for (StatusBarNotification notification : active) {
+            String kept = notification.getNotification().extras.getString(Notices.TAG);
+            String from = notification.getNotification().extras.getString(Notices.ROOM);
+            if (tag.equals(kept != null ? kept : notification.getTag()) && (room == null || room.equals(from))) return notification;
+        }
         return null;
     }
 
@@ -165,25 +176,28 @@ public class HidePushServiceTest {
     }
 
     /**
-     * Two computers can name the same line (two missions with one id): a notice closes the notifications its `clear` names
-     * among its own computer's only, which each notification keeps (mission-126).
+     * Two computers can name the same line (each has a mission `m1`): both notifications stand side by side, each tap opens its
+     * own computer, and a notice closes the notifications its `clear` names among its own computer's only (mission-126).
      */
     @Test
-    public void aNoticeClosesOnlyItsOwnComputersNotificationsItNames() throws Exception {
+    public void twoComputersSameLineStandApartAndEachClosesOnlyItsOwn() throws Exception {
         PushKeyStore.Key mine = store.readOrCreate(ROOM);
         PushKeyStore.Key theirs = store.readOrCreate(OTHER);
         Attached service = new Attached(context);
         JSONArray none = new JSONArray();
-        service.onMessageReceived(message(seal(NoticeSealer.notice(ROOM).put("tag", "hide:mission|m1").put("device_id", "hide:mission").put("pane_id", "m1").put("clear", none), mine)));
-        shown((list) -> tagged(list, "hide:mission|m1") != null);
-        service.onMessageReceived(message(seal(NoticeSealer.notice(OTHER).put("tag", "theirs").put("clear", new JSONArray().put("hide:mission|m1")), theirs)));
-        List<StatusBarNotification> active = shown((list) -> tagged(list, "theirs") != null);
-        assertTrue("another computer's clear leaves it: " + tags(active), tagged(active, "hide:mission|m1") != null);
+        String line = "hide:mission|m1";
+        service.onMessageReceived(message(seal(NoticeSealer.notice(ROOM).put("tag", line).put("device_id", "hide:mission").put("pane_id", "m1").put("clear", none), mine)));
+        service.onMessageReceived(message(seal(NoticeSealer.notice(OTHER).put("tag", line).put("device_id", "hide:mission").put("pane_id", "m1").put("clear", none), theirs)));
+        List<StatusBarNotification> both = shown((list) -> tagged(list, ROOM, line) != null && tagged(list, OTHER, line) != null);
+        assertNotEquals("each opens its own computer", tagged(both, ROOM, line).getNotification().contentIntent, tagged(both, OTHER, line).getNotification().contentIntent);
+        service.onMessageReceived(message(seal(NoticeSealer.notice(OTHER).put("tag", "theirs").put("clear", new JSONArray().put(line)), theirs)));
+        List<StatusBarNotification> active = shown((list) -> tagged(list, "theirs") != null && tagged(list, OTHER, line) == null);
+        assertNotNull("another computer's clear leaves it: " + tags(active), tagged(active, ROOM, line));
         boolean listed = false;
-        for (NoticeCleanup.Shown one : Notices.shown(context)) listed |= "hide:mission|m1".equals(one.tag) && ROOM.equals(one.room);
-        assertTrue("the notification keeps its computer", listed);
-        service.onMessageReceived(message(seal(NoticeSealer.notice(ROOM).put("tag", "mine").put("clear", new JSONArray().put("hide:mission|m1")), mine)));
-        shown((list) -> tagged(list, "mine") != null && tagged(list, "hide:mission|m1") == null);
+        for (NoticeCleanup.Shown one : Notices.shown(context)) listed |= line.equals(one.tag) && ROOM.equals(one.room);
+        assertTrue("the notification keeps its computer and its line", listed);
+        service.onMessageReceived(message(seal(NoticeSealer.notice(ROOM).put("tag", "mine").put("clear", new JSONArray().put(line)), mine)));
+        shown((list) -> tagged(list, "mine") != null && tagged(list, ROOM, line) == null);
     }
 
     @Test

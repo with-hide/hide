@@ -146,16 +146,21 @@ public class NoticeTest {
     @Test
     public void aComputerClosesOnlyItsOwnNotificationsItNames() {
         List<NoticeCleanup.Shown> shown = List.of(
-            new NoticeCleanup.Shown("mini|w1:p1", ROOM),
-            new NoticeCleanup.Shown("hide:mission|mission-3", OTHER),
-            new NoticeCleanup.Shown("hide:mission|mission-3", ROOM),
-            new NoticeCleanup.Shown("mini|w9:p9", ROOM),
-            new NoticeCleanup.Shown(Notices.FIXED_TAG, null),
-            new NoticeCleanup.Shown("mini|w2:p2", null));
+            shown("mini|w1:p1", ROOM),
+            shown("hide:mission|mission-3", OTHER),
+            shown("hide:mission|mission-3", ROOM),
+            shown("mini|w9:p9", ROOM),
+            new NoticeCleanup.Shown(Notices.FIXED_TAG, null, Notices.FIXED_TAG),
+            new NoticeCleanup.Shown("mini|w2:p2", null, "mini|w2:p2"));
         List<String> closing = List.of("mini|w1:p1", "hide:mission|mission-3", Notices.FIXED_TAG, "mini|w2:p2");
-        assertEquals(List.of("mini|w1:p1", "hide:mission|mission-3"), NoticeCleanup.tags(shown, ROOM, closing));
-        assertEquals(List.of("hide:mission|mission-3"), NoticeCleanup.tags(shown, OTHER, closing));
+        // What closes is named by the system's tag, which joins the computer and its tag: the same line of another computer is another notification.
+        assertEquals(List.of(ROOM + "/mini|w1:p1", ROOM + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, ROOM, closing));
+        assertEquals(List.of(OTHER + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, OTHER, closing));
         assertEquals(List.of(), NoticeCleanup.tags(shown, ROOM, List.of()));
         assertEquals(List.of(), NoticeCleanup.tags(shown, null, closing));
+    }
+
+    private static NoticeCleanup.Shown shown(String tag, String room) {
+        return new NoticeCleanup.Shown(tag, room, Notices.systemTag(room, tag));
     }
 }

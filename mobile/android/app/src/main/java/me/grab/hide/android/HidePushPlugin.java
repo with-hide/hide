@@ -319,8 +319,9 @@ public class HidePushPlugin extends Plugin {
     public void settle(PluginCall call) {
         String room = room(call);
         if (room == null) return;
+        // The count is for the iOS app's icon number, and absent when the page could not know it.
         Integer count = call.getInt("count");
-        if (count == null || count < 0) {
+        if (count != null && count < 0) {
             fail(call, "invalid_count");
             return;
         }

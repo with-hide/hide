@@ -15,24 +15,27 @@ import java.util.Set;
  */
 final class NoticeCleanup {
 
-    /** A notification the app shows now: its tag and the computer ({@code room}) it came from, or none. */
+    /** A notification the app shows now: the computer's tag, the computer ({@code room}) it came from or none, and the system's tag. */
     static final class Shown {
         final String tag;
         final String room;
+        final String systemTag;
 
-        Shown(String tag, String room) {
+        Shown(String tag, String room, String systemTag) {
             this.tag = tag;
             this.room = room;
+            this.systemTag = systemTag;
         }
     }
 
     private NoticeCleanup() {}
 
+    /** The system tags of {@code room}'s notifications whose computer tags {@code closing} names. */
     static List<String> tags(List<Shown> shown, String room, Collection<String> closing) {
         Set<String> wanted = new HashSet<>(closing);
         List<String> tags = new ArrayList<>();
         for (Shown one : shown) {
-            if (one.tag != null && room != null && Objects.equals(one.room, room) && wanted.contains(one.tag)) tags.add(one.tag);
+            if (one.tag != null && room != null && Objects.equals(one.room, room) && wanted.contains(one.tag)) tags.add(one.systemTag);
         }
         return tags;
     }
