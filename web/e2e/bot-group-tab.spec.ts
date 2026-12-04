@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { agentPane, reportedMarker } from "./agent-pane";
-import { chooseCoreLanguage, newTab, tabOfPane, withControl } from "./daemon-actions";
+import { chooseCoreLanguage, coreLog, newTab, tabOfPane, withControl } from "./daemon-actions";
+import { dumpOnFailure } from "./failure-dump";
 import { startFixture } from "./engine-fixture";
 import { seedLedger, startHided } from "./hided-fixture";
 import { chooseTheme, enterWorkspace, screenshot } from "./wire";
@@ -95,6 +96,11 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   });
   await agentPane(engine, first.stateDir, mine);
   for (const { pane } of started) await agentPane(engine, first.stateDir, pane);
+  // The engine saves its panes a moment after a change: a restart before that save brings the last session back
+  // without the session it reported, and so outside its thread.
+  const sessions = started.map(({ pane }) => fs.readFileSync(reportedMarker(engine.root, pane), "utf8"));
+  const saved = path.join(first.stateDir, "engine", "session.json");
+  await expect.poll(() => fs.existsSync(saved) && sessions.every((session) => fs.readFileSync(saved, "utf8").includes(session)), { message: "the engine saved every session", timeout: 20_000 }).toBe(true);
   const daemon = await first.restart((stateDir) => {
     fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
@@ -105,10 +111,17 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
     fs.writeFileSync(path.join(stateDir, "desk", "threads", `${THREAD}.json`), body);
   });
   // The first session's tab is the thread's, and the other two are split into it, one after the other.
-  const threadTab = await withControl(daemon, (control) => control.until((rest) => {
+  // A wait that gives up says where each session is, the bot groups the core keeps, and what it logged of Desk, the
+  // ledger and the placement.
+  const where = () => withControl(daemon, (control) => control.until((rest) => ({
+    tabs: started.map(({ pane }) => tabOfPane(rest, pane)),
+    groups: (rest as { workspace_view?: { agent_layout?: { groups?: unknown } } }).workspace_view?.agent_layout?.groups ?? null,
+  }), "the last snapshot", 5_000));
+  const logged = () => coreLog(daemon).split("\n").filter((line) => /"component":"(desk|delivery|lineage|agent_groups)"|relocate|pane_control|move/.test(line)).slice(-60);
+  const threadTab = await dumpOnFailure("thread sessions in one tab", () => ({ started, where: where(), logged: logged() }), () => withControl(daemon, (control) => control.until((rest) => {
     const tab = tabOfPane(rest, started[0]!.pane);
     return tab && started.every(({ pane }) => tabOfPane(rest, pane) === tab) ? tab : undefined;
-  }, "the thread's three sessions in one tab", 60_000));
+  }, "the thread's three sessions in one tab", 60_000)));
   expect(threadTab).toBe(started[0]!.tab);
 
   await page.goto("about:blank");
