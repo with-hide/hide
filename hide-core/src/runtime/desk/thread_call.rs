@@ -2269,5 +2269,114 @@ pub(super) mod tests {
             went.sort_unstable();
             assert_eq!(went, vec![first, second]);
         }
+
+        /// A post to `agent` whose sign-in the agent refuses: at the open
+        /// (`opens` false, as codex-acp logged out refuses `session/new`) or
+        /// at the prompt after its session opened (as claude-agent-acp does);
+        /// its thread.
+        fn refused_for_the_sign_in(
+            runtime: &mut Runtime,
+            received: &Receiver<Order>,
+            agent: AdapterId,
+            opens: bool,
+        ) -> u64 {
+            assert!(event(
+                runtime,
+                "desk_select",
+                json!({"agent": agent.as_str()})
+            ));
+            let thread = post(runtime, "hello");
+            let (seat, send) = sends(received).pop().expect("the post went");
+            assert_eq!((send.thread, send.adapter), (thread, agent));
+            let grant = opens.then(|| opened_in(runtime, seat, agent));
+            report(
+                runtime,
+                seat,
+                SeatReport::OpenFailed {
+                    adapter: agent,
+                    error: hide_desk::session::OpenError::Login,
+                    turn: send.tag,
+                },
+            );
+            if let Some(grant) = grant {
+                report(
+                    runtime,
+                    seat,
+                    SeatReport::Ended {
+                        grant,
+                        cause: EndCause::Asked,
+                        detail: None,
+                        turn: None,
+                    },
+                );
+            }
+            thread
+        }
+
+        /// A post to `agent` that the agent answers; the threads whose
+        /// message went once the answer came.
+        fn answered(
+            runtime: &mut Runtime,
+            received: &Receiver<Order>,
+            agent: AdapterId,
+        ) -> Vec<u64> {
+            assert!(event(
+                runtime,
+                "desk_select",
+                json!({"agent": agent.as_str()})
+            ));
+            let thread = post(runtime, "hello");
+            let (seat, send) = sends(received).pop().expect("the post went");
+            assert_eq!((send.thread, send.adapter), (thread, agent));
+            opened_in(runtime, seat, agent);
+            done(runtime, seat, send.tag);
+            let mut went: Vec<u64> = sends(received)
+                .into_iter()
+                .map(|(_, send)| send.thread)
+                .collect();
+            went.sort_unstable();
+            went
+        }
+
+        /// mission-130 login-loop, c2: every agent a bot runs on holds and
+        /// frees its threads by the one path, whether it refuses the open or
+        /// opens and refuses the prompt: each refused thread shows the
+        /// sign-in notice once and waits, the agent reads signed out, and
+        /// neither another of its threads opening nor another agent's
+        /// answered turn frees them; a message turn of the agent itself
+        /// answered sends each one's message once.
+        #[test]
+        fn every_bot_agent_s_sign_in_holds_its_threads_until_a_turn_of_it_is_answered() {
+            for agent in AdapterId::all() {
+                let other = AdapterId::all()
+                    .find(|other| *other != agent)
+                    .expect("a second agent");
+                let root = tempfile::tempdir().unwrap();
+                let (mut runtime, received) = seated(root.path(), 8);
+                let at_open = refused_for_the_sign_in(&mut runtime, &received, agent, false);
+                let at_prompt = refused_for_the_sign_in(&mut runtime, &received, agent, true);
+                assert!(sends(&received).is_empty(), "{agent:?}: nothing went again");
+                for thread in [at_open, at_prompt] {
+                    assert_eq!(
+                        notices(&mut runtime, thread, "login_needed"),
+                        1,
+                        "{agent:?}, thread {thread}"
+                    );
+                    assert_eq!(row(&runtime, thread)["state"], "stopped");
+                    assert_eq!(row(&runtime, thread)["blocked"], "signed_out", "{agent:?}");
+                }
+
+                assert!(
+                    answered(&mut runtime, &received, other).is_empty(),
+                    "{agent:?}: {other:?}'s answer freed a thread"
+                );
+                assert_eq!(
+                    answered(&mut runtime, &received, agent),
+                    vec![at_open, at_prompt],
+                    "{agent:?}"
+                );
+                assert_eq!(row(&runtime, at_open)["blocked"], Value::Null, "{agent:?}");
+            }
+        }
     }
 }
