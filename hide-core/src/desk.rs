@@ -2080,6 +2080,87 @@ mod tests {
         }
     }
 
+    /// A thread's desk naming its device, as this build saves it, over every
+    /// folder a release wrote: a page loading from a connected device's
+    /// checkout and opened by an agent there. The start's migrations leave
+    /// both machine ids as they were, a second start writes nothing, and the
+    /// desk reads back the same. No release writes `thread_views` yet, so this
+    /// build's own code writes it (docs/TESTING.md, Upgrading a released state
+    /// folder).
+    #[test]
+    fn a_thread_desks_device_over_a_released_state_folder_is_the_same_at_the_next_start() {
+        use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+        use crate::view_feedback::Opener;
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let folders = fixtures();
+        assert!(!folders.is_empty(), "no released state folder was found");
+        let device = "de510000000000000000000000000002";
+        let opener = Opener {
+            device_id: device.into(),
+            terminal_id: "p1".into(),
+            session: None,
+            resume: None,
+            resume_path: None,
+            provider: "claude".into(),
+            name: "release-state-session".into(),
+            profile: None,
+            thread: Some(1),
+        };
+        for folder in folders {
+            let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+            let state = started(&folder);
+            let path = hide_kit::layout::desk_store(state.path());
+            let mut stored = DeskStore::new(path.clone()).restore();
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut page = views.new_display("", DisplayKind::Browser, None, false);
+            page.url = Some("file:///work/report.html".into());
+            page.origin = Some(ViewOrigin {
+                device_id: device.into(),
+                path: "/work".into(),
+            });
+            page.opener = Some(opener.clone());
+            page.openers = vec![opener.clone()];
+            views.append(&area, page).unwrap();
+            stored.thread_views.push(ThreadDesk {
+                thread: 1,
+                used_ms: 1,
+                views,
+            });
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+
+            assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+            let read = DeskStore::new(path).restore();
+            let desk = read
+                .thread_views
+                .iter()
+                .find(|desk| desk.thread == 1)
+                .unwrap_or_else(|| panic!("{tag}: the thread's desk is read"));
+            let page = desk
+                .views
+                .displays()
+                .next()
+                .unwrap_or_else(|| panic!("{tag}: its page is read"));
+            assert_eq!(
+                page.origin.as_ref().map(|origin| origin.device_id.as_str()),
+                Some(device),
+                "{tag}"
+            );
+            assert_eq!(
+                page.opener.as_ref().map(|opener| opener.device_id.as_str()),
+                Some(device),
+                "{tag}"
+            );
+            assert_eq!(page.openers, std::slice::from_ref(&opener), "{tag}");
+        }
+    }
+
     fn user(id: u64, text: &str) -> DeskItem {
         DeskItem::User {
             id,

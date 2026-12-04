@@ -116,6 +116,10 @@ pub(super) struct Desk {
     /// operator last opened on, as the front Workspace is the core's
     /// (`views.rs`); the room's at launch, never stored.
     front: crate::desk::DeskSlot,
+    /// The open number (`views_opened`) when a window last named the desk
+    /// in front: an open numbered above it was made while that desk was in
+    /// front, so the window that just came to it shows it; never stored.
+    front_since: u64,
     /// The answers to Desk's agent's recent `hide file open` requests, so
     /// the same request asked again answers the same open (`opens.rs`).
     opens: opens::DeskOpens,

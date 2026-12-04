@@ -54,6 +54,21 @@ export function deskWorkspaceOf(rest: SnapshotRest | null | undefined, thread: n
 /** Desk's desk as its View areas draw it: its workspace and its layout. */
 export type DeskWorkspace = DeskViewSnapshot;
 
+/** What a window last saw of the desk of the thread it shows: the thread, and that desk's `opened`, none before the core sent it. */
+export type DeskOpenSeen = { thread: number | null; opened: number | null };
+
+/**
+ * Whether Desk's agent put something on the desk the window shows since the window last looked (B35): the number grew
+ * on the same thread's desk, or, on the first desk the window sees of a thread it just came to (straight after the
+ * switch or after one with no desk yet), an open was made after a window brought that desk in front, which a switch and
+ * an open arriving together would otherwise hide; an open made while that desk was behind stays folded.
+ */
+export function agentOpenedHere(before: DeskOpenSeen, thread: number | null, view: DeskViewSnapshot | null): boolean {
+  if (view === null) return false;
+  if (before.thread !== thread || before.opened === null) return view.opened > view.in_front_since;
+  return view.opened > before.opened;
+}
+
 /** How many tabs Desk's desk holds. */
 export function deskTabCount(view: DeskViewSnapshot | null): number {
   return view?.layout.display_count ?? 0;

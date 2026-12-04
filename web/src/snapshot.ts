@@ -3879,9 +3879,10 @@ export type DeskBotFilter = { kind: "project"; id: string } | { kind: "no_projec
  * thread's (`thread`, null for the room's; operator decision 2026-12-04), under the reserved workspace
  * `{device_id: <the core's node>, path: "hide:desk"}` or `"hide:desk/thread/<n>"` every `view_layout`, `browser_open`
  * and `browser_state` names it by. Absent while Desk is off. `opened` grows each time Desk's agent puts a file in front
- * of this desk (B35), so a window showing it shows the desk.
+ * of this desk (B35), so a window showing it shows the desk; `in_front_since` is the open number when a window last
+ * named this desk to bring it in front, so a window that just came to it shows an open made after that.
  */
-export type DeskViewSnapshot = { device_id: string; path: string; thread: number | null; layout: ViewLayoutSnapshot; opened: number };
+export type DeskViewSnapshot = { device_id: string; path: string; thread: number | null; layout: ViewLayoutSnapshot; opened: number; in_front_since: number };
 
 /** The `session_cards` section: the sessions the open session conversation names, newest first and at most 32, as Desk's cards read from their sidebar rows, Desk on or off. */
 export type SessionCardsSection = { cards: DeskJob[] };
