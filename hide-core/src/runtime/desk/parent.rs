@@ -2150,7 +2150,11 @@ pub(super) mod tests {
         );
         assert!(bot.resting().is_empty());
         // A 내 차례 line's `읽음으로 표시` reads it through its last reply.
-        assert!(event(&mut bot.runtime, "desk_thread_seen", json!({"thread": 1})));
+        assert!(event(
+            &mut bot.runtime,
+            "desk_thread_seen",
+            json!({"thread": 1})
+        ));
         assert!(bot.asks().is_empty());
         assert_eq!(bot.resting().len(), 1);
 
