@@ -12,7 +12,7 @@
 // `missionReveal.ts`) never disagrees with what the core is told.
 
 import { deskViewOf } from "./deskDesk";
-import { deskShown } from "./deskRoom";
+import { deskShown, deskThread } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
@@ -29,7 +29,34 @@ export function keyboardScreen(): FocusScreen {
   const ui = useUiStore.getState();
   if (!pageLooked() || ui.remoteScreen !== null) return null;
   if (ui.screen?.kind === "workspace") return "workspace";
-  return ui.screen?.kind === "desk" && deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest)?.layout.display_count ?? 0) ? "desk" : null;
+  return ui.screen?.kind === "desk" && deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest, deskThread(ui.deskRoom))?.layout.display_count ?? 0) ? "desk" : null;
+}
+
+/**
+ * Tells the core the thread whose desk this window's room shows, null for the room's own (operator decision
+ * 2026-12-04): the core keeps one desk in front, as it keeps one front Workspace, and sends only that one. Sent when the
+ * room's thread changes, whatever screen is in front, and again on each new connection; with two windows the last one
+ * that moved decides.
+ */
+export function installDeskFront(send: (thread: number | null) => void): () => void {
+  let sent: number | null | undefined;
+  const report = () => {
+    if (useShellStore.getState().connection !== "live") {
+      sent = undefined;
+      return;
+    }
+    const thread = deskThread(useUiStore.getState().deskRoom);
+    if (thread === sent) return;
+    sent = thread;
+    send(thread);
+  };
+  const unsubscribeShell = useShellStore.subscribe((state, previous) => { if (state.connection !== previous.connection) report(); });
+  const unsubscribeUi = useUiStore.subscribe((state, previous) => { if (state.deskRoom !== previous.deskRoom) report(); });
+  report();
+  return () => {
+    unsubscribeShell();
+    unsubscribeUi();
+  };
 }
 
 export function installWindowFocus(send: (screen: FocusScreen) => void): () => void {

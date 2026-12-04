@@ -6,7 +6,7 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, LinkOpen, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -3875,13 +3875,14 @@ export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; coun
 export type DeskBotFilter = { kind: "project"; id: string } | { kind: "no_project" };
 
 /**
- * The `desk_view` rest section (PRD desk-own-desk D-01, D-02): Desk's own
- * desk of Views, under the reserved workspace `{device_id: <the core's
- * node>, path: "hide:desk"}` every `view_layout`, `browser_open` and
- * `browser_state` names it by. Absent while Desk is off. `opened` moves each time Desk's agent puts
- * a file in front (B35), so a window showing Desk shows its desk.
+ * The `desk_view` rest section (PRD desk-own-desk D-01, D-02): Hide Bot's desk in front, the room's own or a
+ * thread's (`thread`, null for the room's; operator decision 2026-12-04), under the reserved workspace
+ * `{device_id: <the core's node>, path: "hide:desk"}` or `"hide:desk/thread/<n>"` every `view_layout`, `browser_open`
+ * and `browser_state` names it by. Absent while Desk is off. `opened` grows each time Desk's agent puts a file in front
+ * of this desk (B35), so a window showing it shows the desk; `in_front_since` is the open number when a window last
+ * named this desk to bring it in front, so a window that just came to it shows an open made after that.
  */
-export type DeskViewSnapshot = { device_id: string; path: string; layout: ViewLayoutSnapshot; opened: number };
+export type DeskViewSnapshot = { device_id: string; path: string; thread: number | null; layout: ViewLayoutSnapshot; opened: number; in_front_since: number };
 
 /** The `session_cards` section: the sessions the open session conversation names, newest first and at most 32, as Desk's cards read from their sidebar rows, Desk on or off. */
 export type SessionCardsSection = { cards: DeskJob[] };
@@ -4544,6 +4545,8 @@ export type SnapshotRest = {
     pane_turn_row_mode?: PaneTurnRowMode;
     /** `hide` or `neutral` (`contracts/snapshot-wire-enums.json`: `color_theme`); the page reads anything else as Hide. */
     color_theme?: string;
+    /** Where a plain click on a web link opens (`contracts/snapshot-wire-enums.json`: `link_open`); absent, as from an older core, reads as Hide. */
+    link_open?: LinkOpen;
     /** Core-confirmed explicit choice; null follows this client's system language. */
     interface_language?: "en" | "ko" | "zh-CN" | "ja" | null;
     /** The first-run agent choice (`contracts/snapshot-wire-enums.json`: `agent_onboarding`): absent until this Mac's kit answered, `pending` while its kit record waits for the operator's answer. */

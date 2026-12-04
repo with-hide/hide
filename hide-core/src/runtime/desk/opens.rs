@@ -1,10 +1,11 @@
 //! What Desk's agent opens for the operator with `hide file open` and
-//! `hide browser open`: the file, or the page, goes in front of Desk's own
-//! desk (PRD desk-own-desk D-13, B35), as a press in Desk's room opens it.
-//! Whether the desk is drawn is the window's: a window showing Desk shows it
-//! for the open (`desk_view.opened`), and one on another screen moves
-//! nothing. `hide diff open` is refused Desk: Desk's desk has no diff tab,
-//! and the core reads a diff only for the checkout in front
+//! `hide browser open`: the file, or the page, goes in front of the desk of
+//! the thread whose seat asked (PRD desk-own-desk D-13, B35; operator
+//! decision 2026-12-04), as a press in that thread opens it. Whether the desk
+//! is drawn is the window's: a window showing that thread's desk shows it for
+//! the open (`desk_view.opened`), and one on another screen or another thread
+//! moves nothing. `hide diff open` is refused Desk: Desk's desk has no diff
+//! tab, and the core reads a diff only for the checkout in front
 //! (`changes_request`).
 //!
 //! A file, and an HTML file opened as its page (a `file:` address), is
@@ -115,7 +116,14 @@ impl Shown<'_> {
 /// page's own new target or area is a window gateway's, never Desk's.
 fn shown_of(action: &Action) -> Result<Shown<'_>, Refusal> {
     match action {
-        Action::OpenFile { path } => Ok(Shown::File(path)),
+        // An HTML file opens as its page unless the agent asked for its
+        // source, as every open of it does (`view_layout::page_of_file`).
+        Action::OpenFile { path, source } => {
+            Ok(match crate::view_layout::page_of_file(path, *source) {
+                Some(_) => Shown::FilePage(path.clone(), ""),
+                None => Shown::File(path),
+            })
+        }
         Action::OpenBrowser {
             url,
             area_id: None,
@@ -276,16 +284,22 @@ impl Runtime {
             });
         }
         let device = read.as_ref().map(|(target, _)| target.device_id.clone());
-        // A refusal is the agent's to read, and neither counts as an open nor
-        // stands for this request, so asking again once there is room opens.
+        // It lands on the desk of the thread whose seat asked, the room's
+        // when no thread sits there (operator decision 2026-12-04). A refusal
+        // is the agent's to read, and neither counts as an open nor stands
+        // for this request, so asking again once there is room opens.
+        let thread = self.desk_grant_thread(grant);
+        let slot = crate::desk::DeskSlot::of_thread(thread);
+        let key = self.desk_key(slot);
         let view = match (&shown, read) {
             (Shown::File(_), Some((target, material))) => self
-                .desk_open_read_file(&target.workspace_id, &target.checkout_id, material)
+                .desk_open_read_file(&key, &target.workspace_id, &target.checkout_id, material)
                 .ok_or(FILE_REFUSED),
             // The page of the file its host read, by its real path in the
             // checkout, loading from that checkout on its machine.
             (Shown::FilePage(_, suffix), Some((target, material))) => self
                 .desk_place_file_page(
+                    key.clone(),
                     &target.workspace_id,
                     &target.checkout_id,
                     Some(&target.device_id),
@@ -293,22 +307,23 @@ impl Runtime {
                     suffix,
                 )
                 .map_err(page_refused),
-            (Shown::Address(url), _) => self.desk_place_page(url, None).map_err(page_refused),
+            (Shown::Address(url), _) => self
+                .desk_place_page(key.clone(), url, None)
+                .map_err(page_refused),
             // A file's open always has its host's read (`Shown::path`).
             (_, None) => Err(CHECKOUT_UNAVAILABLE),
         }?;
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
-        let key = self.desk_key();
-        let opener = self.desk_opener(self.desk_grant_thread(grant));
+        let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
         self.mark_view_unseen(&key, &view);
-        self.note_desk_agent_open();
+        self.note_desk_agent_open(slot);
         let page = match shown {
             Shown::File(_) => None,
             _ => {
                 let load = self
-                    .desk_views()
+                    .desk_views_at(&key)
                     .and_then(|layout| layout.display(&view))
                     .map_or(0, |display| display.load);
                 Some((view, load))
