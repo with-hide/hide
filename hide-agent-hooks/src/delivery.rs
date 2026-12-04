@@ -242,16 +242,18 @@ impl Failure {
 /// the core recognizes the prompt as the line its doorbell typed, otherwise
 /// at most a count.
 pub fn pull(deadline: Instant, prompt: &Prompt) -> Result<Option<Intake>, Failure> {
-    let pull_deadline = deadline.checked_sub(CONFIRM_RESERVE).ok_or("deadline")?;
-    let answer = ask(
+    let Some(answer) = pull_answer(
         HookCommand::LetterPull {
             prompt_digest: prompt.digest.clone(),
             session: prompt.session.clone(),
             point: PullPoint::Prompt,
             bundle: true,
         },
-        pull_deadline,
-    )?;
+        deadline,
+    )?
+    else {
+        return Ok(None);
+    };
     let intake = intake(answer, prompt.session.as_deref())?;
     Ok(intake.and_then(|intake| keep_plan(intake, prompt.session.as_deref())))
 }
@@ -307,17 +309,31 @@ fn pull_at_gap(
     session: &str,
     point: PullPoint,
 ) -> Result<Option<Intake>, Failure> {
-    let pull_deadline = deadline.checked_sub(CONFIRM_RESERVE).ok_or("deadline")?;
-    let answer = ask(
+    let Some(answer) = pull_answer(
         HookCommand::LetterPull {
             prompt_digest: None,
             session: Some(session.to_owned()),
             point,
             bundle: true,
         },
-        pull_deadline,
-    )?;
+        deadline,
+    )?
+    else {
+        return Ok(None);
+    };
     intake(answer, Some(session))
+}
+
+/// The daemon's answer to one letter pull, leaving room to confirm what it
+/// hands over. A Hide Bot seat asks for none: its letters come with its
+/// thread's next turn, which the core hands it (ADR 0068), so every hook,
+/// plugin and extension of every agent leaves them where they are.
+fn pull_answer(pull: HookCommand, deadline: Instant) -> Result<Option<serde_json::Value>, Failure> {
+    if crate::pane::in_seat() {
+        return Ok(None);
+    }
+    let pull_deadline = deadline.checked_sub(CONFIRM_RESERVE).ok_or("deadline")?;
+    ask(pull, pull_deadline).map(Some)
 }
 
 fn intake(answer: serde_json::Value, session: Option<&str>) -> Result<Option<Intake>, Failure> {
