@@ -132,6 +132,42 @@ it("refreshes a thread outside the bots frame and updates its older room row aft
   }
 });
 
+it("refreshes a cached room row when the read arrives after going back", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    const frame = (rev: number, asks: PhoneBotAsk[]): ServerFrame => ({
+      type: "bots",
+      bots: [bot("deploy", { rows_rev: rev, more: true, turn: asks.length > 0 })],
+      rows: [row(20, { state: "done", mark: "done" })],
+      omitted: 1,
+      asks,
+    });
+    const unread = row(12, { unread: true, rev: 3 });
+    const read = row(12, { mark_read: true, rev: 5 });
+    await serve(frame(3, [ASK]));
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    await click("[data-phone-bot-more]");
+    await answer({ ok: true, value: { rows: [unread], more: false } });
+    await click('[data-phone-thread-row="12"] button');
+    await answer({ ok: true, value: { ...page(), row: unread, items: [
+      { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
+    ] } satisfies PhoneThreadPage });
+    expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
+    await click('[data-phone-back="bot"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
+    await serve(frame(5, []));
+    expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 13, since: 3 } });
+    await answer({ ok: true, value: { rows: [read], more: false } });
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    await click('[data-phone-back="bots"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-ask]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 async function connect() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);

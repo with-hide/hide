@@ -43,6 +43,8 @@ enum Call {
     List {
         bot: String,
         before: u64,
+        #[serde(default)]
+        since: Option<u64>,
     },
     Send(Send),
 }
@@ -72,8 +74,8 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<hide_core::DeskThreadCall,
     let listed = |bot: &str| bots.bot(bot).is_some();
     let value = match call {
         Call::Read { thread, before } => json!({"read": {"thread": thread, "before": before}}),
-        Call::List { bot, before } if listed(bot) => {
-            json!({"list": {"bot": bot, "before": before}})
+        Call::List { bot, before, since } if listed(bot) => {
+            json!({"list": {"bot": bot, "before": before, "since": since}})
         }
         Call::List { .. } => return Err("gone"),
         Call::Send(send) => {
@@ -291,6 +293,13 @@ mod tests {
         assert!(core_call(&read, &bots(&["hide"])).is_ok());
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
+        let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();
+        let hide_core::DeskThreadCall::List(refresh) =
+            core_call(&refresh, &bots(&["hide"])).unwrap()
+        else {
+            panic!("a room refresh is a list page");
+        };
+        assert_eq!((refresh.before, refresh.since), (10, Some(5)));
         let post = call(json!({"send": {"bot": "b9", "text": "x"}})).unwrap();
         assert_eq!(core_call(&post, &bots(&["hide"])).err(), Some("gone"));
         let post = call(json!({"send": {"bot": "hide", "text": "x", "intent": "k1"}})).unwrap();

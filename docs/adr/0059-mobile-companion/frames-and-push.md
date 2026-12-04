@@ -44,6 +44,7 @@ The follower builds it only when the snapshot's `desk` or `desk_threads` section
 A thread's page, a room's older rows and a send are one `bot_thread {request_id, call}` each (`hided/src/mobile/bots.rs`): `read` and `list` go to the core's own `desk_thread_call` and come back through the same whitelist (`PhoneThreadPage::of_wire`, which drops the oldest items past the list budget and says `more`), and `send` posts, replies or answers a card (`ask` with `way` `choice` or `direct`) as the desktop's box does, claimed by its request id like a merge, so the same press again reaches the core once; a post to a bot the frame does not list is `gone`, and with Hide Bot off every call is `desk_off`.
 `bot_thread_result {request_id, ok, value | code}` answers to that phone alone, and `bot_seen {thread, through}` reads a thread's replies on the desktop too.
 Each bot's `rows_rev` includes revisions of threads outside the frame's row budget.
+An open room refreshes its already loaded rows on the same bot revision, paging through the changed rows with the existing list limits.
 When that revision moves, the phone refreshes its open thread outside the frame, coalesces changes while a read is in flight, and applies the returned row to the open page and the room's older-row cache.
 
 ## Push and desktop notices

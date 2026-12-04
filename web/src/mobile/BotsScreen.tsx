@@ -24,7 +24,7 @@ import { BotThread } from "./BotThread";
 import { BotBoxComposer } from "./BotBox";
 import type { BotFaceOf } from "./gather";
 import { DeviceTag } from "./parts";
-import { readOlderRows } from "./botThreads";
+import { readOlderRows, refreshRoomRows } from "./botThreads";
 import { HostPicker } from "./HostPicker";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead, ScreenHead, TwoLineRow } from "./layout";
@@ -111,6 +111,14 @@ function BotRoom({ bot }: { bot: PhoneBot }) {
   useEffect(() => {
     if (unread) readOlderRows(bot.id);
   }, [unread, bot.id]);
+  const cachedRev = older?.rowsRev;
+  const cacheCursor = older?.cursor;
+  const cacheReading = older?.reading;
+  useEffect(() => {
+    if (connected && bot.rows_rev !== undefined && cachedRev !== undefined && cacheCursor !== null && !cacheReading) {
+      refreshRoomRows(bot.id, bot.rows_rev);
+    }
+  }, [connected, bot.id, bot.rows_rev, cachedRev, cacheCursor, cacheReading]);
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>

@@ -323,8 +323,8 @@ impl TranscriptSource for NodeTranscripts {
 /// reply ends on a question for the operator (D-11, D-29).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeskReplyRead {
-    pub(crate) line: String,
-    pub(crate) question: bool,
+    /// Only the first batch also judges the reply's row.
+    pub(crate) verdict: Option<(String, bool)>,
     pub(crate) relayed: Vec<(String, u64)>,
 }
 
@@ -334,19 +334,54 @@ pub(crate) struct DeskReplyQuestion {
     pub(crate) text: String,
 }
 
-/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
-/// D-30): the turn-end judgment of a root session, over the operator's
-/// message and the reply, keyed `desk/<thread>` so a newer ask of the
-/// thread replaces an older one; `done` gets the judgment's line and
-/// whether it ended on a question for every end, or none for a failure,
-/// Hide AI off included.
-pub(crate) fn desk_reply_job(
+/// Each reply gets one judgment, and every handed question fits across its batches.
+const DESK_RELAY_BATCH: usize =
+    crate::links::ledger::TURN_MISSED_LIMIT - crate::links::ledger::NEW_MISSED_LIMIT;
+
+pub(crate) fn desk_reply_jobs(
     language: hide_ai::OutputLanguage,
     thread: u64,
     reply_item: u64,
     operator: &str,
     reply: &str,
-    questions: Vec<DeskReplyQuestion>,
+    questions: &[DeskReplyQuestion],
+    done: impl Fn(Option<DeskReplyRead>) + Send + Clone + 'static,
+) -> Vec<analyzer::AnalysisJob> {
+    // A reply with no child questions still needs its own verdict.
+    questions
+        .is_empty()
+        .then_some(&questions[..0])
+        .into_iter()
+        .chain(questions.chunks(DESK_RELAY_BATCH))
+        .enumerate()
+        .map(move |(batch, questions)| {
+            desk_reply_job(
+                language,
+                thread,
+                reply_item,
+                operator,
+                reply,
+                questions,
+                batch,
+                done.clone(),
+            )
+        })
+        .collect()
+}
+
+/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
+/// D-30): the turn-end judgment of a root session, over the operator's
+/// message and the reply. Each batch reports the questions it identified,
+/// and the first also supplies the thread row's verdict.
+#[allow(clippy::too_many_arguments)]
+fn desk_reply_job(
+    language: hide_ai::OutputLanguage,
+    thread: u64,
+    reply_item: u64,
+    operator: &str,
+    reply: &str,
+    questions: &[DeskReplyQuestion],
+    batch: usize,
     done: impl FnOnce(Option<DeskReplyRead>) + Send + 'static,
 ) -> analyzer::AnalysisJob {
     use hide_session::label_transcript::{LabelEvent, LabelEventKind};
@@ -375,10 +410,10 @@ pub(crate) fn desk_reply_job(
     let mut question_keys = Vec::with_capacity(questions.len());
     if !questions.is_empty() {
         let open: Vec<_> = questions
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(id, question)| {
-                question_keys.push(question.key);
+                question_keys.push(question.key.clone());
                 serde_json::json!({"id": format!("child-{id}"), "kind": "ask", "text": format!("{}: {}", question.name, question.text)})
             })
             .collect();
@@ -392,7 +427,7 @@ pub(crate) fn desk_reply_job(
         analysis::AnalysisPhase::TurnEnd,
         language,
         &format!("desk/{thread}"),
-        format!("desk-{thread}-{reply_item}"),
+        format!("desk-{thread}-{reply_item}-{batch}"),
         &context,
     );
     if !question_keys.is_empty() {
@@ -413,8 +448,8 @@ pub(crate) fn desk_reply_job(
                 relayed.sort_unstable();
                 relayed.dedup();
                 DeskReplyRead {
-                    question: analysis.end == analysis::LabelEnd::Question,
-                    line: analysis.line,
+                    verdict: (batch == 0)
+                        .then_some((analysis.line, analysis.end == analysis::LabelEnd::Question)),
                     relayed,
                 }
             }))

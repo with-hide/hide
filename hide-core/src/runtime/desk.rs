@@ -2275,7 +2275,10 @@ impl Runtime {
                         })
                     })
                     .unwrap_or_default();
-                self.desk.verdicts.retain(|ask| ask.thread != thread);
+                // An older judgment with child questions may still convey one in its own reply.
+                self.desk
+                    .verdicts
+                    .retain(|ask| ask.thread != thread || !ask.questions.is_empty());
                 self.desk.verdicts.push(VerdictAsk {
                     thread,
                     reply: id,
@@ -2349,6 +2352,13 @@ impl Runtime {
         // A newer reply supersedes the row's summary, but it cannot unsay a question an earlier reply conveyed.
         let relayed = self.desk.threads.line(thread).is_some()
             && self.desk_asks_replied(thread, &read.relayed, reply);
+        let Some((summary, question)) = read.verdict else {
+            if relayed {
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+            }
+            return relayed;
+        };
         let running = self
             .desk
             .seats
@@ -2376,8 +2386,8 @@ impl Runtime {
         // round 2, O4).
         let verdict = crate::desk::thread_store::ThreadVerdict {
             reply,
-            line: read.line,
-            question: read.question && !running && held.queued == 0,
+            line: summary,
+            question: question && !running && held.queued == 0,
         };
         if held.verdict.as_ref() == Some(&verdict) && !relayed {
             return false;
@@ -3819,8 +3829,7 @@ mod tests {
     /// Hide AI's read of a reply, as the analyzer hands it back.
     fn read_as(line: &str, question: bool) -> Option<crate::labels::DeskReplyRead> {
         Some(crate::labels::DeskReplyRead {
-            line: line.into(),
-            question,
+            verdict: Some((line.into(), question)),
             relayed: Vec::new(),
         })
     }

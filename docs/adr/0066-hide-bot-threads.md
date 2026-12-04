@@ -96,7 +96,9 @@ The phone sends `bot_seen` with the thread and the item it read, which hided pas
 A thread that calls the operator contributes one line to `desk_threads.asks` and `agent_scope.desk_asks`; the phone consumes that list in the agents tab's Needs You group.
 The core keeps a card, a native prompt or an unanswered request ahead of a read question, and an unread thread verdict also takes precedence over a read child question.
 For a session question Hide AI read, the thread's reply judgment names the specific child question it put to the operator and quotes the words that conveyed it.
-The core checks the quote against the completed reply and records its item for that question alone; a silent turn or a reply about another question leaves it unread.
+The core checks the quote against the completed reply and records its item for that question alone.
+It judges all handed questions in batches up to the existing turn-answer limit.
+A silent turn or a reply about another question leaves it unread.
 Once the operator reads the associated item and nothing else calls them, the core puts the ask in `desk_threads.resting` for the desktop task list and sends the dimmed mark as `mark_read` to both clients.
 
 ### Reading threads

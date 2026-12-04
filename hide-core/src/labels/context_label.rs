@@ -1097,6 +1097,69 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_bot_reply_reads_every_batch_of_child_questions() {
+        use super::super::{DeskReplyQuestion, desk_reply_jobs};
+
+        let questions: Vec<_> = (0..11)
+            .map(|at| DeskReplyQuestion {
+                key: (format!("pane-{at}"), 5),
+                name: format!("Child {at}"),
+                text: format!("Sign release {at}?"),
+            })
+            .collect();
+        let answer = (0..10)
+            .map(|at| format!("Sign release {at}?"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (send, reads) = std::sync::mpsc::channel();
+        let jobs = desk_reply_jobs(
+            OutputLanguage::English,
+            1,
+            7,
+            "Report the decisions",
+            &answer,
+            &questions,
+            move |read| send.send(read.unwrap()).unwrap(),
+        );
+        assert_eq!(jobs.len(), 2);
+        for (batch, job) in jobs.into_iter().enumerate() {
+            let context = job.request.input.split_once("<open-missed>").unwrap().1;
+            let framed = context.split_once("</open-missed>").unwrap().0;
+            let supplied: Vec<Value> = serde_json::from_str(framed).unwrap();
+            assert_eq!(supplied.len(), [9, 2][batch]);
+            let reported = supplied
+                .iter()
+                .map(|question| {
+                    let (_, text) = question["text"].as_str().unwrap().split_once(": ").unwrap();
+                    line(
+                        "ask",
+                        text,
+                        question["id"].as_str(),
+                        Some("decision"),
+                        Some("operator"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let analysis = parse(
+                AnalysisPhase::TurnEnd,
+                OutputLanguage::English,
+                end_answer(json!({"missed": reported, "resolved": []}), "question"),
+            )
+            .unwrap();
+            (job.done)(Ok((hide_ai::ProviderId::CODEX, analysis)));
+            let read = reads.try_recv().unwrap();
+            let expected = if batch == 0 { 0..9 } else { 9..10 };
+            assert_eq!(
+                read.relayed,
+                expected
+                    .map(|at| (format!("pane-{at}"), 5))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(read.verdict.is_some(), batch == 0);
+        }
+    }
+
     /// What a stopped turn's end reads as, decided in one place and in one
     /// order: a new ask quoted from the turn's own answer, to the parent or
     /// the operator alike, keeps the question; else a repeated ask decides,

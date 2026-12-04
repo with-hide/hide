@@ -2144,6 +2144,9 @@ pub struct DeskThreadRead {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadListCall {
     pub before: u64,
+    /// Refresh only rows that have moved since the caller's cache.
+    #[serde(default)]
+    pub since: Option<u64>,
     /// Only this bot's threads (B7); none lists every bot's.
     #[serde(default)]
     pub bot: Option<String>,

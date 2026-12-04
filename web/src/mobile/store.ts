@@ -54,7 +54,15 @@ export type BotPage = {
  * A room's threads read by `list`, from the bot's newest back: `cursor` is the oldest thread the last answer carried, where the
  * next read starts, so a thread the frame left out is never skipped by starting below one it kept.
  */
-export type BotRoomOlder = { bot: string; rows: PhoneThreadRow[]; more: boolean; cursor: number | null; reading: boolean; failed: boolean };
+export type BotRoomOlder = {
+  bot: string;
+  rows: PhoneThreadRow[];
+  more: boolean;
+  cursor: number | null;
+  reading: boolean;
+  failed: boolean;
+  rowsRev: number | null;
+};
 
 /** Whether a confirmation still names what the page shows, on the host the pull request's project reads. */
 function holdsOn(confirm: MergeConfirm, pr: PhonePr | null, projects: readonly PhonePrProject[]): boolean {

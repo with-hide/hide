@@ -153,13 +153,13 @@ impl Reporter {
             for ask in asks {
                 let orders = self.orders.clone();
                 let (thread, reply) = (ask.thread, ask.reply);
-                analyzer.submit(crate::labels::desk_reply_job(
+                for job in crate::labels::desk_reply_jobs(
                     language,
                     thread,
                     reply,
                     &ask.operator,
                     &ask.text,
-                    ask.questions,
+                    &ask.questions,
                     move |read| {
                         let _ = orders.send(Order::Verdict {
                             thread,
@@ -167,7 +167,9 @@ impl Reporter {
                             read,
                         });
                     },
-                ));
+                ) {
+                    analyzer.submit(job);
+                }
             }
         }
     }

@@ -1128,8 +1128,6 @@ impl Runtime {
                     && read.asks.contains(&ask.key)
                     && told.asks.get(&ask.key) == Some(&None)
             })
-            // The label answer also has room for its own new asks.
-            .take(crate::links::ledger::TURN_MISSED_LIMIT - crate::links::ledger::NEW_MISSED_LIMIT)
             .map(|ask| crate::labels::DeskReplyQuestion {
                 key: ask.key.clone(),
                 name: ask.name.clone(),
@@ -1984,8 +1982,7 @@ pub(super) mod tests {
             thread: 1,
             reply: through,
             read: Some(crate::labels::DeskReplyRead {
-                line: "Which signing key?".into(),
-                question,
+                verdict: Some(("Which signing key?".into(), question)),
                 relayed,
             }),
         });
@@ -2415,6 +2412,57 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_tenth_question_can_be_read_from_the_same_reply() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let panes = [
+            CHILD_PANE, "w1:p10", "w1:p11", "w1:p12", "w1:p13", "w1:p14", "w1:p15", "w1:p16",
+            "w1:p17", "w1:p18", "w1:p19",
+        ];
+        for &pane in &panes[1..] {
+            bot.second(pane);
+        }
+        bot.asking_rows(&panes);
+        for row in &mut bot.runtime.snapshot.navigator.agents {
+            ai_question(row);
+            row.message = Some(format!("Sign the release for {}?", row.pane_id));
+        }
+        bot.runtime.desk_note_session_asks();
+        let words = panes[..10]
+            .iter()
+            .map(|pane| format!("Sign the release for {pane}?"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let through = reply(&mut bot, &words);
+        let job = bot.runtime.desk.verdicts.last().unwrap();
+        assert_eq!(job.questions.len(), 11);
+        let tenth = job
+            .questions
+            .iter()
+            .find(|ask| ask.key.0 == panes[9])
+            .unwrap()
+            .key
+            .clone();
+        relay(&mut bot, through, &panes[..9], true);
+        assert!(event(
+            &mut bot.runtime,
+            "desk_thread_seen",
+            json!({"thread": 1, "through": through })
+        ));
+        bot.runtime.desk_report(Report::Verdict {
+            thread: 1,
+            reply: through,
+            read: Some(crate::labels::DeskReplyRead {
+                verdict: None,
+                relayed: vec![tenth],
+            }),
+        });
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == panes[10])
+        );
+    }
+
+    #[test]
     fn a_later_reply_neither_hides_a_new_question_nor_changes_which_reply_to_unread() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
@@ -2431,8 +2479,7 @@ pub(super) mod tests {
             thread: 1,
             reply: later,
             read: Some(crate::labels::DeskReplyRead {
-                line: "Which version?".into(),
-                question: true,
+                verdict: Some(("Which version?".into(), true)),
                 relayed: Vec::new(),
             }),
         });

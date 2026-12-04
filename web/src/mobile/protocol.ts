@@ -636,7 +636,7 @@ export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; a
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =
   | { read: { thread: number; before?: number } }
-  | { list: { bot: string; before: number } }
+  | { list: { bot: string; before: number; since?: number } }
   | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string } };
 
 /** A chip in the operator's words, drawn as `@<name>`. */
