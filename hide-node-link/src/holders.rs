@@ -533,6 +533,14 @@ pub trait PaneHolders: Send + Sync {
     /// The pane's last `lines` rows as text, soft wraps joined, and whether
     /// rows were left out.
     fn read(&self, pane: &str, lines: u16) -> Result<(String, bool), HolderError>;
+    /// Plain recent text and the active styled screen from one holder
+    /// read, by `within`. An older node can return just the plain text.
+    fn read_with_screen(
+        &self,
+        pane: &str,
+        lines: u16,
+        within: std::time::Duration,
+    ) -> Result<PaneRead, HolderError>;
     /// The pane's screen or last rows with their styling, and whether rows
     /// were left out; a holder built before styled reads is refused
     /// [`UNSUPPORTED_HOLDER`].
@@ -678,6 +686,10 @@ pub enum PaneCall {
     Read {
         pane: String,
         lines: u16,
+        /// On a read that also asks for its styled screen, how long the
+        /// node may wait for its holder. Older nodes ignore this field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen_within_ms: Option<u64>,
     },
     /// [`PaneHolders::read_styled`]; answers a [`PaneText`].
     ReadStyled {
@@ -740,6 +752,16 @@ pub enum PaneCall {
 pub struct PaneText {
     pub text: String,
     pub truncated: bool,
+}
+
+/// A read's normal text and, if requested and available, its styled active
+/// screen. An older node sends the same text fields without `screen`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneRead {
+    #[serde(flatten)]
+    pub body: PaneText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 /// What a node answers a [`PaneCall`] with: the request's answer, or the

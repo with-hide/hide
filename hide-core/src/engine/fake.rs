@@ -26,6 +26,7 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -736,6 +737,15 @@ impl<'g> Engine for FakeEngine<'g> {
             "read_pane",
             json!({"pane": pane, "source": source, "lines": lines}),
         )
+    }
+
+    fn read_pane_with_screen(
+        &self,
+        _by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)> {
+        self.ask("read_pane_with_screen", json!({"pane":pane,"lines":lines}))
     }
 
     fn read_screen(&self, _wait: Wait, pane: &str) -> Answer<PaneText> {
