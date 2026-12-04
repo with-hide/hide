@@ -5958,8 +5958,16 @@ pub enum RecentPlace {
     Mission { mission_id: String },
     /// An automation whose detail the automation screen showed.
     Automation { automation_id: String },
-    /// Desk's room.
-    Desk,
+    /// A bot's room in Desk, each its own place. An order an earlier build
+    /// wrote names no bot, which is the default bot's room.
+    Desk {
+        #[serde(default = "default_place_bot")]
+        bot: String,
+    },
+}
+
+fn default_place_bot() -> String {
+    crate::desk::bots::DEFAULT_BOT.to_owned()
 }
 
 /// The most tab names the operator's Rename is remembered for; past it, the

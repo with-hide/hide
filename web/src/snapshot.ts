@@ -1931,7 +1931,7 @@ export type RecentPlace =
   | { kind: "pane"; pane_id: string }
   | { kind: "mission"; mission_id: string }
   | { kind: "automation"; automation_id: string }
-  | { kind: "desk" };
+  | { kind: "desk"; bot: string };
 
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {

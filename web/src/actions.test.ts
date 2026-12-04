@@ -1095,7 +1095,7 @@ describe("deskMentionInBox", () => {
     const shell = useShellStore.getState();
     const ui = useUiStore.getState();
     const bot = (id: string) => ({ id, name: id, default: id === "hide" });
-    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [bot("hide")] } as never, deskThreads: null });
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: {}, bots: [bot("hide")] } as never, deskThreads: null });
     useUiStore.setState({ deskLastBox: { kind: "post", bot: "gone" }, deskDrafts: {}, deskRoom: { ...ui.deskRoom, bot: "hide" } });
     const mention = { kind: "session" as const, id: "w1:p2", name: "fixer" };
     createActions(() => true).deskMentionInBox(mention);

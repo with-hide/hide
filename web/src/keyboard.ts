@@ -204,7 +204,7 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "desk":
       expectPlace(chosen.key);
-      actions.openDesk();
+      actions.openDeskBot(target.bot);
       return true;
     case "screen":
       // Expected like any commit, so an earlier commit still on its way cannot keep this from being the visit.

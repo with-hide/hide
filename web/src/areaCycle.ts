@@ -96,7 +96,7 @@ export function agentOrigin(rest: SnapshotRest | null, owner: KeyboardOwner = ke
 /**
  * The place the operator is on now, as the recent place order names it: the
  * pane the keyboard is in while the front Workspace's Agent area holds it,
- * the mission or automation whose detail the screen shows, or Desk's room.
+ * the mission or automation whose detail the screen shows, or the bot's room in Desk.
  * Null anywhere else: a list (the Overview, the mission or automation table,
  * an automation's form), a View area, the Overview over any screen.
  */
@@ -113,7 +113,7 @@ export function placeOrigin(rest: SnapshotRest | null, owner: KeyboardOwner = ke
     case "automations":
       return ui.automations.selected !== null && ui.automations.form === null ? { kind: "automation", automation_id: ui.automations.selected } : null;
     case "desk":
-      return { kind: "desk" };
+      return { kind: "desk", bot: ui.deskRoom.bot };
     default:
       return null;
   }
@@ -122,7 +122,7 @@ export function placeOrigin(rest: SnapshotRest | null, owner: KeyboardOwner = ke
 /**
  * The recent place cycle: the place in use, then every place the operator
  * has been, most recent first: an agent pane on any device, project or
- * checkout, a mission, an automation, Desk. When the place in use is no row
+ * checkout, a mission, an automation, a bot's room in Desk. When the place in use is no row
  * (a pane running no agent) or the operator is on no place (a list, the
  * sidebar, Settings), the first chord lands on the most recent place, so the
  * cycle starts before it. Only View ownership on the Workspace excludes this

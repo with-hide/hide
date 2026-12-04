@@ -51,13 +51,23 @@ impl Runtime {
         true
     }
 
+    /// A deleted bot's room leaves the recent place order.
+    pub(super) fn forget_bot_place(&mut self, id: &str) {
+        let recent = &mut self.snapshot.ui_state.recent_places;
+        let before = recent.len();
+        recent.retain(|held| !matches!(held, RecentPlace::Desk { bot } if bot == id));
+        if recent.len() != before {
+            self.persist_ui_state();
+        }
+    }
+
     /// Whether the core holds what `place` names now.
     fn place_held(&self, place: &RecentPlace) -> bool {
         match place {
             RecentPlace::Pane { pane_id } => self.pane_listed(pane_id),
             RecentPlace::Mission { mission_id } => self.missions.book.get(mission_id).is_some(),
             RecentPlace::Automation { automation_id } => self.automation_held(automation_id),
-            RecentPlace::Desk => true,
+            RecentPlace::Desk { bot } => self.desk.bots.live(Some(bot)).is_ok(),
         }
     }
 

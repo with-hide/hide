@@ -1851,6 +1851,20 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
         sides(&runtime),
         json!({"b1": {"glance_folded": true}, "hide": {"thread": 1, "session": "w1:p1"}})
     );
+    // Each bot's room is a place of the recent order of its own.
+    for bot in ["b1", "hide"] {
+        assert!(event(
+            &mut runtime,
+            "place_visit",
+            json!({"place": {"kind": "desk", "bot": bot}})
+        ));
+    }
+    let places =
+        |runtime: &Runtime| serde_json::to_value(&runtime.snapshot.ui_state.recent_places).unwrap();
+    assert_eq!(
+        places(&runtime),
+        json!([{"kind": "desk", "bot": "hide"}, {"kind": "desk", "bot": "b1"}])
+    );
     // A quick view whose thread leaves stays beside the room with no way back.
     assert!(side(
         &mut runtime,
@@ -1861,6 +1875,7 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
         sides(&runtime),
         json!({"hide": {"thread": 1, "session": "w1:p1"}})
     );
+    assert_eq!(places(&runtime), json!([{"kind": "desk", "bot": "hide"}]));
     // 개요 unfolded with nothing open keeps no entry.
     assert!(side(&mut runtime, json!({"bot": "hide"})));
     assert!(sides(&runtime).is_null());

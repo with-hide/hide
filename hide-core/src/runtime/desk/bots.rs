@@ -762,10 +762,12 @@ impl Runtime {
         if let Some(bot) = self.desk.bots.list.get_mut(&delete.id) {
             *bot = marked;
         }
-        // Its room's filter (B11) and right side go with it; `desk_changed`
-        // saves them.
+        // Its room's filter (B11) and right side go with it, which
+        // `desk_changed` saves, and so does its room's place in the recent
+        // order.
         self.desk.stored.lane.bot_filters.remove(&delete.id);
         self.desk.stored.lane.bot_sides.remove(&delete.id);
+        self.forget_bot_place(&delete.id);
         self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})

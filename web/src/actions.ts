@@ -2986,9 +2986,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openDeskSession(paneId: string, options: { answer?: boolean; thread?: number; from?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      if (ui().screen?.kind !== "desk") this.openDesk();
       const bot = options.thread === undefined ? undefined : (knownThreadBot(options.thread) ?? undefined);
+      // The room first, then the screen: the room left behind is no visit of the recent order.
       ui().setDeskRoom((room) => openDeskSession(room, paneId, { ...options, bot }));
+      if (ui().screen?.kind !== "desk") this.openDesk();
     },
 
     /**
@@ -2999,16 +3000,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openDeskThread(thread: number, bot?: string, options: { reply?: boolean } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      if (ui().screen?.kind !== "desk") this.openDesk();
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
       ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
+      if (ui().screen?.kind !== "desk") this.openDesk();
     },
 
     /** A bot's room (PRD Hide Bot 2 B7), from any screen; the sidebar's tile leaves it when pressed again (`pressBotTile`). */
     openDeskBot(bot: string) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom((room) => comeToBot(room, bot));
+      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
     },
 
     /**
