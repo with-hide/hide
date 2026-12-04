@@ -585,9 +585,9 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         "the oldest finished go"
     );
     assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
-    let full = rung.save(Vec::new(), Vec::new()).unwrap();
+    let full = rung.save(Vec::new(), Vec::new(), HashSet::new()).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save(Vec::new(), Vec::new()).unwrap();
+    let later = rung.save(Vec::new(), Vec::new(), HashSet::new()).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);
@@ -1016,4 +1016,43 @@ fn the_notices_that_stand_stay_within_the_cap_through_a_restart() {
     restarted.save().expect("a write owed").run();
     let again = Notifier::new(Rung::load(state));
     assert_eq!(again.out.len(), restarted.out.len());
+}
+
+/// Rule 4 for a pane that asks again and again: an answered ask is
+/// finished though its pane asks anew, so past the cap the oldest answered
+/// asks make room and every new ask rings once, across a restart too
+/// (review of #3528, R14).
+#[test]
+fn a_pane_that_asks_again_past_the_cap_rings_each_new_ask_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path();
+    let mut at = Instant::now();
+    let turn = |notices: &mut Notifier, stamp: u64, at: &mut Instant| -> usize {
+        let asking = list(&[agent("w1:p1", true, stamp)]);
+        notices.observe(&asking, *at, MS);
+        *at += SETTLE;
+        let rang = notices.observe(&asking, *at, MS).rings.len();
+        *at += SETTLE;
+        notices.observe(&list(&[agent("w1:p1", false, stamp + 1)]), *at, MS);
+        rang
+    };
+    let mut notices = Notifier::new(Rung::load(state));
+    notices.observe(&list(&[]), at, MS);
+    for index in 0..=RUNG_CAP as u64 {
+        assert_eq!(
+            turn(&mut notices, 10 + index * 2, &mut at),
+            1,
+            "turn {index}"
+        );
+        assert!(notices.rung.len() <= RUNG_CAP);
+    }
+    assert_eq!(notices.rung.len(), RUNG_CAP);
+    notices.save().expect("a write owed").run();
+
+    let mut restarted = Notifier::new(Rung::load(state));
+    restarted.observe(&list(&[]), at, MS);
+    let next = 10 + (RUNG_CAP as u64 + 1) * 2;
+    assert_eq!(turn(&mut restarted, next, &mut at), 1);
+    assert_eq!(turn(&mut restarted, next + 2, &mut at), 1);
+    assert_eq!(restarted.rung.len(), RUNG_CAP);
 }
