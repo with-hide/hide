@@ -55,6 +55,7 @@
   --color-secondary: var(--secondary);
   --color-hairline: var(--hairline);
   --color-keycap-line: var(--keycap-line);
+  --color-face-tile: var(--face-tile);
   --color-code-block: var(--code-block);
   --color-segment-on: var(--segment-on);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -274,7 +275,7 @@
   --size-bot-face-large: 44px;
   --size-bot-face-badge-message: 10px;
   --size-selected-edge: 2px;
-  --size-bot-face-badge-bar: 8px;
+  --size-reply-bar-dot-ring: 1.5px;
   --size-desk-composer-text-max: 160px;
   --size-tool-rail: 48px;
   --size-tool-rail-button: 40px;
@@ -326,6 +327,7 @@
   --size-tab-icon-identity: 40px;
   --size-tab-overflow-control: 28px;
   --size-tab-status-dot: 5px;
+  --size-rail-dot: 5px;
   --size-subagent-dot: 4px;
   --size-editor-line-number-col: 44px;
   --size-editor-diff-line-number-col: 40px;
@@ -592,6 +594,7 @@
   --secondary: rgba(0, 0, 0, 0.045);
   --hairline: rgba(0, 0, 0, 0.07);
   --keycap-line: rgba(0, 0, 0, 0.15);
+  --face-tile: rgba(0, 0, 0, 0.055);
   --code-block: rgba(0, 0, 0, 0.025);
   --segment-on: rgba(255, 255, 255, 1);
   --secondary-foreground: var(--foreground);
@@ -726,6 +729,7 @@
   --secondary: rgba(255, 255, 255, 0.06);
   --hairline: rgba(255, 255, 255, 0.08);
   --keycap-line: rgba(255, 255, 255, 0.16);
+  --face-tile: rgba(255, 255, 255, 0.12);
   --code-block: rgba(255, 255, 255, 0.035);
   --segment-on: rgba(255, 255, 255, 0.16);
   --secondary-foreground: var(--foreground);

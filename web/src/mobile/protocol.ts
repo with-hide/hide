@@ -14,7 +14,7 @@ import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, S
 import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
-import type { DeskAgentId, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -653,7 +653,8 @@ export type PhoneItem =
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
-  | { kind: "answered"; id: number; name: string; sent: string; at_ms: number }
+  /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */
+  | { kind: "answered"; id: number; name: string; sent: string; answer?: DeskAnswered; words?: string; at_ms: number }
   /** Hide's line for a session the thread started that ended its turn without a word to it. */
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }

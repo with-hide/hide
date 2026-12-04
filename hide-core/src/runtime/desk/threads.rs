@@ -833,6 +833,31 @@ impl Runtime {
         cards
     }
 
+    /// The thread whose line started the session `row` runs (D-28), by the
+    /// session that line keeps, whatever the cards' cap and the thread rows'
+    /// window hold, and whatever the row's current owner (`bot_thread`) is:
+    /// the record's first message is the task that thread's bot handed
+    /// (operator 2026-12-04). One walk of the thread lines, bounded by
+    /// [`MAX_THREADS`], for the one session a conversation is open on.
+    pub(super) fn desk_thread_starting(
+        &self,
+        row: &crate::model::SidebarAgentSnapshot,
+    ) -> Option<u64> {
+        let session = self.row_session(row)?;
+        self.desk
+            .threads
+            .lines()
+            .find(|line| {
+                line.spawned.iter().any(|spawned| {
+                    spawned
+                        .session
+                        .as_ref()
+                        .is_some_and(|named| named.session == session)
+                })
+            })
+            .map(|line| line.number)
+    }
+
     /// What one pass reads of the sessions every thread started: what each
     /// thread's sessions do, and the session each runs now.
     pub(super) fn desk_thread_sessions_read(&self, index: &CardIndex<'_>) -> ThreadSessionsRead {

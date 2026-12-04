@@ -40,16 +40,22 @@ export function ChangeCounts({ added, removed, both = false }: { added: number; 
   );
 }
 
+/** That the agent thought, with how long when the screen knows it (`생각 1분 40초`), else the bare word (`생각`). */
+export function ThoughtWords({ thoughtMs }: { thoughtMs: number | null }) {
+  const { t, i18n } = useInterfaceTranslation();
+  if (thoughtMs === null) return <span>{t("conversation.run.thoughts")}</span>;
+  return <span data-tool-thought-ms={thoughtMs}>{t("conversation.run.thoughtFor", { time: formatElapsed(requireInterfaceLanguage(i18n.language), thoughtMs) })}</span>;
+}
+
 /**
  * A run's counts in words, in the order the gray line says them: thought (with how long, when the screen knows it),
  * commands, failures, reads, searches, web, changes, other tools, and the earlier lines a cap left out; `tail` follows
  * the last one.
  */
 function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; tail?: ReactNode }) {
-  const { t, i18n } = useInterfaceTranslation();
+  const { t } = useInterfaceTranslation();
   const parts: ReactNode[] = [];
-  if (thoughtMs !== null) parts.push(<span key="thoughts" data-tool-thought-ms={thoughtMs}>{t("conversation.run.thoughtFor", { time: formatElapsed(requireInterfaceLanguage(i18n.language), thoughtMs) })}</span>);
-  else if (counts.thoughts) parts.push(<span key="thoughts">{t("conversation.run.thoughts")}</span>);
+  if (thoughtMs !== null || counts.thoughts) parts.push(<ThoughtWords key="thoughts" thoughtMs={thoughtMs} />);
   if (counts.commands) parts.push(<span key="commands">{t("conversation.run.commands", { count: counts.commands })}</span>);
   if (counts.failed) parts.push(<span key="failed" className="text-destructive" data-tool-failed={counts.failed}>{t("conversation.run.failed", { count: counts.failed })}</span>);
   if (counts.read) parts.push(<span key="read">{t("conversation.run.read", { count: counts.read })}</span>);
@@ -84,26 +90,29 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
  * while its lines stand open under it. Pressing it opens or folds them in place. Without `onToggle` (the phone, whose
  * runs never open) it is the same mark and words alone, with no button and no chevron. `thoughtMs`, when the screen
  * knows how long the agent thought before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare
- * 생각's place; `cut` is how many earlier lines a cap left out of the record, said last (`앞 3개 빠짐`).
+ * 생각's place; `cut` is how many earlier lines a cap left out of the record, said last (`앞 3개 빠짐`). `lead={false}`
+ * leaves the mark out, for a line whose place already marks it (a step on the activity rail, `RailRun`), and takes the
+ * text size of the line it stands in.
  */
 /** A gray line's mark, held to its first line when the counts wrap. */
 function RunMark({ mark }: { mark: ToolMark }) {
   return <LeadMark><ToolMarkIcon mark={mark} /></LeadMark>;
 }
 
-export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number }) {
+export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, lead = true }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; lead?: boolean }) {
+  const size = lead ? "text-body" : null;
   if (!onToggle) {
     return (
-      <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
-        <RunMark mark={run.mark} />
+      <p className={cn("flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground", size)} data-conversation-run="still">
+        {lead ? <RunMark mark={run.mark} /> : null}
         <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
       </p>
     );
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className="max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
-      <RunMark mark={run.mark} />
+    <Button variant="text" size="inline" className={cn("max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground", size)} aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+      {lead ? <RunMark mark={run.mark} /> : null}
       <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
   );
@@ -178,8 +187,10 @@ export function LiveToolLine({ line }: { line: ToolLine }) {
  * Pressed, it opens in place to the command and its exit code, or to what the subagent handed back, ending in `…` where
  * the thread's text cap cut it. Without `onToggle`
  * (the phone, which is sent a failure's kind and result alone) it is the mark and those words, with no chevron.
+ * `lead={false}` leaves its mark out and takes the text size of the line it stands in, as a run's line does (a step on
+ * the activity rail).
  */
-export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLine; open: boolean; onToggle?: () => void }) {
+export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line: BackgroundLine; open: boolean; onToggle?: () => void; lead?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const { end } = line;
   const Icon = end.kind === "subagent" ? BotIcon : ClockIcon;
@@ -192,7 +203,7 @@ export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLi
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   const words = (
     <>
-      <LeadMark><Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-background-mark={end.kind} /></LeadMark>
+      {lead ? <LeadMark><Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-background-mark={end.kind} /></LeadMark> : null}
       <span className="shrink-0 whitespace-nowrap">
         {t(`conversation.background.${end.kind}`)} <span className={cn(end.result === "failed" && "text-destructive")} data-background-result={end.result}>{t(`conversation.background.${end.result}`)}</span>
       </span>
@@ -204,11 +215,11 @@ export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLi
   return (
     <div className="flex min-w-0 flex-col" data-conversation-background={end.kind} data-background-call={end.call}>
       {opens ? (
-        <Button variant="text" size="inline" className="max-w-full min-w-0 items-baseline self-start gap-xs text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-background-line={open ? "open" : "folded"} onClick={onToggle}>
+        <Button variant="text" size="inline" className={cn("max-w-full min-w-0 items-baseline self-start gap-xs text-muted-foreground hover:text-foreground", lead && "text-body")} aria-expanded={open} data-conversation-background-line={open ? "open" : "folded"} onClick={onToggle}>
           {words}
         </Button>
       ) : (
-        <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-body text-muted-foreground" data-conversation-background-line="still">{words}</p>
+        <p className={cn("flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground", lead && "text-body")} data-conversation-background-line="still">{words}</p>
       )}
       {opens && open ? (
         <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">

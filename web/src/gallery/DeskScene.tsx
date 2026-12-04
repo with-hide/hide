@@ -36,7 +36,8 @@ import { DeskCommandMenu, type DeskCommandPanel } from "../components/desk/desk-
 import { DeskOutputs } from "../components/desk/desk-outputs";
 import { DeskSettingsTab } from "../components/desk/desk-settings";
 import { SessionCard, SessionChip, SessionChipProvider } from "../components/desk/session-chip";
-import { ThreadView } from "../components/desk/thread-view";
+import { ThreadView, type SessionBots } from "../components/desk/thread-view";
+import { HIDE_FACE } from "../deskBots";
 import { SessionRow } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { Separator } from "../components/ui/separator";
@@ -233,7 +234,7 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
     <SessionHead paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.activity === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
     <OutputShelf outputs={job.outputs} pulls={scenePulls(job)} onOpen={noop} onPull={noop} />
     <ThreadView
-      job={job} running={job.activity === "working"} lines={lines} reading={reading} failure={failure} startedByDesk
+      job={job} running={job.activity === "working"} lines={lines} reading={reading} failure={failure} bots={SCENE_BOTS}
       composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
         // The session's bar (mission-106): the agent fixed, its model and effort menus.
         <SessionAgentBar
@@ -298,6 +299,9 @@ function SessionBarStates() {
   );
 }
 
+/** Hide handed every scene session its task, and the letters from a bot thread are Hide's. */
+const SCENE_BOTS: SessionBots = { handed: HIDE_FACE, ofThread: () => HIDE_FACE };
+
 /** A session whose pane is gone, read from the record Hide keeps (frame K): no composer, no terminal, 이어서 하기 at its foot. */
 function EndedColumn({ record }: { record: DeskRecord }) {
   const actions = useMemo(() => createActions(() => true), []);
@@ -306,7 +310,7 @@ function EndedColumn({ record }: { record: DeskRecord }) {
   const resume = <LineButton icon={<PlayIcon aria-hidden="true" />} label="이어서 하기" blocked={null} busy={false} onClick={noop} data="resume" id={record.session.session_id} />;
   return <>
     <SessionHead paneId={record.pane_id} title={record.title} job={job} row={null} pane={null} machine={null} disconnected={false} sleeping={false} ended={{ pulls: record.pull_requests }} explorerOpen={false} filesChord={null} terminalChord={null} deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
-    <ThreadView job={job} lines={lines} startedByDesk composer={{ value: "", tray: sceneTray([]), onChange: noop, onSend: noop }} foot={<SessionRecordFoot endedAt={record.ended_at_unix_ms} resume={resume} blocked={null} />} {...PART_ACTIONS} />
+    <ThreadView job={job} lines={lines} bots={SCENE_BOTS} composer={{ value: "", tray: sceneTray([]), onChange: noop, onSend: noop }} foot={<SessionRecordFoot endedAt={record.ended_at_unix_ms} resume={resume} blocked={null} />} {...PART_ACTIONS} />
   </>;
 }
 
@@ -646,7 +650,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
 /** A Hide Bot thread's own work: a letter its session sent it, what it typed in that session's prompt, and Hide's line for a session that ended without a word. */
 const BOT_PARENT_ITEMS: DeskItem[] = [
   { kind: "letter", id: 81, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, letter_kind: "request", line: "다크 모드 캡처도 같이 올릴까요?", body: "다크 모드 캡처도 같이 올릴까요?\n라이트만 올리면 리뷰에서 다시 물어볼 것 같아요.", letter_id: "letter-81", at_ms: 0, agent_kind: "codex", mark: SESSIONS.recordNow.mark },
-  { kind: "answered", id: 82, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, sent: "1 Enter", at_ms: 0 },
+  { kind: "answered", id: 82, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, sent: "[enter]", answer: "chose", at_ms: 0 },
   { kind: "session_end", id: 83, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, end: "done", turn: 0, at_ms: 0 },
 ];
 

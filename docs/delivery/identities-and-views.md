@@ -27,7 +27,9 @@ Desk's commands are judged by the table a bot's are ([ARCHITECTURE.md: Bots](../
 A thread runs in a seat of its own, and a spawn a seat's process makes is recorded on the thread sitting in that seat when it is accepted (`desk_caller_thread`), so the thread keeps its sessions' tabs ([ADR 0066](../adr/0066-hide-bot-threads.md)).
 `hide thread list` and `hide thread read` are allowed and refused exactly as `hide session` is; `hide thread ask` is a seat's process's alone, refused `desk_ask_not_bot` for any other caller, and puts its question in the thread it runs for, which holds one: a new question takes the place of one still waiting, whose card then says it was replaced; it answers once the question is on disk, and is refused `desk_ask_unsaved`, to be asked again, when it could not be kept.
 `hide file open <path>` puts the file in front of Desk's own desk: the path must be inside a project Hide shows (`desk_file_outside_project` otherwise, `desk_file_ambiguous_device` when projects on two machines hold it), a window showing Desk shows the desk for it and a window on another screen moves nothing, and it brings no checkout forward ([ARCHITECTURE.md: Desk](../ARCHITECTURE.md#desk)).
-`hide diff open` is refused it `desk_diff_unsupported`, and every other Workspace and View command `desk_has_no_checkout`.
+`hide browser open <path or address>` puts a page there the same way: an HTML file is checked as that file is (`not_html` or `html_unavailable` when its host cannot read it as a page, a link out of the project among them; `path_outside_checkout` for a `..` that leaves it; `invalid_address` for a `file:` address of another host) and loads from its checkout on its machine with the address's query or fragment, and any other address loads on the core's machine; the answer names the page and its load, and says no agent drives it (`desk_page_operator_only`), and that a `--wait` was not read.
+With no window that draws pages it is refused `browser_unsupported` before anything opens, a page Desk's desk does not take is refused by its own reason with nothing shown on the operator's window (on a full desk the tab looked at longest ago leaves instead), and a request id that opened something else is refused `request_id_reused`, as a pane's is.
+`hide diff open` is refused it `desk_diff_unsupported`, a page's own new target and every other Workspace and View command `desk_has_no_checkout`.
 A spawn a thread makes with `--parent here` is the thread's child: its parent is the thread's registration, which its letters, blocks and prompts reach and which wakes to answer them ([Work a Hide Bot thread keeps](../status-model/ownership.md#work-a-hide-bot-thread-keeps)), and it goes through the same places as any spawn of Hide Bot's (B34).
 An intent names one session across Hide Bot's threads, since its queue, its cards and their marks are keyed by the intent alone while the ledger keys a spawn by its parent too: a spawn whose intent another thread holds (queued, started or ended), or one the ledger or Hide Bot's queue holds under no thread (`hide:desk` before threads were parents, a thread that left), is refused `desk_intent_taken` before any place in the queue or session is answered, and the thread that holds the intent asks again as before.
 One without `--parent` is a handoff whose origin is the thread: the agent is the operator's own, as the Conductor a thread hands a mission to is (D-39), and `hide_started` leaves it out of Hide AI's work; one with words for the agent's own CLI after `--` is refused `desk_spawn_args`, since they can lift the new session's permissions.
@@ -69,15 +71,21 @@ A Send names its own request id, and Retry names only that id (`to` `retry`): th
 
 ## Names on the wire and on screen
 
+A new agent may not register or spawn as `Hide`, regardless of case or surrounding spaces, and receives `reserved_name`.
+An earlier registration under that name can still send letters and be reached by its registration id.
+
 An agent has two kinds of name, and each is made in one place.
 
 - The wire name is what a program reads and compares: the envelope header, the `name` of a letter's or a watch's sender, recipient, target and observer, an agent's `name` in `hide agent show` and `list`, and the `parent_name` the label worker matches a parent's request against.
-  It is the name the agent registered under, else its registration id (`agent-12`), which is stable and which `hide letter send` and `--parent` already resolve; an agent that never registered is called by the only identifier the engine gave it, its agent name there or else its pane id.
+  It is the name the agent registered under, or its stable registration id (`agent-12`) if it has no name or had registered as `Hide`.
+  `hide letter send` and `--parent` already resolve that id; an agent that never registered is called by the only identifier the engine gave it, its agent name there or else its pane id.
   `coordination::wire_name` makes it, the writing side (`mailbox::send`, `watch::start`) and the reading side (`link_parent_facts`) both call it, and nothing else may spell it, because the label worker accepts a parent's request as the child's work only when the two strings are equal ([status-model.md](../status-model.md#task-identity)).
   It never follows a screen title, which changes every turn.
 - The screen name is what a person reads: the name it registered under, else the title Hide's screens give it while its pane hosts it, else its runtime's name (the bell line, the turn card's letters, the sidebar and Sessions rows).
   A name Hide made up for the pane (`hide-<kind>-<pane>`, a wake or a fork name, `fork::hide_made_name`) only spells a pane id, so it counts as none (`AgentRecord::screen_name`).
   It is derived when it is drawn and stored nowhere.
+  A pane whose name or title would read as `Hide` rings with its registration id, so the conversation can place the sender by that id.
+  A conversation record that only saved `Hide` or `hide` reads as a Hide notice.
 
 A registration stores a name only when it has one of its own.
 A parent that `hide agent spawn --parent here` registers for the caller takes the name the engine has for the pane, and none when it has none, so a pane id is never stored as a name (`AgentRecord::name` is optional, and an executor-made record drops a name that only restates its pane).

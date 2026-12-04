@@ -6,7 +6,7 @@
 
 import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
 import type { DeskAutomationMention } from "../../snapshot";
-import { chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
+import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
@@ -156,7 +156,9 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
  * it, and the turn being written last, its last segment carrying the working foot while `working`. `open` holds the runs
  * and letters the operator unfolded.
  */
-export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null, { open, working }: { open: ReadonlySet<string>; working: boolean }): { rows: DeskRow[]; items: DeskRowItems } {
+export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, { open, working }: { open: ReadonlySet<string>; working: boolean }): { rows: DeskRow[]; items: DeskRowItems } {
+  // An answered line kept before 2026-12-04 whose keys only moved the highlight says nothing, so it is no row.
+  const items = all.filter((item) => item.kind !== "answered" || answeredLine(item) !== null);
   const byId = new Map(items.map((item) => [item.id, item]));
   const sources = new Map<number, DeskTurnSource>();
   items.forEach((item, index) => {

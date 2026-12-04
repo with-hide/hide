@@ -51,6 +51,18 @@ it("draws every session a reply names as a chip, the seventeenth on too, and dim
   expect([...host.querySelectorAll('[data-desk-session-gone="true"]')].map((chip) => chip.textContent)).toEqual(["job-20"]);
 });
 
+it("draws a session or project the answer spells as Desk does as its chip, with no list of mentions and when quoted as code", async () => {
+  // Operator 2026-12-04: an answer whose list missed a session, or that quoted the token as code, still names it.
+  const text = "`@session(h1:p2 readme-first-line)`이 끝났고, @session(w1:p20 old-run)은 기록이 없어요. @project(/Users/me/proj proj)도 봤어요.";
+  const facts = (session: DeskSessionRef): SessionFacts | null =>
+    session.pane_id === "w1:p20" ? null : { listed: true, pane_id: session.pane_id ?? null, name: null, mark: "going", agent_kind: "claude", card: null, since: null, parent: null, record: null };
+  const host = await render(<SessionChipProvider source={{ facts, onOpen: () => undefined }}><DeskReply text={text} /></SessionChipProvider>);
+  expect([...host.querySelectorAll("[data-desk-session-chip]")].map((chip) => chip.textContent)).toEqual(["readme-first-line", "old-run"]);
+  expect(host.querySelector('[data-mention-chip="project"]')?.textContent).toContain("proj");
+  expect(host.textContent).not.toMatch(/@session\(|@project\(|h1:p2|`/);
+  expect(host.querySelector("code")).toBeNull();
+});
+
 it("names a session by its sidebar row while the sidebar lists it, whatever id the reply wrote, and by the reply's words once it is gone", async () => {
   const mentions: DeskMention[] = [
     { kind: "session", id: "w1:p1", name: "agent-47656", mark: null, agent_kind: null },
