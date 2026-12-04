@@ -22,7 +22,7 @@ const BACKGROUND_ONLY = {
   light: ['--terminal-white', '--terminal-bright-white'],
 };
 const SECONDARY_TEXT = ['--muted-foreground', '--subtle-foreground', '--status-seen'];
-const SURFACES = ['--background', '--sidebar', '--card'];
+const SURFACES = ['--background', '--sidebar', '--card', '--dialog'];
 /** Text and the band it is drawn on, both of the doorbell's letter rows (docs/UI_BEHAVIOR.md). */
 const LETTER = ['--terminal-letter-text', '--terminal-letter-band'];
 
@@ -79,6 +79,7 @@ export function failures(tokens) {
       };
       for (const text of TERMINAL.filter(name => !BACKGROUND_ONLY[mode].includes(name))) check(text, '--background');
       check(LETTER[0], LETTER[1]);
+      check('--foreground', '--dialog');
       for (const text of SECONDARY_TEXT) for (const surface of SURFACES) check(text, surface);
     }
   }
@@ -98,6 +99,7 @@ const LAYER_STEPS = [
   ['--border', '--background', 1.2, 1.2],
   ['--border', '--card', 1.2, 1.15],
   ['--border', '--dialog', 1.2, 1.2],
+  ['--dialog-border', '--dialog', 1.2, 1.2],
   // A floating surface on the page, and one opened inside a modal on the modal
   // (DESIGN_GUIDE.md, Surfaces): a menu stands one step above the surface it
   // opened on. Light draws both white and tells them apart by --elevation-overlay,
