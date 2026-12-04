@@ -92,6 +92,13 @@ function threadFiles(other: string, second: boolean): { index: string; bodies: s
   return { index: JSON.stringify(index), bodies: made.map((thread) => JSON.stringify(thread.body)) };
 }
 
+/** Every agent session the engine saved in `stateDir`'s `engine/session.json`. */
+function savedAgentSessions(stateDir: string): string[] {
+  type Saved = { workspaces: { tabs: { panes: { agent?: { session?: string } | null }[] }[] }[] };
+  const saved = JSON.parse(fs.readFileSync(path.join(stateDir, "engine", "session.json"), "utf8")) as Saved;
+  return saved.workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes.flatMap((pane) => pane.agent?.session ?? [])));
+}
+
 export type AgentRunner = Awaited<ReturnType<typeof agentPane>>;
 export type Stack = { page: Page; engine: AgentFixture; daemon: Daemon; agent: AgentRunner | null };
 
@@ -111,6 +118,15 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
     agent = await agentPane(engine, first.stateDir, live);
   }
   const daemon = await first.restart((stateDir) => {
+    // The first daemon has ended: what its engine saved is what the next one restores, so each agent's reported
+    // session is in it however the daemon ended (#3505).
+    if (thread) {
+      const saved = savedAgentSessions(stateDir);
+      for (const pane of [other, live]) {
+        const reported = fs.readFileSync(reportedMarker(engine.root, pane), "utf8");
+        if (!saved.includes(reported)) throw new Error(`the first daemon's saved session lacks ${pane}'s reported agent session; it saved ${JSON.stringify(saved)}`);
+      }
+    }
     fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
     if (!thread) return;
@@ -119,8 +135,9 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
     fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), index);
     bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));
   });
-  // The restarted core learns its panes' agents again; until it has read the live session's, `hide` run as that agent is
-  // refused `native_identity_required`, as the first daemon's registration does not carry over a restart.
+  // The restarted core reads its panes' agents and their sessions from the engine's saved session and the holders it
+  // adopts, after `restart` returns; until it has read the live session's, `hide` run as that agent is refused
+  // `native_identity_required`.
   if (thread) {
     const session = fs.readFileSync(reportedMarker(engine.root, live), "utf8");
     await useControl(await connectStateDir(daemon.stateDir), (control) =>
