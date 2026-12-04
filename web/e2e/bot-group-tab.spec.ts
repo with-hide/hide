@@ -135,4 +135,19 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
     await chooseTheme(page, theme);
     await screenshot(page, `bot-group-tab-${theme}`);
   }
+
+  // Back to the thread: the crumb above the panes, and the first item of the tab's menu, in the bot room's words.
+  const opened = page.locator(`[data-desk-thread-open="${THREAD}"][aria-current="true"]`);
+  const crumb = page.locator(`[data-thread-tab-crumb="${THREAD}"]`);
+  await expect(crumb).toContainText("리뷰 봇");
+  await expect(crumb).toContainText(`#${THREAD}`);
+  await crumb.getByRole("button").click();
+  await expect(opened).toBeVisible();
+  // The sidebar's thread tab line brings the tab back to the front.
+  await line.locator("[data-sidebar-tab]").click();
+  await page.locator(`[data-tab="${threadTab}"]`).click({ button: "right" });
+  await expect(page.getByRole("menuitem").first()).toHaveText("스레드 열기");
+  await expect(page.getByRole("menuitem", { name: "이름 바꾸기" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "스레드 열기", exact: true }).click();
+  await expect(opened).toBeVisible();
 });
