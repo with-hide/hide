@@ -3529,10 +3529,11 @@ export type DeskItem =
   /**
    * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
-   * `lines_cut` how many of its oldest lines a cap dropped; `mentions` are the sessions its text names as
+   * `lines_cut` how many of its oldest lines a cap dropped; `compactions` where its agent compacted, beside the lines
+   * (`DeskCompaction`), absent when none; `mentions` are the sessions its text names as
    * `@session(<pane> <name>)`.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
@@ -3951,7 +3952,14 @@ export type DeskLive = { threads?: Record<string, DeskLiveTurn> };
  * will keep them, and `lines_cut`), and the sessions and missions its reply names so far, each read once its token
  * closed.
  */
-export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] };
+export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[] };
+
+/**
+ * Where Desk's agent compacted its conversation during a turn, kept beside its lines so an older screen draws the turn
+ * as before: `at` is the bytes of the turn's words written before it, `before` how many of its lines stand before it,
+ * `at_ms` when the agent's record wrote it.
+ */
+export type DeskCompaction = { at: number; before: number; at_ms?: number | null };
 
 /** A thread's state (D-11), first that holds: asking, thinking, waiting, stopped, working, done (`snapshot-wire-enums.json` `desk_thread_state`). */
 export type DeskThreadState = "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
@@ -3970,6 +3978,7 @@ export type DeskThreadRow = {
   opener: { kind: "operator" };
   at_unix_ms: number;
   last_at_unix_ms: number;
+  last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;
   /** The first line of the first post, 120 characters. */

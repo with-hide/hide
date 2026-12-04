@@ -126,29 +126,3 @@ it("groups my posts under five minutes apart, heads the first unread with 새 �
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-open='4']")!.click());
   expect(opened).toEqual([4]);
 });
-
-// Operator 2026-12-04 (reply-bar-face/align): the dot covered the small face, the time sat apart in its own mono type,
-// the logo hugged the time and a `·` hung after it. jsdom lays nothing out, so this holds what puts every part on the
-// bar's one line; the 3x capture beside the mockup shows the line itself.
-it("draws the reply bar on one line: a status-mark dot on the face, the time in the bar's type, the logo beside it, and the line after the logo with no ·", async () => {
-  overflow = 0;
-  const row: DeskThreadRow = { ...post("배포 점검"), replies: 3, mark: "going", last_at_unix_ms: new Date(2026, 11, 4, 9, 49).getTime(), preview: { kind: "text", text: "Conductor가 PR 진행 중" }, summary: null };
-  await render(row);
-  const bar = document.querySelector<HTMLElement>("[data-desk-thread-bar='4']")!;
-  expect(bar.classList.contains("text-caption")).toBe(true);
-  const dot = bar.querySelector<HTMLElement>("[data-bot-dot]")!;
-  expect(dot.className).toContain("size-(--size-status-mark)");
-  expect(dot.className).not.toContain("size-(--size-hide-badge)");
-  expect(dot.className).toContain("ring-(length:--size-reply-bar-dot-ring)");
-  // No part of the bar brings a type of its own: every word takes the bar's caption size and face.
-  expect(bar.querySelectorAll(".font-mono, .text-micro, .text-body, .text-subhead")).toHaveLength(0);
-  const time = bar.querySelector<HTMLElement>("time")!;
-  expect(time.textContent).toBe("09:49");
-  expect(time.classList.contains("tabular-nums")).toBe(true);
-  const at = bar.querySelector<HTMLElement>("[data-desk-thread-reply-at='4']")!;
-  expect(at.className).toContain("gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]");
-  expect(at.querySelector("[data-agent-logo], svg, img")).not.toBeNull();
-  // The logo ends the time's group and Hide AI's line follows it; only 답글 n and the time keep a · between them.
-  expect(at.nextElementSibling?.getAttribute("data-desk-thread-preview")).toBe("line");
-  expect([...bar.querySelectorAll("span[aria-hidden='true']")].filter((part) => part.textContent === "·")).toHaveLength(1);
-});

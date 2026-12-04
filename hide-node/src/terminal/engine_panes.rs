@@ -498,6 +498,27 @@ impl PaneHolders for LocalPanes {
         }
     }
 
+    fn read_with_screen(
+        &self,
+        pane: &str,
+        lines: u16,
+        within: std::time::Duration,
+    ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+        use hide_node_link::holders::{PaneRead, PaneText};
+        match self.holders.read_with_screen(pane, lines, within) {
+            Ok(Answer::ReadWithScreen {
+                text,
+                truncated,
+                screen,
+            }) => Ok(PaneRead {
+                body: PaneText { text, truncated },
+                screen,
+            }),
+            Ok(other) => Err(misanswered(pane, "a read with its screen", &other)),
+            Err(error) => Err(newer_ask_error(pane, "reads with a styled screen", error)),
+        }
+    }
+
     fn read_styled(&self, pane: &str, read: StyledRead) -> Result<(String, bool), HolderError> {
         let rows = match read {
             StyledRead::Screen => None,
@@ -775,6 +796,7 @@ fn start_refusal(refusal: StartRefusal) -> HolderError {
 fn misanswered(pane: &str, ask: &str, answer: &Answer) -> HolderError {
     let what = match answer {
         Answer::Text { .. } => "text",
+        Answer::ReadWithScreen { .. } => "text and its screen",
         Answer::Processes { .. } => "its processes",
         Answer::Scroll { .. } => "its scroll position",
     };

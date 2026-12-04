@@ -2300,7 +2300,9 @@ impl Runtime {
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
         // A turn that only ran calls keeps them too, so a failed one shows what it did;
-        // one that only came with items leaves them where they stand.
+        // one that only came with items leaves them where they stand. Where the agent
+        // compacted never makes a reply of its own: a turn that leaves none (no words,
+        // no command, no call) drops its compactions with it, as an older Hide drew it.
         if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
@@ -2352,6 +2354,7 @@ impl Runtime {
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
+                compactions: turn.lines.compactions,
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
@@ -3333,6 +3336,7 @@ fn live_turn(turn: &Turn) -> DeskLiveTurn {
         step: turn.now,
         lines: turn.lines.lines.clone(),
         lines_cut: turn.lines.cut,
+        compactions: turn.lines.compactions.clone(),
         mentions: session_chips(&turn.answer),
         missions: mission_mentions(&turn.answer),
     }
@@ -4655,7 +4659,7 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
         let end = |task: &str| {
-            crate::desk::kept_background(&json!({"sessionUpdate": "tool_call",
+            crate::desk::kept_mark(&json!({"sessionUpdate": "tool_call",
                 "toolCallId": format!("bg:{task}"), "title": "", "status": "completed",
                 "_meta": {"hide": {"at_ms": crate::links::now_ms(),
                     "background_end": {"result": "ended", "kind": "command"}}}}))
@@ -4687,6 +4691,62 @@ mod tests {
             })
             .collect();
         assert_eq!(replies, [vec![(7, "bg:b1".to_owned())], vec![]]);
+    }
+
+    /// Where Desk's agent compacted lands beside its reply's lines, never
+    /// among them, whether the record is read while the turn runs or after
+    /// it closed, and once however often it is read; a turn that leaves no
+    /// reply (no words, no command, no call) keeps none (mission-124
+    /// compaction-line).
+    #[test]
+    fn a_compaction_lands_beside_the_reply_s_lines_and_a_turn_without_a_reply_keeps_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, one) = talking(root.path());
+        let mark = |at_ms: u64| {
+            crate::desk::kept_mark(&json!({"sessionUpdate": "tool_call_update",
+                "toolCallId": format!("compaction:{at_ms}"),
+                "_meta": {"hide": {"at_ms": at_ms, "compaction": true}}}))
+            .unwrap()
+        };
+        let now = crate::links::now_ms();
+        said(&mut runtime, one, "Working.");
+        runtime.test_seat_report(SeatReport::Background {
+            tag: one,
+            line: mark(now),
+        });
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: one,
+            outcome: TurnOutcome::Done,
+        });
+        for at_ms in [now, now + 1] {
+            runtime.test_seat_report(SeatReport::Background {
+                tag: one,
+                line: mark(at_ms),
+            });
+        }
+        say(&mut runtime, json!({"text": "and now?"}));
+        let two = sent(&received).tag;
+        runtime.test_seat_report(SeatReport::Background {
+            tag: two,
+            line: mark(now + 2),
+        });
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: two,
+            outcome: TurnOutcome::Done,
+        });
+        let replies: Vec<(usize, Vec<Option<u64>>)> = items(&runtime)
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Reply {
+                    lines, compactions, ..
+                } => Some((
+                    lines.len(),
+                    compactions.iter().map(|mark| mark.at_ms).collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, [(0, vec![Some(now), Some(now + 1)])]);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 // line's centre with its neighbours (operator 2026-12-04).
 
 import { formatDateTime } from "../../i18n/format";
-import { useInterfaceTranslation } from "../../i18n/client";
+import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 

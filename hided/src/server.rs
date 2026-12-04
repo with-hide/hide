@@ -6582,6 +6582,59 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn pane_read_workspace_result_contract_accepts_old_and_new_answers() {
+        use hide_core::pane_command::{InputAuthor, PaneInput, PaneRead};
+        use serde_json::{Value, json};
+
+        let schema: Value =
+            serde_json::from_str(include_str!("../../contracts/hided-ws.schema.json")).unwrap();
+        let result = &schema["$defs"]["workspaceResult"]["properties"]["result"];
+        assert_eq!(result["then"]["$ref"], "#/$defs/paneRead");
+        let contract = &schema["$defs"]["paneRead"];
+        let required = json!(["pane", "text", "truncated"]);
+        assert_eq!(result["if"]["required"], required);
+        assert_eq!(contract["required"], required);
+        let properties = &contract["properties"];
+        assert_eq!(properties["pane"]["type"], "string");
+        assert_eq!(properties["text"]["type"], "string");
+        assert_eq!(properties["truncated"]["type"], "boolean");
+        let input = &properties["input"];
+        assert_eq!(input["required"], json!(["author", "text"]));
+        assert_eq!(
+            input["properties"]["text"]["type"],
+            json!(["string", "null"])
+        );
+        assert_eq!(
+            input["properties"]["author"]["enum"],
+            json!(["empty", "suggestion", "typed", "unknown"])
+        );
+
+        let mut read = PaneRead {
+            pane: "w1:p2".to_owned(),
+            text: "❯ next".to_owned(),
+            truncated: false,
+            input: None,
+        };
+        let old = json!({"pane": "w1:p2", "text": "❯ next", "truncated": false});
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+        for (author, name, text) in [
+            (InputAuthor::Empty, "empty", None),
+            (InputAuthor::Suggestion, "suggestion", Some("next")),
+            (InputAuthor::Typed, "typed", Some("next")),
+            (InputAuthor::Unknown, "unknown", None),
+            (InputAuthor::Unknown, "unknown", Some("next")),
+        ] {
+            read.input = Some(PaneInput {
+                author,
+                text: text.map(str::to_owned),
+            });
+            let mut expected = old.clone();
+            expected["input"] = json!({"author": name, "text": text});
+            assert_eq!(serde_json::to_value(&read).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn only_a_view_of_another_machine_learns_its_machines_key_and_the_contract_names_the_frame() {
         use serde_json::{Value, json};
         let key = "ab".repeat(32);

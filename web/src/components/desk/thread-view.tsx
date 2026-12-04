@@ -33,6 +33,7 @@ import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
+import { CompactionLine } from "../conversation/compaction-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
@@ -223,7 +224,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
 
 /**
  * What one row draws (mockup v3 sections 1-5, the activity rail's option B): the operator's words, a piece of the
- * agent's words, the views a turn opened, a question line or the foot; or a step on its message's rail (`link`): a
+ * agent's words, the views a turn opened, a question line, where the agent compacted or the foot; or a step on its message's rail (`link`): a
  * run's thought and counts or one of its opened calls, a new session or a mission, a letter, a session's end, or where
  * background work ended.
  */
@@ -270,6 +271,8 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => onToggle(row.key)} lead={false} />
         </RailItem>
       );
+    case "compaction":
+      return <CompactionLine />;
     case "foot":
       return foot(row.live);
   }
@@ -300,8 +303,8 @@ const AGENT: Sender = { kind: "agent" };
  * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and a letter from another
  * session and the end Hide's doorbell wrote for a session that ended are that session's; the agent's words, its calls and
  * their lines, the letters it sent, what Hide did, the Views, a question and the foot are the agent's message; a letter
- * no one can be named for, where background work ended and the word an interrupted turn leaves stand in the messages'
- * column as no one's.
+ * no one can be named for, where background work ended, where the agent compacted and the word an interrupted turn
+ * leaves stand in the messages' column as no one's.
  */
 function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | null {
   switch (row.kind) {
@@ -315,6 +318,7 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
     case "end":
       return peerWriter(row.end.session, row.end.atMs, bots);
     case "background":
+    case "compaction":
       return null;
     case "run":
     case "work":

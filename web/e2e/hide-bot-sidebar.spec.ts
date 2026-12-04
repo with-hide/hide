@@ -16,6 +16,7 @@ import { enterWorkspace } from "./wire";
 // keeps.
 
 const POSTED = 1_796_000_000_000;
+const REPLIED = POSTED + 60_000;
 const QUESTION = "주간 노트에도 옮겨 둘까요?";
 
 /** Hide Bot switched on, with its one conversation already moved into threads. */
@@ -51,7 +52,7 @@ function threadFiles(stateDir: string, files = false): { index: string; body: st
     schema_version: 1,
     next_number: 2,
     lines: [{
-      number: 1, opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: POSTED + 60_000, agent: "claude", text, replies: 1,
+      number: 1, opener: { kind: "operator" }, at_ms: POSTED, last_at_ms: REPLIED, last_reply_at_ms: REPLIED, agent: "claude", text, replies: 1,
       files: attachments.length, attachments,
       preview: { kind: "text", text: "어제 머지된 PR은 6개예요." }, last_reply: 2, seen: 1, verdict: { reply: 2, line: QUESTION },
     }],
@@ -61,7 +62,7 @@ function threadFiles(stateDir: string, files = false): { index: string; body: st
     number: 1,
     head: { item: 1, text, mentions: [], attachments, at_ms: POSTED },
     conversation: { generation: 1, dropped: 0, next_id: 3, items: [
-      { kind: "reply", id: 2, agent: "claude", text: `어제 머지된 PR은 6개예요.\n\n${QUESTION}`, at_ms: POSTED + 60_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: `어제 머지된 PR은 6개예요.\n\n${QUESTION}`, at_ms: REPLIED, state: "done", thought_ms: null, mentions: [], missions: [] },
     ] },
     queued: [],
   };
@@ -145,14 +146,16 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     // Hide Bot's room with no thread open: the row is unread and asks.
     await page.locator('[data-sidebar-bot="hide"]').click();
     const row = page.locator('[data-desk-thread-row="1"]');
-    // The left edge carries unread alone. The reply bar's face carries the turn dot, and the agent's logo follows the time.
+    // The left edge carries unread alone. The reply bar's face carries both the turn dot and the replying agent's logo.
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
     await expect(row.locator('[data-desk-thread-dot="unread"]')).toBeVisible();
     await expect(row.locator('[data-desk-thread-bar] [data-desk-thread-state="asking"]')).toBeVisible();
     const line = row.locator("[data-desk-thread-preview]");
     await expect(line).toHaveAttribute("data-desk-thread-preview", "summary");
     await expect(line).toHaveText(QUESTION);
-    await expect(row.locator("[data-desk-thread-bar] time + [data-agent-mark='claude']")).toBeVisible();
+    await expect(row.locator("[data-desk-thread-bar] [data-bot-face-with-dot] [data-agent-mark='claude']")).toBeVisible();
+    await expect(row.locator("[data-desk-thread-bar] time")).toHaveAttribute("datetime", new Date(REPLIED).toISOString());
+    await expect(row.locator("[data-desk-thread-bar] time + [data-desk-thread-preview]")).toHaveText(QUESTION);
     const files = row.locator('[data-desk-thread-files="2"]');
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");
