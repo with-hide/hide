@@ -2532,6 +2532,13 @@ impl Runtime {
                     held.host.state = Some(DeskHostState::Starting);
                 }
             }
+            SeatReport::Bound { grant, .. } => {
+                // The process's identity acts from its bind, so the hooks
+                // its session start runs are answered (D-06, ADR 0068).
+                if let Some(held) = self.desk.seats.get_mut(seat) {
+                    held.grant = Some(grant);
+                }
+            }
             SeatReport::Opened {
                 tag: _,
                 adapter,
@@ -2548,7 +2555,7 @@ impl Runtime {
                     detail: None,
                     open: true,
                 };
-                // The process's identity acts from now (D-06).
+                // The process's identity, which acts from its bind (D-06).
                 held.grant = Some(grant);
                 held.rss_bytes = None;
                 // A new session whose first message is a command is not told
@@ -2620,6 +2627,13 @@ impl Runtime {
                     .and_then(|held| held.turn.as_ref())
                     .filter(|running| running.tag == turn)
                     .map(|running| running.thread);
+                // A process that never opened its session took its identity
+                // with it; one refused after its open still ends with it.
+                if let Some(held) = self.desk.seats.get_mut(seat)
+                    && !held.host.open
+                {
+                    held.grant = None;
+                }
                 self.desk_requeue_untaken(seat);
                 self.desk_close_turn(seat, TurnOutcome::Cancelled);
                 if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
@@ -4639,6 +4653,38 @@ mod tests {
             "desk_select",
             json!({"agent": "claude"})
         ));
+    }
+
+    /// ADR 0068: the seat's process acts as its grant from its bind, so the
+    /// hooks its session start runs before the session opens are answered;
+    /// a process that never opened its session takes the grant with it.
+    #[test]
+    fn a_seat_s_grant_acts_while_its_session_opens_and_not_after_it_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "what runs now?"})));
+        let send = sent(&received);
+        assert!(runtime.test_seat_report(SeatReport::Starting { tag: send.tag }));
+        assert!(runtime.test_seat_report(SeatReport::Bound {
+            tag: send.tag,
+            grant: 41,
+        }));
+        assert!(runtime.desk_authority("test-node", 41).is_ok());
+        assert_eq!(
+            runtime.desk_authority("test-node", 42),
+            Err("desk_not_running".into())
+        );
+
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Failed("the session did not open".into()),
+            turn: send.tag,
+        });
+        assert_eq!(
+            runtime.desk_authority("test-node", 41),
+            Err("desk_not_running".into())
+        );
     }
 
     #[test]

@@ -89,6 +89,13 @@ pub(super) enum SeatReport {
     Starting {
         tag: u64,
     },
+    /// The process for turn `tag` is bound to `hide:desk:<grant>`, before
+    /// its session opens, so the hooks its session start runs act as the
+    /// seat (ADR 0068).
+    Bound {
+        tag: u64,
+        grant: u64,
+    },
     /// The session for turn `tag` opened in a process that acts as
     /// `hide:desk:<grant>`.
     Opened {
@@ -436,9 +443,9 @@ impl SeatReport {
     /// `Background` line also against the turns that just ended).
     pub(super) fn answers(&self) -> Option<Answers> {
         match self {
-            SeatReport::Starting { tag } | SeatReport::Opened { tag, .. } => {
-                Some(Answers::Turn(*tag))
-            }
+            SeatReport::Starting { tag }
+            | SeatReport::Bound { tag, .. }
+            | SeatReport::Opened { tag, .. } => Some(Answers::Turn(*tag)),
             SeatReport::OpenFailed { turn, .. } => Some(Answers::Turn(*turn)),
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
@@ -764,6 +771,10 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
+        self.tell(SeatReport::Bound {
+            tag: send.tag,
+            grant,
+        });
         let work = match &send.bot.made {
             Some(bot) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
                 Ok(Some(work)) => work,
