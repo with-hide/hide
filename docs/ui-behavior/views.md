@@ -103,7 +103,6 @@ Its footer says when the list was cut at 80 matches and how many projects could 
 Desk uses the [shared ⌘K palette](navigation.md#what-an-empty-query-shows) and adds missions to typed results.
 ↵ on a session opens it beside Desk and ⌘↵ (Ctrl+Enter off macOS) goes to its tab.
 A pull request or a mission opens as a card tab in front of Desk's desk and opens no session.
-Every other screen's ⌘P and ⌘K are unchanged.
 Both views show one document: an edit in either appears in the other at once, and each keeps its own scroll position, cursor, and selection.
 Closing one of them leaves the document, its text, and its unsaved state in the other; closing the last one goes through the same save and conflict protection every document close has.
 Dragging a tab moves its view and never copies it.
