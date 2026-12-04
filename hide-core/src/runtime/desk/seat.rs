@@ -2135,30 +2135,34 @@ pub(super) mod tests {
         else {
             panic!("the turn left no reply: {items:?}");
         };
-        assert_eq!(text, "Starting.\n\nIt failed.");
+        assert_eq!(text, "It failed.");
         let read: Vec<(usize, &str, &str)> = lines
             .iter()
             .map(|line| {
                 let crate::model::DeskTurnLine::Tool { at, call } = line else {
-                    panic!("only calls: {lines:?}");
+                    panic!("only activity and calls: {lines:?}");
                 };
                 (
                     *at,
                     call["sessionUpdate"].as_str().unwrap(),
-                    call["toolCallId"].as_str().unwrap(),
+                    call["toolCallId"]
+                        .as_str()
+                        .or_else(|| call.pointer("/content/text").and_then(Value::as_str))
+                        .unwrap(),
                 )
             })
             .collect();
         assert_eq!(
             read,
             [
-                (9, "tool_call", "toolu_1"),
-                (9, "tool_call", "toolu_2"),
-                (9, "tool_call_update", "bg:b1"),
-                (9, "tool_call", "bg:b1"),
+                (0, "agent_message_chunk", "Starting."),
+                (0, "tool_call", "toolu_1"),
+                (0, "tool_call", "toolu_2"),
+                (0, "tool_call_update", "bg:b1"),
+                (0, "tool_call", "bg:b1"),
             ]
         );
-        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[3] else {
+        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[4] else {
             unreachable!()
         };
         assert_eq!(

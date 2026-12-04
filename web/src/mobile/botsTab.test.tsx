@@ -183,6 +183,31 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
   }
 });
 
+it("shows a question's explanation on the rail even when there is no closing reply", async () => {
+  const { q, all, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "done" as const, sessions: [], missions: [] };
+    const items = [
+      ...page().items,
+      { ...reply, progress: [{ text: "The **signing key** expires tomorrow.", before: 40 }], command_finished: false },
+      { ...reply, id: 42, command_finished: true },
+    ];
+    await answer({ ok: true, value: { ...page(), items } });
+    const explanation = q("[data-phone-bot-progress] [data-rail-progress]")!;
+    const question = q("[data-phone-bot-card=waiting]")!;
+    expect(explanation.textContent).toContain("The signing key expires tomorrow.");
+    expect(explanation.querySelector("strong")?.textContent).toBe("signing key");
+    expect(explanation.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const replies = all('[data-phone-bot-item="reply"]');
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.textContent).toContain("Command finished");
+  } finally {
+    await unmount();
+  }
+});
+
 it("answers a card in the operator's own words, and says why the core refused a card no longer waiting", async () => {
   const { q, serve, click, calls, answer, type, submit, unmount } = await connect();
   try {

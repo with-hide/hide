@@ -1125,6 +1125,8 @@ fn native_program_notices_are_counted_in_diagnostics_and_left_out_of_conversatio
     }));
     let extension = json!({"type": "custom_message", "id": "0a01234f", "parentId": "0a01234e",
         "timestamp": "2026-10-30T12:40:00Z", "customType": "extension", "content": "Extension notice", "display": true});
+    let custom = json!({"type": "custom", "id": "0a012350", "parentId": "0a01234f",
+        "timestamp": "2026-10-30T12:40:01Z", "customType": "extension", "data": {"message": "Program state"}});
     let cases = [
         (
             SessionFormat::Claude,
@@ -1139,10 +1141,13 @@ fn native_program_notices_are_counted_in_diagnostics_and_left_out_of_conversatio
             vec![
                 json!({"type": "event_msg", "payload": {"type": "warning", "message": "Program warning"}}),
                 json!({"type": "event_msg", "payload": {"type": "error", "message": "Program error", "codex_error_info": null}}),
+                json!({"type": "event_msg", "payload": {"type": "deprecation_notice", "summary": "Deprecated option", "details": null}}),
+                json!({"jsonrpc": "2.0", "method": "configWarning", "params": {"summary": "Configuration warning"}}),
+                json!({"jsonrpc": "2.0", "method": "deprecationNotice", "params": {"summary": "Deprecated option"}}),
             ],
         ),
-        (SessionFormat::Pi, vec![extension.clone()]),
-        (SessionFormat::Omp, vec![extension]),
+        (SessionFormat::Pi, vec![extension.clone(), custom.clone()]),
+        (SessionFormat::Omp, vec![extension, custom]),
         (
             SessionFormat::Antigravity,
             vec![

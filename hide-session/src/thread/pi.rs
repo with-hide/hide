@@ -37,6 +37,7 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     // A change of the model or the thinking level is written when it is
     // made, before any reply runs with it.
     match record["type"].as_str() {
+        Some("custom") => thread.skip("program_notice"),
         Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
         Some("thinking_level_change") => {
             if let Some(level) = record["thinkingLevel"].as_str() {

@@ -401,7 +401,7 @@ const COPY_ONLY: readonly PostAction[] = ["copy"];
 /** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
 function copiedWords(row: ConversationRow): string | null {
   if (row.kind === "user") return row.line.origin === "interrupted" ? null : sentWords(row.line.text).words || null;
-  return row.kind === "text" ? row.line.text : null;
+  return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 
 /** How near an end of the conversation still counts as at it, in pixels. */

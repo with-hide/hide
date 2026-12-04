@@ -376,7 +376,7 @@ pub fn read_update(params: &Value) -> Update {
 /// paragraph of its own. A block ends where the agent shows something else
 /// (a tool call, a thought, a plan) or starts another ACP message.
 #[derive(Debug, Default)]
-pub struct ReplyBlocks {
+struct ReplyBlocks {
     /// The message of the block still open, while one is.
     open: Option<Option<String>>,
     /// Text has been written in this turn.
@@ -386,7 +386,7 @@ pub struct ReplyBlocks {
 impl ReplyBlocks {
     /// The text `update` adds to the reply, if any; a block after an
     /// earlier one starts with a paragraph break.
-    pub fn piece(&mut self, update: &Update) -> Option<String> {
+    fn piece(&mut self, update: &Update) -> Option<String> {
         match update {
             Update::Text { text, message } => {
                 if text.is_empty() {
@@ -402,11 +402,15 @@ impl ReplyBlocks {
                 self.written = true;
                 Some(piece)
             }
-            Update::Tool { .. } | Update::Thought { .. } | Update::Break => {
+            Update::Thought { .. } | Update::Break => {
                 self.open = None;
                 None
             }
-            Update::Choices(_) | Update::Commands(_) | Update::Info(_) | Update::Other => None,
+            Update::Tool { .. }
+            | Update::Choices(_)
+            | Update::Commands(_)
+            | Update::Info(_)
+            | Update::Other => None,
         }
     }
 }
@@ -530,11 +534,21 @@ impl TurnReader {
             }));
             return None;
         }
-        if number < self.from {
+        let tag = self.owner(number)?;
+        if let Update::Tool { id, call } = update {
+            // A status update can arrive after the next prompt has gone
+            // out. Only the ACP announcement can give this turn a call.
+            if call["sessionUpdate"] == "tool_call" && !self.made(id) {
+                if self.calls.len() >= MAX_TURN_CALLS {
+                    self.calls.pop_front();
+                }
+                self.calls.push_back(id.clone());
+                self.reply.piece(&Update::Break);
+            }
             return None;
         }
         if let Update::Info(info) = update {
-            if self.tag.is_some() && self.mark.is_some_and(|mark| mark.marks(info)) {
+            if self.mark.is_some_and(|mark| mark.marks(info)) {
                 self.failed.get_or_insert_with(String::new);
             }
             return None;
@@ -554,17 +568,7 @@ impl TurnReader {
             keep_failure(words, text);
             return None;
         }
-        let piece = self.reply.piece(update);
-        if let Update::Tool { id, .. } = update {
-            if self.tag.is_some() && !self.calls.contains(id) {
-                if self.calls.len() >= MAX_TURN_CALLS {
-                    self.calls.pop_front();
-                }
-                self.calls.push_back(id.clone());
-            }
-            return None;
-        }
-        Some((self.tag?, piece?))
+        Some((tag, self.reply.piece(update)?))
     }
 
     /// The turn `tag` answered, when it was the running one; it runs no
@@ -843,11 +847,45 @@ mod tests {
     }
 
     fn reply(updates: &[Value]) -> String {
-        let mut blocks = ReplyBlocks::default();
+        let mut turn = TurnReader::default();
+        turn.start(1, 0);
         updates
             .iter()
-            .filter_map(|update| blocks.piece(&read_update(&json!({"update": update}))))
+            .enumerate()
+            .filter_map(|(number, update)| {
+                turn.read(number as u64, &read_update(&json!({"update": update})))
+                    .map(|(_, text)| text)
+            })
             .collect()
+    }
+
+    #[test]
+    fn an_earlier_turns_late_status_keeps_the_next_turns_question_whole() {
+        let tool =
+            |kind, id| json!({"sessionUpdate": kind, "toolCallId": id, "status": "completed"});
+        let (mut turn, _) = numbered(&[(3, tool("tool_call", "first"))]);
+        assert!(turn.made("first"));
+        assert!(turn.end(7).is_some());
+        turn.start(8, 4);
+        let updates = [
+            said("어느 쪽으로 "),
+            tool("tool_call_update", "first"),
+            said("할까요?"),
+            tool("tool_call_update", "first"),
+        ];
+        let mut question = String::new();
+        for (at, update) in updates.into_iter().enumerate() {
+            if let Some((8, text)) =
+                turn.read(at as u64 + 4, &read_update(&json!({"update": update})))
+            {
+                question.push_str(&text);
+            }
+            assert!(
+                !turn.made("first"),
+                "the caller must not report this tool to turn 8"
+            );
+        }
+        assert_eq!(question, "어느 쪽으로 할까요?");
     }
 
     fn said(text: &str) -> Value {

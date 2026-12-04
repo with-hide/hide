@@ -486,24 +486,26 @@ impl TurnLines {
         let mut cursor = 0;
         let mut words = self.words.iter().copied().peekable();
         let mut lines = Vec::new();
+        let mut at_ms = None;
         let mut progress = |until: usize, lines: &mut Vec<DeskTurnLine>| {
-            let end = until.min(boundary);
-            let piece = text[cursor..end].trim();
-            let at_ms = words
-                .peek()
-                .filter(|(_, offset)| *offset < end)
-                .map(|(when, _)| *when);
-            while words.next_if(|(_, offset)| *offset < end).is_some() {}
-            cursor = end;
-            if !piece.is_empty() {
-                lines.push(DeskTurnLine::Tool {
-                    at: 0,
-                    call: serde_json::json!({
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": cut_text(piece, MAX_PROGRESS_TEXT_BYTES)},
-                        "_meta": {"hide": {"at_ms": at_ms}},
-                    }),
-                });
+            let until = until.min(boundary);
+            while cursor < until {
+                if let Some((when, _)) = words.next_if(|(_, offset)| *offset == cursor) {
+                    at_ms = Some(when);
+                }
+                let end = words.peek().map_or(until, |(_, offset)| until.min(*offset));
+                let piece = text[cursor..end].trim();
+                cursor = end;
+                if !piece.is_empty() {
+                    lines.push(DeskTurnLine::Tool {
+                        at: 0,
+                        call: serde_json::json!({
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": cut_text(piece, MAX_PROGRESS_TEXT_BYTES)},
+                            "_meta": {"hide": {"at_ms": at_ms}},
+                        }),
+                    });
+                }
             }
         };
         for mut line in std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.lines)) {
@@ -514,6 +516,9 @@ impl TurnLines {
         progress(boundary, &mut lines);
         self.bytes = lines.iter().map(DeskTurnLine::bytes).sum();
         self.lines = std::sync::Arc::new(lines);
+        // Progress lines now carry these starts. Only the closing text
+        // still needs word offsets when a background mark arrives late.
+        self.words.retain(|(_, offset)| *offset >= boundary);
         for (_, at) in &mut self.words {
             *at = at.saturating_sub(start);
         }
@@ -2015,6 +2020,64 @@ mod tests {
                 (90, "bg:d")
             ]
         );
+    }
+
+    #[test]
+    fn a_background_end_splits_the_same_progress_blocks_before_and_after_settlement() {
+        use serde_json::json;
+
+        let text = "첫 작업을 확인했어요.\n\n두 번째 작업을 확인할게요.\n\n어느 쪽으로 할까요?";
+        let second = text.find("\n\n").unwrap();
+        let last = text.rfind("\n\n").unwrap();
+        let end = kept_background(&json!({"sessionUpdate": "tool_call", "toolCallId": "bg:1",
+            "_meta": {"hide": {"at_ms": 150, "background_end": {"result": "ended"}}}}))
+        .unwrap();
+        let ordered = |read_before_settlement: bool| {
+            let mut turn = TurnLines::default();
+            turn.words(100, 0, false);
+            turn.words(200, second, true);
+            turn.call(last, kept_call(&json!({"toolCallId": "call:1"}), 300));
+            turn.words(400, last, true);
+            if read_before_settlement {
+                assert!(turn.background(end.clone(), text.len()));
+            }
+            let closing = turn.finish(text);
+            assert_eq!(closing, "어느 쪽으로 할까요?");
+            let words = turn.word_starts();
+            let mut saved = reply(7, std::sync::Arc::unwrap_or_clone(turn.lines));
+            if let DeskItem::Reply { text, .. } = &mut saved {
+                *text = closing.to_owned();
+            }
+            let mut conversation = Conversation::default();
+            conversation.push(saved);
+            if !read_before_settlement {
+                assert!(conversation.background(7, words, end.clone()));
+            }
+            let DeskItem::Reply { lines, .. } = conversation.items.pop().unwrap() else {
+                unreachable!();
+            };
+            lines
+                .into_iter()
+                .map(|line| {
+                    let DeskTurnLine::Tool { call, .. } = line else {
+                        unreachable!()
+                    };
+                    let stamp = seen_at(&call).unwrap();
+                    let words = call
+                        .pointer("/content/text")
+                        .or_else(|| call.get("toolCallId"));
+                    (stamp, words.unwrap().as_str().unwrap().to_owned())
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            (100, "첫 작업을 확인했어요.".to_owned()),
+            (150, "bg:1".to_owned()),
+            (200, "두 번째 작업을 확인할게요.".to_owned()),
+            (300, "call:1".to_owned()),
+        ];
+        assert_eq!(ordered(true), expected);
+        assert_eq!(ordered(false), expected);
     }
 
     /// Past [`MAX_WORD_STARTS`] the oldest piece goes, and a mark older
