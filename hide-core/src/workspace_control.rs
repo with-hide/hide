@@ -444,14 +444,7 @@ impl ActionSource {
             })?;
         let path = hide_platform::path::wire_join(&self.root.path, &relative);
         if matches!(self.kind, SourceKind::Browser) {
-            let extension = std::path::Path::new(&path)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("");
-            if !matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "html" | "htm" | "xhtml"
-            ) {
+            if !crate::view_layout::is_html_file(&path) {
                 return Err(Refusal {
                     reason: "not_html",
                     next_action: "Choose a readable HTML file inside this checkout",

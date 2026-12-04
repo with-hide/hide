@@ -1103,8 +1103,9 @@ pub enum DeskItem {
         mark: Option<crate::agent_state::RowMark>,
     },
     /// The thread's agent answered a prompt of one of its sessions in that
-    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed or pressed,
-    /// one line, so what the bot approved stays in the thread.
+    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed, or what the
+    /// keys it pressed did, one line, so what the bot approved stays in the
+    /// thread; keys that only moved the prompt's highlight leave none.
     Answered {
         id: u64,
         /// The session's registration, none while it was still starting.
@@ -1112,9 +1113,18 @@ pub enum DeskItem {
         agent_id: Option<String>,
         pane_id: String,
         name: String,
-        /// The keys pressed or the text typed, cut at
+        /// The text typed and then each key by its name (`[down] [enter]`),
+        /// what a reader older than `answer` draws. Cut at
         /// `crate::desk::MAX_ANSWERED_BYTES`.
         sent: String,
+        /// What the send did (operator 2026-12-04: never a key's name); none
+        /// on a line kept before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<DeskAnswered>,
+        /// The text typed, for a line whose `answer` is `typed`. Cut as
+        /// `sent` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
         at_ms: u64,
     },
     /// A session the thread started ended its turn without a letter to the
@@ -1353,8 +1363,15 @@ impl DeskItem {
                 pane_id,
                 name,
                 sent,
+                words,
                 ..
-            } => agent_id.as_ref().map_or(0, String::len) + pane_id.len() + name.len() + sent.len(),
+            } => {
+                agent_id.as_ref().map_or(0, String::len)
+                    + pane_id.len()
+                    + name.len()
+                    + sent.len()
+                    + words.as_ref().map_or(0, String::len)
+            }
             Self::Ask {
                 question,
                 choices,
@@ -1474,6 +1491,18 @@ fn stored_permission<'de, D: serde::Deserializer<'de>>(
         }));
         DeskPermission::Agent
     }))
+}
+
+/// What a Hide Bot thread's agent did in one of its sessions' prompts
+/// (`DeskItem::Answered`): typed words, picked with Enter, or refused with
+/// Esc or Ctrl-C. Which choice it picked is not named: nothing the core holds
+/// establishes the row its keys landed on (operator 2026-12-04).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskAnswered {
+    Typed,
+    Chose,
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
