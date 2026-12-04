@@ -470,7 +470,8 @@ describe("Hide Bot's room", () => {
       { project: { id: "w-api", label: "api", gone: true }, start: false, threads: 3, recent: [recent(5, "api 글")] },
     ];
     const bots = [ROOM_BOTS[0]!, { ...ROOM_BOTS[1]!, more: true, parts }];
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [ROOM_ROWS[0]!], bots } }));
+    // Hide's thread 50 is the window's newest row; 리뷰's are all older.
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: [{ ...ROOM_ROWS[0]!, number: 50 }], bots } }));
     await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
     expect(listedRows(), "none of its threads is a row").toEqual([]);
     const heads = [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-project]")];
@@ -478,6 +479,12 @@ describe("Hide Bot's room", () => {
     expect(heads[0]!.textContent).toContain("12 threads");
     expect(heads[0]!.querySelector("[data-desk-glance-start]")).toBeNull();
     expect([...heads[0]!.querySelectorAll<HTMLElement>("[data-desk-glance-recent]")].map((row) => row.textContent)).toEqual([expect.stringContaining("옛 글"), expect.stringContaining("더 옛 글")]);
+    // Its room's 이전 스레드 더 보기 reads its own newest threads, none of which the window holds.
+    const own = [6, 7].map((number) => ({ ...ROOM_ROWS[1]!, number, title: `옛 글 ${number}` }));
+    threadCalls.answer = (call) => ("list" in (call as DeskThreadCall) ? { ok: true, value: { rows: own, more: false } } : call);
+    await press("[data-desk-thread-more]");
+    expect(threadCalls.made).toContainEqual({ list: { before: Number.MAX_SAFE_INTEGER, bot: "b-rev" } });
+    expect(listedRows()).toEqual(["6", "7"]);
   });
 
   // What a part of 개요 opened in place is not kept (desk.md): another bot's room comes with its parts folded, though it

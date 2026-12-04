@@ -97,7 +97,7 @@ An approval, a native question or another outstanding request keeps the turn mar
 A question Hide AI read leaves 내 차례 for 쉬는 중 and dims once the operator reads the reply that carried the question and no other request needs them.
 The thread's next turn keeps the last reply's line on the row while it runs.
 A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
-While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).
+While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`); in the room of a bot none of whose threads is among every bot's newest rows it reads that bot's own newest fifty, as the phone's room does, so its 개요's `› n개 더` and a project's filter lead to them.
 An automation's post is the automation's row: the repeat mark in place of my face, the automation's name and `자동화` in place of `나` (`AutomationFace`, PRD bot-automation B9; [Automation screen, Bot automations](automations.md#bot-automations)).
 The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 개요 at the right, the new thread opens there.
 

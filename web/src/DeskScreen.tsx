@@ -441,8 +441,10 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   };
   const threadMenu = useThreadRowMenu(actions, cancel);
   const loadOlder = () => {
-    const first = listed.find((row) => rowBot(row) === botId)?.number;
-    if (first === undefined || loadingOlder) return;
+    // A bot none of whose threads is among every bot's newest rows reads from its own newest (review round 1 of
+    // room-projects-core): its 개요 and `› n개 더` send the operator here for them.
+    const first = listed.find((row) => rowBot(row) === botId)?.number ?? Number.MAX_SAFE_INTEGER;
+    if (loadingOlder) return;
     setLoadingOlder(true);
     setListFailure(null);
     void callDeskThreads({ list: named ? { before: first, bot: botId } : { before: first } }).then((answer) => {
