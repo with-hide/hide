@@ -852,3 +852,46 @@ fn a_registration_with_no_row_holds_the_end_until_its_pane_is_read_gone() {
         "the parent's end was already told"
     );
 }
+
+/// Thread 13's rule for a pane parent (`Runtime::child_turn_reached_parent`,
+/// operator report 2026-12-04): a prompt the child shows at rest after a
+/// turn that already reached its parent by its report is that turn, so it
+/// gives the parent no cell; one after a turn that did not reach it still
+/// tells it at once.
+#[test]
+fn a_prompt_at_rest_after_a_turn_that_reached_the_parent_wakes_it_no_more() {
+    let subject = crate::runtime::status_cells::child_subject(CHILD);
+    for reported in [false, true] {
+        let mut family = Family::new();
+        let parent: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [{"id": "parent-agent", "pane_id": PARENT, "agent": "claude",
+                "agent_status": "working", "state_change_seq": 1}],
+        }))
+        .unwrap();
+        family
+            .runtime
+            .observe_delivery_laid(NODE, &parent, None, None);
+        if reported {
+            family.letter("report", 30);
+        }
+        family.child_row(Some(TurnEnd::Done), 20, |row| {
+            row.blocked = true;
+            row.delegated = true;
+            row.lineage_parent_pane_id = Some(PARENT.into());
+        });
+        let mut rows = family.runtime.snapshot.navigator.agents.clone();
+        family
+            .runtime
+            .blocked_children
+            .observe(&mut rows, NOW, &std::collections::HashSet::new());
+        family.runtime.snapshot.navigator.agents = rows;
+        family.runtime.drive_blocked_notes();
+        let ledger = family.runtime.delivery_ledger.clone().ok();
+        let told = family
+            .runtime
+            .status_cells(ledger.as_deref())
+            .iter()
+            .any(|addressed| addressed.cell.subject == subject);
+        assert_eq!(told, !reported, "reported: {reported}");
+    }
+}

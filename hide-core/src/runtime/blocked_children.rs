@@ -160,6 +160,21 @@ impl Runtime {
         }
         let owed = std::mem::take(&mut self.blocked_children.owed);
         for (pane, owed) in owed {
+            // A prompt at rest in a turn that already reached the parent is
+            // that turn, which the parent heard
+            // (`Runtime::child_turn_reached_parent`); the grace still raises
+            // the root.
+            if self
+                .agent_row(&pane)
+                .is_some_and(|row| self.child_turn_reached_parent(row))
+            {
+                crate::diagnostic!(json!({
+                    "component": "delivery", "kind": "child_blocked.turn_reached",
+                    "pane_id": pane, "parent_pane_id": owed.parent,
+                }));
+                self.blocked_children.told.insert(pane, owed.key);
+                continue;
+            }
             let Some(target) = self.blocked_parent(&owed) else {
                 crate::diagnostic!(json!({
                     "component": "delivery", "kind": "child_blocked.note_unaddressed",

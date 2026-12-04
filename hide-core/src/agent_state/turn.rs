@@ -661,22 +661,6 @@ pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
         && !has_work_in_progress(agent)
 }
 
-/// Whether the question a resting row asks is one Hide read from the
-/// agent's words after its turn ended: Hide AI judged the turn's end a
-/// question, or the core laid a question of the session's record on it
-/// (`AskSubject::OpenAsk`, docs/status-model.md, A question still waiting).
-/// A question the agent asks with its own prompt holds its turn open
-/// (`TurnPhase::Asking`), and a plan review or an input the core asks about
-/// is the core's own fact, not the agent's words.
-pub(crate) fn asked_in_words(agent: &SidebarAgentSnapshot) -> bool {
-    agent.turn.phase == crate::model::TurnPhase::Resting
-        && agent.demand == "question"
-        && match &agent.ask_subject {
-            Some(subject) => matches!(subject, crate::model::AskSubject::OpenAsk { .. }),
-            None => agent.user_turn.is_none(),
-        }
-}
-
 /// Whether the row waits on someone: a question or approval of its own, a
 /// block, a wait it declared, a person's turn or a sleep.
 fn asks(agent: &SidebarAgentSnapshot) -> bool {

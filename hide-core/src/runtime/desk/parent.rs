@@ -339,9 +339,7 @@ impl Runtime {
         if row.human_turn.as_ref().is_some_and(|turn| turn.own) {
             return Err(crate::access::DESK_OPERATOR_STEP);
         }
-        // A question Hide read from a turn that reached the thread wakes it
-        // no more, and the thread still answers it when it chooses to.
-        if !own_prompt(row, false) {
+        if !own_prompt(row) {
             return Err(crate::access::DESK_NO_PROMPT);
         }
         Ok(row)
@@ -569,26 +567,12 @@ impl Runtime {
         {
             self.desk.parent.asks_reads += 1;
         }
-        let ledger = self.delivery_ledger.as_ref().ok();
         let mut asks: BTreeMap<u64, Vec<SessionAsk>> = BTreeMap::new();
         for row in self.reachable_agent_rows() {
             let Some(thread) = row.bot_thread.filter(|_| row.lineage_depth == 0) else {
                 continue;
             };
-            // A question Hide read from a turn that already reached the
-            // thread, by the session's letter or by Hide's end line.
-            let reached = crate::agent_state::turn::asked_in_words(row)
-                && ledger
-                    .and_then(|ledger| self.child_turn_spoke(ledger, row))
-                    .is_some_and(|(id, spoke)| {
-                        spoke
-                            || self
-                                .desk
-                                .threads
-                                .line(thread)
-                                .is_some_and(|line| line.ends.holds(id, row.turn.number))
-                    });
-            let found = session_asks(row, reached);
+            let found = self.desk_session_asks(row);
             if !found.is_empty() {
                 asks.entry(thread).or_default().extend(found);
             }
@@ -606,6 +590,67 @@ impl Runtime {
         }
         self.desk_parent_moved(&moved);
         true
+    }
+
+    /// What a root of a thread's work asks now, read off its row: its own
+    /// person's step, question, approval or block, and each ask raised to it
+    /// from a session it delegated, named by that session's pane and title
+    /// (where the prompt stands), a person's step there the operator's.
+    fn desk_session_asks(&self, row: &SidebarAgentSnapshot) -> Vec<SessionAsk> {
+        let mut asks = Vec::new();
+        let human = row.human_turn.as_ref().filter(|turn| turn.own);
+        // A prompt of its own in a turn that already reached the thread is that
+        // turn, which the thread heard (`Runtime::child_turn_reached_parent`).
+        if human.is_some() || own_prompt(row) && !self.child_turn_reached_parent(row) {
+            let since_ms = human
+                .and_then(|turn| turn.since_unix_ms)
+                .or(row.changed_at_unix_ms)
+                .unwrap_or_default();
+            let line = match human {
+                Some(turn) => turn.place.clone(),
+                None => row
+                    .asked
+                    .as_ref()
+                    .map(|asked| asked.command.clone())
+                    .or_else(|| row.message.clone())
+                    .unwrap_or_default(),
+            };
+            asks.push(SessionAsk {
+                key: (row.pane_id.clone(), since_ms),
+                agent_id: row.id.clone(),
+                pane_id: row.pane_id.clone(),
+                name: row.identity_label.clone(),
+                human: human.is_some(),
+                line: line.chars().take(200).collect(),
+                since_ms,
+            });
+        }
+        for raised in &row.raised {
+            let since_ms = raised
+                .since_unix_ms
+                .or(row.changed_at_unix_ms)
+                .unwrap_or_default();
+            asks.push(SessionAsk {
+                key: (raised.raised_pane_id.clone(), since_ms),
+                agent_id: row.id.clone(),
+                pane_id: raised.raised_pane_id.clone(),
+                name: raised.origin_title.clone(),
+                // A prompt on another machine's core is the operator's too: the
+                // thread cannot type there, since that core passes on no
+                // code-owned identity (review round 2, S4).
+                human: raised.human_turn()
+                    || crate::address::CoreAddress::parse(&raised.raised_pane_id).is_some(),
+                line: raised
+                    .what
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect(),
+                since_ms,
+            });
+        }
+        asks
     }
 
     /// What threads `moved` owe moved: their rows and the dispatch follow,
@@ -1254,6 +1299,8 @@ pub(super) enum SessionCallOf {
     Letter(String),
 }
 
+/// Whether the row's own agent shows a prompt that waits for an answer:
+/// a question, an approval or a block of its own, not one raised to it.
 /// Thread `number`'s end is no longer under way, so the next install may
 /// try it again.
 fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
@@ -1263,23 +1310,13 @@ fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
         .remove(&number);
 }
 
-/// Whether the row's own agent shows a prompt that waits for an answer:
-/// a question, an approval or a block of its own, not one raised to it.
-/// `reached` is a question Hide read from the words of a turn that already
-/// reached the thread (`turn::asked_in_words`), by the session's letter in
-/// it (`Runtime::child_turn_spoke`) or by Hide's end line: the thread heard
-/// that turn, as a pane parent does, so it is no prompt (thread 13, operator
-/// report 2026-12-04). One read before the turn reached the thread stays its
-/// to take up.
-fn own_prompt(row: &SidebarAgentSnapshot, reached: bool) -> bool {
+fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
     let (demand, _, _) = crate::agent_state::axes_of(row);
     row.blocked
-        || !reached
-            && matches!(
-                demand,
-                crate::agent_state::AgentDemand::Question
-                    | crate::agent_state::AgentDemand::Approval
-            )
+        || matches!(
+            demand,
+            crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval
+        )
 }
 
 /// The threads whose entry differs between `before` and `after`.
@@ -1293,65 +1330,6 @@ fn moved_threads<T: PartialEq>(
         .copied()
         .filter(|number| before.get(number) != after.get(number))
         .collect()
-}
-
-/// What a root of a thread's work asks now, read off its row: its own
-/// person's step, question, approval or block, and each ask raised to it
-/// from a session it delegated, named by that session's pane and title
-/// (where the prompt stands), a person's step there the operator's.
-fn session_asks(row: &SidebarAgentSnapshot, reached: bool) -> Vec<SessionAsk> {
-    let mut asks = Vec::new();
-    let human = row.human_turn.as_ref().filter(|turn| turn.own);
-    if human.is_some() || own_prompt(row, reached) {
-        let since_ms = human
-            .and_then(|turn| turn.since_unix_ms)
-            .or(row.changed_at_unix_ms)
-            .unwrap_or_default();
-        let line = match human {
-            Some(turn) => turn.place.clone(),
-            None => row
-                .asked
-                .as_ref()
-                .map(|asked| asked.command.clone())
-                .or_else(|| row.message.clone())
-                .unwrap_or_default(),
-        };
-        asks.push(SessionAsk {
-            key: (row.pane_id.clone(), since_ms),
-            agent_id: row.id.clone(),
-            pane_id: row.pane_id.clone(),
-            name: row.identity_label.clone(),
-            human: human.is_some(),
-            line: line.chars().take(200).collect(),
-            since_ms,
-        });
-    }
-    for raised in &row.raised {
-        let since_ms = raised
-            .since_unix_ms
-            .or(row.changed_at_unix_ms)
-            .unwrap_or_default();
-        asks.push(SessionAsk {
-            key: (raised.raised_pane_id.clone(), since_ms),
-            agent_id: row.id.clone(),
-            pane_id: raised.raised_pane_id.clone(),
-            name: raised.origin_title.clone(),
-            // A prompt on another machine's core is the operator's too: the
-            // thread cannot type there, since that core passes on no
-            // code-owned identity (review round 2, S4).
-            human: raised.human_turn()
-                || crate::address::CoreAddress::parse(&raised.raised_pane_id).is_some(),
-            line: raised
-                .what
-                .as_deref()
-                .unwrap_or_default()
-                .chars()
-                .take(200)
-                .collect(),
-            since_ms,
-        });
-    }
-    asks
 }
 
 /// Keeps at most [`UNREAD_ENDS`] drawn ends for the next bot turn. Their

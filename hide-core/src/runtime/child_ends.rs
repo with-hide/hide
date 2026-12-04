@@ -412,41 +412,48 @@ impl Runtime {
         out
     }
 
-    /// The registration of the delegated session in `row`, and whether it
-    /// told its parent something that rings in the turn it rests on: the end
-    /// the core judged for that turn, recorded or still to be, else its last
-    /// ringing letter to its parent at or after the turn's start
-    /// (`coordination::turn_end::spoke`). A turn that reached its parent, by
-    /// that letter or by its end, wakes it no more for a question Hide reads
-    /// from its words (`desk/parent.rs`).
-    pub(in crate::runtime) fn child_turn_spoke<'a>(
-        &self,
-        ledger: &'a Ledger,
-        row: &SidebarAgentSnapshot,
-    ) -> Option<(&'a str, bool)> {
+    /// Whether the turn the delegated session in `row` rests on has reached
+    /// its parent: by its own ringing letter in it
+    /// (`coordination::turn_end::spoke`), or by its end, which the core judged
+    /// (`AgentRecord::end`, or one the store has still to record) and the
+    /// parent is told unless the turn spoke ([`Runtime::child_ends`]). The
+    /// one fact every notice that could wake a parent about that turn reads,
+    /// a Hide Bot thread's session asks (`desk/parent.rs`) and a pane
+    /// parent's blocked-child cell (`blocked_children.rs`), so a turn wakes
+    /// its parent once, whatever Hide reads in its words after it ended
+    /// (thread 13, operator report 2026-12-04). A turn still going on, a
+    /// prompt of its own among it (`TurnPhase::Asking`), has not.
+    pub(in crate::runtime) fn child_turn_reached_parent(&self, row: &SidebarAgentSnapshot) -> bool {
+        if row.turn.phase != crate::model::TurnPhase::Resting || row.turn.number == 0 {
+            return false;
+        }
+        let Ok(ledger) = self.delivery_ledger.as_ref() else {
+            return false;
+        };
         let node = self.node.as_str();
-        let record = ledger.agents.iter().find(|record| {
+        let Some(record) = ledger.agents.iter().find(|record| {
             !record.ended
                 && record.parent.is_some()
                 && record.pane_on(node) == row.pane_id
                 && record.actor.session == row.lineage_session
-        })?;
+        }) else {
+            return false;
+        };
         let turn = row.turn.number;
-        let judged = record.end.filter(|end| end.turn == turn).or_else(|| {
-            self.child_ends
+        if record.end.is_some_and(|end| end.turn == turn)
+            || self
+                .child_ends
                 .seen
-                .get(&(record.id.clone(), turn))
-                .copied()
-        });
-        let spoke = judged.map(|end| end.spoke).unwrap_or_else(|| {
-            let began_at = self
-                .turns
-                .checkpoint(row)
-                .and_then(|turn| turn.started_at)
-                .or(row.turn.rested_start_unix_ms);
-            turn_end::spoke(record, began_at)
-        });
-        Some((record.id.as_str(), spoke))
+                .contains_key(&(record.id.clone(), turn))
+        {
+            return true;
+        }
+        let began_at = self
+            .turns
+            .checkpoint(row)
+            .and_then(|turn| turn.started_at)
+            .or(row.turn.rested_start_unix_ms);
+        turn_end::spoke(record, began_at)
     }
 
     /// The store is to record `end` on registration `id`.
