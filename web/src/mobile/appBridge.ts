@@ -145,8 +145,9 @@ export const push = {
    * One computer's list has arrived: its notifications whose lines left its 내 차례 (`close`) close, never another computer's, and
    * its 내 차례 count joins the icon number (iOS; Android has no number of its own to set).
    */
-  async settle(room: string, close: readonly string[], count: number): Promise<void> {
-    await bridge().nativePromise("HidePush", "settle", { room, close: [...close], count });
+  async settle(room: string, close: readonly string[], count: number | null): Promise<void> {
+    // No count where the page could not count 내 차례: the icon keeps the number it had.
+    await bridge().nativePromise("HidePush", "settle", { room, close: [...close], ...(count === null ? {} : { count }) });
   },
 };
 

@@ -458,13 +458,13 @@ export type ServerFrame =
   | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null }
   /** The missions this Mac holds, newest first in each state; `failed` when the record could not be read; `omitted` counts the ones past the frame's caps. */
   /** `asks`: the listed missions that are their own 내 차례 item, oldest first, as the computer counts them in Needs You; absent from a Mac before it. */
-  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[]; own_groups?: OwnGroups }
+  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[]; asks_omitted?: number; own_groups?: OwnGroups }
   /** hided's answer to `answer_mission`, `ask_mission_material` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
   | { type: "mission_result"; request_id?: string; mission?: string | null; ok: boolean; reason: string | null }
   /** The open pull requests this Mac lists, the cards it read and its one feedback read; `omitted` counts the ones past the frame's cap. */
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
-  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; own_groups?: OwnGroups; unreadable?: boolean }
+  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; asks_omitted?: number; looks_omitted?: number; own_groups?: OwnGroups; unreadable?: boolean }
   /**
    * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
    * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
@@ -722,6 +722,51 @@ export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
 /** How many own lines stand in `group`. */
 export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
   return lines.reduce((sum, line) => sum + (line.group === group ? line.count : 0), 0);
+}
+
+/**
+ * Each own kind's lines as one computer's frames tell them (mission-126): the ids its frame names and how many past the frame's
+ * caps it could not name; `null` when its frame came but cannot say (a record it could not read, a computer from before it said how
+ * many it left out), and absent until that frame came. What closes a notice and what the icon counts read this, never a list cut
+ * short as if it were whole.
+ */
+export type OwnKnown = Partial<Record<OwnLineKind, { ids: readonly string[]; omitted: number } | null>>;
+
+/** What one own frame tells of its kinds, folded into what was known: each frame names its own kinds whole. */
+export function withOwnFrame(known: OwnKnown, frame: ServerFrame): OwnKnown {
+  const told = (ids: readonly string[] | undefined, omitted: number | undefined) => omitted === undefined ? null : { ids: ids ?? [], omitted };
+  if (frame.type === "missions") return { ...known, mission_asks: frame.failed ? null : told(frame.asks, frame.asks_omitted) };
+  if (frame.type === "automations") {
+    return frame.unreadable
+      ? { ...known, automation_asks: null, automation_looks: null }
+      : { ...known, automation_asks: told(frame.asks, frame.asks_omitted), automation_looks: told(frame.looks, frame.looks_omitted) };
+  }
+  // A bots frame's asks are never cut (`PhoneBots::project`).
+  if (frame.type === "bots") return { ...known, desk_asks: frame.unreadable ? null : { ids: (frame.asks ?? []).map((ask) => ask.id), omitted: 0 } };
+  return known;
+}
+
+/** The ids each own kind lists whole now, or null where its frame has not come, cannot say, or left lines out. */
+export function ownListedOf(known: OwnKnown): OwnListed {
+  const whole = (kind: OwnLineKind) => { const one = known[kind]; return one && one.omitted === 0 ? one.ids : null; };
+  const asks = whole("automation_asks");
+  const looks = whole("automation_looks");
+  return { bot: whole("desk_asks"), mission: whole("mission_asks"), automation: asks && looks ? [...asks, ...looks] : null };
+}
+
+/**
+ * 내 차례's whole count on one computer: its group's rows, counted before any were left out of the frame, and every own line its
+ * core puts there, those past the caps included; null while a kind that stands there cannot be counted.
+ */
+export function needsYouTotal(groups: readonly AgentGroup[], known: OwnKnown, groupsOfOwn: OwnGroups): number | null {
+  let total = groups.find((group) => group.group === "needs_you")?.count ?? 0;
+  for (const kind of OWN_LINE_KINDS) {
+    if (groupsOfOwn[kind] !== "needs_you") continue;
+    const one = known[kind];
+    if (!one) return null;
+    total += one.ids.length + one.omitted;
+  }
+  return total;
 }
 
 /** The mark an own line wears in `group`: the operator's turn in 내 차례, a result to read anywhere else. */
@@ -1213,8 +1258,12 @@ export function headerLine(t: TFunction<"translation">, macName: string, otherPh
   return otherPhones > 0 ? t("mobile.otherPhones", { name, count: otherPhones }) : name;
 }
 
-/** Tags whose notifications the open app closes (D-21): agents no longer waiting or done. */
-export function staleTags(tags: readonly string[], groups: readonly AgentGroup[], own: OwnListed = NO_OWN): string[] {
+/**
+ * Tags whose notifications the open app closes (D-21): agents no longer waiting or done, and own lines their frame no longer lists.
+ * Only a line's tag closes here, never another notice of the computer's (the new phone's `|`, the app's own); an agent's closes only
+ * when the list carried every agent (`agentsWhole`), an own line's only when its kind is listed whole (`OwnListed`).
+ */
+export function staleTags(tags: readonly string[], groups: readonly AgentGroup[], own: OwnListed = NO_OWN, agentsWhole = true): string[] {
   const live = new Set<string>();
   for (const agent of listedAgents(groups)) {
     if (agent.holds_notification) live.add(keyTag({ device_id: agent.device_id, pane_id: agent.root_pane_id }));
@@ -1224,8 +1273,9 @@ export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]
   return tags.filter((tag) => {
     if (live.has(tag)) return false;
     const key = openKey(tag);
-    const target = key ? ownTarget(key) : null;
-    if (!target) return true;
+    if (!key) return false;
+    const target = ownTarget(key);
+    if (!target) return agentsWhole;
     // Several lines at once stand while any line of this computer's 내 차례 stands, which the computer's next notice also
     // closes; once its list and every own frame came and nothing waits, none of them stands (mission-126).
     if (target.kind === "list") return nothingWaits;

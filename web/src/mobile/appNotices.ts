@@ -1,80 +1,91 @@
 // The app's notifications against each computer's 내 차례 (mission-126). Hide's relay sends the apps alert pushes only, so
 // a notification whose line left 내 차례 closes when that computer's next notice arrives (the notice names it in `clear`)
-// or here, when the app opens: each computer this phone takes notices from is asked for its list, and once its list
-// came, that computer's notifications whose lines are not in it close and its 내 차례 count joins the iOS icon number.
-// Another computer's notifications are never touched, and a computer whose list has not come closes nothing.
+// or here, when the app opens, on its start page or on a computer's: each computer this phone takes notices from is asked for
+// its list, and once its list came, that computer's notifications whose lines are not in it close and its 내 차례 count joins
+// the iOS icon number. Another computer's notifications are never touched, nor a notice that is no line's (a new phone's); a
+// computer whose list has not come, or whose list left lines out, closes nothing it cannot see is gone and sets no number it
+// cannot count.
 
 import { useEffect, useState } from "react";
-import { useConnectableHosts } from "./Gathered";
 import { nativeCode, push } from "./appBridge";
 import { appPushAvailable } from "./appHost";
 import type { PairedHost } from "./hosts";
 import { watchHost, type Presence } from "./presence";
-import { ownListed, useOwnLines, usePhone } from "./store";
-import { keyTag, LEGACY_OWN_GROUPS, listedAgents, ownCount, staleTags, type AgentGroup, type OwnListed, type OwnLines } from "./protocol";
+import { keyTag, LEGACY_OWN_GROUPS, listedAgents, needsYouTotal, OWN_LINE_KINDS, ownListedOf, staleTags, type AgentGroup, type OwnGroups, type OwnKnown, type OwnListed } from "./protocol";
 
-/** One computer's 내 차례 as the phone has it: its groups, what each own kind lists (null before its frame came), and its count. */
-export type ComputerTurn = { groups: readonly AgentGroup[]; own: OwnListed; count: number };
+/**
+ * One computer's 내 차례 as the phone has it: its groups and whether they carried every agent (`agentsWhole`), the ids each own
+ * kind lists whole (null while it does not), and 내 차례's whole count (null while it cannot be counted, which sets no number).
+ */
+export type ComputerTurn = { groups: readonly AgentGroup[]; agentsWhole: boolean; own: OwnListed; count: number | null };
 
-/** 내 차례's count as the agents tab says it: the group's rows and the own lines its core puts there, the desktop's number. */
-export function needsYouCount(groups: readonly AgentGroup[], own: readonly OwnLines[]): number {
-  return (groups.find((group) => group.group === "needs_you")?.count ?? 0) + ownCount(own, "needs_you");
+/** A computer's turn from its frames: the list and how many agents it left out, and what its own frames told. */
+export function computerTurn(groups: readonly AgentGroup[], omitted: number, known: OwnKnown, ownGroups: OwnGroups): ComputerTurn {
+  return { groups, agentsWhole: omitted === 0, own: ownListedOf(known), count: needsYouTotal(groups, known, ownGroups) };
 }
 
-/** Another computer's 내 차례 from what its watcher heard, or null before its list came. */
+/** Another computer's turn from what its watcher heard, or null before its list came. */
 export function presenceTurn(presence: Presence): ComputerTurn | null {
   if (!presence.gathered) return null;
-  const groups = presence.ownGroups ?? LEGACY_OWN_GROUPS;
-  const lines: OwnLines[] = [
-    { kind: "desk_asks", group: groups.desk_asks, count: presence.botAsks?.length ?? 0 },
-    { kind: "automation_asks", group: groups.automation_asks, count: presence.asks?.length ?? 0 },
-    { kind: "mission_asks", group: groups.mission_asks, count: presence.missions?.length ?? 0 },
-    { kind: "automation_looks", group: groups.automation_looks, count: presence.looks?.length ?? 0 },
-  ];
-  return {
-    groups: presence.gathered,
-    own: {
-      bot: presence.botAsks ? presence.botAsks.map(({ ask }) => ask.id) : null,
-      mission: presence.missions ? presence.missions.map((mission) => mission.id) : null,
-      automation: presence.asks ? [...presence.asks.map((ask) => ask.id), ...(presence.looks ?? []).map((look) => look.id)] : null,
-    },
-    count: needsYouCount(presence.gathered, lines),
-  };
+  return computerTurn(presence.gathered, presence.omitted ?? 0, presence.ownKnown ?? {}, presence.ownGroups ?? LEGACY_OWN_GROUPS);
 }
 
-/** Whether every own kind's frame came: until then a computer's list may still grow, and the sweep keeps listening. */
-function complete(turn: ComputerTurn): boolean {
-  return turn.own.bot !== null && turn.own.mission !== null && turn.own.automation !== null;
+/** Whether every own frame came: until then a computer's turn may still grow, and the sweep keeps listening. */
+function everyFrameCame(presence: Presence): boolean {
+  const known = presence.ownKnown ?? {};
+  return OWN_LINE_KINDS.every((kind) => kind in known);
 }
 
-/** What a settle decides by: a list that says the same settles nothing new, so a busy computer's frames do not repeat it. */
+/** What a settle decides by: a turn that says the same settles nothing new, so a busy computer's frames do not repeat it. */
 function signature(turn: ComputerTurn): string {
   const live = listedAgents(turn.groups).filter((agent) => agent.holds_notification).map((agent) => keyTag({ device_id: agent.device_id, pane_id: agent.root_pane_id }));
-  return JSON.stringify([turn.count, live.sort(), turn.own]);
+  return JSON.stringify([turn.count, turn.agentsWhole, live.sort(), turn.own]);
 }
 
-const settled = new Map<string, string>();
+/**
+ * Each computer's settling, one at a time: the newest turn waits while one is applied, and replaces any turn that waited, so the
+ * phone's notifications and number end as the newest turn says however the native answers interleave. `era` is the app's time in
+ * front; a turn of an earlier one closes nothing and counts nothing.
+ */
+type Settling = { next: { turn: ComputerTurn; era: number } | null; said: string | null; running: Promise<void> | null };
+const settling = new Map<string, Settling>();
+let era = 0;
 
-/** Forgets what was settled, so the next list of each computer settles again: the app came to the front. */
+/** The app came to the front or left it: what was settled is forgotten, and a turn read before has no say any more. */
 export function resetSettled(): void {
-  settled.clear();
+  era++;
+  for (const one of settling.values()) one.said = null;
 }
 
-/** Settles one computer's notifications against its list (`room`'s, which came): those whose lines left close, and its count joins the icon number. */
-export async function settleComputer(room: string, turn: ComputerTurn): Promise<void> {
-  if (!appPushAvailable()) return;
-  const said = signature(turn);
-  if (settled.get(room) === said) return;
-  settled.set(room, said);
-  try {
-    const shown = await push.notices();
-    // A computer this phone takes no notices from has none here and adds nothing to the number.
-    if (!shown.rooms.includes(room)) return;
-    const tags = shown.delivered.filter((one) => one.room === room).map((one) => one.tag);
-    await push.settle(room, staleTags(tags, turn.groups, turn.own), turn.count);
-  } catch (error) {
-    settled.delete(room);
-    console.warn("phone.notices_settle_failed", { code: nativeCode(error) });
+/** Settles one computer's notifications against its turn (`room`'s, which came): those whose lines left close, and its count joins the icon number. */
+export function settleComputer(room: string, turn: ComputerTurn): Promise<void> {
+  if (!appPushAvailable()) return Promise.resolve();
+  let one = settling.get(room);
+  if (!one) settling.set(room, one = { next: null, said: null, running: null });
+  one.next = { turn, era };
+  // Cleared after the drain, never inside it: a drain with nothing to apply ends before this line would have kept it.
+  one.running ??= drain(room, one).finally(() => { one.running = null; });
+  return one.running;
+}
+
+async function drain(room: string, one: Settling): Promise<void> {
+  for (let job = one.next; job; job = one.next) {
+    one.next = null;
+    const said = signature(job.turn);
+    if (job.era !== era || one.said === said) continue;
+    try {
+      const shown = await push.notices();
+      // A newer turn, or the app's next time in front, decides instead.
+      if (one.next || job.era !== era) continue;
+      // A computer this phone takes no notices from has none here and adds nothing to the number.
+      if (shown.rooms.includes(room)) {
+        const tags = shown.delivered.filter((notice) => notice.room === room).map((notice) => notice.tag);
+        await push.settle(room, staleTags(tags, job.turn.groups, job.turn.own, job.turn.agentsWhole), job.turn.count);
+      }
+      if (job.era === era) one.said = said;
+    } catch (error) {
+      console.warn("phone.notices_settle_failed", { code: nativeCode(error) });
+    }
   }
 }
 
@@ -90,7 +101,7 @@ export type SweepWatch = (host: PairedHost & { credential: string }, changed: (p
 /**
  * Asks every other computer this phone takes notices from for its list, once: each is settled as its list comes and every
  * time it grows, and its watch ends once every frame came or `SWEEP_LISTEN_MS` after it began, whichever is first. The open
- * computer is settled from its own connection (`App`). Returns the way to end every watch now.
+ * computer, if any, is settled from its own connection. Returns the way to end every watch now.
  */
 export function sweepComputers(hosts: readonly (PairedHost & { credential: string })[], openRoom: string | null, rooms: readonly string[], watch: SweepWatch = watchHost): () => void {
   const stops: (() => void)[] = [];
@@ -110,7 +121,7 @@ export function sweepComputers(hosts: readonly (PairedHost & { credential: strin
       const turn = presenceTurn(presence);
       if (!turn) return;
       void settleComputer(host.room, turn);
-      if (complete(turn)) end();
+      if (everyFrameCame(presence)) end();
     });
     // A watch that answered before it returned has already ended.
     if (ended) stop();
@@ -121,9 +132,10 @@ export function sweepComputers(hosts: readonly (PairedHost & { credential: strin
 }
 
 /**
- * While the app is in front: each time it comes to the front, what was settled is forgotten and every other computer this phone
- * takes notices from is swept (`sweepComputers`); the watches end when the app leaves the front. Returns how many times it came to
- * the front, for the open computer's own settle to run again then.
+ * The app's time in front, wherever the page is (the start page's list of computers, or a computer's page): each time it comes to
+ * the front, what was settled is forgotten and every computer this phone takes notices from but `openRoom` is swept
+ * (`sweepComputers`); when it leaves the front the watches end and what they had started has no say. Returns how many times it came
+ * to the front, for the open computer's own settle to run again then.
  */
 export function useAppNoticeSweep(hosts: readonly (PairedHost & { credential: string })[] | null, openRoom: string | null, watch: SweepWatch = watchHost): number {
   const [fronts, setFronts] = useState(0);
@@ -135,8 +147,8 @@ export function useAppNoticeSweep(hosts: readonly (PairedHost & { credential: st
       stop();
       stop = () => {};
       const mine = ++generation;
-      if (document.hidden) return;
       resetSettled();
+      if (document.hidden) return;
       setFronts((count) => count + 1);
       void push.notices().then(
         (shown) => { if (mine === generation) stop = sweepComputers(hosts, openRoom, shown.rooms, watch); },
@@ -145,26 +157,7 @@ export function useAppNoticeSweep(hosts: readonly (PairedHost & { credential: st
     };
     follow();
     document.addEventListener("visibilitychange", follow);
-    return () => { generation++; stop(); document.removeEventListener("visibilitychange", follow); };
+    return () => { generation++; stop(); resetSettled(); document.removeEventListener("visibilitychange", follow); };
   }, [hosts, openRoom, watch]);
   return fronts;
-}
-
-/**
- * The app's own notifications, wherever the page is: the open computer's once its list came (and again each time the app comes
- * to the front), and every other computer's when the app comes to the front, each closing what left its 내 차례 and setting the
- * icon number to 내 차례's count. `on` is false in the demo, which has no computer.
- */
-export function useAppNotices(on: boolean): void {
-  const hosts = useConnectableHosts();
-  const room = usePhone((s) => s.room);
-  const connected = usePhone((s) => s.connected);
-  const groups = usePhone((s) => s.groups);
-  const own = useOwnLines();
-  const listed = usePhone((s) => JSON.stringify(ownListed(s)));
-  const fronts = useAppNoticeSweep(on ? hosts : null, room);
-  const count = groups ? needsYouCount(groups, own) : 0;
-  useEffect(() => {
-    if (on && groups && connected && room) void settleComputer(room, { groups, own: JSON.parse(listed) as OwnListed, count });
-  }, [on, groups, connected, listed, room, count, fronts]);
 }
