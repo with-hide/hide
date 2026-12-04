@@ -3676,9 +3676,9 @@ mod tests {
         let runtime = &mut bot.runtime;
         let payload: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
             "agents": [
-                {"pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "state_change_seq": 1,
+                {"id": "parent-agent", "pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "state_change_seq": 1,
                  "lineage_session": "parent-session"},
-                {"pane_id": "w1:p2", "agent": "claude", "agent_status": "blocked", "state_change_seq": 2}
+                {"id": "child-agent", "pane_id": "w1:p2", "agent": "claude", "agent_status": "blocked", "state_change_seq": 2}
             ]
         }))
         .unwrap();
