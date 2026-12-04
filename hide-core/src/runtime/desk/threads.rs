@@ -1045,9 +1045,10 @@ impl Runtime {
     /// saved, and when what a thread's sessions do moved, its row moves and
     /// the section is composed again.
     pub(super) fn desk_take_thread_sessions(&mut self, read: ThreadSessionsRead) {
-        // The catalog is not read here: what is gone was taken when the
-        // catalog last moved, so a full line's left-out project costs a pass
-        // only its line's scan.
+        // The catalog is read only for a line its cap judges by it.
+        for (number, project) in &read.placed {
+            self.desk_judge_fresh_for(*number, &project.id);
+        }
         let placed = self
             .desk
             .threads
@@ -1108,12 +1109,27 @@ impl Runtime {
             id: workspace.id.clone(),
             label: workspace.label.clone(),
         };
+        self.desk_judge_fresh_for(thread, &project.id);
         if self
             .desk
             .threads
             .record_project(thread, project, &self.desk.projects)
         {
             self.compose_desk_threads();
+        }
+    }
+
+    /// Brings the one judge of what is gone up to the catalog before thread
+    /// `thread`'s record decides by it, which only a line full at
+    /// [`MAX_THREAD_PROJECTS`] without `project` does: the judge is otherwise
+    /// taken on a publish, so with no window pulling one a project registered
+    /// since would read gone and lose its place (review round 1, m2).
+    fn desk_judge_fresh_for(&mut self, thread: u64, project: &str) {
+        let judged = self.desk.threads.line(thread).is_some_and(|line| {
+            line.projects.len() >= MAX_THREAD_PROJECTS && !line.holds_project(project)
+        });
+        if judged && self.desk_projects_moved() {
+            self.compose_desk();
         }
     }
 
@@ -1953,6 +1969,51 @@ mod tests {
         let (after, cut) = row(&runtime);
         assert_eq!(after, ids, "nothing gone is left to make room");
         assert!(cut);
+    }
+
+    /// Review round 1 of room-projects-core, m2: a project registered since
+    /// the last publish, with no window pulling one, is listed when a full
+    /// line's record judges what is gone, so it keeps its place and the new
+    /// project is left out.
+    #[test]
+    fn a_full_line_judges_by_the_catalog_of_now_though_no_publish_carried_it() {
+        use crate::runtime::tests::{checkout, workspace};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        let listed = |id: &str| {
+            let path = format!("/work/{id}");
+            workspace(id, id, &path, vec![checkout(id, id, &path, None)])
+        };
+        runtime.snapshot.navigator.workspaces = vec![listed("ws-app")];
+        runtime.compose_desk_sections();
+        let mut full = line(0);
+        full.projects = (0..MAX_THREAD_PROJECTS)
+            .map(|at| ThreadProject {
+                id: format!("remote:mini:project:{at}"),
+                label: format!("p{at}"),
+            })
+            .collect();
+        full.projects[1] = ThreadProject {
+            id: "ws-later".into(),
+            label: "later".into(),
+        };
+        let body = ThreadBody::lost(&mut full);
+        let number = runtime.desk.threads.create(full, body);
+        assert!(
+            runtime.desk.projects.holds("ws-later"),
+            "unlisted when the judge was last taken"
+        );
+
+        runtime
+            .snapshot
+            .navigator
+            .workspaces
+            .push(listed("ws-later"));
+        runtime.desk_thread_worked_in(number, "ws-app");
+        let line = runtime.desk.threads.line(number).unwrap();
+        assert!(line.holds_project("ws-later"), "registered since, it stays");
+        assert!(!line.holds_project("ws-app"), "nothing gone made room");
+        assert!(line.projects_cut);
     }
 
     fn line(number: u64) -> ThreadLine {

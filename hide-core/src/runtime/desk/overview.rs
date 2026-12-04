@@ -304,6 +304,76 @@ mod tests {
         );
     }
 
+    /// Review round 1 of room-projects-core, O2: a bot whose threads
+    /// worked in more projects than [`crate::model::DESK_BOT_PARTS`] keeps
+    /// its start folder first and the project its room is filtered to,
+    /// though each has the fewest threads and is last by name; the projects
+    /// with the fewest threads after the cap's are left out, whatever their
+    /// names, and counted in `parts_more`, and `프로젝트 없음` comes last.
+    #[test]
+    fn a_bot_past_the_parts_cap_keeps_its_start_folder_and_filtered_project_and_counts_the_rest() {
+        use crate::model::DESK_BOT_PARTS;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let at = |id: &str, label: &str| {
+            let path = format!("/work/{label}");
+            workspace(id, label, &path, vec![checkout(id, id, &path, None)])
+        };
+        runtime.snapshot.navigator.workspaces =
+            vec![at("ws-zstart", "zstart"), at("ws-zpicked", "zpicked")];
+        call(
+            &mut runtime,
+            json!({"bot_create": {"name": "Creator", "project": "ws-zstart"}}),
+        )
+        .unwrap();
+        // Project q{n} has n + 1 threads, so the fewest threads are the
+        // first names: thread j worked in every q{n} from j on.
+        let count = DESK_BOT_PARTS + 2;
+        let name = |n: usize| format!("q{n:02}");
+        let mut last_at = 0;
+        for j in 0..count {
+            let went: Vec<ThreadProject> = (j..count)
+                .map(|n| project(&format!("ws-q{n}"), &name(n)))
+                .collect();
+            last_at += 10;
+            thread(&mut runtime, "b1", last_at, &went);
+        }
+        thread(&mut runtime, "b1", last_at + 10, &[project("ws-zstart", "zstart")]);
+        thread(&mut runtime, "b1", last_at + 20, &[project("ws-zpicked", "zpicked")]);
+        thread(&mut runtime, "b1", last_at + 30, &[]);
+        event(
+            &mut runtime,
+            "desk_lane",
+            json!({"bot_filter": {"bot": "b1", "filter": {"kind": "project", "id": "ws-zpicked"}}}),
+        );
+
+        let bot = of(&runtime, "b1");
+        let parts: Vec<(Option<String>, bool, u32)> = bot
+            .parts
+            .iter()
+            .map(|part| {
+                (
+                    part.project.as_ref().map(|project| project.label.clone()),
+                    part.start,
+                    part.threads,
+                )
+            })
+            .collect();
+        // After the start folder the cap holds 31 by threads: q33 down to
+        // q03; q02, q01 and q00 are left out, the filtered one stands.
+        let kept = DESK_BOT_PARTS - 1;
+        let mut expected = vec![(Some("zstart".to_owned()), true, 1)];
+        expected.extend(
+            (count - kept..count)
+                .rev()
+                .map(|n| (Some(name(n)), false, n as u32 + 1)),
+        );
+        expected.push((Some("zpicked".to_owned()), false, 1));
+        expected.push((None, false, 1));
+        assert_eq!(parts, expected);
+        assert_eq!(bot.parts_more, 3, "q02, q01 and q00 are counted");
+    }
+
     /// #3553 review round 3, 3 and 4: whether a project is gone is the one
     /// judge's (`GoneProjects`) wherever it is drawn. Removed from Hide, a
     /// project reads gone, under the name it was recorded under, on a

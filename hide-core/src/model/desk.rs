@@ -2162,9 +2162,15 @@ pub struct DeskPartThread {
 /// a long panel, as 32 of a bot's files are (`MAX_GLANCE_FILES`).
 pub const DESK_BOT_PARTS: usize = 32;
 /// The newest threads one part of 개요 carries (`DeskBotPart::recent`): it
-/// draws three and `› n개 더` opens the rest in place; the part's count and
-/// the room's filter reach the others. About 150 bytes a thread, so at most
-/// 33 parts × 10 × 150 B ≈ 50 KB a bot, a few KB in use.
+/// draws three, and `› n개 더`, counting every thread past them, opens the
+/// rest in place when these are all of them, else lists them all in the
+/// room through its filter. A thread here is at most about 420 bytes (a
+/// 120-character Korean title is 360), and one bot has at most 34 parts
+/// (32, the filtered one past them and `프로젝트 없음`), so the parts of one
+/// bot are at most about 140 KB and of [`DESK_BOTS_MAX`] bots about 4.6 MB,
+/// each entry also a thread and project the index records (at most
+/// `MAX_THREADS` threads); a few KB in use. `desk_threads` carries them
+/// whole each time it is composed again.
 pub const DESK_PART_THREADS: usize = 10;
 
 /// The newest threads the section lists (D-18).

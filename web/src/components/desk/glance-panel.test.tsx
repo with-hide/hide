@@ -187,21 +187,33 @@ it("says nothing of starting in a start folder Hide no longer lists, where a new
 // PR 3553 review round 3, 3: 개요 draws a project's threads as the core counts them over every thread of the bot, not
 // over the rows a window holds: a quiet bot whose threads are older than the section's rows keeps its projects, its
 // counts and its start folder's threads, and `› n개 더` opens the rest the core lists.
-it("draws each project's threads as the core counts them, past the rows the window holds, and opens the rest it lists", async () => {
+// Review round 1 of the room-projects-core node, O1: `› n개 더` says every thread past the three, and a part holding more
+// than the core sent lists them all in the room instead of opening ten of them under a number that said the rest.
+it("counts every thread past three in `n개 더`, opens them in place when the core sent them all, and else lists them in the room", async () => {
   const gathered = botGlance({ sessions: [], files: [] }, [], "b2");
-  const parts = [part({ id: "w-start", label: "start", gone: false }, true, 14, [20, 19, 18, 17, 16, 15, 14, 13, 12, 11]), part({ id: "w-app", label: "app", gone: false }, false, 2, [9, 8])];
-  await render(panel(gathered, { ...sceneProjects(gathered, parts) }));
+  const groups = (filter: DeskBotFilter | null, filters: (DeskBotFilter | null)[]): GlanceProjects => ({
+    ...sceneProjects(gathered, [part({ id: "w-start", label: "start", gone: false }, true, 24, [30, 29, 28, 27, 26, 25, 24, 23, 22, 21]), part({ id: "w-app", label: "app", gone: false }, false, 7, [9, 8, 7, 6, 5, 4, 3])]),
+    filter, onFilter: (next) => filters.push(next),
+  });
+  const filters: (DeskBotFilter | null)[] = [];
+  await render(panel(gathered, groups(null, filters)));
   const head = (id: string) => document.querySelector<HTMLElement>(`[data-desk-glance-project='${id}']`)!;
+  const recent = (id: string) => [...head(id).querySelectorAll<HTMLElement>("[data-desk-glance-recent]")].map((one) => Number(one.dataset.deskGlanceRecent));
+  const more = (id: string) => head(id).querySelector<HTMLElement>("[data-desk-glance-more='threads']");
   expect(all("[data-desk-glance-project]").map((one) => one.dataset.deskGlanceProject)).toEqual(["w-start", "w-app"]);
-  expect(head("w-start").textContent).toContain("14 threads");
+  expect(head("w-start").textContent).toContain("24 threads");
   expect(head("w-start").querySelector("[data-desk-glance-start]"), "a start folder with threads says nothing of starting").toBeNull();
-  const recent = () => [...head("w-start").querySelectorAll<HTMLElement>("[data-desk-glance-recent]")].map((one) => Number(one.dataset.deskGlanceRecent));
-  expect(recent()).toEqual([20, 19, 18]);
-  const more = head("w-start").querySelector<HTMLElement>("[data-desk-glance-more='threads']")!;
-  expect(more.textContent).toBe("7 more");
-  await act(async () => more.click());
-  expect(recent()).toEqual([20, 19, 18, 17, 16, 15, 14, 13, 12, 11]);
-  expect(head("w-app").textContent).toContain("2 threads");
+  expect(recent("w-start")).toEqual([30, 29, 28]);
+  expect(more("w-start")!.textContent, "every thread past the three, not the seven of the ten it was sent").toBe("21 more");
+  await act(async () => more("w-start")!.click());
+  expect(filters, "the press lists them all in the room, as the head's does").toEqual([{ kind: "project", id: "w-start" }]);
+  expect(recent("w-start"), "nothing opens here under a number that said the rest").toEqual([30, 29, 28]);
+  expect(more("w-app")!.textContent).toBe("4 more");
+  await act(async () => more("w-app")!.click());
+  expect(recent("w-app"), "every thread the part has opens in place").toEqual([9, 8, 7, 6, 5, 4, 3]);
+  expect(filters).toHaveLength(1);
+  await act(async () => mounted[0]!.render(<TooltipProvider>{panel(gathered, groups({ kind: "project", id: "w-start" }, filters))}</TooltipProvider>));
+  expect(more("w-start"), "a part the room is filtered to has them all in the room's list beside it").toBeNull();
 });
 
 // Review round 2: the core keeps a file once per thread that opened it, so each thread's chips keep it.

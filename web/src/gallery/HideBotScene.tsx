@@ -133,7 +133,12 @@ function projectRow(project: (typeof PROJECTS)[number]) {
 const CASE_PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-hide-app", label: "hide-app", path: "/Users/me/projects/hide-app" }];
 const CREATOR = { id: "ws-creator", label: "creator" };
 const APP = { id: "ws-hide-app", label: "hide-app" };
-type ProjectCase = { bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS; filter?: string; /** Sessions, a mission and files the bot's threads started and opened (개요 A). */ work?: boolean };
+type ProjectCase = {
+  bot: DeskBot; rows: [string, { id: string; label: string }[]][]; listed: typeof CASE_PROJECTS; filter?: string;
+  /** 개요's parts in the order the core sends them for these rows (`overview.rs`), `null` for `프로젝트 없음`. */
+  parts: ({ id: string; label: string } | null)[];
+  /** Sessions, a mission and files the bot's threads started and opened (개요 A). */ work?: boolean;
+};
 
 function creatorBot(project: DeskBot["project"]): DeskBot {
   const selection = { agent: "claude" as const, model: "opus", effort: "high" };
@@ -148,27 +153,27 @@ function projectCase(state: SceneState): ProjectCase | null {
     case "bot-settings":
       return {
         bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, filter: state === "projects-filter" ? APP.id : undefined, work: state === "projects-1",
-        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]],
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]], parts: [CREATOR, APP],
       };
     case "projects-2":
       return {
         bot: HIDE, listed: CASE_PROJECTS,
-        rows: [["이번 주 릴리즈 노트 초안", [APP]], ["어제 회의 메모 정리", []], ["현재 이슈들 몇개 모아서 미션으로…", [APP]], ["링크드인 글 좀 다듬어볼래?", [CREATOR]], ["CI 빨간 거 원인만 봐 줘", [APP]], ["지금 돌고 있는 세션들 뭐뭐있어?", []]],
+        rows: [["이번 주 릴리즈 노트 초안", [APP]], ["어제 회의 메모 정리", []], ["현재 이슈들 몇개 모아서 미션으로…", [APP]], ["링크드인 글 좀 다듬어볼래?", [CREATOR]], ["CI 빨간 거 원인만 봐 줘", [APP]], ["지금 돌고 있는 세션들 뭐뭐있어?", []]], parts: [APP, CREATOR, null],
       };
     case "projects-3":
       return {
         bot: creatorBot({ id: APP.id, name: "hide-app", gone: false }), listed: CASE_PROJECTS,
-        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]],
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 강의 데모 화면 만들어줘", [APP]]], parts: [APP, CREATOR],
       };
     case "projects-new":
-      return { bot: { ...creatorBot({ id: APP.id, name: "hide-app", gone: false }), id: "new", name: "새 봇", look: { animal: "rabbit", color: "lavender" }, threads: 0 }, listed: CASE_PROJECTS, rows: [] };
+      return { bot: { ...creatorBot({ id: APP.id, name: "hide-app", gone: false }), id: "new", name: "새 봇", look: { animal: "rabbit", color: "lavender" }, threads: 0 }, listed: CASE_PROJECTS, rows: [], parts: [APP] };
     case "projects-none":
-      return { bot: HIDE, listed: CASE_PROJECTS, rows: [["블로그 글 초안 써줘", []], ["이번 주 할 일 정리", []]] };
+      return { bot: HIDE, listed: CASE_PROJECTS, rows: [["블로그 글 초안 써줘", []], ["이번 주 할 일 정리", []]], parts: [null] };
     case "projects-4":
     case "bot-settings-gone":
       return {
         bot: creatorBot({ id: CREATOR.id, name: "creator", gone: true }), listed: CASE_PROJECTS.filter((one) => one.id !== CREATOR.id),
-        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 글 하나 써줘", []]],
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 글 하나 써줘", []]], parts: [CREATOR, null],
       };
     default:
       return null;
@@ -182,31 +187,18 @@ function caseProject(shown: ProjectCase, project: { id: string; label: string })
 }
 
 /**
- * The room's 개요 parts as the core sends them for the case's threads (`desk_threads.bots[].parts`, `overview.rs`): the
- * start folder first even with no thread, then by threads, then by name, the filtered project among them, then
- * `프로젝트 없음`; each with its newest ten threads.
+ * The room's 개요 parts as the core sends them for the case's threads (`desk_threads.bots[].parts`): the case's parts
+ * in its order, each with the threads that worked there (or in none), newest first; a case holds fewer than the
+ * core's ten a part.
  */
 function caseParts(shown: ProjectCase, drawn: readonly DeskThreadRow[]): DeskBotPart[] {
-  const parts = new Map<string, DeskBotPart>();
-  const start = shown.bot.project;
-  if (start) parts.set(start.id, { project: caseProject(shown, { id: start.id, label: start.name }), start: true, threads: 0, recent: [] });
-  if (shown.filter && !parts.has(shown.filter)) parts.set(shown.filter, { project: caseProject(shown, { id: shown.filter, label: shown.filter }), start: false, threads: 0, recent: [] });
-  let none: DeskBotPart | null = null;
-  for (const row of [...drawn].sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms)) {
-    const recent = { number: row.number, title: row.title, replies: row.replies, last_at_unix_ms: row.last_at_unix_ms };
-    const went = row.projects ?? [];
-    const into = went.length === 0 ? [(none ??= { project: null, start: false, threads: 0, recent: [] })] : went.map((project) => {
-      const part = parts.get(project.id) ?? { project: caseProject(shown, project), start: false, threads: 0, recent: [] };
-      parts.set(project.id, part);
-      return part;
-    });
-    for (const part of into) {
-      part.threads += 1;
-      if (part.recent.length < 10) part.recent.push(recent);
-    }
-  }
-  const ordered = [...parts.values()].sort((a, b) => Number(b.start) - Number(a.start) || b.threads - a.threads || a.project!.label.localeCompare(b.project!.label));
-  return none ? [...ordered, none] : ordered;
+  const newest = [...drawn].sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms);
+  return shown.parts.map((project) => {
+    const went = newest.filter((row) => (project ? (row.projects ?? []).some((one) => one.id === project.id) : (row.projects ?? []).length === 0));
+    const recent = went.map((row) => ({ number: row.number, title: row.title, replies: row.replies, last_at_unix_ms: row.last_at_unix_ms }));
+    const start = project !== null && project.id === shown.bot.project?.id;
+    return { project: project && caseProject(shown, start ? { id: project.id, label: shown.bot.project!.name } : project), start, threads: went.length, recent };
+  });
 }
 
 /**

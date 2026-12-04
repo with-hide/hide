@@ -151,7 +151,11 @@ function ProjectPart({ group, projects, selected, names, threadLabel, onThread, 
   const id = project?.id ?? NO_PROJECT_ROW;
   const label = project?.label ?? t("deskBots.filter.none");
   const gone = project?.gone ?? false;
-  const press = onFilter ? () => onFilter(selected ? null : project ? { kind: "project", id: project.id } : { kind: "no_project" }) : null;
+  const own: DeskBotFilter = project ? { kind: "project", id: project.id } : { kind: "no_project" };
+  const press = onFilter ? () => onFilter(selected ? null : own) : null;
+  // Its threads past the ten the core sent are in the room's list once filtered to it, where the head's press goes; a
+  // part already filtered to has them all beside it (review round 1, O1).
+  const rest = onFilter && !selected ? () => onFilter(own) : null;
   // A start folder Hide no longer lists starts nothing there: a new thread starts in no project (review round 3). A
   // thread of the bot's there counts though no row of it is in the window (the core's count).
   const waiting = start && !gone && count + sessions.length + missions.length + files.length === 0;
@@ -190,7 +194,7 @@ function ProjectPart({ group, projects, selected, names, threadLabel, onThread, 
       ) : null}
       {threads.length > 0 ? (
         <Part label={t("desk.glance.recent")} kind="threads">
-          <Capped rows={threads} cap={GLANCE_THREAD_ROWS} data="threads">
+          <Capped rows={threads} cap={GLANCE_THREAD_ROWS} total={count} onRest={rest} data="threads">
             {(row) => <ThreadRow key={row.number} row={row} onOpen={() => onThread(row.number)} />}
           </Capped>
         </Part>
@@ -223,8 +227,11 @@ function Folded<Row>({ rows, ended, more, data, children }: { rows: readonly Row
   );
 }
 
-/** `› 끝남 n` or `› n개 더`: what a part folds, opened and closed in place. */
-function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
+/**
+ * `› 끝남 n` or `› n개 더`: what a part folds, opened and closed in place; with no `open`, a press that lists the rest
+ * somewhere else (the room's list) and opens nothing here.
+ */
+function MoreLine({ label, open, onToggle, data }: { label: string; open?: boolean; onToggle: () => void; data: string }) {
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <RowButton className="gap-xxs py-xxs text-caption text-muted-foreground" aria-expanded={open} data-desk-glance-more={data} onClick={onToggle}>
@@ -268,15 +275,21 @@ function SessionRow({ job, thread, onSession }: { job: DeskJob; thread: string |
   );
 }
 
-/** The first `cap` rows, the rest behind `› n개 더`, which a press opens in place (B51). */
-function Capped<Row>({ rows, cap, data, children }: { rows: readonly Row[]; cap: number; data: string; children: (row: Row) => ReactNode }) {
+/**
+ * The first `cap` rows, the rest behind `› n개 더`, which counts every row past them, `total` of them where the core
+ * counts more than it sent (B51). A press opens the rest in place when every one is here; when the core sent fewer
+ * than it counts, the press is `onRest`, which lists them all elsewhere, and with none the line is left out.
+ */
+function Capped<Row>({ rows, cap, total = rows.length, onRest = null, data, children }: { rows: readonly Row[]; cap: number; total?: number; onRest?: (() => void) | null; data: string; children: (row: Row) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
-  const folded = rows.length - cap;
+  const folded = Math.max(total, rows.length) - cap;
+  const cut = total > rows.length;
+  const label = t("desk.glance.more", { count: folded });
   return (
     <>
-      {(open ? rows : rows.slice(0, cap)).map(children)}
-      {folded > 0 ? <MoreLine label={t("desk.glance.more", { count: folded })} open={open} onToggle={() => setOpen(!open)} data={data} /> : null}
+      {(open && !cut ? rows : rows.slice(0, cap)).map(children)}
+      {folded <= 0 ? null : !cut ? <MoreLine label={label} open={open} onToggle={() => setOpen(!open)} data={data} /> : onRest ? <MoreLine label={label} onToggle={onRest} data={data} /> : null}
     </>
   );
 }
