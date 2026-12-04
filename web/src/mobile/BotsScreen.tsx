@@ -173,7 +173,8 @@ function DayCaption({ at }: { at: number }) {
 function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const hasReplies = row.replies > 0;
-  const showReplyTime = hasReplies && row.state !== "waiting";
+  const showReplyDetails = hasReplies && row.state !== "waiting";
+  const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   const stopped = row.state === "stopped";
   const line = row.line
     ? row.line.kind === "text" ? row.line.text : t("desk.list.handed", { name: row.line.name, line: row.line.line })
@@ -192,10 +193,10 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
         {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
         {line || hasReplies ? (
           <p className="mt-xs flex min-w-0 items-center gap-sm text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
-            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyTime ? row.agent : null}
+            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
               badge={{ mark: row.mark, read: row.mark_read, "data-phone-thread-state": row.state }} />
             {hasReplies ? <span className="shrink-0 font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
-            {showReplyTime ? <><span aria-hidden="true">·</span><ThreadClock at={row.last_at_unix_ms} /></> : null}
+            {replyAt != null ? <><span aria-hidden="true">·</span><ThreadClock at={replyAt} /></> : null}
             {line ? <span className="min-w-0 truncate">{line}</span> : null}
           </p>
         ) : null}

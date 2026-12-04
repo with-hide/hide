@@ -46,7 +46,7 @@ function bot(id: string, over: Partial<PhoneBot> = {}): PhoneBot {
 }
 
 function row(number: number, over: Partial<PhoneThreadRow> = {}): PhoneThreadRow {
-  return { number, bot: "deploy", at_unix_ms: NOW - 60_000, last_at_unix_ms: NOW - 30_000, agent: "claude", title: "Check the 1.3.1 signing", files: 0, replies: 1, sessions: 0, state: "asking", wait: null, unread: false, mark: "turn", mark_read: false, blocked: null, rev: 3, line: { kind: "text", text: "Make a new signing key?" }, ...over };
+  return { number, bot: "deploy", at_unix_ms: NOW - 60_000, last_at_unix_ms: NOW - 30_000, last_reply_at_unix_ms: NOW - 30_000, agent: "claude", title: "Check the 1.3.1 signing", files: 0, replies: 1, sessions: 0, state: "asking", wait: null, unread: false, mark: "turn", mark_read: false, blocked: null, rev: 3, line: { kind: "text", text: "Make a new signing key?" }, ...over };
 }
 
 const ASK: PhoneBotAsk = { id: "desk:12:40", thread: 12, bot: "deploy", title: "Check the 1.3.1 signing", since_unix_ms: NOW - 30_000, ask: { kind: "bot", line: "Make a new signing key?" } };
@@ -178,6 +178,15 @@ it("shows a green unread dot alongside an open question and keeps the question's
     await serve(BOTS);
     expect(left()).toBeNull();
     expect(status()?.getAttribute("data-mark")).toBe("turn");
+
+    await serve({ ...BOTS, rows: [row(12, { state: "thinking", mark: "going", replies: 2, last_at_unix_ms: NOW, rev: 4 })] });
+    const duringFollowup = thread().querySelector("[data-phone-thread-line] time");
+    expect(duringFollowup?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
+    expect(duringFollowup?.nextElementSibling?.textContent).toBe("Make a new signing key?");
+
+    await serve({ ...BOTS, rows: [row(12, { last_reply_at_unix_ms: undefined, rev: 5 })] });
+    expect(thread().querySelector("[data-phone-thread-line] time")).toBeNull();
+    expect(thread().querySelector("[data-phone-thread-line]")?.textContent).toContain("Make a new signing key?");
   } finally {
     await unmount();
   }

@@ -385,6 +385,7 @@ fn an_older_files_verdict_reads_as_a_question_and_the_summary_is_the_last_replys
     .unwrap();
     assert!(line.asks());
     assert_eq!(line.summary(), Some("A와 B 중 고르기"));
+    assert_eq!(line.last_reply_at_ms, None);
     assert!(line.attachments.is_empty());
 
     let mut newer = line.clone();
@@ -439,6 +440,47 @@ fn a_line_kept_before_rows_showed_files_takes_them_from_its_body() {
     });
     assert_eq!(line.files, 4);
     assert_eq!(line.attachments, files[..ROW_ATTACHMENTS]);
+}
+
+#[test]
+fn a_reply_preview_keeps_its_time_after_a_newer_operator_message() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "Check the logs", &[]);
+    let mut body = ThreadBody {
+        number: 1,
+        bot: None,
+        head: ThreadHead {
+            item: 1,
+            text: "Check the logs".into(),
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+            at_ms: 1,
+        },
+        conversation: Conversation {
+            items: vec![
+                user(1, "Check the logs", 1),
+                reply(2, "The logs are clear.", Vec::new()),
+                user(3, "Check the other server too", 103),
+            ],
+            ..Conversation::default()
+        },
+        queued: Vec::new(),
+        settled_ask: 0,
+    };
+    line.last_at_ms = 1;
+    line.summarize(&body);
+    let saved = serde_json::to_value(&line).unwrap();
+    assert_eq!(saved["last_at_ms"], 103);
+    assert_eq!(saved["last_reply_at_ms"], 102);
+    assert_eq!(saved["preview"]["text"], "The logs are clear.");
+
+    body.conversation
+        .items
+        .push(reply(4, "That server is clear too.", Vec::new()));
+    line.summarize(&body);
+    let saved = serde_json::to_value(&line).unwrap();
+    assert_eq!(saved["last_at_ms"], 104);
+    assert_eq!(saved["last_reply_at_ms"], 104);
+    assert_eq!(saved["preview"]["text"], "That server is clear too.");
 }
 
 #[test]

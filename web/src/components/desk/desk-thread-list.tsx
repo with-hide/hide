@@ -143,22 +143,23 @@ function ReplyBar({ row, jobs, bot, selected, cancelFailed, onOpen, onCancel, on
   const preview = previewText(row, jobs, t);
   const stopped = row.state === "stopped";
   const waiting = row.state === "waiting";
-  const showReplyTime = !waiting && row.replies > 0;
+  const showReplyDetails = !waiting && row.replies > 0;
+  const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   const projects = row.projects ?? [];
   return (
     <div className="group/bar pointer-events-auto relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={t("deskBots.row.open")} tabIndex={-1} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-bar-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyTime ? row.agent : null}
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
           badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }}
           ringClassName={selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent"} />
         {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
-        {showReplyTime ? (
+        {replyAt != null ? (
           <>
             <span aria-hidden="true">·</span>
-            <ThreadClock at={row.last_at_unix_ms} />
+            <ThreadClock at={replyAt} />
           </>
         ) : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
