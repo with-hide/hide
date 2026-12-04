@@ -712,13 +712,38 @@ pub(crate) const ATTACHED_TAB_LIMIT: usize = 5;
 /// shows the child in its own tab; its events arrive after the answer.
 const RELOCATION_RETRY_INTERVAL_MS: u64 = 5_000;
 
-/// A pane move Hide asked of the engine on its own: when it asked, and for a
-/// bot thread's session the thread's tab it joins, which takes one such move
-/// at a time.
+/// A pane move Hide asked of the engine on its own: when it asked, which is
+/// the pane's own retry interval, and for a bot thread's session the two tabs
+/// its join holds.
 #[derive(Clone, Debug)]
 pub(crate) struct Relocation {
     asked_at: u64,
-    into: Option<String>,
+    join: Option<JoinHold>,
+}
+
+/// A join into a bot thread's tab holds the tab it leaves and the tab it
+/// enters as one geometry operation of each (`geometry_in_flight`), from the
+/// ask until a layout shows where the pane is: in `into` it is placed, and
+/// anywhere else, read after the answer, the tabs are let go and the session
+/// waits out its retry interval. A refusal lets them go at once.
+#[derive(Clone, Debug)]
+pub(crate) struct JoinHold {
+    into: String,
+    from: String,
+    wait: JoinWait,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum JoinWait {
+    /// Its worker runs.
+    Moving,
+    /// The engine answered that it moved the pane, or its answer was lost,
+    /// at this instant, and a topology read was asked for: a layout read
+    /// before it can show the pane where it was.
+    Answered(std::time::Instant),
+    /// A topology read begun after the answer: the layout that pass brings
+    /// says where the pane is.
+    Read,
 }
 
 /// What the engine says about its tabs, kept per engine workspace.
@@ -1526,6 +1551,10 @@ pub struct Runtime {
     attachment_rejection: Option<crate::model::AsyncOperationSnapshot>,
     attachment_worker: Option<thread::JoinHandle<()>>,
     terminal_sizes: HashMap<String, (u16, u16)>,
+    /// Each measured pane's tab, its columns and rows, as the window that
+    /// last measured the pane drew the tab then (`measure_pane_tab`): a split
+    /// made while the tab is off screen changes a pane's share, never the tab.
+    pane_tab_cells: HashMap<String, (f64, f64)>,
     /// What the window drawing each pane measured with its grid, which the
     /// pane floor judges by (`pane_floor`).
     floor_reports: pane_floor::FloorReports,
@@ -2645,6 +2674,7 @@ impl Runtime {
             attachment_rejection: None,
             attachment_worker: None,
             terminal_sizes: pane_terminal_sizes.into_iter().collect(),
+            pane_tab_cells: HashMap::new(),
             floor_reports: pane_floor::FloorReports::default(),
             wheel_before_attach: HashMap::new(),
             pane_relocations_in_flight: BTreeMap::new(),
