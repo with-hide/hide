@@ -43,6 +43,11 @@ pub struct Composer {
     /// it draws one with the paste's line count; `None` for an agent that
     /// shows the pasted text itself (Codex) or a mark with no count (omp).
     pub pasted: Option<PasteMark>,
+    /// The agent may draw its guess at the next prompt in an empty composer
+    /// in a pen typed text can take too, as omp 19 does, so no read can
+    /// tell that guess from a draft: text this composer holds has no author
+    /// Hide can name ([`Input::Unknown`]).
+    pub unmarked_suggestion: bool,
 }
 
 /// The mark an agent draws in its composer for a paste it keeps as one
@@ -136,6 +141,11 @@ pub struct Placeholder {
     /// `text`, never nothing, reads as the placeholder too. Every character
     /// still has to be in `style`: typed text, even the same words, is not.
     pub cut: bool,
+    /// The agent's guess at the operator's next prompt, whose words change
+    /// from screen to screen (Claude Code's dim suggestion, Grok's italic
+    /// ghost text), rather than a hint it always draws there: what it shows
+    /// is the agent's, never typed ([`Input::Suggestion`]).
+    pub suggests: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,6 +193,27 @@ impl Verdict {
             Self::NotFound => "not_found",
         }
     }
+}
+
+/// Who put what an agent's composer shows there, as one read of its screen
+/// tells (`hide pane read`'s `input`, `docs/delivery/pane-commands.md`):
+/// the same judgment as [`Composer::judge`], with the agent's own drawing
+/// named apart from text someone typed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Input {
+    /// Nothing, or only a hint the agent always draws there.
+    Empty,
+    /// Only the agent's own guess at the next prompt, in the pen its
+    /// declaration names for one ([`Placeholder::suggests`]): nobody typed
+    /// it.
+    Suggestion(String),
+    /// Text none of the agent's declared drawings explains: typed or pasted
+    /// into the composer and not sent, by whoever typed into the pane.
+    Typed(String),
+    /// Text whose author Hide cannot tell, because the agent draws its
+    /// guesses in a pen typed text can take ([`Composer::unmarked_suggestion`]),
+    /// or `None` where no composer as declared is on the screen.
+    Unknown(Option<String>),
 }
 
 /// The step of [`Composer::judge`] that kept a screen from reading empty,
@@ -309,6 +340,67 @@ impl Composer {
             .map(|line| visible(line).trim().to_owned())
             .collect();
         Ok(Some(lines.join("\n")))
+    }
+
+    /// Who put what the composer shows there ([`Input`]), judged as
+    /// [`Composer::shown`] judges it: an empty composer that shows only the
+    /// agent's guess at the next prompt is that suggestion, text no
+    /// placeholder explains is typed, less any cell drawn in a suggestion's
+    /// pen (Grok leaves the rest of its guess after typed letters), and a
+    /// screen with no composer as declared has no author Hide can name.
+    pub fn input(&self, screen: &str) -> Input {
+        let Ok((region, _)) = self.content(screen) else {
+            return Input::Unknown(None);
+        };
+        let text = |lines: Vec<String>| lines.join("\n");
+        match self.shown(screen) {
+            Err(_) => Input::Unknown(None),
+            Ok(None) => {
+                let suggested: Vec<String> = region
+                    .iter()
+                    .filter(|line| {
+                        !blank(line)
+                            && self
+                                .empty
+                                .iter()
+                                .find(|shown| shown.matches(line))
+                                .is_some_and(|shown| shown.suggests)
+                    })
+                    .map(|line| visible(line).trim().to_owned())
+                    .collect();
+                if suggested.is_empty() {
+                    Input::Empty
+                } else {
+                    Input::Suggestion(text(suggested))
+                }
+            }
+            Ok(Some(shown)) if self.unmarked_suggestion => Input::Unknown(Some(shown)),
+            Ok(Some(shown)) => {
+                let guessed = |pen: &Pen| {
+                    self.empty.iter().any(|placeholder| {
+                        placeholder.suggests
+                            && placeholder.style != Style::Any
+                            && placeholder.style.marks(pen)
+                    })
+                };
+                let typed: Vec<String> = region
+                    .iter()
+                    .filter(|line| !blank(line) && !self.empty.iter().any(|p| p.matches(line)))
+                    .map(|line| {
+                        line.iter()
+                            .filter(|(_, pen)| !guessed(pen))
+                            .map(|(c, _)| *c)
+                            .collect::<String>()
+                            .trim()
+                            .to_owned()
+                    })
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                // A line of nothing but a suggestion's pen that no
+                // placeholder took is still text, as `shown` reads it.
+                Input::Typed(if typed.is_empty() { shown } else { text(typed) })
+            }
+        }
     }
 
     /// Whether the composer shows `text` and nothing else: input typed into
@@ -446,13 +538,7 @@ impl Placeholder {
             && line
                 .iter()
                 .filter(|(c, _)| !c.is_whitespace())
-                .all(|(_, pen)| match self.style {
-                    Style::Any => true,
-                    Style::Dim => pen.dim,
-                    Style::Italic => pen.italic,
-                    Style::Rgb(r, g, b) => pen.fg == Some(Colour::Rgb(r, g, b)),
-                    Style::Palette(index) => pen.fg == Some(Colour::Index(index)),
-                })
+                .all(|(_, pen)| self.style.marks(pen))
     }
 
     /// Whether the line's text is this placeholder's, or for a placeholder
@@ -462,6 +548,19 @@ impl Placeholder {
         let shown = shown.trim();
         shown.starts_with(self.text)
             || (self.cut && !shown.is_empty() && self.text.starts_with(shown))
+    }
+}
+
+impl Style {
+    /// Whether a cell drawn with `pen` is in this style.
+    fn marks(self, pen: &Pen) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Dim => pen.dim,
+            Self::Italic => pen.italic,
+            Self::Rgb(r, g, b) => pen.fg == Some(Colour::Rgb(r, g, b)),
+            Self::Palette(index) => pen.fg == Some(Colour::Index(index)),
+        }
     }
 }
 

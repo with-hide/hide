@@ -27,10 +27,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use hide_agent_adapter::composer::{Composer, Miss, Verdict};
+use hide_agent_adapter::composer::{Composer, Input, Miss, Verdict};
 use serde_json::json;
 
-use crate::engine::{Engine, EngineError, Wait};
+use crate::engine::{Engine, EngineError, PaneText, Wait};
 use crate::runtime::{Runtime, delivery::Observation};
 
 use super::Actor;
@@ -347,13 +347,44 @@ pub(crate) fn left(
     composer.shown(&screen).map_err(|_| UNREADABLE)
 }
 
+/// Who put what `pane`'s composer shows there (`Composer::input`), for
+/// `hide pane read`: its visible screen read with styling, as [`left`] reads
+/// it, off the runtime lock and within the same bound.
+pub(crate) fn input(engine: &dyn Engine, pane: &str, kind: &str) -> Input {
+    let screen = engine.read_screen(Wait::Small(READ_TIMEOUT), pane).ok();
+    input_on(screen.as_ref(), pane, kind)
+}
+
+/// [`input`] of a screen already read with styling, `None` for a failed
+/// read. A failed read, a kind with no declaration and a cut screen, which
+/// may have lost the composer's rows, have no author Hide can name, and the
+/// reason is logged.
+pub(crate) fn input_on(screen: Option<&PaneText>, pane: &str, kind: &str) -> Input {
+    let judged = match (screen, declaration(kind)) {
+        (None, _) => Err("read_failed"),
+        (_, None) => Err("kind_undeclared"),
+        (Some(screen), _) if screen.truncated => Err("read_truncated"),
+        (Some(screen), Some(composer)) => Ok(composer.input(&screen.text)),
+    };
+    judged.unwrap_or_else(|reason| {
+        crate::diagnostic!(
+            json!({"component":"pane_command","kind":"pane_command.input_unread",
+            "pane_id":pane,"agent":kind,"reason":reason})
+        );
+        Input::Unknown(None)
+    })
+}
+
+/// The declaration of `kind`'s composer, if it has one.
+fn declaration(kind: &str) -> Option<Composer> {
+    hide_agent_adapter::adapter(kind).and_then(|row| row.composer.supported())
+}
+
 /// The declaration of `kind`'s composer and `pane`'s visible screen read
 /// with styling, whole: a kind with no declaration, a failed read and a cut
 /// screen are [`UNCONFIRMED`].
 fn read(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(Composer, String), &'static str> {
-    let composer = hide_agent_adapter::adapter(kind)
-        .and_then(|row| row.composer.supported())
-        .ok_or(UNCONFIRMED)?;
+    let composer = declaration(kind).ok_or(UNCONFIRMED)?;
     let screen = engine
         .read_screen(Wait::Small(READ_TIMEOUT), pane)
         .map_err(|_| UNCONFIRMED)?;

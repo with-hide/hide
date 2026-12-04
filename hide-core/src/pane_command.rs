@@ -286,6 +286,51 @@ pub struct PaneRead {
     pub text: String,
     /// Whether the engine cut the answer short.
     pub truncated: bool,
+    /// Who put what the agent's input box shows there, read from the pane's
+    /// visible screen by the agent's composer declaration; absent for a pane
+    /// that runs no agent Hide observes (`docs/delivery/pane-commands.md`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<PaneInput>,
+}
+
+/// What an agent's input box shows and who put it there. `text` keeps the
+/// same words wherever the box shows them; only this says whose they are.
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PaneInput {
+    pub author: InputAuthor,
+    /// What the box shows, its lines joined by newlines; null for an empty
+    /// box and for one Hide did not find.
+    pub text: Option<String>,
+}
+
+/// Who put the input box's text there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputAuthor {
+    /// Nothing, or only a hint the agent always draws there.
+    Empty,
+    /// The agent's own guess at the next prompt, drawn in the pen its
+    /// definition names for one: nobody typed it, and it is no one's words.
+    Suggestion,
+    /// Typed or pasted into the box and not sent, by whoever typed into the
+    /// pane: the operator, Hide or another agent.
+    Typed,
+    /// Hide cannot tell who put it there: the agent draws its guesses in a
+    /// pen typed text can take, or the box was not found or read.
+    Unknown,
+}
+
+impl From<hide_agent_adapter::composer::Input> for PaneInput {
+    fn from(input: hide_agent_adapter::composer::Input) -> Self {
+        use hide_agent_adapter::composer::Input;
+        let (author, text) = match input {
+            Input::Empty => (InputAuthor::Empty, None),
+            Input::Suggestion(text) => (InputAuthor::Suggestion, Some(text)),
+            Input::Typed(text) => (InputAuthor::Typed, Some(text)),
+            Input::Unknown(text) => (InputAuthor::Unknown, text),
+        };
+        Self { author, text }
+    }
 }
 
 /// `hide pane send`: the pane typed into and what reached it. Each field
@@ -397,8 +442,9 @@ pub struct Prepared {
     pub(crate) caller: String,
     /// Admits a send's write to its pane (`input_gate`).
     pub(crate) gate: Option<std::sync::Arc<crate::input_gate::PaneInputGate>>,
-    /// The kind of agent a send types into, whose composer is read for a
-    /// person's draft right before the write; none for a pane with no agent.
+    /// The kind of agent in the pane, whose composer a send reads for a
+    /// person's draft right before the write and a read judges for who put
+    /// its text there; none for a pane with no agent.
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
     /// The prompt a Hide Bot thread's agent answers with this send: the
@@ -532,20 +578,29 @@ impl Prepared {
                 let read = engine
                     .read_screen(wait, &raw)
                     .map_err(|error| failed("read_screen", &raw, &error, "pane_unavailable"))?;
+                // The styled screen is the one the input box is judged on.
+                let input = agent_kind.as_deref().map(|kind| {
+                    crate::delivery::composer::input_on(Some(&read), &raw, kind).into()
+                });
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
+                    input,
                 })
             }
             Step::Read { pane, raw, lines } => {
                 let read = engine
                     .read_pane(wait, &raw, "recent_unwrapped", lines)
                     .map_err(|error| failed("read", &raw, &error, "pane_unavailable"))?;
+                let input = agent_kind
+                    .as_deref()
+                    .map(|kind| crate::delivery::composer::input(engine, &raw, kind).into());
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
+                    input,
                 })
             }
             Step::Send {
