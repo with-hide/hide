@@ -213,9 +213,10 @@ function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, termina
  * `파일` as an icon, drawn pressed while its Explorer column shows on Desk's desk: a session's, and a Hide Bot thread's
  * replies tab's (Doop 12-04 ⑨, 3), one part so the two read alike. A menu's trigger passes its own props through.
  */
-export function FilesButton({ open, className, ...props }: ComponentProps<typeof Button> & { open: boolean }) {
+export function FilesButton({ open, menu = false, className, ...props }: ComponentProps<typeof Button> & { open: boolean; menu?: boolean }) {
   const { t } = useInterfaceTranslation();
-  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={open} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
+  // A menu's trigger says it is open by `aria-expanded`, which the menu sets; `aria-pressed` is a toggle's.
+  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={menu ? undefined : open} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
 }
 
 /**

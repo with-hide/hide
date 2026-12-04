@@ -239,23 +239,35 @@ const WHEEL_LINE = 40;
 export type ThreadFolder = { id: string; label: string; path: string };
 
 /**
- * The replies tab's `파일` at its row's right end (Doop 12-04 ⑨, 3): the Explorer of the project the thread worked in on
- * Desk's desk, toggled by a press; with several projects a press first opens `파일 트리 열기`, one row per project, its
- * name and folder. `shown` is the project whose folder the column lists now. `request` moves on ⇧⌘E, which presses it
- * (`deskFilesRequest`). The caller draws none for a thread with no listed project.
+ * ⇧⌘E on a thread's replies tab (`deskFilesRequest`), pressed as its `파일` is: one project's folder toggles and several
+ * open the pick (`picking`); with no project listed there is no `파일`, so the chord leaves a diagnostic, as
+ * `deskToggleExplorer` does where it cannot act. Only a request made while the tab stands counts, not the count it
+ * found when it came. The caller holds it above its own early return, so a row drawn empty still hears the chord.
  */
-export function ThreadFilesButton({ folders, shown, chord, request, onToggle }: { folders: readonly ThreadFolder[]; shown: string | null; chord: string | null; request: number; onToggle: (project: string) => void }) {
-  const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  const one = folders.length === 1 ? folders[0]! : null;
-  // Only a request made while it stands presses it, not the count it found when it came.
+export function useThreadFilesRequest(request: number, folders: readonly ThreadFolder[], onToggle: (project: string) => void): { picking: boolean; onPicking: (open: boolean) => void } {
+  const [picking, onPicking] = useState(false);
   const seen = useRef(request);
+  const one = folders.length === 1 ? folders[0]!.id : null;
+  const none = folders.length === 0;
   useEffect(() => {
     if (request === seen.current) return;
     seen.current = request;
-    if (one) onToggle(one.id);
-    else setOpen(true);
-  }, [request, one, onToggle]);
+    if (none) return useShellStore.getState().noteDiagnostic("desk files: the thread's replies list no project's folder");
+    if (one) onToggle(one);
+    else onPicking(true);
+  }, [request, one, none, onToggle]);
+  return { picking, onPicking };
+}
+
+/**
+ * The replies tab's `파일` at its row's right end (Doop 12-04 ⑨, 3): the Explorer of the project the thread worked in on
+ * Desk's desk, toggled by a press; with several projects a press first opens `파일 트리 열기`, one row per project, its
+ * name and folder, `picking` saying it is open (`useThreadFilesRequest`, which ⇧⌘E opens too). `shown` is the project
+ * whose folder the column lists now. The caller draws none for a thread with no listed project.
+ */
+export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, onToggle }: { folders: readonly ThreadFolder[]; shown: string | null; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onToggle: (project: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const one = folders.length === 1 ? folders[0]! : null;
   if (one) {
     return (
       <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
@@ -264,10 +276,10 @@ export function ThreadFilesButton({ folders, shown, chord, request, onToggle }: 
     );
   }
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu open={picking} onOpenChange={onPicking}>
       <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
         <DropdownMenuTrigger asChild>
-          <FilesButton open={shown !== null} className="shrink-0" data-desk-thread-files={String(folders.length)} />
+          <FilesButton open={shown !== null} menu className="shrink-0" data-desk-thread-files={String(folders.length)} />
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent align="end" className="w-(--size-pr-popover)" data-desk-thread-folders={folders.length}>

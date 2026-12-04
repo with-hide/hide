@@ -24,7 +24,7 @@ import { botNumbers, botOf, botThreads, filterChoices, handingCard, HIDE_FACE, r
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
-import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
+import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, useThreadFilesRequest, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
 import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
@@ -859,6 +859,7 @@ function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thr
   const request = useUiStore((s) => s.deskFilesRequest);
   const chord = useShellStore((s) => commandLabel("toggle_lane_explorer", s.rest?.ui_state)) || null;
   const toggle = useCallback((project: string) => actions.deskToggleThreadFiles(project), [actions]);
+  const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
   if (missions.length === 0 && shelfCount(shelf.outputs, shelf.pulls) === 0 && folders.length === 0) return null;
   return (
     <section className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs border-b border-border pl-md pr-sm" data-desk-shelf={shelfCount(shelf.outputs, shelf.pulls)}>
@@ -873,7 +874,7 @@ function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thr
         onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
       />
       </div>
-      {folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} request={request} onToggle={toggle} /> : null}
+      {folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null}
     </section>
   );
 }
