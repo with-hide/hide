@@ -496,13 +496,13 @@ test("terminal HTML opens a rendered page and right-click offers actions for the
   await nativeCapture("terminal-html-source-native");
   // The View's 서식 | 원문 switch turns the same tab back to the page and to the source again.
   const sourceTab = page.locator('[data-view-tab-bar] [role="tab"][data-tab-kind="file"][aria-label*="report.HTML"]');
-  const turned = await sourceTab.getAttribute("data-display");
+  const turned = page.locator(`[data-view-tab-bar] [role="tab"][data-display="${await sourceTab.getAttribute("data-display")}"]`);
   await page.locator('[data-document-form="source"]').click();
-  await expect(viewTab(page, "Terminal HTML")).toHaveAttribute("data-display", turned!, { timeout: 20_000 });
+  await expect(turned).toHaveAttribute("data-tab-kind", "browser");
   await expect(sourceTab).toHaveCount(0);
   await page.locator('[data-browser-display] [data-document-form="formatted"]').click();
-  await expect(sourceTab).toHaveAttribute("data-display", turned!);
-  await expect(viewTab(page, "Terminal HTML")).toHaveCount(0);
+  await expect(turned).toHaveAttribute("data-tab-kind", "file");
+  await expect(page.locator('[data-view-tab-bar] [role="tab"][data-tab-kind="browser"]')).toHaveCount(0);
 
   point = await pointOf(page, paneId, "HTML source label", { offset: 2 });
   await hoverLink(page, paneId, point);
