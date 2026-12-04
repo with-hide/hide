@@ -269,6 +269,8 @@ export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exc
  * reads as, `records` the newest first with `records_omitted` older ones left on the desktop.
  */
 export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run"> & {
+  /** The bot a bot automation writes to, by its id (PRD bot-automation B20); none for an agent's, and from a Mac before bots wrote. */
+  bot?: string;
   /** A once automation whose time ran (mission-104); a Mac older than it sends none, which reads as not done. */
   done?: boolean;
   schedule: AutomationSchedule;
@@ -624,6 +626,8 @@ export type PhoneBot = {
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
 export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> & {
   bot: string;
+  /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
+  automation?: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
 };

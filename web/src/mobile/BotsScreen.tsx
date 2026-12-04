@@ -5,6 +5,7 @@
 // desktop, and a question is counted in 내 차례 only. Everything drawn is the
 // core's (`bots` frame); the words are the desktop's.
 
+import { RepeatIcon } from "lucide-react";
 import { Fragment, useEffect } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -190,11 +191,15 @@ function ThreadRow({ row, onOpen }: { row: PhoneThreadRow; onOpen: () => void })
     <div className="relative grid grid-cols-[var(--size-settings-field)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number} data-phone-thread-unread={row.unread ? (asking ? "asking" : "true") : undefined}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
       {row.unread ? <StatusMark mark={asking ? "turn" : "unread"} className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-settings-field)_/_2)] left-sm -translate-x-1/2 -translate-y-1/2" /> : null}
-      <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>
+      {row.automation !== undefined
+        ? <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-subtle-foreground"><RepeatIcon className="size-(--size-icon)" /></span>
+        : <span aria-hidden="true" className="pointer-events-none relative flex size-(--size-settings-field) items-center justify-center rounded-md bg-secondary text-caption font-semibold text-subtle-foreground">{t("desk.list.me")}</span>}
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
-          <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>
-          <span className="text-caption text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+          {row.automation !== undefined
+            ? <b className="min-w-0 truncate text-body font-semibold text-foreground" data-phone-thread-automation="true">{row.automation}</b>
+            : <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>}
+          <span className="shrink-0 text-caption text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
         </div>
         <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-subhead text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
         {row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}

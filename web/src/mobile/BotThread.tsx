@@ -145,7 +145,7 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
   const connected = usePhone((s) => s.connected);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
-      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} />
+      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} automation={page.row.automation} />
       {olderMore && items.length > 0 ? (
         <div className="flex flex-col items-center gap-xs">
           <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
@@ -168,10 +168,17 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
 
 /** The operator's words: a bubble at the right, its files by name, its time under it. */
 /** `truncated`: the words were cut on the computer to fit the phone, as the agent conversation cuts a long message. */
-function Mine({ text, truncated = false, files, at }: { text: string; truncated?: boolean; files: string[]; at: number }) {
+/** The operator's post, or the first post an automation wrote, which names it above its words (PRD bot-automation B9, B20). */
+function Mine({ text, truncated = false, files, at, automation }: { text: string; truncated?: boolean; files: string[]; at: number; automation?: string }) {
   const { t, i18n } = useInterfaceTranslation();
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
+      {automation !== undefined ? (
+        <span className="flex max-w-5/6 min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-phone-bot-automation-post="true">
+          <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+          <span className="min-w-0 truncate font-medium text-foreground">{automation}</span>
+        </span>
+      ) : null}
       <p className={OPERATOR_BUBBLE}>{text}</p>
       {truncated ? <p className="text-caption text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
