@@ -96,7 +96,7 @@ describe("RailLetter", () => {
     const node = host.querySelector<HTMLElement>("[data-conversation-letter]")!;
     expect(node.dataset.railMark).toBe("letter");
     expect(node.dataset.conversationLetter).toBe("received");
-    expect(node.textContent).toMatch(/^←release-checkReport\d\d:\d\d1\.3\.1을 다시 빌드해 서명했어요\.$/);
+    expect(node.textContent).toMatch(/^release-checkReport\d\d:\d\d1\.3\.1을 다시 빌드해 서명했어요\.$/);
     expect(host.querySelector("[data-letter-text]")).toBeNull();
     // The press on the node opens the letter; its accessible name says whose letter it is.
     const press = node.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
@@ -112,7 +112,7 @@ describe("RailLetter", () => {
     expect(open.querySelector("[data-letter-peer]")?.textContent).toBe("release-check");
   });
 
-  it("names neither the arrow nor the sender in its sender's own message", async () => {
+  it("does not name its sender in its sender's own message", async () => {
     const host = await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={RAIL_ALONE} name={false} />);
     expect(host.querySelector("[data-letter-peer]")).toBeNull();
     expect(host.querySelector("[data-conversation-letter]")?.textContent).toBe("Report1.3.1을 다시 빌드해 서명했어요.");

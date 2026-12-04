@@ -140,10 +140,10 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }
 
 /**
  * A letter as a step on the rail (option B): its envelope, the other session (`name`, the screen's own chip, or the name
- * the record wrote) after an arrow, → when the session sent it and ← when it got it, its kind, when it came (`at`) and a
+ * the record wrote), after → when the session sent it (the envelope alone says a letter came), its kind, when it came (`at`) and a
  * screen's own word (`trail`, Desk's `읽음`), then its first line, two lines at most; pressed, the whole letter stands
  * there, selectable, and folds again on the next press. `name={false}` says the message it stands in is already its
- * sender's, so neither the arrow nor the name repeats it (operator 2026-12-04); a press on the name goes to that session.
+ * sender's, so the name does not repeat it (operator 2026-12-04); a press on the name goes to that session.
  */
 export function RailLetter({ letter, open, onToggle, link, name, at = null, trail }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -155,7 +155,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
       <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 flex-col group-hover/letter:text-subtle-foreground">
         <p className="flex min-w-0 items-baseline gap-xs">
-          {name === false ? null : <span aria-hidden="true" className="shrink-0">{letter.direction === "sent" ? "→" : "←"}</span>}
+          {name === false || letter.direction !== "sent" ? null : <span aria-hidden="true" className="shrink-0">→</span>}
           {shown ? <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-letter-peer="true">{shown}</span> : null}
           <span className="shrink-0 rounded-xs border border-border px-xs text-micro text-subtle-foreground">{t(letter.kind ? LETTER_KIND_WORD[letter.kind] : "conversation.letter.kind.letter")}</span>
           {at === null ? null : <ThreadClock at={at} />}
