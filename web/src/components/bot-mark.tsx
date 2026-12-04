@@ -7,7 +7,8 @@ import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, ty
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
-import type { DeskAttachment } from "../snapshot";
+import type { DeskAttachment, RowMark } from "../snapshot";
+import { markLook } from "./status-mark";
 
 /**
  * `large` is the head of a bot's settings window, `app` the phone bot tab's
@@ -141,8 +142,21 @@ export function MyFace({ className }: { className?: string }) {
 /**
  * A bot's dot on its face's upper-right corner (PRD Hide Bot 2 B2; operator 2026-12-03): orange while a line of its
  * threads stands in 내 차례, blue while a reply is unread; in a ring of the ground under it so it reads on any face.
- * The sidebar's tile and a room's unread post wear the same one.
+ * The sidebar's tile and a room's unread post wear the same one. Given a `mark` instead, the core's status mark of a
+ * thread the face stands for (a reply bar's, operator 2026-12-04) in the same place and size, in that mark's own
+ * colour and breath (`markLook`), dimmed when `read`; none for a thread at rest, whose mark is no dot.
  */
-export function BotDot({ dot, className, ...data }: { dot: "turn" | "unread"; className?: string } & Record<`data-${string}`, string | undefined>) {
-  return <span aria-hidden="true" data-bot-dot={dot} {...data} className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : "bg-agent-working", className)} />;
+export function BotDot({ dot, mark, read = false, className, ...data }: ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>) {
+  const look = mark === undefined ? null : markLook(mark);
+  if (mark !== undefined && (look === null || !look.filled)) return null;
+  return (
+    <span aria-hidden="true" data-bot-dot={dot ?? "mark"} data-mark={mark} data-mark-read={read ? "true" : undefined} {...data}
+      className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-agent-working" : "bg-background", read && "opacity-(--opacity-read-turn)", className)}>
+      {look ? (
+        <svg viewBox="0 0 12 12" className="block size-full">
+          <circle cx="6" cy="6" r="6" className={cn("status-mark-circle", look.working && "motion-safe:animate-working-pulse", look.className)} />
+        </svg>
+      ) : null}
+    </span>
+  );
 }

@@ -51,11 +51,16 @@ const LOOKS: Record<Exclude<RowMark, "unknown" | "asleep">, { filled: boolean; c
   quiet: { filled: false, className: MARK_RESTING },
 };
 
+/** The circle a mark is drawn as, its fill, colour and breath; none for a mark that is no circle (unknown, asleep, none). */
+export function markLook(mark: RowMark | null): { filled: boolean; className: string; working: boolean } | null {
+  return mark === null || mark === "unknown" || mark === "asleep" ? null : { ...LOOKS[mark], working: mark === "going" };
+}
+
 /** `human` draws the turn on the row that declared a step only a person can take, whatever its own mark but an unknown one (PRD ask-human B14). */
 export function StatusMark({ mark, label, read = false, human = false, className, ...rest }: { mark: RowMark | null; label?: string; read?: boolean; human?: boolean } & HTMLAttributes<HTMLSpanElement>) {
   const person = human && mark !== null && mark !== "unknown";
   const drawn = person ? "turn" : mark;
-  const look = drawn === null || drawn === "unknown" || drawn === "asleep" ? null : LOOKS[drawn];
+  const look = markLook(drawn);
   const shape = (
     <span
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
@@ -67,7 +72,7 @@ export function StatusMark({ mark, label, read = false, human = false, className
     >
       {look ? (
         <svg viewBox="0 0 12 12" className="size-full">
-          <MarkCircle filled={look.filled} working={drawn === "going"} className={look.className} />
+          <MarkCircle filled={look.filled} working={look.working} className={look.className} />
         </svg>
       ) : drawn === "asleep" ? (
         <MoonIcon className="size-full text-muted-foreground" />
