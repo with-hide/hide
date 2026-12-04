@@ -24,6 +24,7 @@ import { rowProjectNames, type ListedProjects, type NamedProject } from "../../d
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";

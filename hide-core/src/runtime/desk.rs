@@ -63,7 +63,7 @@ use seat::EndCause;
 use seat::{SeatOrder, SeatReport, TurnEnd, TurnOutcome};
 use worker::{Order, Report};
 
-/// A post's facts besides its words, as `desk_thread_place` makes its
+/// A post's facts besides its words, as `desk_thread_from_post` makes its
 /// thread from them.
 struct Post<'a> {
     bot: &'a str,
@@ -1132,7 +1132,7 @@ impl Runtime {
     ) -> Result<u64, &'static str> {
         let bot = self.desk.bots.live(bot)?.id.clone();
         let selection = self.desk_selection(&bot).clone();
-        let thread = self.desk_thread_place(Post {
+        let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             text,
             mentions,
@@ -1180,7 +1180,7 @@ impl Runtime {
         ) {
             return Err("desk_agent_missing");
         }
-        let thread = self.desk_thread_place(Post {
+        let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             text: &post.task,
             mentions: post.project.into_iter().collect(),
@@ -1260,7 +1260,7 @@ impl Runtime {
 
     /// A new thread in `post.bot`'s room whose first message waits for its
     /// seat, the one place a thread is made from a post.
-    fn desk_thread_place(&mut self, post: Post<'_>) -> Result<u64, &'static str> {
+    fn desk_thread_from_post(&mut self, post: Post<'_>) -> Result<u64, &'static str> {
         let Post {
             bot,
             text,
