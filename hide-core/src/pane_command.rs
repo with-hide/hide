@@ -287,13 +287,14 @@ pub struct PaneRead {
     /// Whether the engine cut the answer short.
     pub truncated: bool,
     /// What the pane's agent itself drew in its empty input box, which
-    /// `text` shows as the screen does: the next prompt it suggests (Claude
-    /// Code dim, Grok italic) or its placeholder (Codex's `Ask Codex to do
-    /// anything`), as its composer declaration reads it. Nobody typed it.
-    /// Absent when the box holds typed text or nothing, when the pane's agent
-    /// declares no composer, and when its screen could not be read; a read
-    /// with styling (`--format ansi`) never carries it, since the style is in
-    /// its text.
+    /// `text` shows as the screen does: a placeholder its composer
+    /// declaration names, such as the next prompt Claude Code (dim) or Grok
+    /// (italic) suggests, or Codex's `Ask Codex to do anything`. Nobody typed
+    /// it. Absent when the box holds typed text or nothing, when the pane's
+    /// agent declares no composer, when its screen could not be read whole,
+    /// and when `text`, read a moment before the screen, does not show it; a
+    /// read with styling (`--format ansi`) never carries it, since the style
+    /// is in its text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<String>,
 }
@@ -557,9 +558,12 @@ impl Prepared {
                     .map_err(|error| failed("read", &raw, &error, "pane_unavailable"))?;
                 // Plain text drops the style that tells an agent's suggestion
                 // from typed text, so it is named apart (operator report 2026-12-04).
+                // It comes from a second read of the screen, so it is named
+                // only where the text read first shows it too.
                 let suggestion = agent_kind
                     .as_deref()
-                    .and_then(|kind| crate::delivery::composer::drawn(engine, &raw, kind));
+                    .and_then(|kind| crate::delivery::composer::drawn(engine, &raw, kind))
+                    .filter(|drawn| drawn.lines().all(|line| read.text.contains(line)));
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
@@ -1027,12 +1031,16 @@ mod tests {
         "../../hide-agent-adapter/tests/fixtures/composer/claude-2.1.332-suggest-1-typed.ansi"
     );
 
-    /// `hide pane read` of a Claude Code pane whose screen is `screen`, the
-    /// pane's agent known as `kind`: the answer as the command line gets it.
-    fn read(screen: &'static str, kind: Option<&str>) -> Value {
+    /// The pane's recent text as `hide pane read` prints it.
+    const SUGGESTED_TEXT: &str = "● 보고서를 다 썼습니다.\n\n❯ CI 결과 알려줘\n";
+
+    /// `hide pane read` of a Claude Code pane whose screen is `screen` and
+    /// whose recent text, read just before it, is `text`, the pane's agent
+    /// known as `kind`: the answer as the command line gets it.
+    fn read(text: &'static str, screen: &'static str, kind: Option<&str>) -> Value {
         let engine = crate::engine::fake::FakeEngine::start(move |method, _| match method {
             "read_pane" => crate::engine::fake::reply(crate::engine::PaneText {
-                text: "● 보고서를 다 썼습니다.\n\n❯ CI 결과 알려줘\n".to_owned(),
+                text: text.to_owned(),
                 truncated: false,
             }),
             "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
@@ -1064,21 +1072,21 @@ mod tests {
     /// typed words, so a read names what the agent drew in its own empty
     /// composer apart, by its composer declaration, and the screen's text
     /// stays as it is; typed words, and a pane whose agent is not known,
-    /// name none.
+    /// name none, nor does a suggestion the screen drew after the text was
+    /// read, which the printed text does not show.
     #[test]
     fn a_read_names_the_suggestion_an_agent_drew_in_its_empty_composer() {
-        let suggested = read(CLAUDE_SUGGESTED, Some("claude"));
+        let suggested = read(SUGGESTED_TEXT, CLAUDE_SUGGESTED, Some("claude"));
         assert_eq!(suggested["suggestion"], "CI 결과 알려줘");
-        assert_eq!(
-            suggested["text"],
-            "● 보고서를 다 썼습니다.\n\n❯ CI 결과 알려줘\n"
-        );
-        assert!(
-            read(CLAUDE_TYPED, Some("claude"))
-                .get("suggestion")
-                .is_none()
-        );
-        assert!(read(CLAUDE_SUGGESTED, None).get("suggestion").is_none());
+        assert_eq!(suggested["text"], SUGGESTED_TEXT);
+        let named = |text, screen, kind| read(text, screen, kind).get("suggestion").is_some();
+        assert!(!named(SUGGESTED_TEXT, CLAUDE_TYPED, Some("claude")));
+        assert!(!named(SUGGESTED_TEXT, CLAUDE_SUGGESTED, None));
+        assert!(!named(
+            "● 보고서를 다 썼습니다.\n\n❯ \n",
+            CLAUDE_SUGGESTED,
+            Some("claude")
+        ));
     }
 
     /// Operator 2026-12-04: a Hide Bot's answered line says typed words as

@@ -349,11 +349,22 @@ pub(crate) fn left(
 
 /// What the agent of `kind` drew in `pane`'s empty composer itself
 /// (`Composer::drawn`), for a read of the pane to name apart from typed text:
-/// none when the composer holds anything else, and none when the screen
-/// cannot be read whole, which the read then answers without.
+/// none when the composer holds anything else or `kind` declares no
+/// composer, and none when the screen cannot be read whole, which is logged
+/// and the read then answers without.
 pub(crate) fn drawn(engine: &dyn Engine, pane: &str, kind: &str) -> Option<String> {
-    let (composer, screen) = read(engine, pane, kind).ok()?;
-    composer.drawn(&screen)
+    let composer = hide_agent_adapter::adapter(kind).and_then(|row| row.composer.supported())?;
+    match engine.read_screen(Wait::Small(READ_TIMEOUT), pane) {
+        Ok(screen) if !screen.truncated => composer.drawn(&screen.text),
+        unread => {
+            crate::diagnostic!(json!({
+                "component": "delivery", "kind": "pane_read.suggestion_unread",
+                "pane_id": pane, "agent": kind,
+                "reason": if unread.is_ok() { "truncated" } else { "read_failed" },
+            }));
+            None
+        }
+    }
 }
 
 /// The declaration of `kind`'s composer and `pane`'s visible screen read
