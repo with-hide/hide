@@ -128,6 +128,7 @@ It keeps checkouts with no creation owner in the window's snapshot, including ex
 The project group is absent when there is no front project or no eligible row.
 `명령` offers `새 세션`.
 There is one list and a typed query replaces its empty groups.
+The empty list sets the height of both columns up to the scroll limit, leaving 6 px between its last row and the footer.
 
 ### The detail
 
@@ -135,7 +136,7 @@ The highlighted row says what it is with the facts the snapshot carries and no o
 A pull request or an issue with sessions in the link record adds the count the record summary carries (PRD link-graph B35).
 Under `관계` it shows the highlighted item’s related issues and checkouts, including their PRs and session lineage, when it has more than itself.
 The thread preview shows its first post, last available reply line and reply and session counts.
-The footer line says what ↵ does.
+The footer line says what ↵ does and has 6 px of padding above and below its key hints.
 
 ### GitHub
 

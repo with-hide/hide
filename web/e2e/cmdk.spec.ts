@@ -381,6 +381,13 @@ test("⌘K keeps branch visits under Continue across restart and opens a saved b
     const previous = recent.locator(`[data-palette-row="checkout:${fixture}"]`);
     await expect(previous).toContainText("main");
     await expect(previous.locator("[data-palette-enter]")).toBeAttached();
+    const lastCommand = page.locator('[data-palette-group="commands"] [data-palette-row]').last();
+    const footer = page.locator('[data-palette="Search"] [data-palette-footer]');
+    await expect(lastCommand).toBeInViewport();
+    const [commandBox, footerBox] = await Promise.all([lastCommand.boundingBox(), footer.boundingBox()]);
+    expect(footerBox!.y - (commandBox!.y + commandBox!.height)).toBeCloseTo(6, 0);
+    await expect(footer).toHaveCSS("padding-top", "6px");
+    await expect(footer).toHaveCSS("padding-bottom", "6px");
     await screenshot(page, "cmdk-continue");
 
     // B11: a typed query hides Recent, and clearing it brings it back.

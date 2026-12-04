@@ -259,9 +259,12 @@ export function SearchPalette({ actions }: { actions: Actions }) {
           />
           <div className={cn(
             "flex min-h-0",
-            detailVisible && (trimmed ? "h-(--size-search-sheet-h)" : "min-h-[min(var(--size-search-sheet-h),70dvh)] max-h-[70dvh]"),
+            trimmed ? detailVisible && "h-(--size-search-sheet-h)" : "max-h-[min(var(--size-search-sheet-h),70dvh)] [&>aside]:[contain:size]",
           )}>
-            <CommandList className={detailVisible ? "max-h-[none] w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1"} data-palette-list="true">
+            <CommandList className={cn(
+              "pb-[calc(var(--spacing-xs)+var(--spacing-xxs))]",
+              detailVisible ? "max-h-[none] w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1",
+            )} data-palette-list="true">
               {sections.length === 0 ? <div className="px-md py-sm text-caption text-muted-foreground" data-palette-state="no-match">{t("search.noMatch")}</div> : null}
               {sections.map((section) => {
                 const chips = !trimmed && section.group.id === "bots";
@@ -287,7 +290,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
             </CommandList>
             {detailVisible ? <DetailPane detail={detail} entry={selectedEntry} githubRow={selected === GITHUB_ROW_ID ? row : null} query={trimmed} links={linkSummaries} summaries={summaries} onRecord={(session) => { close(); actions.openSessionRecord(session); }} /> : null}
           </div>
-          <div className="flex items-center gap-md border-t border-border px-md py-xxs text-caption text-muted-foreground" data-palette-footer="true">
+          <div className="flex items-center gap-md border-t border-border px-md py-[calc(var(--spacing-xs)+var(--spacing-xxs))] text-caption text-muted-foreground" data-palette-footer="true">
             <span className="flex items-center gap-xxs"><Kbd>↑</Kbd><Kbd>↓</Kbd> {t("search.navigate")}</span>
             <span className="flex items-center gap-xxs"><Kbd>↵</Kbd> {sessionOnDesk ? t("search.openBesideDesk") : t("common.open")}</span>
             {sessionOnDesk ? <span className="flex items-center gap-xxs" data-palette-hint="tab"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.openSessionTab")}</span> : null}
