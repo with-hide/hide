@@ -100,18 +100,21 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   expect(document.querySelector('[data-desk-session-card="w1:p3"]')?.textContent).toContain("노트 정리하는 중");
 });
 
-// Review of mission-124 polish round 2: over its pane, a session a bot's thread started reads that bot as the writer
-// of the task it handed even once its card is past the snapshot's newest cards, by the thread its row is the work of;
-// an ordinary session's first words stay mine.
-it("writes the task a bot's thread handed a session as that bot's past the cards, by the thread its row is the work of, and an ordinary session's as mine", async () => {
+// Review of mission-124 polish rounds 2 and 3: over its pane, a session a bot's thread started reads that bot as the
+// writer of the task it handed past the snapshot's cards and thread rows, by the thread the core names on the open
+// session's card; an ordinary session's first words stay mine.
+it("writes the task a bot's thread handed a session as that bot's past every cap, by the thread the core names on its card, and an ordinary session's as mine", async () => {
   const bots = [{ id: "b2", name: "배포 점검", default: false, look: { animal: "penguin", color: "teal" }, photo: null }];
   // The thread's request as the session reader writes a doorbell's line, `🦉 hide:thread:15 요청: …` (hide-session).
   const bell = { sessionUpdate: "user_message_chunk", messageId: "bell", content: { type: "text", text: "🦉 hide:thread:15 요청: 첫 줄을 한 번 더 알려 줘" }, _meta: { hide: { origin: "letter", from: "hide:thread:15", kind: "request", summary: "첫 줄을 한 번 더 알려 줘" } } };
   const tail = { ...section.tail!, updates: [...section.tail!.updates, bell, { sessionUpdate: "agent_message_chunk", messageId: "a2", content: { type: "text", text: "알려 드릴게요" } }] };
-  const draw = async (agent: AgentRow) => {
+  const named = (thread: number | null, bot: string | null) => ({ id: "pane:w1:p2", pane_id: "w1:p2", thread, bot, title: "readme", agent_kind: "codex" }) as unknown as DeskJob;
+  const draw = async (card: DeskJob) => {
+    // Neither the newest cards nor the thread rows hold it: only the open session's card names its thread.
     useShellStore.setState({
-      connection: "live", agents: [agent], deskJobs: null, sessionThread: { ...section, tail }, sessionThreadHistory: { generation: 1, pages: [] },
-      desk: { bots } as never, deskThreads: { rows: [{ number: 15, bot: "b2" }], live_rows: [] } as never,
+      connection: "live", agents: [row(null)], deskJobs: { jobs: [], workers: [], named: [card], records: [], moved: [], glance: { sessions: [], views: [] } } as never,
+      sessionThread: { ...section, tail }, sessionThreadHistory: { generation: 1, pages: [] },
+      desk: { bots } as never, deskThreads: { rows: [], live_rows: [] } as never,
     });
     const container = document.createElement("div");
     document.body.append(container);
@@ -122,9 +125,9 @@ it("writes the task a bot's thread handed a session as that bot's past the cards
     return Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((one) => !one.dataset.deskMessageGrouped)
       .map((one) => [one.dataset.deskMessage, one.querySelector("[data-desk-message-head] b")?.textContent]);
   };
-  // The handed task and the thread's later request are both the bot's.
-  expect(await draw({ ...row(null), bot_thread: 15, lineage_parent_pane_id: null } as AgentRow)).toEqual([["bot", "배포 점검"], ["agent", "Codex"], ["bot", "배포 점검"], ["agent", "Codex"]]);
+  // The handed task is the bot's, and so is the thread's later request, by the thread its card names.
+  expect(await draw(named(15, "b2"))).toEqual([["bot", "배포 점검"], ["agent", "Codex"], ["bot", "배포 점검"], ["agent", "Codex"]]);
   document.body.innerHTML = "";
-  // An ordinary session's first words are mine; the thread's request is still its bot's, read by its sender.
-  expect((await draw(row(null)))[0]![0]).toBe("me");
+  // An ordinary session's card names no thread: its first words are mine.
+  expect((await draw(named(null, null)))[0]![0]).toBe("me");
 });

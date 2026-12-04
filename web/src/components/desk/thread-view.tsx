@@ -220,8 +220,10 @@ function RowBody({ row, writer, words, lit, found, actions, open, onToggle, foot
       return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} />;
     case "letter": {
       const peer = row.letter.peer;
-      // A bot's thread is no session to go to: its band names the bot, as its message does.
-      const name = writer?.sender.kind === "bot" ? <span className="text-terminal-letter-text">{writer.sender.bot.name}</span>
+      // A received letter's message is its sender's (`letterWriter`), whose head already names it: the band says its
+      // kind and first line alone (operator 2026-12-04). A sent letter, and one whose sender this window cannot name,
+      // still name the other session on the band.
+      const name = row.letter.direction === "received" && (writer?.sender.kind === "bot" || writer?.sender.kind === "session") ? false
         : peer ? <SessionChip session={peer} look="band" onPress={() => actions.onSession(peer)} /> : undefined;
       return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={name} />;
     }

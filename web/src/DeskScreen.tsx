@@ -1274,7 +1274,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
   const job = useMemo(() => recordCard(record), [record]);
   // The bot that handed it its task, by its card, the snapshot's or its thread page's, else its thread's row; the
   // record's own card names no bot.
-  const handedBy = useShellStore((s) => handingCard(record.pane_id, s.deskJobs?.jobs, thread));
+  const handedBy = useShellStore((s) => handingCard(record.pane_id, s.deskJobs, thread));
   const node = useShellStore((s) => localDeviceId(s.rest));
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const workspaces = useShellStore((s) => s.rest?.navigator?.workspaces);
@@ -1357,7 +1357,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
   const job = listed ?? thread?.cards.find((one) => one.pane_id === paneId) ?? null;
   const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false) || (thread?.cards.some((one) => one.pane_id === paneId) ?? false);
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
-  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs?.jobs, thread, row, s.deskThreads));
+  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs, thread));
   const pane = useShellStore((s) => paneRowOf(s.rest, paneId));
   const checkoutPath = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
   // The session's own folder and machine, where its relative paths are read.

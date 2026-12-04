@@ -161,11 +161,18 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
     ["agent", "Claude Code"],
     ["me", "Me"], ["agent", "Claude Code"],
   ]);
-  // The bot's own face stands beside what it wrote, and its letter's band names it rather than the thread's identity.
+  // The bot's own face stands beside what it wrote, and the thread's identity is never drawn.
   expect(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]')).toHaveLength(2);
   expect(container.textContent).not.toContain("hide:thread:2");
   expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
-  expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter]')?.textContent).toContain("지금 볼게요");
+  // Operator 2026-12-04: a received letter's band, in its sender's message, says its kind and line without the sender's
+  // name again; the letter the session sent still names whom it went to.
+  const band = (message: string) => Array.from(container.querySelectorAll(`[data-desk-message="${message}"] [data-conversation-letter]`))
+    .map((one) => one.querySelector("[data-letter-peer]")?.textContent ?? null);
+  expect(band("bot")).toEqual([null]);
+  expect(band("session")).toEqual([null]);
+  expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
+  expect(band("agent")).toEqual(["리뷰어"]);
 });
 
 // Review of mission-124 polish: a writer is told apart by who it is, and a held window is read for what it holds.
