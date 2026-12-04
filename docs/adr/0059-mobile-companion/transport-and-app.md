@@ -29,6 +29,7 @@ The relay keys are made when Mobile starts using the relay, and decoded once per
 
 The default transport is `mobile/relay.rs`: one outbound WebSocket to `wss://relay.withhide.dev/ws`, with the validated `HIDE_RELAY_URL` override for tests and development (plaintext `ws` is loopback-only).
 The supervisor owns that socket and at most eight phone tasks; the link ends once its last phone task has closed and the roads are no longer wanted (the QR window closed with no phone paired, the last phone removed), and closing the move gate or shutting down cancels it and joins its phone tasks.
+The relay state the shell reads is the link's own (off, connecting, connected, retrying, refused, or keys that could not be made), never whether it is wanted: a link decides to end and turns off under the one lock a QR request reads (`Mobile::release_relay`), so a QR window opened again while the link it kept up still runs gets its code on that link.
 Each peer has eight inbound frames, and the link has a shared 32-frame outbound queue; a full queue closes the affected peer with a content-free diagnostic.
 Encrypted data and its routing close share that queue so the final refusal always precedes close.
 Admission and sends have ten-second deadlines; each phone has one ten-second budget from arrival through Noise and its first credential message, and an unauthenticated connection never takes a paired-phone slot.

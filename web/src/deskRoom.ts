@@ -254,16 +254,6 @@ export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
 }
 
 /**
- * `‹` or Escape: one step back to where the right side came from (PRD Hide Bot 2 D-28, B24): a quick view to the thread
- * whose chip opened it, a session tab to its thread's replies, a thread or a session beside the room to 개요.
- */
-export function stepBack(room: DeskRoomWindow): DeskRoomWindow {
-  if (room.session !== null && room.thread !== null) return openThread(room, room.thread);
-  if (room.session !== null && room.from !== null) return openThread(room, room.from);
-  return closeSession(room);
-}
-
-/**
  * The room left for another screen: the session beside Desk stays for the
  * operator's return, as the desks keep their tabs, and every desk, which
  * floats over the room, is folded (operator decision 2026-11-27); a

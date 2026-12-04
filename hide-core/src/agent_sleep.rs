@@ -516,6 +516,7 @@ impl SleepRecord {
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
             agent_status: crate::agent_state::agent_turn::Screen::slept(self.completed),
+            inferred_blocker: false,
             agent_session: self
                 .session_id
                 .clone()

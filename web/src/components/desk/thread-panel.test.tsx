@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { installKeyboard } from "../../keyboard";
+import { createActions } from "../../actions";
 import { Blob as NodeBlob } from "node:buffer";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -1882,13 +1884,13 @@ it("folds several questions to 확인할 것 N and the first, unfolds them under
   expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
 });
 
-it("folds the unfolded question list on Esc before Esc reaches the panel it stands in", async () => {
+it("folds the unfolded question list on Esc before Esc reaches what is under it", async () => {
   const asks: AskLine[] = [
     { id: "missed-1-0", text: "다크도 찍을지", at_unix_ms: 1_500 },
     { id: "missed-2-0", text: "본인 확인을 직접 해 줄 수 있는지", at_unix_ms: 2_500 },
   ];
-  const panel = vi.fn();
-  const pop = useUiStore.getState().pushEscape(panel);
+  const under = vi.fn();
+  const pop = useUiStore.getState().pushEscape(under);
   try {
     const { container } = await mount(job, null, { asks });
     await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
@@ -1898,9 +1900,9 @@ it("folds the unfolded question list on Esc before Esc reaches the panel it stan
     // Esc runs the innermost layer, as keyboard.ts does.
     await act(async () => useUiStore.getState().escapeLayers.at(-1)!());
     expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
-    expect(panel).not.toHaveBeenCalled();
-    // Folded, the next Esc is the panel's again.
-    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(panel);
+    expect(under).not.toHaveBeenCalled();
+    // Folded, the next Esc is the layer's under it again.
+    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(under);
   } finally {
     pop();
   }
@@ -2242,21 +2244,35 @@ it("draws no working line and no ■ while the agent rests and its row waits on 
   expect(container.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
-// Mission-115 (stop-sync): Esc in the conversation's box stops the turn as ■ does while the agent works, and does
-// nothing new at rest or while it asks, where Escape keeps closing the session beside Desk.
-it("stops the turn with Esc in the box while the agent works, and leaves Esc alone at rest and while it asks", async () => {
+// Mission-115 (stop-sync), operator decision 2026-12-04: Escape is ■'s press while the agent works and nothing at rest or
+// while it asks. Beside Desk it reaches ■ from anywhere on the screen, through the shell's one Escape owner; over a pane,
+// whose screen holds other agents' terminals, only from the box.
+it.each(["desk", "workspace"] as const)("stops the turn with Escape as ■ does while the agent works, and does nothing at rest or while it asks (%s)", async (screen) => {
+  await act(async () => useUiStore.setState({ screen: { kind: screen }, escapeLayers: [], escapeStops: [] }));
   const { actions, box } = await mount();
-  // The shell's one Escape owner answers the innermost layer first (`keyboard.ts`), as it is called here.
-  const esc = async () => act(async () => { box().focus(); useUiStore.getState().escapeLayers.at(-1)?.(); });
-  await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
-  await esc();
-  expect(actions.interruptThread).not.toHaveBeenCalled();
-  await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
-  await esc();
-  expect(actions.interruptThread).not.toHaveBeenCalled();
-  await act(async () => useShellStore.setState({ agents: [workingRow()] }));
-  await esc();
-  expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
+  const remove = installKeyboard(createActions(() => true));
+  // The box's focus is drawn before the press, as a person's is.
+  const esc = async (from: HTMLElement) => {
+    await act(async () => from.focus());
+    await act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  };
+  try {
+    await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
+    await esc(box());
+    await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
+    await esc(box());
+    expect(actions.interruptThread).not.toHaveBeenCalled();
+    await act(async () => useShellStore.setState({ agents: [workingRow()] }));
+    await act(async () => box().blur());
+    await esc(document.body);
+    expect(actions.interruptThread).toHaveBeenCalledTimes(screen === "desk" ? 1 : 0);
+    if (screen === "workspace") {
+      await esc(box());
+      expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
+    }
+  } finally {
+    remove();
+  }
 });
 
 // CR-08/F9: a lost stop answer must recover like another accepted command,

@@ -8,9 +8,9 @@ import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
-import type { OwnGroups, OwnLines } from "./protocol";
+import type { NoticeStanding, OwnGroups, OwnKnown, OwnLines } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, sameKey, type OwnListed } from "./protocol";
+import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
@@ -302,6 +302,10 @@ type PhoneState = {
   missionAsks: string[];
   /** The group each kind of own line stands in, the computer's core's (`own_groups` on its frames; an older computer's frames carry none and count every one in 내 차례). */
   ownLineGroups: OwnGroups;
+  /** Each own kind's lines as its frames told them, whole or not, for what closes a notice and what the icon counts (mission-126). */
+  ownKnown: OwnKnown;
+  /** This computer's notices to this app that still stand, as its last `notice_state` frame said; null from a computer that says none. */
+  noticeStanding: NoticeStanding | null;
   /** The computer could not read its automation list and set it aside: one line above the list. */
   automationsUnreadable: boolean;
   /** The automation whose page is open on the automations tab. */
@@ -413,6 +417,8 @@ const initial: PhoneState = {
   automationLooks: [],
   missionAsks: [],
   ownLineGroups: LEGACY_OWN_GROUPS,
+  ownKnown: {},
+  noticeStanding: null,
   automationsUnreadable: false,
   automationOpen: null,
   bots: null,
@@ -506,6 +512,9 @@ export function applyFrame(frame: ServerFrame): void {
     case "meta":
       patch({ otherPhones: frame.other_phones, otherMachines: frame.machines ?? [] });
       return;
+    case "notice_state":
+      patch({ noticeStanding: { tags: frame.tags, complete: frame.complete } });
+      return;
     case "agents":
       patch({
         groups: frame.groups,
@@ -526,6 +535,7 @@ export function applyFrame(frame: ServerFrame): void {
         missionsOmitted: frame.omitted ?? 0,
         missionAsks: frame.asks ?? [],
         ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
+        ownKnown: withOwnFrame(state.ownKnown, frame),
         // A mission that left the record takes its page and its draft with it.
         missionOpen: state.missionOpen && listed.has(state.missionOpen) ? state.missionOpen : null,
         missionDrafts: Object.fromEntries(Object.entries(state.missionDrafts).filter(([id]) => listed.has(id))),
@@ -541,6 +551,7 @@ export function applyFrame(frame: ServerFrame): void {
       patch({
         bots,
         ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
+        ownKnown: withOwnFrame(state.ownKnown, frame),
         botOpen: open,
         threadOpen: thread,
         botPage: thread !== null && state.botPage?.thread === thread ? state.botPage : null,
@@ -559,6 +570,7 @@ export function applyFrame(frame: ServerFrame): void {
         automationAsks: frame.asks ?? [],
         automationLooks: frame.looks ?? [],
         ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
+        ownKnown: withOwnFrame(state.ownKnown, frame),
         automationsUnreadable: frame.unreadable === true,
         // An automation that left the list takes its page and its line with it.
         automationOpen: state.automationOpen && listed.has(state.automationOpen) ? state.automationOpen : null,
@@ -710,12 +722,9 @@ export function openBotAsk(id: string): void {
 }
 
 /** What each kind's frame lists in 내 차례 now, for the notices that still stand (`staleTags`). */
-export function ownListed(state: Pick<PhoneState, "bots" | "missions" | "missionAsks" | "automations" | "automationAsks" | "automationLooks">): OwnListed {
-  return {
-    bot: state.bots ? (state.bots.asks ?? []).map((ask) => ask.id) : null,
-    mission: state.missions ? state.missionAsks : null,
-    automation: state.automations ? [...state.automationAsks, ...state.automationLooks] : null,
-  };
+/** The ids each own kind lists whole now, for what a notice's line closes by (`ownListedOf`). */
+export function ownListed(state: Pick<PhoneState, "ownKnown">): OwnListed {
+  return ownListedOf(state.ownKnown);
 }
 
 export function closeThread(): void {

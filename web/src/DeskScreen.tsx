@@ -655,8 +655,8 @@ function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: s
 /**
  * Desk's room with the session beside it and Desk's own desk (PRD desk-2-ui
  * B1-B26; PRD desk-own-desk B9, B13, B16, B18, B40): Escape hides the desk
- * first, then closes the session panel, each through the shell's Escape
- * owner; hiding the desk gives the keyboard back to what opened it. The desk
+ * through the shell's Escape owner, which gives the keyboard back to what
+ * opened it, and never closes the panel beside the room. The desk
  * shows while the room says so and it holds a tab or the Explorer's column.
  */
 function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: RoomActions; chat: React.ReactNode; /** The older rows the center list loaded, where an open thread past the newest finds its row. */ older: readonly DeskThreadRow[] }) {
@@ -672,8 +672,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const deskActions = useDeskPartActions(actions, room, scope);
   const shown = deskShown(place, view?.layout.display_count ?? 0);
   const side = rightSide(place, lane.glance_folded ?? false);
-  // The session beside Desk covers nothing, so it is no Escape layer: Escape closes it from the shell's Escape owner once no
-  // layer is open (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
+  // The session beside Desk covers nothing, so it is no Escape layer and Escape never closes it (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
   // covers nothing for the close chords, and ⌘W closes its tab (B6).
   useEscapeLayer(shown, () => actions.deskHideDesk(), false, true);
   // The keyboard goes back to the card or chip that opened the desk.
@@ -1020,6 +1019,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           onKeyDown={menus.onKeyDown}
           onSend={() => reply.send()}
           onStop={() => actions.deskStop(thread)}
+          escapeStops={!asks}
         >
           {blocked ? (
             <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
@@ -1217,7 +1217,7 @@ function SessionCrumb({ title, kind, pane, actions }: { title: string; kind: str
   const threads = useShellStore((s) => s.deskThreads);
   if (from !== null) {
     const row = threadRow(from, threads);
-    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.deskStepBack()} onOwnTab={() => actions.openListedAgent(pane)} />;
+    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.openDeskThread(from)} onOwnTab={() => actions.openListedAgent(pane)} />;
   }
   return <GlanceCrumb title={title} lead={kind ? <AgentMark kind={kind} /> : null} onBack={() => actions.deskGlanceBack()} />;
 }

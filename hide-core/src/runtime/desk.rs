@@ -221,8 +221,8 @@ struct Turn {
     /// The thread it answers in.
     thread: u64,
     agent: AdapterId,
-    /// The operator's message the turn answers; none for a turn Desk
-    /// started itself to tell the agent of a plain refusal.
+    /// The operator's message the turn answers, absent when Desk started it
+    /// on a session notice or to tell the agent of a plain refusal.
     message: Option<u64>,
     /// What reached the agent in place of that message's words, an answer
     /// to its question, which goes again with it if the agent never took
@@ -2337,11 +2337,13 @@ impl Runtime {
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
-        // A turn that only ran calls keeps them too, so a failed one shows what it did;
-        // one that only came with items leaves them where they stand. Where the agent
-        // compacted never makes a reply of its own: a turn that leaves none (no words,
-        // no command, no call) drops its compactions with it, as an older Hide drew it.
-        if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
+        // A successful wake with no closing words can leave its own items
+        // in the conversation without making a reply out of its activity.
+        let keep_activity = turn.message.is_some() || state != DeskReplyState::Done || turn.cut;
+        if finished_command
+            || !closing.trim().is_empty()
+            || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
+        {
             let text = closing.to_owned();
             let answered = state == DeskReplyState::Done
                 && !turn.cut
@@ -3736,6 +3738,151 @@ mod tests {
                 _ => continue,
             }
         }
+    }
+
+    #[test]
+    fn background_work_quiets_an_inferred_blocker_and_preserves_real_asks_to_both_parents() {
+        use hide_node_link::panes::HookTurn;
+
+        for (inferred, hook, session_ask, tells_parent) in [
+            (true, Some(HookTurn::Done), false, false),
+            (true, None, false, false),
+            (true, Some(HookTurn::Waiting), false, true),
+            (true, Some(HookTurn::Done), true, true),
+            (false, Some(HookTurn::Done), false, true),
+            (false, None, false, true),
+        ] {
+            assert_background_wait_notice(inferred, hook, session_ask, tells_parent);
+        }
+    }
+
+    fn assert_background_wait_notice(
+        inferred: bool,
+        hook: Option<hide_node_link::panes::HookTurn>,
+        session_ask: bool,
+        tells_parent: bool,
+    ) {
+        use crate::agent_state::agent_turn::{Hook, Record};
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = parent::tests::Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let payload: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [
+                {"id": "parent-agent", "pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "state_change_seq": 1,
+                 "lineage_session": "parent-session"},
+                {"id": "child-agent", "pane_id": "w1:p2", "agent": "claude", "agent_status": "blocked", "state_change_seq": 2}
+            ]
+        }))
+        .unwrap();
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        let mut child = payload.agents[1].clone();
+        child.inferred_blocker = inferred;
+        child.hook = Hook::reported(hook, false);
+        let record = Record::read(
+            Some(2),
+            Some(hide_session::turns::TurnEnded::Completed),
+            Vec::new(),
+        )
+        .wake(1, 0, false)
+        .awaiting_operator(session_ask);
+        child.facts = Some(crate::request_view::RowFacts {
+            end: Some(crate::labels::analysis::LabelEnd::Waiting),
+            record,
+            ..Default::default()
+        });
+
+        let list_for_pane_parent = |runtime: &mut Runtime, child| {
+            let mut row = crate::sidebar::project_agent(child).unwrap();
+            row.delegated = true;
+            row.lineage_parent_pane_id = Some("w1:p1".into());
+            runtime
+                .blocked_children
+                .observe(&mut [row], 10, &Default::default());
+            runtime.drive_blocked_notes();
+            let actor = &runtime.delivery_observations["w1:p1"].actor;
+            let ledger = runtime.delivery_state().ok();
+            runtime.cells_of(&crate::runtime::status_recipient(ledger.as_deref(), actor))
+        };
+        let list_for_bot_parent = |runtime: &mut Runtime, child| {
+            let mut row = crate::sidebar::project_agent(child).unwrap();
+            row.bot_thread = Some(1);
+            runtime.snapshot.navigator.agents = vec![row];
+            runtime.desk_note_session_asks();
+            runtime.desk_fold(1).map(|fold| fold.text)
+        };
+
+        let bot_notice = list_for_bot_parent(runtime, child.clone());
+        let pane_notices = list_for_pane_parent(runtime, child);
+        if tells_parent {
+            assert!(
+                bot_notice
+                    .unwrap()
+                    .contains("is blocked at a prompt: read it with `hide pane read w1:p2`")
+            );
+            assert_eq!(pane_notices.len(), 1);
+            assert!(pane_notices[0].line.contains("is blocked at a prompt"));
+        } else {
+            assert_eq!(bot_notice, None);
+            assert!(live(runtime).is_none(), "the bot stays at rest");
+            assert!(pane_notices.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_session_wake_with_no_closing_words_leaves_the_notice_without_a_reply() {
+        use crate::desk::thread_store::ChildEnd;
+        use std::collections::BTreeMap;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = parent::tests::Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let wake = |runtime: &mut Runtime, turn| {
+            runtime.desk_note_session_ends(BTreeMap::from([(
+                1,
+                vec![ChildEnd {
+                    agent_id: "child".into(),
+                    pane_id: "w1:p2".into(),
+                    name: "child".into(),
+                    end: crate::model::SessionEnd::Done,
+                    turn,
+                    at_ms: turn,
+                    to_draw: false,
+                }],
+            )]));
+            let tag = runtime.desk.test_seat().turn.as_ref().unwrap().tag;
+            let call = crate::desk::kept_call(
+                &json!({"toolCallId": "read", "title": "Read", "status": "completed",
+                    "rawInput": {"command": "hide pane read w1:p2"}}),
+                turn,
+            );
+            assert!(runtime.test_seat_report(SeatReport::Call { tag, call }));
+            tag
+        };
+        let finish = |runtime: &mut Runtime, tag| {
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Done,
+            });
+        };
+
+        let first = wake(runtime, 20);
+        assert_eq!(live(runtime).unwrap().lines.len(), 1);
+        finish(runtime, first);
+        assert!(matches!(
+            items(runtime).last(),
+            Some(DeskItem::SessionEnd { turn: 20, .. })
+        ));
+        assert!(runtime.desk.threads.line(1).unwrap().ends.unread.is_empty());
+        assert!(live(runtime).is_none());
+
+        let second = wake(runtime, 30);
+        said(runtime, second, "The child finished the lookup.");
+        finish(runtime, second);
+        assert!(
+            matches!(items(runtime).last(), Some(DeskItem::Reply { text, .. })
+            if text == "The child finished the lookup.")
+        );
     }
 
     /// Thread 1's conversation, its first post too, with each chip as the
