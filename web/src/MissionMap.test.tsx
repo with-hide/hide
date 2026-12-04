@@ -499,7 +499,7 @@ const line = (key: string, kind: MissionCriterion["kind"], extra: Partial<Missio
 const checker = (agent: string, state: MissionCriterion["state"] = "open", agent_id?: string) => ({ worker: { agent, model: null, effort: "high" }, state, ...(agent_id ? { agent_id } : {}) });
 const card = (map: { q: (selector: string) => HTMLElement | null }, key: string) => map.q(`[data-mission-node="${key}"]`)!;
 
-it("draws each card as its mark and title, Hide's mark when Hide changed it, its worker's mark, model and time on their own row, and under a hairline its branch line and `!` with who looks, and nothing else the panel carries (PRD mission-node-simple B1-B3, D-07; PRD mission-destination D-51, D-52, B54, B55, B60)", async () => {
+it("draws each card as its border and title, Hide's mark when Hide changed it, its worker's mark, model and time on their own row, and under a hairline its branch line and `!` with who looks, and nothing else the panel carries (PRD mission-node-simple B1-B3, D-07; PRD mission-destination D-51, D-52, B54, B55, B60)", async () => {
   const nodes = [
     node("core", { title: "제안 core: 기록·공책·점수·반영", status: "working", pr: 1704, prs: [{ number: 1703, state: "merged", url: null }, { number: 1704, state: "mergeable", url: null }], criteria: [line("c1", "own", { state: "pass" }), line("ci", "ci")], criteria_met: 1, criteria_skipped: 0, worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false }, line: "replay 19/31", reopened: 1, change: "split in two" }),
     node("raised", { status: "working", pr: 1840, pr_state: "merged", merge: { by: "conductor", state: "merged", prs: [] }, attention: { reason: "merged_unproven", pr: 1840, to: "operator", since_unix_ms: 1, choices: ["leave", "done"] } }),
@@ -525,13 +525,11 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
   const map = await mount({ items: [mission({ nodes, destination: "main" })] }, [], launches);
   try {
     expect(Object.fromEntries(nodes.map((n) => [n.key, card(map, n.key).dataset.nodeLook]))).toEqual({ core: "working", raised: "working", asked: "working", api: "done", branch: "done", outside: "external", "closed-out": "external", "merged-out": "done", "branch-out": "external", next: "waiting", sleeping: "working", ran: "done", bound: "working", "ran-unknown": "done", launched: "working", "on-branch": "working", away: "working" });
-    // One of three shapes, its word on hover and first in the card's name.
-    expect(["next", "core", "api"].map((key) => card(map, key).querySelector("[data-node-mark]")?.getAttribute("aria-label"))).toEqual(["Waiting", "In progress", "Done"]);
-    // A worker Hide put to sleep leaves its node in progress; its words name the sleep (B1), and its mark is the working grey's ring, still, since the dot breathes only while someone works the node (operator decisions 2026-11-13, 2026-12-02, 2026-12-03).
-    expect([card(map, "sleeping").dataset.nodeLook, card(map, "sleeping").querySelector("[data-node-mark]")?.getAttribute("aria-label")]).toEqual(["working", "In progress · Worker asleep"]);
-    expect(card(map, "sleeping").querySelector("[data-node-mark]")?.getAttribute("data-node-mark-pace")).toBe("waiting");
-    expect(card(map, "sleeping").querySelector("[data-node-mark] svg")?.innerHTML).not.toContain("animate-working-pulse");
-    expect(card(map, "core").querySelector("[data-node-mark] svg")?.innerHTML).toContain("animate-working-pulse");
+    // The border says the state, so no card draws a dot before its title, and nothing on the map breathes (operator decision 2026-12-04); its word comes right after the title in the card's name.
+    expect(map.q("[data-mission-node] [data-node-mark]")).toBeNull();
+    expect(["next", "core", "api"].map((key) => card(map, key).getAttribute("aria-label")?.split(" · ")[1])).toEqual(["Waiting", "In progress", "Done"]);
+    // A worker Hide put to sleep leaves its node in progress, its frame the resting one (B1).
+    expect([card(map, "sleeping").dataset.nodeLook, card(map, "sleeping").dataset.nodePace]).toEqual(["working", "waiting"]);
     // The worker has its own row under the title: its agent mark and model, the plan's marked planned, the launch's once kept (codex here, where the plan said claude); effort is the hover's (D-51).
     const worker = (key: string) => {
       const run = card(map, key).querySelector<HTMLElement>("[data-node-run]");
@@ -544,9 +542,9 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
       ["plan", "claude", "opus", "(planned)"],
       ["plan", "claude", "opus", "(planned)"],
     ]);
-    // The title row holds the mark and the title alone (D-51).
-    const titleRow = card(map, "core").querySelector("[data-node-mark]")!.parentElement!;
-    expect([...titleRow.children].map((one) => (one as HTMLElement).dataset.nodeMark !== undefined ? "mark" : (one as HTMLElement).dataset.nodeTitle ? "title" : "other")).toEqual(["mark", "title"]);
+    // The title row holds the title alone, a waiting node's mark before it (D-51; operator decision 2026-12-04).
+    const titleRow = card(map, "core").querySelector("[data-node-head]")!;
+    expect([...titleRow.children].map((one) => (one as HTMLElement).dataset.nodeTitle ? "title" : "other")).toEqual(["title"]);
     expect(card(map, "core").querySelector("[data-node-run]")?.parentElement).toBe(card(map, "core"));
     // A worker on another machine names it on a tab standing on the card's top edge at its right, never inside its worker row, beside the band at the card's left; a worker here has no corner (operator decision 2026-11-13).
     expect([card(map, "away").querySelector("[data-node-tab] [data-device-chip]")?.getAttribute("data-device-chip"), card(map, "away").querySelector("[data-node-run] [data-device-chip]"), card(map, "away").querySelector("[data-node-remote]") !== null, card(map, "core").querySelector("[data-node-tab]")]).toEqual(["mini", null, true, null]);
@@ -603,9 +601,9 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
     expect([card(map, "raised").querySelector("[data-node-attention-tag]")?.textContent, card(map, "asked").querySelector("[data-node-attention-tag]")?.textContent]).toEqual(["Needs you", "Conductor's turn"]);
     expect(card(map, "raised").dataset.nodeAttention).toBe("operator");
     expect(card(map, "raised").className).toContain("border-mission-hold");
-    expect(card(map, "raised").querySelector("[data-node-turn]")).not.toBeNull();
+    expect(card(map, "raised").hasAttribute("data-node-yours")).toBe(true);
     expect(card(map, "asked").className).not.toContain("border-mission-hold");
-    expect(card(map, "asked").querySelector("[data-node-turn]")).toBeNull();
+    expect(card(map, "asked").hasAttribute("data-node-yours")).toBe(false);
     expect(card(map, "raised").getAttribute("aria-label")).toBe(`Node raised · In progress · PR ${"#"}1840 · Where it goes: ${"#"}1840 → main · Merged · Needs a look · You · PR ${"#"}1840 merged with a finish line not passed`);
     // Hide's mark on the card it changed last, what it did and why in the name (B3).
     expect(card(map, "api").querySelector("[data-node-hide]")).not.toBeNull();
@@ -642,7 +640,7 @@ it("draws what the operator does right under the title: the gate's strip, `머�
     // Due, the destination is yellow and bold, the band says it, and the card is the operator's turn, its border and dot; ahead or merged none of it (B56).
     expect(card(map, "due").querySelector("[data-line-to]")?.className).toContain("text-mission-hold");
     expect(card(map, "ahead").querySelector("[data-line-to]")?.className).not.toContain("text-mission-hold");
-    expect(["due", "ahead", "merged", "conductor"].map((key) => [card(map, key).querySelector("[data-node-merge-turn]")?.textContent ?? null, card(map, key).querySelector("[data-node-turn]") !== null, card(map, key).className.includes("border-mission-hold")])).toEqual([["Yours to merge", true, true], [null, false, false], [null, false, false], [null, false, false]]);
+    expect(["due", "ahead", "merged", "conductor"].map((key) => [card(map, key).querySelector("[data-node-merge-turn]")?.textContent ?? null, card(map, key).hasAttribute("data-node-yours"), card(map, key).className.includes("border-mission-hold")])).toEqual([["Yours to merge", true, true], [null, false, false], [null, false, false], [null, false, false]]);
     // After the merge, the PR list's merged mark.
     expect(card(map, "merged").querySelector<HTMLElement>("[data-node-line]")?.dataset.lineMark).toBe("merged");
     // The five rows in order: title, band, worker, steps, bottom line (B54).
@@ -662,7 +660,8 @@ it("draws what the operator does right under the title: the gate's strip, `머�
   // A scope `pr` mission leaves every merge to the operator: the faint orange person on each, no band and no turn (D-35).
   const scoped = await mount({ items: [mission({ scope: "pr", destination: "main", nodes: [node("pr", { status: "working", pr: 36, pr_state: "mergeable", merge: { by: "operator", state: "ahead", prs: [36] } })] })] });
   try {
-    expect(card(scoped, "pr").querySelector("[data-node-merge-turn], [data-node-band], [data-node-turn]")).toBeNull();
+    expect(card(scoped, "pr").querySelector("[data-node-merge-turn], [data-node-band]")).toBeNull();
+    expect(card(scoped, "pr").hasAttribute("data-node-yours")).toBe(false);
     expect(card(scoped, "pr").querySelector<HTMLElement>("[data-line-person-mark]")?.dataset.linePersonMark).toBe("ahead");
   } finally { await scoped.unmount(); }
 });
@@ -702,10 +701,13 @@ it("ends every general node in its preset's icon and name until it is done, then
       ["verify", "working", "kind", "Verify"],
       ["general", "planned", "kind", "General"],
     ]);
-    // Only a failed verdict turns the done mark red (PRD node-presets D-08).
-    expect(["fail", "pass", "cause"].map((key) => card(map, key).querySelector("[data-node-mark-failed]") !== null)).toEqual([true, false, false]);
+    // Only a failed verdict marks the done card failed (PRD node-presets D-08).
+    expect(["fail", "pass", "cause"].map((key) => card(map, key).hasAttribute("data-node-failed"))).toEqual([true, false, false]);
+    // With no dot, the failed card says it by its faint failed surface, done's faint green for the others (operator decision 2026-12-04).
+    expect(["fail", "pass"].map((key) => ["bg-mission-failed/10", "bg-mission-done/10"].filter((surface) => card(map, key).className.includes(surface)))).toEqual([["bg-mission-failed/10"], ["bg-mission-done/10"]]);
     await act(async () => card(map, "fail").focus());
-    expect(document.querySelector('[data-node-hover="fail"] [data-node-mark-failed]')).not.toBeNull();
+    expect(document.querySelector('[data-node-hover="fail"] [data-node-mark]')).toBeNull();
+    expect(document.querySelector('[data-node-hover="fail"] [data-node-hover-failed]')?.className).toContain("text-mission-failed");
     // A start gate once passed leaves the card to the panel; a gate at the end stays grey with its check (D-09).
     expect(["gated", "checked"].map((key) => card(map, key).querySelector<HTMLElement>("[data-node-gate]")?.dataset.nodeGate ?? null)).toEqual([null, "passed"]);
     // So does its 👤 pin; the end gate's stands after the bar's last cell, on the card and in its hover, and the card's name says where.
@@ -951,6 +953,8 @@ it("lights a picked card and the cards one edge away and dims the rest, and the 
     expect(card(map, "b").getAttribute("aria-pressed")).toBe("true");
     expect(dimmed()).toEqual(["d"]);
     expect(map.q('[data-mission-report][class*="opacity-(--opacity-dimmed)"]')).not.toBeNull();
+    // The report card's border says the mission's state; it draws no dot (operator decision 2026-12-04).
+    expect(map.q("[data-mission-report] [data-node-mark]")).toBeNull();
     expect(map.q("[data-mission-panel]")?.getAttribute("data-mission-panel")).toBe("b");
     // Edges not touching the pick dim with the cards.
     expect([...map.container.querySelectorAll<SVGPathElement>("[data-edge-dimmed]")].map((edge) => edge.dataset.dependencyEdge).sort()).toEqual(["a>d", "c>#report", "d>#report"]);
@@ -1592,15 +1596,13 @@ it("tells a node being worked from one whose worker rests on someone and one no 
       return {
         line: one.querySelector("[data-node-work]")?.textContent ?? null,
         pace: one.getAttribute("data-node-pace"),
-        ring: one.querySelector("[data-node-mark]")?.getAttribute("data-node-mark-pace") ?? null,
-        label: one.querySelector("[data-node-mark]")?.getAttribute("aria-label") ?? null,
         time: one.querySelector("[data-node-took]")?.textContent ?? null,
       };
     };
-    expect(look("busy")).toEqual({ line: null, pace: "working", ring: "working", label: "Working", time: null });
-    expect(look("rests")).toEqual({ line: "Waiting · review", pace: "waiting", ring: "waiting", label: "Waiting · review", time: null });
+    expect(look("busy")).toEqual({ line: null, pace: "working", time: null });
+    expect(look("rests")).toEqual({ line: "Waiting · review", pace: "waiting", time: null });
     // No worker reads as a stop, timed from when the core first saw it, never as work in progress or the operator's colour.
-    expect(look("gone")).toEqual({ line: "Stopped · no worker", pace: "stopped", ring: "stopped", label: "Stopped · no worker", time: "stopped 48m ago" });
+    expect(look("gone")).toEqual({ line: "Stopped · no worker", pace: "stopped", time: "stopped 48m ago" });
     expect(card(map, "gone").querySelector("[data-node-work]")?.className).toContain("text-mission-stopped");
     expect(card(map, "gone").className).toContain("border-mission-stopped");
     expect(card(map, "gone").className).not.toContain("ring-mission-working");
@@ -1608,16 +1610,12 @@ it("tells a node being worked from one whose worker rests on someone and one no 
     // Before the core timed it, it says no time rather than how long the node ran.
     expect(look("untimed")).toMatchObject({ line: "Stopped · no worker", pace: "stopped", time: null });
     // A worker stopped with nothing to wait on says why on its line and how long ago on its worker row (mission-56).
-    expect(look("stopped")).toEqual({ line: "Stopped · usage limit · You've hit your limit · resets 4pm", pace: "stopped", ring: "stopped", label: "Stopped · usage limit · You've hit your limit · resets 4pm", time: "stopped 3m ago" });
+    expect(look("stopped")).toEqual({ line: "Stopped · usage limit · You've hit your limit · resets 4pm", pace: "stopped", time: "stopped 3m ago" });
     expect(card(map, "stopped").querySelector("[data-node-work]")?.getAttribute("title")).toBe("Stopped 3m ago · usage limit · You've hit your limit · resets 4pm");
-    // A stopped node's mark is the faint resting ring, since a grey dot is the working one (operator decision 2026-12-03).
-    const stoppedRing = card(map, "stopped").querySelector("[data-node-mark] circle");
-    expect([stoppedRing?.getAttribute("fill-opacity"), stoppedRing?.getAttribute("class")?.includes("opacity-(--opacity-quiet-mark)")]).toEqual(["0", true]);
-    // Only a resting node is still; a worked one, or one whose row Hide cannot read, breathes.
-    const pulses = (key: string) => card(map, key).querySelector("[data-node-mark] svg")?.innerHTML.includes("animate-working-pulse") ?? null;
-    expect(["busy", "rests", "unseen"].map(pulses)).toEqual([true, false, true]);
+    // No card draws a mark, so nothing on a card breathes, whether worked, resting or unread (operator decision 2026-12-04).
+    expect(["busy", "rests", "stopped", "unseen"].map((key) => card(map, key).querySelector("[data-node-mark], .animate-working-pulse"))).toEqual([null, null, null, null]);
     // Hide cannot see the worker's row: the card stays as it was, in progress with its light.
-    expect(look("unseen")).toEqual({ line: null, pace: "working", ring: "working", label: "In progress", time: null });
+    expect(look("unseen")).toEqual({ line: null, pace: "working", time: null });
     expect(card(map, "rests").getAttribute("aria-label")).toContain("Waiting · review");
     // The map's head draws the stopped nodes in their colour.
     expect(map.q("[data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("working working stopped stopped stopped working");

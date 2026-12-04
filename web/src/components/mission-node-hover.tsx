@@ -25,7 +25,6 @@ import type { Mission, MissionGate, MissionNode } from "../snapshot";
 import { DeviceChip } from "./device-chip";
 import { OperatorBand } from "./mission-gate";
 import { BranchLineView, ResultLineView, WaitStateMark } from "./mission-line";
-import { MissionNodeMark } from "./mission-node-mark";
 import { StepCells, StepNow } from "./mission-node-card";
 import { Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui/tooltip";
 
@@ -34,7 +33,7 @@ export type NodeHoverFacts = {
   look: NodeLook;
   word: string;
   pace: NodePace | null;
-  /** A done general node that ended on a failed verdict: the mark is red, as on the card (PRD node-presets D-08). */
+  /** A done general node that ended on a failed verdict: the status word is in the failed colour, as the card's surface (PRD node-presets D-08). */
   failed: boolean;
   doing: string | null;
   /** `n째` while it runs, `n 걸림` once it ended; none for a planned node. */
@@ -53,7 +52,7 @@ export type NodeHoverFacts = {
   mergeDue: boolean;
 };
 
-/** The state word in the colour of the card's mark. */
+/** The state word in the colour of the card's border; it is the hover's only state mark, which has no dot before its title (operator decision 2026-12-04). */
 const LOOK_TONE: Record<NodeLook, string> = {
   waiting: "text-muted-foreground",
   working: "text-mission-working",
@@ -97,13 +96,13 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
   return (
     <div className="flex min-w-0 flex-col gap-sm text-caption">
       <span className="flex min-w-0 items-center gap-xs">
-        {facts.wait ? <WaitStateMark state={facts.wait.state} label={facts.word} /> : <MissionNodeMark look={facts.look} label={facts.word} pace={facts.pace} failed={facts.failed} hint={false} />}
+        {facts.wait ? <WaitStateMark state={facts.wait.state} label={facts.word} /> : null}
         <span className="min-w-0 break-words text-body font-semibold text-foreground" data-node-hover-title="true">{node.title}</span>
       </span>
       <OperatorBand gate={facts.gate} mergeDue={facts.mergeDue} />
       <dl className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-md gap-y-xs">
         <Row label={t("mission.popover.status")} data="status">
-          <span className={cn("font-medium", facts.pace === "stopped" ? "text-mission-stopped" : LOOK_TONE[facts.look])}>{lookWord(facts.look, t)}</span>
+          <span className={cn("font-medium", facts.pace === "stopped" ? "text-mission-stopped" : facts.failed && facts.look === "done" ? "text-mission-failed" : LOOK_TONE[facts.look])} data-node-hover-failed={(facts.failed && facts.look === "done") || undefined}>{lookWord(facts.look, t)}</span>
           {facts.doing ? <span className="text-muted-foreground">· {facts.doing}</span> : null}
           {facts.took ? <span className="text-muted-foreground">· {facts.took}</span> : null}
         </Row>

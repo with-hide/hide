@@ -33,7 +33,7 @@ export type NodeCardSteps = { source: "worker" | "plan"; tones: readonly StepTon
 export type NodeCardFacts = {
   look: NodeLook;
   word: string;
-  /** The card waits on the operator: 내 차례's border, ring and dot. */
+  /** The card waits on the operator: 내 차례's thick border and ring. */
   yours: boolean;
   pace: NodePace | null;
   failed: boolean;
@@ -60,8 +60,8 @@ export type NodeCardFacts = {
 /**
  * A node on a mission's map, the same card on the desktop and the phone (PRD
  * mission-node-simple D-07, B1-B3; PRD mission-destination D-51-D-55,
- * B54-B60), five rows apart by one spacing token: its state's mark and its
- * title on one line that ends in an ellipsis before anything else does; the
+ * B54-B60), five rows apart by one spacing token: its title, after a waiting
+ * node's mark, on one line that ends in an ellipsis before anything else does; the
  * band of what the operator does, its gate's `볼 것` and a merge that is
  * theirs now; its worker's agent mark, model and how long it has taken; why
  * its worker does not work, the wait its Conductor set, a person's turn or
@@ -82,12 +82,12 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
   remote?: boolean;
   /** How a passed gate was passed, said under the band where no hover says it (the phone). */
   gateVia?: string | null;
-} & Omit<ComponentProps<typeof MissionGraphCard>, "node" | "look" | "word" | "yours" | "pace" | "failed" | "mark" | "title" | "accessory" | "tab" | "children">) {
+} & Omit<ComponentProps<typeof MissionGraphCard>, "node" | "look" | "yours" | "pace" | "failed" | "mark" | "title" | "accessory" | "tab" | "children">) {
   const { t } = useInterfaceTranslation();
   const { look, word, yours, pace, failed, gate, mergeDue, run, took, doing, wait, human, reason, steps, waits, branch, result, marks } = facts;
   return (
     <MissionGraphCard
-      node={node} look={look} word={word} yours={yours} pace={pace} failed={failed}
+      node={node} look={look} yours={yours} pace={pace} failed={failed}
       mark={waits ? <WaitStateMark state={waits.state} label={word} /> : undefined}
       title={(
         <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", waits ? "text-subtle-foreground" : (look === "external" || look === "cancelled" || look === "waiting") && "text-muted-foreground", look === "dropped" && "text-muted-foreground line-through")} data-node-title="true">

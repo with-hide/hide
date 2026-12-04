@@ -393,7 +393,7 @@ it("draws the raises its Conductor has not settled as one safety net card with a
     expect([...net.querySelectorAll("[data-phone-held-step]")].map((row) => row.textContent)).toEqual(held.map((one) => `${one.title}Worker ended with work left · for 25m`));
     // Each held card waits on its Conductor, never the operator's turn.
     expect(container.querySelector('[data-mission-node="a"] [data-node-reason]')?.textContent).toBe("Conductor's turn · Worker ended with work left");
-    expect(container.querySelector('[data-mission-node="a"] [data-node-turn]')).toBeNull();
+    expect(container.querySelector('[data-mission-node="a"][data-node-yours]')).toBeNull();
     expect(container.querySelector('[data-phone-mission-decided="folded"]')?.textContent).toContain("Decided by the Conductor 1");
     await click('[data-phone-fold="decided:m-net"]');
     expect(container.querySelector('[data-phone-skip="a:check"]')?.textContent).toBe("Step acheck skipped · no check command in this repoconductor · 5m");
@@ -420,7 +420,9 @@ it("answers a decision with one request once a marked choice is sent with 답하
     // The question, its reason and the recommended choice come first; the stopped step is held.
     expect(page.querySelector("[data-phone-question]")!.textContent).toBe("Merge now?");
     expect(page.querySelector('[data-phone-option="1"]')!.hasAttribute("data-phone-recommended")).toBe(true);
-    expect(page.querySelector('[data-mission-node="b"] [data-node-turn]')).not.toBeNull();
+    expect(page.querySelector('[data-mission-node="b"][data-node-yours]')).not.toBeNull();
+    // The phone's cards are the desktop's: their border says the state and 내 차례, with no dot before the title or on the corner (operator decision 2026-12-04).
+    expect(page.querySelectorAll("[data-mission-node] [data-node-mark], [data-mission-report] [data-node-mark]")).toHaveLength(0);
     expect(container.querySelector("[data-phone-tabs]")).toBeNull();
 
     // A press only marks the row; 답하기 sends it, and cannot before one is marked.
@@ -677,6 +679,7 @@ it("shows the desktop graph with finished and parallel nodes, dependencies and i
     expect(layers[1]?.querySelectorAll("[data-mission-node]")).toHaveLength(2);
     expect(map.querySelector("[data-dependency-graph]")?.getAttribute("data-dependency-edges")).toBe("5");
     expect(map.querySelector("[data-mission-report]")?.textContent).toContain("Report");
+    expect(map.querySelector("[data-mission-report] [data-node-mark]")).toBeNull();
     expect(map.querySelector('[data-mission-node="a"]')?.getAttribute("data-node-look")).toBe("done");
     expect(map.querySelector('[data-mission-node="b"]')?.textContent).toContain("#7");
     // A planned step says how it will go, a faint `PR` with no time (PRD mission-destination D-55, B59).
@@ -739,7 +742,7 @@ const cardOf = (container: HTMLElement, key: string) => {
     toMark: foot?.querySelector("[data-line-to-mark]")?.getAttribute("data-line-to-mark") ?? null,
     bold: foot?.querySelector("[data-line-elsewhere]") != null,
     person: line?.getAttribute("data-line-person") ?? null,
-    yours: card.querySelector("[data-node-turn]") != null,
+    yours: card.hasAttribute("data-node-yours"),
     tag: foot?.querySelector("[data-node-gate-tag]")?.textContent ?? null,
     hairline: foot?.classList.contains("border-t") ?? false,
     name: card.getAttribute("aria-label") ?? "",
