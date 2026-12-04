@@ -59,6 +59,7 @@ A thread with a reply no window has read has the blue unread dot at the row's le
 Reading its replies tab takes the dot and the bold away in every window, always, even while an approval or a native question of the thread still waits in 내 차례, whose turn mark stays bright (a question Hide AI read leaves 내 차례 in the same moment and its mark dims); the question stays until the thread's next turn, which keeps the last reply's line on the row while it runs.
 A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
 While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).
+An automation's post is the automation's row: the repeat mark in place of my face, the automation's name and `자동화` in place of `나` (`AutomationFace`, PRD bot-automation B9; [Automation screen, Bot automations](automations.md#bot-automations)).
 The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 개요 at the right, the new thread opens there.
 
 ## A thread at the right

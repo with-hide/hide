@@ -1,6 +1,6 @@
 # Automation screen
 
-- Code: `web/src/AutomationScreen.tsx`, `web/src/AutomationForm.tsx`, `web/src/automationDraft.ts`, `web/src/automationWords.ts`, `hide-core/src/runtime/automations.rs`
+- Code: `web/src/AutomationScreen.tsx`, `web/src/AutomationForm.tsx`, `web/src/automationDraft.ts`, `web/src/automationWords.ts`, `hide-core/src/runtime/automations.rs`, `web/src/AutomationBotFields.tsx`, `web/src/components/desk/glance-automations.tsx`, `web/src/mobile/AutomationsScreen.tsx`, `web/src/mobile/AutomationDetail.tsx`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## The automation screen
@@ -70,3 +70,18 @@ Once looked at, each automation's newest run that came to Needs You or Unread, a
 It is no project's, so 프로젝트별 puts it outside the projects and a project filter leaves it out; a newer run looked at takes its place, an automation that stands in 내 차례 again rests nowhere else, a run that only asked and opened nothing does not rest, and pressing it opens that run in the screen (`automationRests`, `web/src/ownAsks.ts`).
 What the run's agent opened and the operator has not looked at is a chip on the row's last line and on the run's line in the run list, its file mark, name and `외 N개`, on a run row whose only call is that View too, whose line is then the run's own; a run's screen is laid out as focus mode already, so the chip opens the run there with what its agent opened in front, as the row does (operator decision 2026-11-23).
 An automation's own folder is a workspace the core marks `unlisted`: every list a person picks a project from reads the one listed filter (`listedWorkspaces`), so no sidebar project, project filter, start target, search row, recent move, Overview project or 프로젝트별 group of the 태스크 list shows it, and its checkout's place reads as the run's origin (B30).
+
+## Bot automations
+
+Web owner: `web/src/AutomationForm.tsx`, `web/src/AutomationBotFields.tsx`, `web/src/components/desk/glance-automations.tsx`; core owner: `hide-core/src/runtime/automations.rs` and `hide-core/src/runtime/desk/automation_posts.rs` ([ADR 0031, Bot automations](../adr/0031-automations.md#bot-automations)).
+While Hide Bot is on, an automation can write its task as a new post in one of the bots' rooms instead of starting an agent (PRD bot-automation, Doop page dduqdJAjFy).
+The form's `실행할 것` row under the name is `에이전트 | 봇`, shown while Hide Bot is on or the automation already writes to a bot (B1, D-14); `봇` swaps the agent's fields for the bot's: the bot (the first bot until one is picked), the agent its posts take, `봇 설정대로` with the bot's own agent until another is picked, which `봇 설정으로` takes back, and the project, the bot's own unless another is picked (B2, B3).
+The task's placeholder then says it goes up as a post, and an empty name's or task's red line comes once the field is left, after a press that left it has landed, so it never moves what the press was aimed at.
+`만들고 지금 실행` on a bot automation stays on its detail, since its run has no run screen: the run is its post (D-28).
+A bot automation's card and detail wear the bot's face and name where an agent automation's agent and folder are (B5, B8); a run's mark is its post's thread state, and pressing the run opens that thread at the right of the room of the bot that took the post, even after the automation moved to another bot (B13).
+A run that could not write its post stops the automation for a person with its reason and `다시 켜기` as other stops do: the bot deleted, the agent switched off or not in place (`에이전트 준비 안 됨`), or its sign-in refused (B19); with Hide Bot off a time that comes is skipped.
+A bot's 개요 lists the automations that write to it as `자동화 N` between its sessions and its files (B5, B6, Doop ③): each row its name, its next time, its schedule and the agent its posts take (`봇 설정대로` while it follows the bot), its five newest results as marks and `마지막 #57`, its last thread; a row opens the automation on the automation screen, and the part's `+` opens a new automation's form with that bot picked.
+In the room the automation's post is the automation's, never the operator's: the repeat mark in place of `나`, the automation's name and `자동화` ([Hide Bot's threads](hide-bot.md#the-room)); its thread's head is the thread's title, `<name> · <MM-DD>` (B9).
+A bot's reply that names an automation it made (`@automation(<id> <name>)`) shows it as one chip, the repeat mark, its name, its schedule and its next time, which opens it on the automation screen; one the app no longer holds is its name as the reply wrote it (B7).
+On the phone a bot automation's line in the automations tab and on its page leads with the bot's face and name while the phone lists that bot, a run's row opens its thread in that bot's room, the bot tab's row of an automation's post names the automation with the repeat tile, the thread's first post names it above its words, and a reply's automation chip opens the automation's page (B20).
+

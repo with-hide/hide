@@ -343,7 +343,7 @@
     "example": "hide automation help"
   },
   "automation add": {
-    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project. An automation runs at most every five minutes.",
+    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project; with --bot it writes the task as a new post in that Hide Bot bot's room instead. An automation runs at most every five minutes.",
     "example": "hide automation add --name 'Morning issues' --brief 'Sort the new issues' --schedule 'weekdays 09:00' --kind claude"
   },
   "automation list": {
@@ -367,7 +367,7 @@
     "example": "hide automation resume 'Morning issues'"
   },
   "automation edit": {
-    "line": "Changes an automation's name, task, schedule, agent or folder from its next run on; a run going keeps what it started with.",
+    "line": "Changes an automation's name, task, schedule, agent, folder or bot from its next run on; a run going keeps what it started with.",
     "example": "hide automation edit 'Morning issues' --schedule 'weekly mon,thu 09:00'"
   },
   "automation remove": {
