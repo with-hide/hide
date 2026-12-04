@@ -14,6 +14,9 @@ import { screenshot } from "./wire";
 // back for that thread.
 
 test("each thread keeps its own desk: a file opened in one stands only on its desk, and coming back finds it folded as it was left (operator decision 2026-12-04) @platform", async ({ page }) => {
+  // Before the first press the stack starts an engine, two stand-in agents and hided twice (the restart that writes the
+  // two threads into its state): about 5 s here, and the budget hide-bot-rooms.spec.ts gives the same stack on a loaded
+  // runner; every step after it waits for a state with the default expect timeout.
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   // What the core sends the window, to wait for the desk it puts in front when the window moves to a thread.

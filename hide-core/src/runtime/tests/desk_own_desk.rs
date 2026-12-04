@@ -1702,6 +1702,127 @@ fn past_sixteen_thread_desks_the_one_changed_longest_ago_goes_and_lets_its_docum
     );
 }
 
+#[test]
+fn past_sixteen_thread_desks_the_one_in_front_stays_however_long_ago_it_changed() {
+    use crate::desk::MAX_THREAD_DESKS;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("thread-desks-cap-front");
+    let seat = runtime.test_thread();
+    let threads: Vec<u64> = (0..MAX_THREAD_DESKS)
+        .map(|_| runtime.test_new_thread())
+        .collect();
+    for (n, thread) in threads.iter().enumerate() {
+        let file = other.join(format!("t{n}.md"));
+        write(&file);
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &other_checkout,
+            &file,
+            serde_json::json!({"thread": thread}),
+        );
+    }
+    // The operator goes back to the desk changed longest ago, and the seat's
+    // thread, behind it, makes a seventeenth desk.
+    show_desk(&mut runtime, Some(threads[0]));
+    let file = other.join("seat.md");
+    write(&file);
+    agent_open(&mut runtime, "r-cap", &file).expect("the seat opens on its thread's desk");
+
+    let kept: Vec<u64> = runtime
+        .desk_stored_for_test()
+        .thread_views
+        .iter()
+        .map(|desk| desk.thread)
+        .collect();
+    assert_eq!(kept.len(), MAX_THREAD_DESKS);
+    assert!(kept.contains(&threads[0]), "the desk in front stays");
+    assert!(kept.contains(&seat), "the new desk stays");
+    assert!(
+        !kept.contains(&threads[1]),
+        "the one changed longest ago behind it goes"
+    );
+    assert_eq!(desk_in_front(&runtime).0, Some(threads[0]));
+}
+
+#[test]
+fn a_threads_desk_reads_its_document_back_when_its_thread_comes_in_front_after_a_restart() {
+    let (mut runtime, checkout_id, directory) = desk_runtime("thread-desk-restart");
+    let thread = runtime.test_new_thread();
+    let file = directory.join("notes.md");
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:order",
+        &checkout_id,
+        &file,
+        serde_json::json!({"thread": thread}),
+    );
+    let bytes = crate::desk::encode_for_test(runtime.desk_stored_for_test());
+
+    // A second runtime over the same checkout, Desk's store read from the
+    // file and the same thread line there, as a start reads them.
+    let (second, _) = tab_order_runtime(&directory.to_string_lossy());
+    let mut second = with_new_views(second, "thread-desk-restart-second");
+    second.read_desk_store_for_test(
+        crate::desk::decode_for_test(&bytes).expect("the saved store reads"),
+    );
+    let mut made = 0;
+    while made < thread {
+        made = second.test_new_thread();
+    }
+    assert_eq!(made, thread);
+    second.start_test_desk();
+    assert!(
+        desk_views(&mut second).is_empty(),
+        "the room's desk is in front at launch"
+    );
+
+    show_desk(&mut second, Some(thread));
+    let views = desk_views(&mut second);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].state, crate::model::ViewDisplayState::Open);
+    assert!(
+        open_tab(&second, &file).is_some(),
+        "its document was read back"
+    );
+}
+
+/// A window naming a desk starts its count of opens there again
+/// (`in_front_since`): an open made after the window came to a thread shows
+/// that thread's desk even when the window's first sight of it already
+/// holds the open, and an open made before does not.
+#[test]
+fn a_desk_counts_the_opens_made_since_a_window_last_named_it() {
+    let (mut runtime, other, _) = desk_runtime_with_other("thread-desks-since");
+    let seat = runtime.test_thread();
+    let elsewhere = runtime.test_new_thread();
+    let since = |runtime: &mut Runtime| {
+        runtime.sync_workspace_view();
+        let view = runtime.snapshot.desk_view.as_ref().expect("Desk's desk");
+        (view.thread, view.opened, view.in_front_since)
+    };
+    let behind = other.join("behind.md");
+    write(&behind);
+    show_desk(&mut runtime, Some(elsewhere));
+    agent_open(&mut runtime, "r-behind", &behind).expect("an open behind");
+
+    show_desk(&mut runtime, Some(seat));
+    let (_, opened, came) = since(&mut runtime);
+    assert!(opened <= came, "an open made behind is not one since");
+
+    let after = other.join("after.md");
+    write(&after);
+    agent_open(&mut runtime, "r-after", &after).expect("an open in front");
+    let (thread, opened, still) = since(&mut runtime);
+    assert_eq!(thread, Some(seat));
+    assert_eq!(still, came, "an open does not move it");
+    assert!(opened > came, "an open made since it came in front");
+
+    // A window naming the desk already in front starts the count again.
+    show_desk(&mut runtime, Some(seat));
+    assert_eq!(since(&mut runtime).2, opened);
+}
+
 /// A View of an HTML file an agent opened as a file, Desk's own agent's on
 /// its thread's desk (its `hide file open` is the only open it has) or a session's
 /// in its checkout, opens from its row (a `뷰 N` row, a file of 개요) as the

@@ -186,6 +186,11 @@ pub struct DeskViewSnapshot {
     /// shows it when the number grows (B35), and one on another screen or
     /// another thread moves nothing.
     pub opened: u64,
+    /// The open number when a window last named this desk to bring it in
+    /// front: the first `desk_view` of a thread a window just came to shows
+    /// the desk when `opened` is above it, an open made after it came in
+    /// front, which no growth the window saw could say.
+    pub in_front_since: u64,
 }
 
 /// The widths of Desk's two panels as the operator last dragged them (PRD

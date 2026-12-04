@@ -319,7 +319,7 @@ const display = (id: string, fields: Partial<ViewDisplaySnapshot> & Pick<ViewDis
 
 /** Desk's own desk (PRD desk-own-desk): the View areas drawn on Desk's displays, one area with `active` in front. */
 function SceneDesk({ displays, active, actions }: { displays: ViewDisplaySnapshot[]; active: string; actions: ReturnType<typeof createActions> }) {
-  const view = useMemo(() => ({ device_id: "local", path: "hide:desk", thread: null, opened: 0, layout: { root: { area: { id: "a1", active, displays } }, active_area: "a1", display_count: displays.length, limits: { areas: 6, depth: 3, displays: 32 } } satisfies ViewLayoutSnapshot }), [displays, active]);
+  const view = useMemo(() => ({ device_id: "local", path: "hide:desk", thread: null, opened: 0, in_front_since: 0, layout: { root: { area: { id: "a1", active, displays } }, active_area: "a1", display_count: displays.length, limits: { areas: 6, depth: 3, displays: 32 } } satisfies ViewLayoutSnapshot }), [displays, active]);
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-workspace-screen={DESK_SCREEN}>
       <DeskViewAreas view={view} ends={{ onClose: noop, expanded: false, onExpand: noop }} actions={actions} />

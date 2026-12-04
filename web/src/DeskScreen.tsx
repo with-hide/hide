@@ -27,7 +27,7 @@ import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAct
 import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, useThreadFilesRequest, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
-import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
@@ -1200,16 +1200,15 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
  */
 function useDeskAgentOpens() {
   const thread = useUiStore((s) => deskThread(s.deskRoom));
-  const opened = useShellStore((s) => deskViewOf(s.rest, thread)?.opened ?? null);
-  const seen = useRef<{ thread: number | null; opened: number | null }>({ thread, opened });
+  const view = useShellStore((s) => deskViewOf(s.rest, thread));
+  const seen = useRef<DeskOpenSeen>({ thread, opened: view?.opened ?? null });
   useEffect(() => {
     const before = seen.current;
-    seen.current = { thread, opened };
-    // Only a number that grew on the same desk is an open: another thread's
-    // desk coming in front, Desk switched on again, or a core that restarted
-    // from zero shows nothing.
-    if (before.thread === thread && opened !== null && before.opened !== null && opened > before.opened) useUiStore.getState().setDeskRoom(showDesk);
-  }, [thread, opened]);
+    seen.current = { thread, opened: view?.opened ?? null };
+    // Another thread's desk coming in front, Desk switched on again, or a
+    // core that restarted from zero shows nothing (`agentOpenedHere`).
+    if (agentOpenedHere(before, thread, view)) useUiStore.getState().setDeskRoom(showDesk);
+  }, [thread, view]);
 }
 
 /**

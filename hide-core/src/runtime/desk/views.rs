@@ -468,17 +468,23 @@ impl Runtime {
     }
 
     /// Brings the desk `slot` in front, a thread that has left refused, and
-    /// reads back the files on it. Whether it moved.
+    /// reads back the files on it; the opens after this one are the ones a
+    /// window that just came to it shows (`front_since`), also when it was
+    /// already in front. Whether the snapshot changed.
     fn set_front_desk(&mut self, slot: DeskSlot) -> bool {
         if let Some(thread) = slot.thread()
             && self.desk.threads.line(thread).is_none()
         {
             return super::refused("desk_front_thread_unknown");
         }
+        let since = self.desk.views_opened;
         if self.desk.front == slot {
-            return false;
+            let moved = self.desk.front_since != since;
+            self.desk.front_since = since;
+            return moved;
         }
         self.desk.front = slot;
+        self.desk.front_since = since;
         self.desk.views_generation += 1;
         self.restore_desk_views();
         true
@@ -1153,6 +1159,7 @@ impl Runtime {
                 thread: slot.thread(),
                 layout: self.view_layout_snapshot(&key, layout),
                 opened: self.desk.opened_on.get(&slot).copied().unwrap_or(0),
+                in_front_since: self.desk.front_since,
             }
         });
         self.snapshot.desk_view = published;
