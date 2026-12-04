@@ -1211,7 +1211,21 @@ impl Runtime {
             self.desk_session_told(seat);
         }
         match outcome {
-            TurnOutcome::Done => self.finish_turn(seat, DeskReplyState::Done),
+            TurnOutcome::Done => {
+                // A message the agent answered went through its sign-in; a
+                // command may be answered by the adapter alone.
+                let answered = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|seat| seat.turn.as_ref())
+                    .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
+                    .map(|turn| turn.agent);
+                self.finish_turn(seat, DeskReplyState::Done);
+                if let Some(agent) = answered {
+                    self.desk_signed_in(agent);
+                }
+            }
             TurnOutcome::Cancelled | TurnOutcome::Ended => {
                 self.finish_turn(seat, DeskReplyState::Stopped);
             }
@@ -1733,8 +1747,9 @@ impl Runtime {
     }
 
     /// `다시 시작` on thread `thread`: the agents are looked at again, the
-    /// process in its seat ends, its `멈췄어요` line leaves, and every thread
-    /// its process or its agent's sign-in held waits again (B35).
+    /// process in its seat ends, its `멈췄어요` line leaves, and the thread
+    /// waits again; the operator's restart says its agent is signed in, so
+    /// every thread that agent's sign-in held waits again too (B35).
     fn desk_restart(&mut self, thread: Option<u64>) -> bool {
         self.order(self.desk_check(true));
         let Some(thread) = thread else {
@@ -1744,15 +1759,32 @@ impl Runtime {
             self.end_desk_process(seat);
         }
         self.forget_stopped(thread);
-        let agent = self.desk.threads.line(thread).and_then(|line| line.agent);
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return true;
+        };
+        line.stopped = None;
+        let agent = line.agent;
+        self.desk.threads.changed(thread);
+        if let Some(agent) = agent {
+            self.desk_signed_in(agent);
+        }
+        true
+    }
+
+    /// Agent `agent` is signed in as far as Desk can tell: a message turn of
+    /// it was answered, or the operator restarted a thread of it (B35). The
+    /// one place a sign-in refusal ends: the agent no longer reads signed
+    /// out, and every thread its sign-in held waits again. A session that
+    /// opens proves nothing, since claude-agent-acp opens one signed out and
+    /// refuses only the prompt, so an open in one thread never frees another
+    /// (mission-130 login-loop).
+    fn desk_signed_in(&mut self, agent: AdapterId) {
+        self.desk.sign_in_refused.remove(&agent);
         let freed: Vec<u64> = self
             .desk
             .threads
             .lines()
-            .filter(|line| {
-                line.number == thread
-                    || (line.stopped == Some(ThreadStopped::SignIn) && line.agent == agent)
-            })
+            .filter(|line| line.stopped == Some(ThreadStopped::SignIn) && line.agent == Some(agent))
             .map(|line| line.number)
             .collect();
         for number in freed {
@@ -1761,7 +1793,6 @@ impl Runtime {
             }
             self.desk.threads.changed(number);
         }
-        true
     }
 
     /// `멈췄어요 · 다시 시작` is answered once the process is restarted or a
@@ -2585,22 +2616,8 @@ impl Runtime {
                 // An open session has its list, empty until the agent sends
                 // one: the `/` menu no longer waits for it.
                 self.agent_commands.lists.entry(adapter).or_default();
-                // A session that opens frees every thread this agent's
-                // sign-in or a process that would not open held.
-                self.desk.sign_in_refused.remove(&adapter);
-                let freed: Vec<u64> = self
-                    .desk
-                    .threads
-                    .lines()
-                    .filter(|line| line.held() && line.agent == Some(adapter))
-                    .map(|line| line.number)
-                    .collect();
-                for number in freed {
-                    if let Some(line) = self.desk.threads.line_mut(number) {
-                        line.stopped = None;
-                    }
-                    self.desk.threads.changed(number);
-                }
+                // An open proves no sign-in and frees no held thread
+                // (`desk_signed_in`).
                 // The memory every seat holds is read again with a new
                 // process; this seat's runner measures itself (D-07).
                 self.desk_measure_seats(seat);
