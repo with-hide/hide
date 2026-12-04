@@ -150,11 +150,17 @@ pub enum PhoneItem {
         line: String,
         agent_kind: Option<String>,
     },
-    /// What the bot typed or pressed in a session's prompt (B17).
+    /// What the bot typed or pressed in a session's prompt (B17): `sent`
+    /// the text and keys a phone older than `answer` draws, `answer` what
+    /// the send did and `words` the text it typed, as the desktop's line.
     Answered {
         id: u64,
         name: String,
         sent: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answer: Option<crate::model::DeskAnswered>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
         at_ms: u64,
     },
     /// Hide's line for a session the thread started that ended its turn
@@ -297,6 +303,10 @@ enum ItemIn {
         id: u64,
         name: String,
         sent: String,
+        #[serde(default)]
+        answer: Option<crate::model::DeskAnswered>,
+        #[serde(default)]
+        words: Option<String>,
         at_ms: u64,
     },
     SessionEnd {
@@ -588,11 +598,15 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             id,
             name,
             sent,
+            answer,
+            words,
             at_ms,
         } => PhoneItem::Answered {
             id,
             name,
             sent,
+            answer,
+            words,
             at_ms,
         },
         ItemIn::SessionEnd {

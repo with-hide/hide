@@ -346,19 +346,19 @@ impl Runtime {
     }
 
     /// A send the thread's agent typed into one of its sessions' panes
-    /// (D-34): one line of what it typed stays in the thread (B17).
+    /// (D-34): its one line, what it typed or what its first answering key
+    /// did ([`crate::pane_command::AnsweredLine`]), stays in the thread (B17).
     pub(crate) fn desk_answered_line(
         &mut self,
         thread: u64,
         agent_id: Option<&str>,
         pane: &str,
-        sent: &str,
+        line: crate::pane_command::AnsweredLine,
     ) -> bool {
         let name = self
             .agent_rows()
             .find(|row| row.pane_id == pane)
-            .map(|row| row.identity_label.clone())
-            .unwrap_or_else(|| pane.to_owned());
+            .map_or_else(|| pane.to_owned(), |row| row.identity_label.clone());
         let Some(body) = self.desk.threads.body_mut(thread) else {
             return false;
         };
@@ -368,7 +368,11 @@ impl Runtime {
             agent_id: agent_id.map(str::to_owned),
             pane_id: pane.to_owned(),
             name,
-            sent: crate::desk::cut_text(sent, crate::desk::MAX_ANSWERED_BYTES),
+            sent: crate::desk::cut_text(&line.sent, crate::desk::MAX_ANSWERED_BYTES),
+            answer: Some(line.answer),
+            words: line
+                .words
+                .map(|words| crate::desk::cut_text(&words, crate::desk::MAX_ANSWERED_BYTES)),
             at_ms: crate::links::now_ms(),
         });
         self.desk_mark_item(thread, id);
@@ -3424,5 +3428,57 @@ pub(super) mod tests {
         bot.install();
         bot.runtime.drive_child_ends(crate::observed::now_unix_ms());
         assert_eq!(told(&bot), 0);
+    }
+
+    /// A bot's answered line keeps what the send left (B17): the keys an
+    /// older reader draws, what it did and its words, each cut at the cap.
+    #[test]
+    fn an_answered_line_keeps_the_keys_what_they_did_and_the_words() {
+        use crate::model::DeskAnswered;
+        use crate::pane_command::AnsweredLine;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let long = "말".repeat(crate::desk::MAX_ANSWERED_BYTES);
+        for (sent, answered, words) in [
+            ("[down] [enter]", DeskAnswered::Chose, None),
+            ("[esc]", DeskAnswered::Refused, None),
+            (long.as_str(), DeskAnswered::Typed, Some(long.as_str())),
+        ] {
+            let line = AnsweredLine {
+                sent: sent.to_owned(),
+                answer: answered,
+                words: words.map(str::to_owned),
+            };
+            assert!(bot.runtime.desk_answered_line(1, None, CHILD_PANE, line));
+        }
+        let kept: Vec<_> = bot
+            .runtime
+            .desk
+            .threads
+            .body(1)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Answered {
+                    sent,
+                    answer,
+                    words,
+                    ..
+                } => Some((sent.clone(), *answer, words.clone())),
+                _ => None,
+            })
+            .collect();
+        let cut = crate::desk::cut_text(&long, crate::desk::MAX_ANSWERED_BYTES);
+        assert!(cut.len() < long.len());
+        assert_eq!(
+            kept,
+            [
+                ("[down] [enter]".to_owned(), Some(DeskAnswered::Chose), None),
+                ("[esc]".to_owned(), Some(DeskAnswered::Refused), None),
+                (cut.clone(), Some(DeskAnswered::Typed), Some(cut)),
+            ]
+        );
     }
 }

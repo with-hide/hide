@@ -66,7 +66,7 @@ impl Runtime {
             return true;
         };
         let turned = match payload.form {
-            HtmlForm::Page => self.turn_to_page(&key, &place, &payload.display_id),
+            HtmlForm::Page => self.turn_to_page(&key, &place, &payload.display_id, ""),
             HtmlForm::Source => self.turn_to_source(&key, &place, &payload.display_id),
         };
         if let Err(refused) = turned {
@@ -107,11 +107,8 @@ impl Runtime {
         opener: OpenedBy,
         origin: Option<ViewOrigin>,
     ) -> Result<(WorkspaceKey, String), LayoutRefusal> {
-        let place = self.front_place(&key);
-        if let Some((id, HtmlForm::Source)) = self.html_view_of(&key, &place, origin.as_ref(), path)
-        {
-            self.turn_to_page(&key, &place, &id)?;
-            return Ok((key, id));
+        if let Some(turned) = self.turn_source_to_page(&key, origin.as_ref(), path, "") {
+            return turned.map(|id| (key, id));
         }
         let url = hide_platform::path::to_file_url(path, "");
         let workspace = ViewWorkspace {
@@ -130,6 +127,24 @@ impl Runtime {
         )
     }
 
+    /// The View in front of `key` that shows the source of the HTML file
+    /// `path` from `origin` turns into its page, at its `file:` address with
+    /// `suffix` (a query or fragment): that View, or why it did not turn;
+    /// `None` when no View there shows its source.
+    pub(super) fn turn_source_to_page(
+        &mut self,
+        key: &WorkspaceKey,
+        origin: Option<&ViewOrigin>,
+        path: &str,
+        suffix: &str,
+    ) -> Option<Result<String, LayoutRefusal>> {
+        let place = self.front_place(key);
+        let Some((id, HtmlForm::Source)) = self.html_view_of(key, &place, origin, path) else {
+            return None;
+        };
+        Some(self.turn_to_page(key, &place, &id, suffix).map(|()| id))
+    }
+
     /// The source View `id` of an HTML file turns into its page in place,
     /// and its document leaves the editor when no other View shows it. A
     /// source with unsaved work stays: the page would show the saved file.
@@ -138,6 +153,7 @@ impl Runtime {
         key: &WorkspaceKey,
         place: &Place,
         id: &str,
+        suffix: &str,
     ) -> Result<(), LayoutRefusal> {
         let display = self
             .view_layout_at(key, place)
@@ -155,7 +171,7 @@ impl Runtime {
                 "Save the source first: its page shows the saved file",
             ));
         }
-        let url = hide_platform::path::to_file_url(&path, "");
+        let url = hide_platform::path::to_file_url(&path, suffix);
         let load = self.next_browser_load();
         self.change_view_layout(key, place, |layout, stamp| {
             let display = layout
