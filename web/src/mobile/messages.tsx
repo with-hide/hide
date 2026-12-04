@@ -10,6 +10,7 @@ import { LetterBand } from "../components/conversation/letter-band";
 import { SessionEndLine } from "../components/conversation/session-end-line";
 import { CompactionLine } from "../components/conversation/compaction-line";
 import { QuestionLineView } from "../components/conversation/question-line";
+import { RAIL_ALONE, RailProgress } from "../components/conversation/rail";
 import { BackgroundEndLine, ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
 import type { ConversationRow, RowGap, UserLine } from "../components/conversation/rows";
@@ -88,9 +89,9 @@ export function phoneLines(conversation: Conversation, agents: readonly PhoneAge
   const session = (name: string): DeskSessionRef => {
     const place = conversation.sessions[name];
     const agent = place ? agents.find((one) => one.pane_id === place.pane_id && one.device_id === place.machine) : undefined;
-    if (place) keys.set(agent?.title ?? name, { device_id: place.machine, pane_id: place.pane_id });
+    if (place?.pane_id) keys.set(agent?.title ?? name, { device_id: place.machine, pane_id: place.pane_id });
     if (agent) return { name: agent.title, mark: agent.mark, agent_kind: agent.agent_kind, pane_id: agent.pane_id };
-    return { name, mark: null, agent_kind: null, pane_id: place?.pane_id ?? null };
+    return { name: place?.name ?? name, mark: null, agent_kind: null, pane_id: place?.pane_id || null };
   };
   const parts: Record<string, ThreadHidePart> = {};
   for (const [id, part] of Object.entries(conversation.parts)) {
@@ -126,8 +127,9 @@ function userMessage(line: UserLine, at: number): ConversationMessage {
 }
 
 /** The agent's words, led by ●, in the phone's Markdown at its reading size; the time closes a turn's last words. */
-const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string; at: number | null }) {
+const PhoneAgentText = memo(function PhoneAgentText({ text, at, progress = false }: { text: string; at: number | null; progress?: boolean }) {
   const body = useMemo(() => renderMarkdown(text), [text]);
+  if (progress) return <RailProgress link={RAIL_ALONE}><div className="space-y-sm">{body}</div></RailProgress>;
   return (
     <div data-phone-message="agent">
       <AgentText className="text-body leading-normal">
@@ -173,6 +175,8 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       }
       case "text":
         return <PhoneAgentText text={row.line.text} at={timed ? row.line.atMs : null} />;
+      case "progress":
+        return <PhoneAgentText text={row.line.text} at={null} progress />;
       case "run":
         return <ToolRunLine run={row.run} open={false} />;
       case "question":

@@ -5,7 +5,8 @@
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
 import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
-import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
+import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
+import { markdownSyntax } from "../../markdownSyntax";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
@@ -82,7 +83,7 @@ type ReadCalls = ReadonlyMap<DeskTurnLine, ThreadLine>;
  * session's conversation joins them over every page it holds. A start draws nothing.
  */
 function readCalls(sources: readonly DeskTurnSource[]): ReadCalls {
-  const calls = sources.flatMap((source) => source.lines.filter((line): line is Extract<DeskTurnLine, { kind: "tool" }> => line.kind === "tool"));
+  const calls = sources.flatMap((source) => source.lines.filter((line): line is Extract<DeskTurnLine, { kind: "tool" }> => line.kind === "tool" && line.call.sessionUpdate !== "agent_message_chunk"));
   const read = threadLines(calls.map((line) => line.call as unknown as AcpSessionUpdate), {}, undefined, calls.map((_, index) => String(index)));
   const byPlace = new Map(calls.map((line, index) => [lineIdOf(String(index)), line]));
   const lines = new Map<DeskTurnLine, ThreadLine>();
@@ -96,6 +97,30 @@ function readCalls(sources: readonly DeskTurnSource[]): ReadCalls {
 /** Where the agent compacted, as a piece of its turn. */
 type Compacted = { compacted: DeskCompaction };
 
+/** A displayed background end inside raw words goes after the whole block.
+ *  This also keeps an open fence whole while the next chunk is still coming.
+ *  Lezer uses string offsets, so walk its top-level blocks once in byte order. */
+function backgroundCuts(source: DeskTurnSource, calls: ReadCalls, byteLength: number): Map<number, number> {
+  const cuts = new Map<number, number>();
+  const marks = source.lines.filter((line) => line.at > 0 && line.at < byteLength && calls.get(line)?.kind === "background")
+    .map((line) => line.at).sort((a, b) => a - b);
+  if (!marks.length) return cuts;
+
+  let mark = 0;
+  let chars = 0;
+  let bytes = 0;
+  for (let block = markdownSyntax.parse(source.text).topNode.firstChild; block && mark < marks.length; block = block.nextSibling) {
+    const from = bytes + encoder.encode(source.text.slice(chars, block.from)).length;
+    bytes = from + encoder.encode(source.text.slice(block.from, block.to)).length;
+    chars = block.to;
+    while (mark < marks.length && marks[mark]! < bytes) {
+      const at = marks[mark++]!;
+      if (at > from) cuts.set(at, bytes);
+    }
+  }
+  return cuts;
+}
+
 /**
  * A turn's words and lines as lines of the rule, cut into segments wherever one of Desk's own items that the rule does
  * not draw (an approval card, a notice) came, and wherever the agent compacted, before the line the core placed it
@@ -107,43 +132,44 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
   const pieces: (ThreadLine[] | DeskItem | Compacted)[] = [];
   let segment: ThreadLine[] = [];
   const compactions = [...source.compactions].sort((one, other) => one.before - other.before || one.at - other.at);
-  let compacted = 0;
-  // Every compaction standing before line `index` cuts the turn there.
-  const compactUntil = (index: number) => {
-    while (compacted < compactions.length && compactions[compacted]!.before <= index) {
-      const mark = compactions[compacted]!;
-      words(mark.at);
-      if (segment.length) pieces.push(segment);
-      segment = [];
-      pieces.push({ compacted: mark });
-      compacted += 1;
-    }
-  };
   let at = 0;
+  const closing = source.live ? source.lines.findLast((line) => {
+    if (line.kind !== "tool" || line.call.sessionUpdate !== "tool_call") return false;
+    const meta = (line.call as AcpToolCallFields)._meta?.hide;
+    return !meta?.background_end && !meta?.background_start;
+  })?.at ?? 0 : 0;
   const words = (until: number) => {
     const end = Math.min(Math.max(until, at), bytes.length);
-    const text = decoder.decode(bytes.subarray(at, end)).trim();
-    if (text) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null } satisfies AgentLine);
+    const text = decoder.decode(bytes.subarray(at, end)).replace(/^[\r\n]+/, "").trimEnd();
+    if (text.trim()) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null, progress: end <= closing } satisfies AgentLine);
     at = end;
   };
-  source.lines.forEach((line, index) => {
-    compactUntil(index);
-    words(line.at);
+  const place = (line: DeskTurnLine, index: number, cut: number) => {
     switch (line.kind) {
       case "tool": {
+        const update = line.call as AcpSessionUpdate;
+        if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+          words(cut);
+          segment.push({ kind: "agent", id: `${source.key}~p${index}`, message: null, text: update.content.text, atMs: update._meta?.hide?.at_ms ?? null, progress: true });
+          return;
+        }
         const read = calls.get(line);
+        // A record that draws no row cannot cut the words around it.
         if (!read) return;
+        words(cut);
         // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
         const id = `${source.key}~${read.id}`;
         segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" || read.kind === "background" ? { ...read, id, at: id } : { ...read, id });
         return;
       }
       case "thought":
+        words(cut);
         segment.push({ kind: "thought", id: `${source.key}~t${index}`, message: null, text: line.text });
         return;
       case "item": {
         const item = byId.get(line.id);
         if (!item) return;
+        words(cut);
         const id = `${source.key}~i${item.id}`;
         if (item.kind === "job") {
           const session: DeskSessionRef = { name: item.job_id, mark: null, agent_kind: null };
@@ -164,8 +190,35 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
         return;
       }
     }
+  };
+  const cuts = backgroundCuts(source, calls, bytes.length);
+  const ordered: ({ at: number; line: DeskTurnLine; index: number } | { at: number; mark: DeskCompaction })[] = [];
+  let compacted = 0;
+  // Combine the lines in the order the core gave them. When a background
+  // end moves, include the compaction dividers in that visual ordering.
+  const compactUntil = (index: number) => {
+    while (compacted < compactions.length && compactions[compacted]!.before <= index) {
+      const mark = compactions[compacted++]!;
+      ordered.push({ at: mark.at, mark });
+    }
+  };
+  source.lines.forEach((line, index) => {
+    compactUntil(index);
+    const cut = calls.get(line)?.kind === "background" ? cuts.get(line.at) : undefined;
+    ordered.push({ at: cut ?? line.at, line, index });
   });
   compactUntil(Infinity);
+  if (cuts.size) ordered.sort((a, b) => a.at - b.at);
+  for (const one of ordered) {
+    if ("line" in one) {
+      place(one.line, one.index, one.at);
+    } else {
+      words(one.at);
+      if (segment.length) pieces.push(segment);
+      segment = [];
+      pieces.push({ compacted: one.mark });
+    }
+  }
   words(bytes.length);
   if (segment.length) pieces.push(segment);
   return pieces;
@@ -210,7 +263,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
         return;
       }
       const last = at === pieces.length - 1;
-      const segmentRows = conversationRows(conversationTurns(piece), { working: foot && last, open, handed: false, foot: foot && last });
+      const segmentRows = conversationRows(conversationTurns(piece, false), { working: foot && last, open, handed: false, foot: foot && last });
       for (const row of segmentRows) {
         if (row.kind === "run" && firstRun === null) firstRun = row.key;
         if (row.kind === "text") lastWords = row.key;

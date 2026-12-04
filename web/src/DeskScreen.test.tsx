@@ -14,6 +14,7 @@ import { clientI18n } from "./i18n/translator";
 import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
+import { installKeyboard } from "./keyboard";
 import { DESK_ROOM_CLOSED, openBot, openSession, openThread } from "./deskRoom";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { keepSent, letGoTrays } from "./deskComposer";
@@ -746,7 +747,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     const bot = Array.from(document.body.querySelectorAll<HTMLElement>('[data-desk-message="bot"]'));
     expect(bot.flatMap((message) => Array.from(message.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink]))).toEqual([
-      ["agent", "down"], ["letter", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["done", "up"],
+      ["new", "down"], ["letter", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["step", "up down"], ["done", "up"],
     ]);
     // An answered line says the typed words or what the send did, never a key's name or a choice.
     const answered = Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-answered]"));
@@ -756,8 +757,11 @@ describe("Hide Bot's room", () => {
     // The end stands in the bot's message now, and no line between two rules is left.
     expect(document.body.querySelector('[data-desk-message="bot"] [data-desk-item="session_end"] [data-end-session]')?.textContent).toBe("release-check");
     expect(document.body.querySelector('[data-desk-item="session_end"] [data-conversation-end]')?.getAttribute("data-rail-mark")).toBe("done");
-    // In the bot's message a session's letter names the session, and still opens on a press.
+    // The started session's line reads New session first, then the session and its project (option D).
+    expect(document.body.querySelector('[data-desk-item="job"]')?.textContent).toBe("New sessionrelease-checkrepo");
+    // In the bot's message a session's letter names the session after ←, and still opens on a press.
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-peer]')?.textContent).toBe("release-check");
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-arrow]')?.textContent).toBe("←");
     const press = document.body.querySelector<HTMLButtonElement>('[data-desk-item="letter"] button[aria-expanded]')!;
     await act(async () => press.click());
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent).toBe("다시 빌드해 서명했어요");
@@ -1796,6 +1800,40 @@ describe("Hide Bot's room", () => {
     expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
   });
 
+  // Operator decision 2026-12-04: in a bot thread Escape is ■'s press while the bot works and nothing otherwise; it never
+  // closes the thread, and an open menu takes it first.
+  it("stops the thread's reply with Escape while it is written, does nothing at rest or while it asks, and never closes", async () => {
+    await act(async () => useUiStore.setState({ screen: { kind: "desk" } }));
+    await render(desk(), undefined, thread());
+    const remove = installKeyboard(createActions(() => true));
+    const esc = (from: HTMLElement = document.body) => act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    try {
+      await esc();
+      await esc(replyBox());
+      expect([useUiStore.getState().deskRoom.thread, sent("desk_stop")]).toEqual([1, []]);
+      await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "답을 쓰는 중" }) }));
+      // An Escape that ends an input method's composition is the input method's, wherever ■ could be reached from.
+      for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+        await act(async () => { replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...composing })); });
+      }
+      expect(sent("desk_stop")).toEqual([]);
+      const closeMenu = vi.fn();
+      const pop = useUiStore.getState().pushEscape(closeMenu);
+      await esc();
+      expect([closeMenu.mock.calls.length, sent("desk_stop")]).toEqual([1, []]);
+      await act(async () => pop());
+      await esc(replyBox());
+      await esc();
+      expect(sent("desk_stop")).toEqual([{ thread: 1 }, { thread: 1 }]);
+      const waits: DeskItem = { kind: "approval", id: 7, card: "command", command: "npm run build", folder: "~/repo/web", reason: null, state: "waiting", options: [{ id: "allow-once", kind: "allow_once", name: "Yes" }], chosen: null, refusal: null };
+      await show(desk(), thread([waits]));
+      await esc();
+      expect([useUiStore.getState().deskRoom.thread, sent("desk_stop").length]).toEqual([1, 2]);
+    } finally {
+      remove();
+    }
+  });
+
   describe("a message sent while a reply is being written", () => {
     const writing = () => act(async () => useShellStore.setState({ deskLive: writingNow({ text: "답을 쓰는 중" }) }));
     const waiting = (id: number, text: string) => ({ id, text, at_ms: 0, mentions: [] });
@@ -2075,7 +2113,7 @@ describe("Hide Bot's room", () => {
     });
   });
 
-  it("opens a session a thread's chip names beside Hide Bot, stays in Hide Bot, and closes its desk before the session on Escape (D-09, B2, B21)", async () => {
+  it("opens a session a thread's chip names beside Hide Bot, stays in Hide Bot, keeps it through Escape, which only hides its desk, and goes back on ‹ (D-09, B2, B21)", async () => {
     // `fixer` runs in the sidebar but Desk did not start it: it has no card until its conversation opens.
     const row = { pane_id: "w1:p2", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
     const card: DeskJob = { id: "pane:w1:p2", pane_id: "w1:p2", title: "fixer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
@@ -2108,22 +2146,21 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: `hide:desk/thread/${from}`, thread: from, layout, opened: 0, in_front_since: 0 } } }));
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: true })));
     expect(document.body.querySelector("[data-desk-tab-panel]")?.getAttribute("data-desk-tab-panel")).toBe("beside_session");
-    // Escape runs the innermost layer the shell's Escape owner holds, and with none open closes the session beside Desk,
-    // as keyboard.ts does (its order is keyboard.desk.test.ts's).
-    const escape = () => act(async () => {
-      const layer = useUiStore.getState().escapeLayers.at(-1);
-      if (layer) layer();
-      else actions.deskCloseSession();
-    });
-    expect(useUiStore.getState().escapeLayers).toHaveLength(1);
-    await escape();
-    expect([useUiStore.getState().deskRoom.desk, useUiStore.getState().deskRoom.session]).toEqual([false, "w1:p2"]);
-    expect(useUiStore.getState().escapeLayers).toHaveLength(0);
-    await escape();
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
+    const remove = installKeyboard(createActions(() => true));
+    const escape = () => act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    try {
+      expect(useUiStore.getState().escapeLayers).toHaveLength(1);
+      await escape();
+      expect([useUiStore.getState().deskRoom.desk, useUiStore.getState().deskRoom.session]).toEqual([false, "w1:p2"]);
+      await escape();
+      expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
+      expect(sent("session_thread_close")).toHaveLength(0);
+    } finally {
+      remove();
+    }
+    await press("[data-desk-quick-back]");
+    expect([useUiStore.getState().deskRoom.thread, useUiStore.getState().deskRoom.session]).toEqual([from, null]);
     expect(sent("session_thread_close")).toHaveLength(1);
-    // Escape went back to 한눈에.
-    expect(document.body.querySelector("[data-desk-room]")?.getAttribute("data-desk-room")).toBe("glance");
   });
 
   // Expected answers are feedback 2's frame K (가, 다) and the mission brief.

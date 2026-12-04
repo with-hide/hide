@@ -4,6 +4,7 @@ import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, Th
 import { askPlace, letterFromHide, letterThread, markedMention, mentionParts, textMentions, unquotedMentions } from "../../desk";
 import { HIDE_FACE } from "../../deskBots";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { letterPeerName } from "../letter-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownMark } from "../../MarkdownText";
@@ -19,7 +20,7 @@ import type { ComposerMenus } from "./composer-menus";
 import { sentWords, type ComposerTray } from "../../deskComposer";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
-import { SessionChip } from "./session-chip";
+import { SessionChip, sessionTarget, useSessionFacts } from "./session-chip";
 import { DeskMentionChip, MarkedText, useMentionChips, type MentionPress } from "./desk-chat";
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
@@ -31,7 +32,7 @@ import { PostTools, type PostAction } from "./post-menu";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
+import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
@@ -94,7 +95,7 @@ function HidePartLine({ part, command, actions, link = RAIL_ALONE }: { part: Thr
       body = <div data-desk-thread-line="hide" data-desk-hide-part="plan"><PlanChecklist plan={part.plan} /></div>;
       break;
     case "spawn":
-      body = <NewSessionLine name={<SessionChip session={part.session} look="plain" onPress={() => actions.onSession(part.session)} />} agent={part.session.agent_kind} link={link} />;
+      body = <SpawnLine session={part.session} actions={actions} link={link} />;
       break;
     case "view":
       body = <div data-desk-thread-line="hide" data-desk-hide-part="view"><DeskOutputs outputs={[actions.outputOf(part.output, part.view_id)]} onOpen={actions.onOutput} /></div>;
@@ -111,6 +112,14 @@ function HidePartLine({ part, command, actions, link = RAIL_ALONE }: { part: Thr
       return null;
   }
   return command ? <Hint label={command} reveals contentClassName="font-mono">{body}</Hint> : body;
+}
+
+/** A new session the turn started (option D): its chip, its project as its card names it, and a press that goes to it while it has somewhere to go. */
+function SpawnLine({ session, actions, link }: { session: DeskSessionRef; actions: ThreadPartActions; link: RailLink }) {
+  const facts = useSessionFacts(session);
+  const target = sessionTarget(session, facts);
+  const open = target ? () => actions.onSession({ ...session, pane_id: target }) : undefined;
+  return <NewSessionLine name={<SessionChip session={session} look="marked" onPress={open} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} />;
 }
 
 /** A line of an opened run (B25): a thought, a call, the agent's todo list, or the session's own plan. */
@@ -135,14 +144,18 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
  * the original words on every code block, its file paths as chips once the turn has said them. `lit` is the sentence
  * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가).
  */
-function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean }) {
+function AgentWords({ line, words, lit, live, rail }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean; rail?: RailLink }) {
   // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]), and the sessions and
   // projects it names in Desk's spelling their own chips (operator 2026-12-04).
   const files = useFilePathChips(line.text, words.place, live, words.file);
   const named = useMentionChips(line.text, NO_MENTIONS, words.mention);
   const chips = useMemo(() => (named.chips.length === 0 ? files : [...named.chips, ...files]), [named.chips, files]);
+  const markers = { "data-desk-thread-line": "agent", "data-desk-thread-message": line.id, "data-desk-thread-lit": lit ? "true" : undefined };
+  if (rail) {
+    return <RailProgress link={rail} {...markers}><MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></RailProgress>;
+  }
   return (
-    <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-thread-line="agent" data-desk-thread-message={line.id} data-desk-thread-lit={lit ? "true" : undefined}>
+    <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" {...markers}>
       <div className="-mx-xs min-w-0 rounded-md px-xs">
         <MarkdownText text={named.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
       </div>
@@ -234,19 +247,21 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} />;
     case "letter": {
       const peer = row.letter.peer;
-      // A received letter's message is its sender's (`letterWriter`), whose head already names it: the node says its
-      // kind and first line alone (operator 2026-12-04). A sent letter, and one whose sender this window cannot name,
-      // still name the other session.
-      const name = row.letter.direction === "received" && (writer?.sender.kind === "bot" || writer?.sender.kind === "session") ? false
-        : peer ? <SessionChip session={peer} look="plain" onPress={() => actions.onSession(peer)} /> : undefined;
+      const canOpen = peer?.pane_id || row.letter.direction === "received";
+      // A letter a bot's thread sent stands in that bot's message, whose head already names it: the node says its kind
+      // and first line alone. Every other letter is a node of the agent's message naming the other session, ← its
+      // sender or → its addressee (option A, operator 2026-12-04).
+      const name = writer?.sender.kind === "bot" ? false
+        : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
       return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
     }
     case "end":
-      // The end stands in its session's message, as a letter from it does, so the node does not name it again; the
-      // message's head is that session's chip.
-      return <RailEnd end={row.end} link={link} name={writer?.sender.kind === "session" ? false : <SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
+      // The end stands in the agent's message as a letter from that session does, naming the session that ended.
+      return <RailEnd end={row.end} link={link} name={<SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={row.live} />;
+    case "progress":
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={false} rail={link} />;
     case "run":
       return <RailRun run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} link={link} />;
     case "work":
@@ -291,8 +306,8 @@ export type SessionBot = DeskBotFaceOf & { id: string };
 
 const NO_BOTS: SessionBots = { handed: null, ofThread: () => null };
 
-/** Whose message a row is: the operator's, the session's agent's, a bot's, or another session's. */
-type Sender = { kind: "me" } | { kind: "agent" } | { kind: "bot"; bot: SessionBot } | { kind: "session"; session: DeskSessionRef };
+/** Whose message a row is: the operator's, the session's agent's, or a bot's (Hide's own among them). */
+type Sender = { kind: "me" } | { kind: "agent" } | { kind: "bot"; bot: SessionBot };
 type SessionWriter = MessageWriter & { sender: Sender };
 
 const ME: Sender = { kind: "me" };
@@ -300,11 +315,12 @@ const AGENT: Sender = { kind: "agent" };
 
 /**
  * Who writes a row of a session's conversation, by where its input came from (operator 2026-12-04): the words the
- * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and a letter from another
- * session and the end Hide's doorbell wrote for a session that ended are that session's; the agent's words, its calls and
- * their lines, the letters it sent, what Hide did, the Views, a question and the foot are the agent's message; a letter
- * no one can be named for, where background work ended, where the agent compacted and the word an interrupted turn
- * leaves stand in the messages' column as no one's.
+ * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and Hide's own notice is
+ * Hide's; another session is never a speaker (option A of the letters in a conversation, operator 2026-12-04), so a
+ * letter it sent and the end Hide's doorbell wrote for it are nodes of the agent's message, as the agent's words, its
+ * calls and their lines, the letters it sent, what Hide did, the Views, a question and the foot are; a letter from a
+ * thread this window cannot place, where background work ended, where the agent compacted and the word an interrupted
+ * turn leaves stand in the messages' column as no one's.
  */
 function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | null {
   switch (row.kind) {
@@ -312,11 +328,12 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
       if (row.line.origin === "interrupted" || drawsNothing(row)) return null;
       return row.handed && bots.handed ? botWriter(bots.handed, row.line.atMs) : { key: "me", at: row.line.atMs, sender: ME };
     case "text":
+    case "progress":
       return { key: "agent", at: row.line.atMs, sender: AGENT };
     case "letter":
       return row.letter.direction === "received" ? letterWriter(row.letter, row.at, bots) : { key: "agent", at: null, sender: AGENT };
     case "end":
-      return peerWriter(row.end.session, row.end.atMs, bots);
+      return { key: "agent", at: row.end.atMs, sender: AGENT };
     case "background":
     case "compaction":
       return null;
@@ -330,16 +347,11 @@ function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | nul
   }
 }
 
-/** A received letter's writer: Hide, the bot whose thread sent it, or the session that did. */
+/** A received letter's writer: Hide, the bot whose thread sent it (no one for a thread this window cannot place), else the agent it came to. */
 function letterWriter({ from, peer }: Letter, at: number | null, bots: SessionBots): SessionWriter | null {
-  return letterFromHide(from) ? botWriter(HIDE_FACE, at) : peerWriter(peer, at, bots);
-}
-
-/** The writer another session's line stands under: the bot whose thread it is, else that session. */
-function peerWriter(peer: DeskSessionRef | null, at: number | null, bots: SessionBots): SessionWriter | null {
-  if (peer === null) return null;
-  const thread = letterThread(peer.name);
-  if (thread === null) return { key: `session:${peer.pane_id ?? peer.name}`, at, sender: { kind: "session", session: peer } };
+  if (letterFromHide(from)) return botWriter(HIDE_FACE, at);
+  const thread = letterThread(from ?? "") ?? (peer ? letterThread(peer.name) : null);
+  if (thread === null) return { key: "agent", at, sender: AGENT };
   const bot = bots.ofThread(thread);
   return bot ? botWriter(bot, at) : null;
 }
@@ -349,7 +361,7 @@ function botWriter(bot: SessionBot, at: number | null): SessionWriter {
   return { key: `bot:${bot.id}`, at, sender: { kind: "bot", bot } };
 }
 
-/** The face a writer's message stands beside: `나`, the session's agent's logo (`agent`), the bot's face, or the other session's agent's logo. */
+/** The face a writer's message stands beside: `나`, the session's agent's logo (`agent`) or the bot's face. */
 function writerFace(sender: Sender, agent: string | null): ReactNode {
   switch (sender.kind) {
     case "me":
@@ -358,17 +370,11 @@ function writerFace(sender: Sender, agent: string | null): ReactNode {
       return <AgentMark kind={agent} className="size-(--size-control)! rounded-md" />;
     case "bot":
       return <BotFace bot={sender.bot} size="message" />;
-    case "session":
-      return <AgentMark kind={sender.session.agent_kind} className="size-(--size-control)! rounded-md" />;
   }
 }
 
-/**
- * The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. Another
- * session's is its chip, which goes to that session: its letters and its end stand in its message without naming it
- * again, so the head is where the conversation reaches it (review round 1).
- */
-function writerName(sender: Sender, names: { me: string; agent: string }, onSession: (session: DeskSessionRef) => void): ReactNode {
+/** The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. */
+function writerName(sender: Sender, names: { me: string; agent: string }): ReactNode {
   switch (sender.kind) {
     case "me":
       return names.me;
@@ -376,8 +382,6 @@ function writerName(sender: Sender, names: { me: string; agent: string }, onSess
       return names.agent;
     case "bot":
       return sender.bot.name;
-    case "session":
-      return <SessionChip session={sender.session} look="plain" onPress={() => onSession(sender.session)} />;
   }
 }
 
@@ -398,7 +402,7 @@ const COPY_ONLY: readonly PostAction[] = ["copy"];
 /** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
 function copiedWords(row: ConversationRow): string | null {
   if (row.kind === "user") return row.line.origin === "interrupted" ? null : sentWords(row.line.text).words || null;
-  return row.kind === "text" ? row.line.text : null;
+  return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 
 /** How near an end of the conversation still counts as at it, in pixels. */
@@ -937,7 +941,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                   {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
-                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName }, actions.onSession)}
+                      name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
                       at={at}
                       grouped={grouped}
                       ends={ends}
@@ -1008,7 +1012,6 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                 answering={composer.onStop !== undefined}
                 stopHint={t("desk.queue.stopHint")}
                 onStop={composer.onStop}
-                escapeStops
               >
                 {composer.bar}
               </DeskComposer>

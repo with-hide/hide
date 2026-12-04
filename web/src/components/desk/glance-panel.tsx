@@ -316,13 +316,13 @@ function Quiet({ children, ...props }: { children: React.ReactNode } & React.HTM
 
 /**
  * The way back above the session open beside Desk: `‹ 한눈에 › <session>`.
- * `‹ 한눈에` closes the session, as Esc does, and 한눈에 stands there again.
+ * `‹ 한눈에` closes the session and 한눈에 stands there again; Escape does not.
  */
 export function GlanceCrumb({ title, lead = null, onBack }: { title: string; lead?: React.ReactNode; onBack: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <nav aria-label={t("desk.glance.back")} className="flex h-(--size-tab-strip) shrink-0 items-center gap-xxs border-b border-border px-xs text-caption text-muted-foreground" data-desk-glance-crumb="true">
-      <Hint label={t("desk.glance.back")} shortcut="Esc">
+      <Hint label={t("desk.glance.back")}>
         <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-glance-back="true" onClick={onBack}>
           <ChevronLeftIcon aria-hidden="true" />
           {t("desk.glance.title")}
@@ -343,7 +343,7 @@ export function QuickViewCrumb({ thread, onBack, onOwnTab }: { thread: string; o
   const { t } = useInterfaceTranslation();
   return (
     <nav aria-label={t("deskBots.quick.back", { thread })} className="flex h-(--size-tab-strip) shrink-0 items-center gap-xxs border-b border-border px-xs text-caption text-muted-foreground" data-desk-quick-crumb="true">
-      <Hint label={t("deskBots.quick.back", { thread })} shortcut="Esc">
+      <Hint label={t("deskBots.quick.back", { thread })}>
         <Button variant="ghost" size="sm" className="h-(--size-control-compact) min-w-0 gap-xxs px-xs text-caption font-normal text-foreground" data-desk-quick-back="true" onClick={onBack}>
           <ChevronLeftIcon aria-hidden="true" />
           <span className="min-w-0 truncate">{thread}</span>

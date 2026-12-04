@@ -138,8 +138,8 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="Finished, folded"><div className="w-(--size-pr-popover) rounded-md border border-border bg-popover px-xs py-sm text-caption"><PlanChecklist plan={finished} popover /></div></State>
         </Part>
         <Part name="Letter · letter-mark">
-          <State name="From a session"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who="기록 화면 조사" label="Letter from 기록 화면 조사" /><span className="truncate">조사 결과를 정리해 보냈어요</span></span></State>
-          <State name="To a mention"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who={<MentionChip kind="session" name="1a-desk-room" />} label="Letter to 1a-desk-room" /><span className="truncate">리뷰 지적 2개 반영해서 다시 올려줘</span></span></State>
+          <State name="From a session"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who="기록 화면 조사" label="Letter from 기록 화면 조사" direction="received" /><span className="truncate">조사 결과를 정리해 보냈어요</span></span></State>
+          <State name="To a mention"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who={<MentionChip kind="session" name="1a-desk-room" />} label="Letter to 1a-desk-room" direction="sent" /><span className="truncate">리뷰 지적 2개 반영해서 다시 올려줘</span></span></State>
           <State name="Sidebar row"><span className="flex items-center gap-xs text-caption text-muted-foreground"><RowLetterMark />{time("4m")}</span></State>
           <State name="Pane header"><span className="flex items-center gap-xs"><PaneLetterButton paneId="w1:p1" letters={1} onDeliver={open} /><PaneLetterButton paneId="w1:p2" letters={3} onDeliver={open} /></span></State>
           <State name="Pane header, Hide's notices"><span className="flex items-center gap-xs"><PaneLetterButton paneId="w1:p4" letters={0} notices={1} onDeliver={open} /><PaneLetterButton paneId="w1:p5" letters={2} notices={1} onDeliver={open} /></span></State>

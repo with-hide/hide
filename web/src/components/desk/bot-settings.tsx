@@ -25,7 +25,7 @@ const NO_PROJECT = "none";
 
 /**
  * The bot settings (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawings ⑤ and ⑪), standing at the room's right where
- * 개요, a thread or a session does, under `‹ 개요`, which goes back as Escape does: the name with its count, the face
+ * 개요, a thread or a session does, under `‹ 개요`, which goes back (Escape does not): the name with its count, the face
  * (the animal and tile colour picked, a picture, or the ones the name gives), the agent and model a new post takes,
  * the project the bot works in (`일하는 프로젝트`: where it starts and what its threads belong to), the words always
  * added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the default bot) and the one primary
@@ -48,7 +48,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   onPhoto: () => void;
   onSave: () => void;
   onDelete: () => void;
-  /** `‹ 개요` or Escape: 개요 stands at the right again, and what was not saved is let go. */
+  /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go. */
   onBack: () => void;
   onAgentSettings: () => void;
 }) {

@@ -1,5 +1,5 @@
 // The one rule every conversation screen draws its rows by (mockup v3 sections 1, 2, 5): the agent's words always
-// show, each piece led by ●, as a terminal shows them; only the tools between two pieces of words fold, into one gray
+// show, with words before a later call on the activity rail and the closing words in the reply body. Tools fold into one gray
 // line per run that counts them by kind; a letter, a new session, an opened View, the agent's own question and where
 // its background work ended stand in their place between them, and so does Hide's line for a delegated session's end
 // and the divider where the agent compacted its conversation. A session beside Desk, the pane conversation mode,
@@ -52,7 +52,7 @@ export type Letter = { key: string; direction: "sent" | "received"; from?: strin
 
 /** One thing a turn holds, in the order the session wrote it. */
 export type TurnItem =
-  | { kind: "text"; line: AgentLine }
+  | { kind: "text" | "progress"; line: AgentLine }
   | { kind: "run"; run: ToolRun }
   | { kind: "letter"; letter: Letter }
   /** A new session or a mission the turn reached, drawn once per target where it first reached it. */
@@ -194,8 +194,18 @@ function onePerTarget(lines: readonly ThreadLine[]): ThreadLine[] {
 }
 
 /** A turn's lines as the items it draws, in the order the session wrote them. */
-function turnItems(body: readonly ThreadLine[]): TurnItem[] {
+function turnItems(body: readonly ThreadLine[], placeProgress: boolean): TurnItem[] {
   const items: TurnItem[] = [];
+  const interim = new Set<AgentLine>();
+  if (placeProgress) {
+    let laterCall = false;
+    for (let index = body.length - 1; index >= 0; index--) {
+      const line = body[index]!;
+      if (line.kind === "compaction") laterCall = false;
+      else if (line.kind === "tool" || line.kind === "question" || line.kind === "hide") laterCall = true;
+      else if (line.kind === "agent" && laterCall) interim.add(line);
+    }
+  }
   let run: ThreadLine[] = [];
   const close = () => {
     if (run.length) items.push({ kind: "run", run: runOf(run) });
@@ -207,7 +217,7 @@ function turnItems(body: readonly ThreadLine[]): TurnItem[] {
       continue;
     }
     close();
-    if (line.kind === "agent") items.push({ kind: "text", line });
+    if (line.kind === "agent") items.push({ kind: line.progress || interim.has(line) ? "progress" : "text", line });
     else if (line.kind === "question") items.push({ kind: "question", line });
     else if (line.kind === "background") items.push({ kind: "background", line });
     else if (line.kind === "compaction") items.push({ kind: "compaction", line });
@@ -224,16 +234,16 @@ function turnItems(body: readonly ThreadLine[]): TurnItem[] {
 
 /**
  * A thread's lines as turns (B25): each message, interruption or letter that reached the session starts one; what
- * follows it is its items. The agent's words are never folded, wherever they stand: a turn that wrote its summary and
- * then asked its question still shows the summary.
+ * follows it is its items. A turn that wrote its summary and then asked its question keeps the summary on the rail.
+ * Bot replies already carry their progress separately, so they supply their saved roles directly.
  */
-export function conversationTurns(lines: readonly ThreadLine[]): ConversationTurn[] {
+export function conversationTurns(lines: readonly ThreadLine[], placeProgress = true): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
   let open: { user: UserLine | null; body: ThreadLine[]; key: string } | null = null;
   const close = () => {
     if (!open) return;
     const texts = open.body.filter((line): line is AgentLine => line.kind === "agent");
-    turns.push({ key: open.key, user: open.user, items: turnItems(open.body), texts, last: open.body.at(-1) ?? null });
+    turns.push({ key: open.key, user: open.user, items: turnItems(open.body, placeProgress), texts, last: open.body.at(-1) ?? null });
   };
   for (const line of lines) {
     if (line.kind === "user") {
@@ -291,6 +301,7 @@ type RowOf =
   /** Hide's doorbell line for a delegated session's end, drawn as that end's line (`SessionEndLine`). */
   | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
+  | { kind: "progress"; line: AgentLine }
   | { kind: "run"; run: ToolRun; open: boolean }
   /** A line of an opened run, along its rail under the gray line. */
   | { kind: "work"; line: ThreadLine }
@@ -365,6 +376,9 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
         case "text":
           push({ key: item.line.id, kind: "text", line: item.line, live: current });
           return;
+        case "progress":
+          push({ key: item.line.id, kind: "progress", line: item.line });
+          return;
         case "run": {
           let run = item.run;
           if (runningNow && run.lines.includes(runningNow)) {
@@ -414,7 +428,8 @@ export function rowEstimate(row: ConversationRow | undefined): number {
   switch (row.kind) {
     case "user":
       return gap + 22 * Math.max(1, Math.ceil(row.line.text.length / 60)) + 16;
-    case "text": {
+    case "text":
+    case "progress": {
       const lines = row.line.text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 80)), 0);
       return gap + 26 * lines;
     }

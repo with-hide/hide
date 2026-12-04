@@ -145,15 +145,35 @@ impl Runtime {
         expected: &crate::workspace_control::Context,
         command: crate::memory_command::MemoryCommand,
     ) -> Result<crate::memory_command::PreparedMemory, String> {
-        let (node, sessions_node) = self.memory_node(device).map_err(str::to_owned)?;
-        // The caller's checkout as it is now; Memory needs no window, so
-        // the Views a Workspace query also checks do not matter here.
-        let context = self
-            .resolve_caller(device, crate::workspace_control::Caller::parse(caller))
-            .map_err(|refusal| refusal.reason.to_owned())?;
-        if context != *expected {
-            return Err("caller_context_changed".into());
-        }
+        let (context, (node, sessions_node)) = match crate::workspace_control::Caller::parse(caller)
+        {
+            // A Hide Bot seat reads the Memory of its bot's default project,
+            // the one its hooks are answered for (ADR 0068), and changes no
+            // card: a card's change belongs to a session in the project.
+            crate::workspace_control::Caller::Desk { grant } => {
+                crate::access::admit_seat(crate::access::memory_need(&command))?;
+                self.desk_authority(device, grant)?;
+                let context = self
+                    .desk_seat_context(grant)
+                    .ok_or("desk_project_unresolved")?;
+                let linked = self
+                    .memory_node(&context.device_id)
+                    .map_err(str::to_owned)?;
+                (context, linked)
+            }
+            caller => {
+                let linked = self.memory_node(device).map_err(str::to_owned)?;
+                // The caller's checkout as it is now; Memory needs no window,
+                // so the Views a Workspace query also checks do not matter.
+                let context = self
+                    .resolve_caller(device, caller)
+                    .map_err(|refusal| refusal.reason.to_owned())?;
+                if context != *expected {
+                    return Err("caller_context_changed".into());
+                }
+                (context, linked)
+            }
+        };
         let caller_agents = match crate::workspace_control::Caller::parse(caller) {
             crate::workspace_control::Caller::Pane(pane) => self
                 .delivery_state()

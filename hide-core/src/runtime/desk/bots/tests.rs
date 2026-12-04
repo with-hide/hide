@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::super::parent::tests::Bot as Fixture;
-use super::super::tests::{event, opened, sent};
+use super::super::tests::{event, opened, opened_in, sent};
 use super::super::thread_call::tests::{call, rows, started};
 use crate::desk::AdapterId;
 use crate::model::DeskSelection;
@@ -27,6 +27,42 @@ fn make(runtime: &mut Runtime, edit: Value) -> Result<Value, String> {
 
 fn post(runtime: &mut Runtime, bot: Option<&str>, text: &str) -> Result<Value, String> {
     call(runtime, json!({"send": {"text": text, "bot": bot}}))
+}
+
+#[test]
+fn a_conversation_places_a_letter_to_the_owner_of_its_bot_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Review"})).unwrap();
+    assert_eq!(
+        post(&mut runtime, Some("b1"), "review this"),
+        Ok(json!({"thread": 1}))
+    );
+    let node = runtime.node.as_str();
+    let mut ledger = crate::delivery::ledger::Ledger::default();
+    let bot = crate::delivery::Actor::desk_thread(1, node);
+    let id = crate::coordination::started::tests::register(&mut ledger, &bot);
+    let parts = std::collections::BTreeMap::from([(
+        "call".into(),
+        hide_session::thread::HideCall::Letter {
+            to: Some(id.clone()),
+            body: Some("Done".into()),
+            letter_kind: Some("report".into()),
+            reply_to: None,
+            intent: None,
+        },
+    )]);
+    let mut placed = crate::runtime::page_sessions(&[], &parts, &ledger, node);
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(
+        serde_json::to_value(&placed[&id]).unwrap(),
+        json!({"pane_id": "", "machine": node, "name": "Review"})
+    );
+    let other = placed.get_mut(&id).unwrap();
+    other.name = None;
+    other.machine = "other-node".into();
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(placed[&id].name, None);
 }
 
 fn delete(runtime: &mut Runtime, bot: &str) -> Result<Value, String> {
@@ -1965,4 +2001,167 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
     }
     let (runtime, _received) = restart(root.path(), runtime);
     assert_eq!(thread_projects(&runtime.lock().unwrap()), recorded);
+}
+
+/// ADR 0068: a seat's hooks are answered for its bot's default project, a
+/// registered project of this machine, while its process holds the grant;
+/// the default bot with no project, and a grant no seat holds, get none.
+#[test]
+fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
+    let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        "/work/app",
+        vec![checkout("ws-app", "/work/app")],
+    )];
+    make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+
+    post(&mut runtime, Some("b1"), "deploy").unwrap();
+    sent(&received);
+    let grant = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
+    let context = runtime.desk_seat_context(grant).expect("its bot's project");
+    assert_eq!(
+        (
+            context.workspace_id.as_str(),
+            context.checkout_path.as_str()
+        ),
+        ("ws-app", "/work/app")
+    );
+
+    post(&mut runtime, None, "hi").unwrap();
+    sent(&received);
+    let grant = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
+    assert_eq!(runtime.desk_seat_context(grant), None);
+    assert_eq!(runtime.desk_seat_context(u64::MAX), None);
+}
+
+/// ADR 0068: a seat reads the Memory of its bot's default project, the one
+/// its hooks are answered for, and changes no card; a seat whose bot has no
+/// project, and a grant no seat holds, are refused.
+#[test]
+fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
+    use crate::memory_command::{MemoryCommand, PreparedMemory};
+    use hide_memory::{AnalysisBatch, Candidate, CandidateKind, CandidateRelation, MemoryStore};
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    let project = hide_platform::fs::identity::canonical(project)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let (mut runtime, received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        &project,
+        vec![crate::runtime::tests::checkout(
+            "ws-app", "ws-app", &project, None,
+        )],
+    )];
+    let identity = crate::runtime::memory::project_identity(
+        runtime.own_node().as_ref(),
+        &runtime.node,
+        &project,
+    )
+    .unwrap();
+    let mut store = MemoryStore::open(&runtime.memory_database_path()).unwrap();
+    store
+        .ensure_project(&identity.id, &identity.root, runtime.node.as_str())
+        .unwrap();
+    store.set_enabled(&identity.id, true, true).unwrap();
+    store
+        .apply_candidates(
+            &AnalysisBatch {
+                id: "seed".to_owned(),
+                project_id: identity.id.clone(),
+                provider: "codex".to_owned(),
+                analysis_provider: "codex".to_owned(),
+                session_id: "seed".to_owned(),
+                content_hash: "seed".to_owned(),
+                created_at_unix_ms: 1,
+            },
+            &[Candidate {
+                text: "Run tests with nextest before a merge".to_owned(),
+                title: "Tests run with nextest".to_owned(),
+                aliases: Vec::new(),
+                kind: CandidateKind::Rule,
+                confidence: 0.9,
+                salience: 0.9,
+                source_offsets: vec![1],
+                human_offsets: vec![1],
+                source_times: Default::default(),
+                source_words: Default::default(),
+                cited_paths: Vec::new(),
+                relation: CandidateRelation::New,
+            }],
+        )
+        .unwrap();
+    drop(store);
+    make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+    post(&mut runtime, Some("b1"), "deploy").unwrap();
+    sent(&received);
+    let ops = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
+    post(&mut runtime, None, "hi").unwrap();
+    sent(&received);
+    let plain = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
+    let desk = crate::desk::desk_context(runtime.node.as_str());
+    let node = runtime.node.to_string();
+    let run = |runtime: &Runtime, grant: u64, command: MemoryCommand| {
+        runtime
+            .prepare_memory(
+                &node,
+                &crate::workspace_control::desk_caller_id(grant),
+                &desk,
+                command,
+            )
+            .and_then(PreparedMemory::run)
+    };
+
+    let shown = run(&runtime, ops, MemoryCommand::Show { number: 1 }).unwrap();
+    assert_eq!(
+        (&shown["card"], &shown["body"]),
+        (
+            &json!("m1"),
+            &json!("Run tests with nextest before a merge")
+        )
+    );
+    let found = run(
+        &runtime,
+        ops,
+        MemoryCommand::Search {
+            words: "nextest".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        found["cards"],
+        json!([{"card": "m1", "title": "Tests run with nextest", "kind": "rule"}])
+    );
+    assert_eq!(
+        run(
+            &runtime,
+            ops,
+            MemoryCommand::Add {
+                text: "Deploy on Fridays".into()
+            }
+        ),
+        Err(crate::access::NEEDS_AGENT.to_owned())
+    );
+    assert_eq!(
+        run(&runtime, ops, MemoryCommand::Forget { number: 1 }),
+        Err(crate::access::NEEDS_AGENT.to_owned())
+    );
+    assert_eq!(
+        run(&runtime, plain, MemoryCommand::Show { number: 1 }),
+        Err("desk_project_unresolved".to_owned())
+    );
+    assert_eq!(
+        run(&runtime, u64::MAX, MemoryCommand::Show { number: 1 }),
+        Err("desk_not_running".to_owned())
+    );
 }

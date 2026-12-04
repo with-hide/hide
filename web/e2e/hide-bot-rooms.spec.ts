@@ -11,8 +11,8 @@ import { screenshot } from "./wire";
 // started sessions keeps `답글 n` at the strip's left while its session tabs
 // slide under it, the chosen one sliding into sight (B39), gathers what its
 // sessions opened on one line under the replies tab (B47), and opens a chip of
-// a session it did not start as a quick view whose `‹` and Escape step back to
-// the thread, then to 개요 (B23, B24). The stack runs no Hide Bot agent: the
+// a session it did not start as a quick view whose `‹` steps back to the
+// thread, whose `✕` goes to 개요, and Escape does neither (B23, B24). The stack runs no Hide Bot agent: the
 // thread and the spawns it made are written into the stack's state before it
 // starts, as the core keeps them; both panes run the stand-in agent, and the
 // thread's live session opens a file from its own pane as a real agent's
@@ -110,12 +110,17 @@ test("a thread's session tabs slide under 답글 n, its replies tab gathers the 
     await expect(page.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
     await screenshot(page, "hide-bot-rooms-quick");
 
-    // Escape steps back once: to the thread whose chip opened it, then to 개요.
+    // Escape never steps back or closes (operator decision 2026-12-04): `‹` goes to the thread whose chip opened it,
+    // and the thread's `✕` to 개요.
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
     await page.keyboard.press("Escape");
+    await expect(crumb).toBeVisible();
+    await crumb.locator("[data-desk-quick-back]").click();
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
     await expect(crumb).toHaveCount(0);
     await page.keyboard.press("Escape");
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
+    await page.locator("[data-desk-thread-close]").click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
   } finally {
     daemon.stop();

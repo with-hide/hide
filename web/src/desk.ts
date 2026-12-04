@@ -37,7 +37,7 @@ export function chipMention(chip: DeskSessionChip): DeskMention {
  * session Hide does not know the state of has its name alone. `pane_id` is
  * where it runs, the place pressing its chip goes, when Hide knows it.
  */
-export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: string | null; pane_id?: string | null };
+export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: string | null; pane_id?: string | null; nameIsLabel?: boolean };
 
 /**
  * A delegated session's end as Hide tells its parent (operator decision 2026-12-03), drawn as one line in a thread and
@@ -215,6 +215,8 @@ export type GoneSessions = Pick<DeskJobsSection, "records" | "moved">;
  * values it came with.
  */
 export function sessionFacts(rows: ReadonlyMap<string, AgentRow>, cards: readonly DeskJob[], session: DeskSessionRef, gone: GoneSessions | null = null): SessionFacts | null {
+  // A spawn's name is a label. Another session can take the name even when the spawned session has no destination.
+  if (!session.pane_id && session.nameIsLabel) return null;
   const row = session.pane_id ? rows.get(livePane(gone?.moved, session.pane_id)) : [...rows.values()].find((one) => one.identity_label === session.name);
   if (!row) {
     if (!session.pane_id) return null;
@@ -514,7 +516,7 @@ export type ThreadLine =
    */
   | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
-  | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
+  | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null; progress?: boolean }
   | { kind: "thought"; id: string; message: string | null; text: string }
   /**
    * `at` is the call's lasting place in its record, as a message line's `id` is (a call id alone repeats in a record

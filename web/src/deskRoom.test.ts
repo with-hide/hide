@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, deskThread, openBot, openSettings, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, stepBack, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, deskThread, openBot, openSettings, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -279,18 +279,19 @@ describe("a thread at the right", () => {
   });
 
   // Drawing ⑪ (operator decision 2026-12-04): the bot settings stand at the right where 개요, a thread or a session does,
-  // in the room of the bot they edit, and every other open, a step back and leaving the room close them.
-  it("stands the bot settings at the right in their bot's room, closed by a step back and every other open", () => {
+  // in the room of the bot they edit, and `‹ 개요` (`closeSession`), every other open and leaving the room close them;
+  // Escape does not (operator decision 2026-12-04).
+  it("stands the bot settings at the right in their bot's room, closed by ‹ 개요 and every other open", () => {
     const thread = openThread(DESK_ROOM_CLOSED, 12, "b1");
     const edit = openSettings(thread, { kind: "edit", id: "b2" });
     expect(edit).toMatchObject({ bot: "b2", thread: null, session: null, settings: { kind: "edit", id: "b2" } });
     expect(rightSide(edit, true), "a folded 개요 does not hide them").toBe("settings");
     expect(openSettings(thread, { kind: "create" }), "a new bot's stand in the room in front").toMatchObject({ bot: "b1", settings: { kind: "create" } });
-    expect(stepBack(edit)).toMatchObject({ bot: "b2", settings: null });
+    expect(closeSession(edit)).toMatchObject({ bot: "b2", settings: null });
     // Over a folded 개요 nothing stands once they close: their way out (`actions.closeBotSettings`) unfolds it too.
-    expect(rightSide(stepBack(edit), true)).toBeNull();
-    expect(rightSide(stepBack(edit), false)).toBe("glance");
-    for (const moved of [openThread(edit, 3), openSession(edit, "p4"), openBot(edit, "b1"), closeSession(edit), leaveRoom(edit)]) expect(moved.settings).toBeNull();
+    expect(rightSide(closeSession(edit), true)).toBeNull();
+    expect(rightSide(closeSession(edit), false)).toBe("glance");
+    for (const moved of [openThread(edit, 3), openSession(edit, "p4"), openBot(edit, "b1"), leaveRoom(edit)]) expect(moved.settings).toBeNull();
   });
 
   // Doop 12-04 ⑨, 3: the replies tab's 파일 lists a project's folder in the Explorer column, toggled, and only there.
@@ -335,23 +336,5 @@ describe("rightSide", () => {
     expect(rightSide(DESK_ROOM_CLOSED, false)).toBe("glance");
     expect(rightSide(closeSession(openSession(DESK_ROOM_CLOSED, "p1")), false)).toBe("glance");
     expect(rightSide(DESK_ROOM_CLOSED, true)).toBeNull();
-  });
-});
-
-describe("stepBack (PRD Hide Bot 2 D-28, B23, B24)", () => {
-  it("goes one step back to where the right side came from", () => {
-    const quick = openSession(openThread(DESK_ROOM_CLOSED, 4), "p9", { from: 4 });
-    expect(quick).toMatchObject({ thread: null, session: "p9", from: 4 });
-    expect(stepBack(quick)).toMatchObject({ thread: 4, session: null, from: null });
-    expect(stepBack(openSession(DESK_ROOM_CLOSED, "p2", { thread: 4 }))).toMatchObject({ thread: 4, session: null });
-    expect(stepBack(openThread(DESK_ROOM_CLOSED, 4))).toMatchObject({ thread: null, session: null });
-    expect(stepBack(openSession(DESK_ROOM_CLOSED, "p2"))).toMatchObject({ thread: null, session: null });
-  });
-
-  it("forgets the thread a quick view came from on any other open", () => {
-    const quick = openSession(DESK_ROOM_CLOSED, "p9", { from: 4 });
-    expect(openSession(quick, "p9").from).toBeNull();
-    expect(openSession(quick, "p9", { thread: 6 }).from).toBeNull();
-    expect(closeSession(quick).from).toBeNull();
   });
 });

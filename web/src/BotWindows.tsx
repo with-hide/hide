@@ -37,7 +37,7 @@ function useRefusalWords(): (code: string) => string {
 
 /**
  * The bot settings standing at the room's right (drawing ⑪): the draft this window edits, kept while they stand, and
- * the save the core answers; `‹ 개요` and Escape let the draft go, and a save that the core took brings 개요 back, a
+ * the save the core answers; `‹ 개요` lets the draft go (Escape does not, operator decision 2026-12-04), and a save that the core took brings 개요 back, a
  * new bot's room forward.
  */
 export function BotSettingsPanel({ open, actions }: { open: BotSettingsOpen; actions: Actions }) {
