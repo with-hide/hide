@@ -469,6 +469,42 @@ fn a_run_waits_for_hide_bot_s_worker_and_a_run_with_no_post_is_left_to_open() {
     );
 }
 
+/// B12, B19: a time that comes before this machine's agents are read (a
+/// core that just started, catching up a missed time) places its post,
+/// which waits in the seat line for the read, and stops nothing for a
+/// person; an agent the read has switched off still stops it.
+#[test]
+fn a_time_before_the_agents_are_read_posts_and_waits_for_the_read() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
+    let node = runtime.node.as_str().to_owned();
+    let kit = runtime
+        .kit_states
+        .remove(&node)
+        .expect("the agents were read");
+
+    assert!(runtime.tick_automations(due + 5 * MINUTE_MS));
+    let shown = show(&mut runtime, &id);
+    assert!(shown["paused"].is_null(), "nothing stops: {shown}");
+    let run = &shown["records"][0];
+    assert_eq!(
+        (&run["trigger"], &run["thread"]["number"]),
+        (&json!("missed"), &json!(1))
+    );
+
+    settle(&mut runtime, due + 5 * MINUTE_MS);
+    let mut off = kit;
+    for agent in &mut off.agents {
+        agent.enabled = false;
+    }
+    runtime.kit_states.insert(node, off);
+    assert_eq!(
+        automations(&mut runtime, json!({"call": "run", "id": id})).expect("the run is made")["paused"],
+        "automation_agent_missing"
+    );
+}
+
 /// D-14: deleting the bot stops its automations for the operator; resume
 /// is refused until another bot is chosen.
 #[test]
