@@ -2119,7 +2119,8 @@ fn send_device_operation(
             // project, resize or move a pane to a new tab.
             PaneControlAction::Project { .. }
             | PaneControlAction::Resize { .. }
-            | PaneControlAction::MoveToNewTab { .. } => {
+            | PaneControlAction::MoveToNewTab { .. }
+            | PaneControlAction::MoveBeside { .. } => {
                 panic!("{} is not sent to a device", action.kind())
             }
         },

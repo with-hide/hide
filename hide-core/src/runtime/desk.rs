@@ -31,6 +31,7 @@ mod seat;
 mod seats;
 mod thread_call;
 pub(super) mod thread_cards;
+pub(super) mod thread_tab;
 mod threads;
 pub(super) mod views;
 mod worker;
@@ -156,6 +157,7 @@ pub(super) struct VerdictAsk {
     pub(super) reply: u64,
     pub(super) operator: String,
     pub(super) text: String,
+    pub(super) questions: Vec<crate::labels::DeskReplyQuestion>,
 }
 
 /// What `모두 지우기` took from Desk's waiting line.
@@ -339,7 +341,9 @@ pub(super) struct ThreadPayload {
 pub(super) struct SeenPayload {
     #[serde(default)]
     thread: Option<u64>,
-    /// The newest item of the replies the window showed.
+    /// The newest item of the replies the window showed; none with
+    /// `thread` alone reads it through its last reply (a 내 차례 line's
+    /// `읽음으로 표시`).
     #[serde(default)]
     through: Option<u64>,
     /// `thread`'s last reply unread again (`안 읽음으로 표시`).
@@ -769,6 +773,18 @@ impl Runtime {
                     unread: true,
                     bot: None,
                 } => self.desk_thread_unseen(thread),
+                // A 내 차례 line's `읽음으로 표시`: through its last reply.
+                SeenPayload {
+                    thread: Some(thread),
+                    through: None,
+                    unread: false,
+                    bot: None,
+                } => match self.desk.threads.line(thread) {
+                    Some(line) => line
+                        .last_reply
+                        .is_some_and(|reply| self.desk_thread_seen(thread, reply)),
+                    None => refused("thread_not_found"),
+                },
                 SeenPayload {
                     thread: None,
                     through: None,
@@ -863,7 +879,7 @@ impl Runtime {
         let Some(thread) = loaded else {
             return;
         };
-        let facts = self.desk_thread_facts(thread);
+        let facts = self.desk_thread_facts_of(thread);
         if let Some(line) = self.desk.threads.line(thread)
             && !threads::has_work(line, &facts)
         {
@@ -886,19 +902,25 @@ impl Runtime {
         true
     }
 
-    /// Thread `thread`'s last reply is unread again (PRD Hide Bot 2 B12,
-    /// `안 읽음으로 표시`): `seen` steps back to just before it, in every
-    /// window. A thread with no reply has nothing to be unread.
+    /// A resting ask's reply, or the last reply, is unread again (PRD Hide
+    /// Bot 2 B12): `seen` steps back to just before it, in every window.
     fn desk_thread_unseen(&mut self, thread: u64) -> bool {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let facts = self.desk_thread_facts(thread);
+        let resting = self
+            .desk_thread_ask(line, &facts)
+            .and_then(|(_, reply)| reply);
+        let Some(reply) = resting.or(line.last_reply) else {
+            return false;
+        };
+        if !line.question_read(Some(reply)) {
+            return false;
+        }
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
-        let Some(reply) = line.last_reply else {
-            return false;
-        };
-        if line.unread() {
-            return false;
-        }
         line.seen = reply.saturating_sub(1);
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
@@ -2356,6 +2378,16 @@ impl Runtime {
             || !closing.trim().is_empty()
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
         {
+            let text = closing.to_owned();
+            let answered = state == DeskReplyState::Done
+                && !turn.cut
+                && turn.kind != hide_desk::commands::Kind::Command
+                && !text.trim().is_empty();
+            let questions = if answered {
+                self.desk_reply_questions(thread, &turn.read)
+            } else {
+                Vec::new()
+            };
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
             };
@@ -2363,15 +2395,7 @@ impl Runtime {
             if let Some(ended) = self.desk.ended.back_mut() {
                 ended.reply = Some(id);
             }
-            // Each chip's token is kept as the chip names it, a quoted name without its quotes.
-            let text = closing.to_owned();
-            // A reply with words, finished as the agent meant it, is read
-            // for a question once the lock is let go.
-            if state == DeskReplyState::Done
-                && !turn.cut
-                && turn.kind != hide_desk::commands::Kind::Command
-                && !text.trim().is_empty()
-            {
+            if answered {
                 let operator = turn
                     .message
                     .and_then(|message| {
@@ -2381,12 +2405,16 @@ impl Runtime {
                         })
                     })
                     .unwrap_or_default();
-                self.desk.verdicts.retain(|ask| ask.thread != thread);
+                // An older judgment with child questions may still convey one in its own reply.
+                self.desk
+                    .verdicts
+                    .retain(|ask| ask.thread != thread || !ask.questions.is_empty());
                 self.desk.verdicts.push(VerdictAsk {
                     thread,
                     reply: id,
                     operator,
                     text: text.clone(),
+                    questions,
                 });
             }
             let mentions = session_chips(&turn.answer);
@@ -2452,6 +2480,16 @@ impl Runtime {
         let Some(read) = read.filter(|_| self.desk.stored.settings.enabled) else {
             return false;
         };
+        // A newer reply supersedes the row's summary, but it cannot unsay a question an earlier reply conveyed.
+        let relayed = self.desk.threads.line(thread).is_some()
+            && self.desk_asks_replied(thread, &read.relayed, reply);
+        let Some((summary, question)) = read.verdict else {
+            if relayed {
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+            }
+            return relayed;
+        };
         let running = self
             .desk
             .seats
@@ -2463,22 +2501,26 @@ impl Runtime {
             .line_mut(thread)
             .filter(|held| held.last_reply == Some(reply))
         else {
+            if relayed {
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+            }
             crate::diagnostic!(json!({
                 "component": "desk",
                 "kind": "desk.verdict_dropped",
                 "thread": thread,
             }));
-            return false;
+            return relayed;
         };
         // A reply the operator already queued answers the question, so a
         // late verdict never puts the thread back on Needs You (review
         // round 2, O4).
         let verdict = crate::desk::thread_store::ThreadVerdict {
             reply,
-            line: read.line,
-            question: read.question && !running && held.queued == 0,
+            line: summary,
+            question: question && !running && held.queued == 0,
         };
-        if held.verdict.as_ref() == Some(&verdict) {
+        if held.verdict.as_ref() == Some(&verdict) && !relayed {
             return false;
         }
         held.verdict = Some(verdict);
@@ -3508,6 +3550,37 @@ impl Runtime {
         )
     }
 
+    /// A made bot `id` named `name`, beside the default one.
+    pub(in crate::runtime) fn test_make_bot(&mut self, id: &str, name: &str) {
+        // A list with a made bot was read, from a folder of the test's own.
+        let folder = self
+            .test_dirs
+            .first()
+            .expect("a test's own folder")
+            .path()
+            .join("desk");
+        self.desk.bots.test_read_from(folder);
+        let mut bot = self.desk.bots.list.bots[0].clone();
+        bot.id = id.to_owned();
+        bot.name = name.to_owned();
+        self.desk.bots.list.bots.push(bot);
+    }
+
+    /// Thread `thread` started the session `intent`, as its admission
+    /// records it; `bot` is the bot whose room it is in, none for the
+    /// default bot's.
+    pub(in crate::runtime) fn test_thread_started(
+        &mut self,
+        thread: u64,
+        bot: Option<&str>,
+        intent: &str,
+    ) {
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.bot = bot.map(str::to_owned);
+        }
+        self.desk_thread_spawned(thread, intent);
+    }
+
     /// The newest thread's conversation, for a test that writes one.
     pub(in crate::runtime) fn test_conversation(&mut self) -> &mut Conversation {
         let thread = self.test_thread();
@@ -3540,6 +3613,26 @@ impl Runtime {
     /// build left it.
     pub(in crate::runtime) fn test_desk_stored(&mut self) -> &mut Stored {
         &mut self.desk.stored
+    }
+}
+
+impl Desk {
+    /// Thread `number`'s title, as its rows show it, from the index, which
+    /// keeps every thread and not only the rows' newest; none for a thread
+    /// it no longer has, or before it is read.
+    pub(in crate::runtime) fn thread_title(&self, number: u64) -> Option<String> {
+        self.threads.line(number).map(threads::thread_title)
+    }
+
+    /// Where the session started by `intent` stands in the order thread
+    /// `number` started its sessions (its line's `spawned`); none for one it
+    /// did not record.
+    pub(in crate::runtime) fn thread_started_at(&self, number: u64, intent: &str) -> Option<usize> {
+        self.threads
+            .line(number)?
+            .spawned
+            .iter()
+            .position(|spawned| spawned.intent == intent)
     }
 }
 
@@ -4064,8 +4157,8 @@ mod tests {
     /// Hide AI's read of a reply, as the analyzer hands it back.
     fn read_as(line: &str, question: bool) -> Option<crate::labels::DeskReplyRead> {
         Some(crate::labels::DeskReplyRead {
-            line: line.into(),
-            question,
+            verdict: Some((line.into(), question)),
+            relayed: Vec::new(),
         })
     }
 
@@ -4099,7 +4192,7 @@ mod tests {
 
     /// D-11, D-29, D-30, B53: a reply Hide AI reads as a question puts its
     /// thread asking and on Needs You with its line as the row's summary;
-    /// reading it takes the line away but not the asking, the thread's next
+    /// reading it takes the line to 쉬는 중 but not the asking, the thread's next
     /// turn ends the asking and keeps the summary, and the same read coming
     /// again then changes nothing.
     #[test]
@@ -4146,6 +4239,11 @@ mod tests {
                     .map(|ask| ask.id.clone())
                     .collect::<Vec<_>>(),
                 runtime.snapshot.navigator.agent_scope.desk_asks.clone(),
+                section
+                    .resting
+                    .iter()
+                    .map(|ask| ask.id.clone())
+                    .collect::<Vec<_>>(),
             )
         };
         let summary = Some("A와 B 중 고르기".to_owned());
@@ -4161,7 +4259,8 @@ mod tests {
                 (crate::agent_state::RowMark::Turn, false),
                 summary.clone(),
                 vec![format!("desk:{thread}:{reply}")],
-                vec![thread]
+                vec![thread],
+                vec![]
             )
         );
         assert!(event(
@@ -4176,7 +4275,8 @@ mod tests {
                 (crate::agent_state::RowMark::Turn, true),
                 summary.clone(),
                 vec![],
-                vec![]
+                vec![],
+                vec![format!("desk:{thread}:{reply}")]
             )
         );
 
@@ -4188,6 +4288,7 @@ mod tests {
                 crate::model::DeskThreadState::Thinking,
                 (crate::agent_state::RowMark::Going, false),
                 summary.clone(),
+                vec![],
                 vec![],
                 vec![]
             )
@@ -4203,6 +4304,7 @@ mod tests {
                 crate::model::DeskThreadState::Thinking,
                 (crate::agent_state::RowMark::Going, false),
                 summary,
+                vec![],
                 vec![],
                 vec![]
             )

@@ -654,6 +654,9 @@ impl PaneLive {
 pub(super) struct Applied {
     /// The session as a snapshot projects it moved.
     pub(super) changed: bool,
+    /// An agent's session was named, which is saved before anyone hears of
+    /// it ([`super::store::SaveSignal::changed_now`]).
+    pub(super) session_named: bool,
     /// The pane's holder is due another agent's rules (or none).
     pub(super) rules_for: Option<Option<String>>,
     /// A start of this agent kind settled while the holder could not say

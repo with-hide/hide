@@ -17,8 +17,8 @@ use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
     DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
-    DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
-    DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
+    DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
+    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -95,7 +95,7 @@ impl Runtime {
                 Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             DeskThreadCall::List(list) => {
-                let page = self.desk_thread_list(list.bot.as_deref(), list.before);
+                let page = self.desk_thread_list(&list);
                 Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             // A bot's settings window, answered to it alone with the
@@ -569,14 +569,28 @@ impl Runtime {
     /// The threads older than `before`, oldest first.
     /// Rows older than `before`, of bot `bot`'s threads alone when it names
     /// one (PRD Hide Bot 2: a room reads its own past the section's newest).
-    pub(crate) fn desk_thread_list(&self, bot: Option<&str>, before: u64) -> DeskThreadListPage {
+    pub(crate) fn desk_thread_list(&self, list: &DeskThreadListCall) -> DeskThreadListPage {
         let older: Vec<&ThreadLine> = self
             .desk
             .threads
             .lines()
-            .filter(|line| line.number < before)
-            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
+            .filter(|line| line.number < list.before)
+            .filter(|line| {
+                list.bot
+                    .as_deref()
+                    .is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot)
+            })
+            .filter(|line| {
+                list.since
+                    .is_none_or(|rev| self.desk.threads.rev(line.number) > rev)
+            })
             .collect();
+        if older.is_empty() {
+            return DeskThreadListPage {
+                rows: Vec::new(),
+                more: false,
+            };
+        }
         let from = older.len().saturating_sub(DESK_THREAD_ROWS);
         let none = Facts::default();
         let facts = self.desk_all_thread_facts();
@@ -1097,6 +1111,22 @@ pub(super) mod tests {
         assert_eq!(rows(&runtime)[0]["unread"], false);
     }
 
+    #[test]
+    fn a_phone_room_refresh_lists_only_rows_changed_since_its_page() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = super::super::parent::tests::Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let rows = call(runtime, json!({"list": {"before": 2}})).unwrap();
+        let rev = rows["rows"][0]["rev"].as_u64().unwrap();
+        let list = json!({"list": {"before": 2, "since": rev}});
+        assert_eq!(call(runtime, list.clone()).unwrap()["rows"], json!([]));
+        runtime.desk.threads.moved(1);
+        let changed = call(runtime, list).unwrap();
+        assert_eq!(changed["rows"][0]["number"], 1);
+        assert!(changed["rows"][0]["rev"].as_u64().unwrap() > rev);
+        assert_eq!(changed["more"], false);
+    }
+
     /// B34, B35, D-11: why a thread stopped is the thread's, on its line:
     /// another thread taking the seat, and a start, leave it stopped until
     /// it runs again.
@@ -1460,8 +1490,8 @@ pub(super) mod tests {
             thread: 1,
             reply,
             read: Some(crate::labels::DeskReplyRead {
-                line: "A와 B 중 고르기".into(),
-                question: true,
+                verdict: Some(("A와 B 중 고르기".into(), true)),
+                relayed: Vec::new(),
             }),
         }));
         let row = &page(&mut runtime, 1)["row"];

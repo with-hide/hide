@@ -438,7 +438,9 @@ impl Runtime {
                     });
                     checkout.has_panes = checkout.tabs.iter().any(|tab| !tab.panes.is_empty());
                 }
-                checkout.agent_groups = view.map(|view| view.agent_groups_snapshot());
+                checkout.agent_groups = view.map(|view| {
+                    view.agent_groups_snapshot(&|thread| self.desk.thread_title(thread))
+                });
             }
         }
     }
@@ -1213,12 +1215,14 @@ impl Runtime {
         self.sync_card_reads();
         self.sync_agent_selection();
         if let Some(store) = &self.workspace_views {
+            let desk = &self.desk;
+            let title = |thread| desk.thread_title(thread);
             for workspace in &mut self.snapshot.navigator.workspaces {
                 for checkout in &mut workspace.checkouts {
                     checkout.agent_groups = store
                         .views
                         .get(&workspace.device_id, &checkout.path)
-                        .map(|view| view.agent_groups_snapshot());
+                        .map(|view| view.agent_groups_snapshot(&title));
                 }
             }
             for remote in &mut self.snapshot.status.remote {
@@ -1228,7 +1232,7 @@ impl Runtime {
                             checkout.agent_groups = store
                                 .views
                                 .get(&remote.target_id, &checkout.path)
-                                .map(|view| view.agent_groups_snapshot());
+                                .map(|view| view.agent_groups_snapshot(&title));
                         }
                     }
                 }

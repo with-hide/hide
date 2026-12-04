@@ -78,7 +78,7 @@ test("a thread's session tabs slide under 답글 n, its replies tab gathers the 
     const opened = await agent!(["file", "open", "install-check.md"]);
     expect(opened.status, opened.out).toBe(0);
 
-    await page.locator('[data-desk-thread-row="1"]').click();
+    await page.locator('[data-desk-thread-open="1"]').click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
 

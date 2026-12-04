@@ -635,6 +635,8 @@ export function standingStale(tags: readonly string[], standing: NoticeStanding)
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
   id: string;
+  /** Includes changes to rows that do not fit in a frame. */
+  rows_rev?: number;
   name: string;
   /** The default bot, Hide, which wears Hide's icon. */
   default: boolean;
@@ -659,12 +661,12 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
 };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask"> & { bot: string; ask: DeskAskWords };
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =
   | { read: { thread: number; before?: number } }
-  | { list: { bot: string; before: number } }
+  | { list: { bot: string; before: number; since?: number } }
   | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string } };
 
 /** A chip in the operator's words, drawn as `@<name>`. */

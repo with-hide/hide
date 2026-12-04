@@ -33,6 +33,7 @@ fn bots(asks: &[&str]) -> PhoneBots {
             id: "b1".into(),
             name: "배포 점검".into(),
             default: false,
+            rows_rev: 0,
             look: None,
             agent: None,
             model: None,

@@ -1740,9 +1740,12 @@ impl Runtime {
     /// next one has to wait its turn. A result that became unknown does not
     /// hold the line (D-09, D-12), except a split beside whose worker still
     /// holds its turn: the worker may still split, so nothing goes before it
-    /// lets the turn go (`BesideTurn`).
+    /// lets the turn go (`BesideTurn`), and a bot thread session's join, held
+    /// until a layout read after its answer shows where the pane is
+    /// (`JoinHold`).
     fn geometry_in_flight(&self, scope_id: &str) -> bool {
         self.pane_move_holds_tab(scope_id)
+            || self.thread_join_holds_tab(scope_id)
             || self.pane_operations.values().any(|operation| {
                 operation.scope_id == scope_id
                     && (matches!(

@@ -165,6 +165,14 @@ impl Drop for Core {
                 );
             }
         }
+        // What each engine has not saved yet (a split, a name, a tab moved
+        // within its settle) is on disk before the process goes: an engine
+        // a worker still holds is not dropped here, so its saver would not
+        // write it. Each waits outside the lock, a few seconds at most.
+        let engines = { lock_recover(&self.runtime).every_engine() };
+        for engine in engines {
+            engine.save_now(std::time::Duration::from_secs(2));
+        }
         // A layout or View tab changed just before quitting is on disk before
         // the process goes (B19).
         let views_worker = { lock_recover(&self.runtime).take_workspace_views_save_worker() };
@@ -1296,14 +1304,17 @@ impl Core {
     /// (`HookCommand::Status`), with the processes from its sender up to the
     /// pane's shell when that machine's kernel could name them. A short
     /// admission that records it in memory; the coordinator it wakes
-    /// publishes what changed.
+    /// publishes what changed. A report that names a new session answers the
+    /// wait for the engine's write of it, which the caller waits on off this
+    /// thread before it answers the hook, so an agent goes on only once its
+    /// session is on disk for the next daemon (#3505).
     pub fn hook_status(
         &self,
         device: &str,
         caller: &str,
         report: &hide_node_link::panes::HookStatusReport,
         lineage: Option<&[hide_agent_hooks::hook_request::ExecProcess]>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<crate::engine::SavedWait>, &'static str> {
         if !check_owner_thread(self, "hook.status") {
             return Err("hook_status_unavailable");
         }
@@ -1324,6 +1335,8 @@ impl Core {
                     let mut runtime = lock_recover(&self.runtime);
                     runtime.take_heal(device, engine.as_ref(), crate::links::now_ms());
                     runtime.hook_after_heal(device, caller, healed);
+                    drop(runtime);
+                    return Ok(engine.saved_wait(&pane));
                 }
                 Err(error) => crate::diagnostic!(serde_json::json!({
                     "component": "agent_hooks", "kind": "hook_session.refused",
@@ -1332,7 +1345,7 @@ impl Core {
                 })),
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// What `hide agent exec` in `caller`'s pane on `device` reported of

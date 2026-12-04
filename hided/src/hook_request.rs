@@ -14,6 +14,11 @@ use crate::pane_auth::{Capability, Registry};
 
 pub(crate) type Failure = (String, &'static str);
 
+/// The longest a hook's status report waits for the engine to write the
+/// session it named: a durable replace takes tens of milliseconds, and a
+/// hook's own budget is seconds.
+const SESSION_SAVE_WAIT: Duration = Duration::from_secs(1);
+
 /// Withdraw newly issued authority on failure or unwind. Letter and Memory
 /// tokens always end here; guidance transfers its persistent reference only
 /// after a successful answer. A reused reference still belongs to its caller.
@@ -219,7 +224,24 @@ fn status(
                 lineage,
             )
         })
-        .map(|()| json!({"recorded": true}))
+        .map(|saved| {
+            // The agent goes on once the session it named is on disk, so a
+            // daemon that ends now leaves it for the next (#3505); a disk
+            // slower than the wait lets it go on, the write landing later.
+            if let Some(saved) = saved
+                && !saved.wait(SESSION_SAVE_WAIT)
+            {
+                hide_core::diagnostic!(json!({
+                    "component": "agent_hooks",
+                    "kind": "status.save_unconfirmed",
+                    "pane": cap.pane_id,
+                    "device": cap.context.device_id,
+                    "agent": report.runtime,
+                    "waited_ms": SESSION_SAVE_WAIT.as_millis() as u64,
+                }));
+            }
+            json!({"recorded": true})
+        })
         .map_err(|reason| {
             hide_core::diagnostic!(json!({
                 "component": "agent_hooks",

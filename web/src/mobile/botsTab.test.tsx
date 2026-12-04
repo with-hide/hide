@@ -63,10 +63,157 @@ function page(): PhoneThreadPage {
 
 const BOTS: ServerFrame = { type: "bots", bots: [bot("hide"), bot("deploy", { turn: true, counts: { asking: 1, active: 0 } }), bot("notes", { unread: true })], rows: [row(12)], asks: [ASK] };
 
-async function connect() {
+function olderRoomFrame(rev: number, asks: PhoneBotAsk[]): ServerFrame {
+  return {
+    type: "bots",
+    bots: [bot("deploy", { rows_rev: rev, more: true, turn: asks.length > 0 })],
+    rows: [row(20, { state: "done", mark: "done" })],
+    omitted: 1,
+    asks,
+  };
+}
+
+it.each([false, true])("applies the shared bot ask read state in the phone (native question: %s)", async (native) => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const ask: PhoneBotAsk = { ...ASK, ask: { kind: "session", name: "Signing", line: "Which key?" } };
+    const unread = row(12, { unread: true, rev: 3 });
+    await serve({ ...BOTS, rows: [unread], asks: [ask] });
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), row: unread, items: [
+      { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
+    ] } satisfies PhoneThreadPage });
+    expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
+    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(false);
+
+    const read = row(12, { unread: false, mark_read: !native, rev: 4 });
+    await serve({ ...BOTS, rows: [read], asks: native ? [ask] : [] });
+    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(!native);
+    await click('[data-phone-back="bot"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
+    await click('[data-phone-back="bots"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-ask]") !== null).toBe(native);
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
+  } finally {
+    await unmount();
+  }
+});
+
+it("refreshes a thread outside the bots frame and updates its older room row after reading", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    const unread = row(12, { unread: true });
+    const read = row(12, { mark_read: true, rev: 5 });
+    const reply = { ...page(), row: unread, items: [
+      { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
+    ] } satisfies PhoneThreadPage;
+    await serve(olderRoomFrame(3, [ASK]));
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    await click("[data-phone-bot-more]");
+    await answer({ ok: true, value: { rows: [unread], more: false } });
+    await click('[data-phone-thread-row="12"] button');
+    const initial = calls().length;
+    // A newer frame racing the page read queues one refresh, even if two revisions arrive.
+    await serve(olderRoomFrame(4, [ASK]));
+    await serve(olderRoomFrame(5, []));
+    expect(calls()).toHaveLength(initial);
+    await answer({ ok: true, value: reply });
+    expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
+    expect(calls()).toHaveLength(initial + 1);
+    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+    await answer({ ok: true, value: { ...reply, row: read } });
+    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(true);
+    await click('[data-phone-back="bot"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
+    expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 13, since: 3 } });
+    await answer({ ok: true, value: { rows: [read], more: false } });
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    await click('[data-phone-back="bots"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-ask]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it.each([0, 1, 2])("refreshes a cached room row when the read arrives after going back (%s busy replies)", async (failures) => {
+  const { q, serve, click, calls, answer, unmount } = await connect(failures > 0);
+  try {
+    const unread = row(12, { unread: true, rev: 3 });
+    const read = row(12, { mark_read: true, rev: 5 });
+    await serve(olderRoomFrame(3, [ASK]));
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    await click("[data-phone-bot-more]");
+    await answer({ ok: true, value: { rows: [unread], more: false } });
+    await click('[data-phone-thread-row="12"] button');
+    await answer({ ok: true, value: { ...page(), row: unread, items: [
+      { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
+    ] } satisfies PhoneThreadPage });
+    expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
+    await click('[data-phone-back="bot"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
+    await serve(olderRoomFrame(5, []));
+    const refresh = { list: { bot: "deploy", before: 13, since: 3 } };
+    expect(calls().at(-1)!.call).toEqual(refresh);
+    for (let rejected = 0; rejected < failures; rejected++) {
+      const callCount = calls().length;
+      await answer({ ok: false, code: "busy" });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      if (rejected === 1) {
+        expect(calls()).toHaveLength(callCount);
+        await click("[data-phone-bot-room-retry]");
+      }
+      expect(calls()).toHaveLength(callCount + 1);
+      expect(calls().at(-1)!.call).toEqual(refresh);
+    }
+    await answer({ ok: true, value: { rows: [read], more: false } });
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    expect(q("[data-phone-bot-room-retry]")).toBeNull();
+    await click('[data-phone-back="bots"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-ask]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps a newer cached room mark when an older thread detail arrives late", async () => {
+  const { q, serve, click, calls, answer, unmount } = await connect();
+  try {
+    const unread = row(12, { unread: true, rev: 3 });
+    const read = row(12, { mark_read: true, rev: 5 });
+    const mark = () => q('[data-phone-thread-row="12"] [data-phone-thread-state]');
+    await serve(olderRoomFrame(3, [ASK]));
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    await click("[data-phone-bot-more]");
+    await answer({ ok: true, value: { rows: [unread], more: false } });
+    await click('[data-phone-thread-row="12"] button');
+    const detail = calls().at(-1)!;
+    expect(detail.call).toEqual({ read: { thread: 12 } });
+
+    // The detail is still in flight when the thread is read on the computer.
+    await click('[data-phone-back="bot"]');
+    expect(mark()?.hasAttribute("data-mark-read")).toBe(false);
+    await serve(olderRoomFrame(5, []));
+    expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 13, since: 3 } });
+    await answer({ ok: true, value: { rows: [read], more: false } });
+    expect(mark()?.hasAttribute("data-mark-read")).toBe(true);
+
+    await serve({ type: "bot_thread_result", request_id: detail.request_id, ok: true, value: { ...page(), row: unread } });
+    expect(mark()?.hasAttribute("data-mark-read")).toBe(true);
+  } finally {
+    await unmount();
+  }
+});
+
+async function connect(fakeTimers = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
-  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.useFakeTimers({ toFake: fakeTimers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"], now: NOW });
   FakeSocket.instances = [];
   pairingPage();
   vi.resetModules();

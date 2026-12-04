@@ -1,7 +1,7 @@
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { SessionNameField, useSessionRename } from "./components/session-name-field";
 import { botStarter } from "./bots";
-import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FileTextIcon, GitBranchIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, FileTextIcon, GitBranchIcon, PlusIcon, ServerIcon, StarIcon } from "lucide-react";
 import { useBesideDesk } from "./components/sidebar-agent-row";
 import { Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { TFunction } from "i18next";
@@ -17,13 +17,12 @@ import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type Tre
 import { SubagentTreeRow } from "./components/subagent-row";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { childrenOf } from "./components/agent-tree-popover";
-import { Elapsed } from "./components/elapsed";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, automationRests, deskOwnAsks, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { automationOwnAsks, automationRests, deskOwnAsks, deskRests, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
 import { SidebarDeskAskRow, useFrontDeskAsks } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
@@ -32,7 +31,8 @@ import { Button } from "./components/ui/button";
 import { RowButton } from "./components/ui/row-button";
 import { Keycap } from "./components/ui/keycap";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
-import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./components/entry-menu";
+import { RowTimeSlot } from "./components/row-time-slot";
+import { EntryContextMenu, type MenuEntry } from "./components/entry-menu";
 import { PartsMark } from "./components/pr-mark";
 import { archivedProject, archivedRows } from "./archive";
 import { SidebarProjectFilter, ToolProjectFilter, useSidebarProject } from "./SidebarProjectFilter";
@@ -142,11 +142,13 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const everyDesk = useFrontDeskAsks(deviceId);
   const ownGroups = deviceScope(rest, deviceId)?.own_groups;
   const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk)]), [ownGroups, filter, ownAsks, everyAsk, everyAutomation, everyLook, everyDesk]);
-  // An automation's run looked at after it came to 내 차례 rests in 쉬는 중 on the machine that runs it, whose core keeps
-  // the automations this window reads; it is no project's, so a project filter leaves it out.
+  // An automation's run looked at after it came to 내 차례, and a Hide Bot thread's line read there, rest in 쉬는 중 on
+  // the machine that runs them, whose core keeps the automations and the threads this window reads; they are no
+  // project's, so a project filter leaves them out.
   const section = useShellStore((s) => s.automations);
+  const threads = useShellStore((s) => s.deskThreads);
   const local = deviceId === localDeviceId(rest);
-  const rests = useMemo(() => (filter || !local ? [] : automationRests(section, deviceId)), [filter, local, section, deviceId]);
+  const rests = useMemo(() => (filter || !local ? [] : [...automationRests(section, deviceId), ...deskRests(threads, deviceId)]), [filter, local, section, threads, deviceId]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests]);
   // A connected machine's own rows are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49).
@@ -340,7 +342,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
     : own.kind === "automation"
       ? <SidebarAutomationRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
       : own.kind === "desk"
-        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+        ? <SidebarDeskAskRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} rest={own.group === null} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
         : <SidebarAutomationLookRow key={ownAskKey(own)} motionKey={askMotion(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
   const drawRows = (drawnRows: DrawnRow[]) => drawnRows.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
   // In 상태별 a section draws no box of its own, so its head sticks beside the
@@ -615,7 +617,6 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
   const { t } = useInterfaceTranslation();
   const { row, project } = entry;
   const [root] = row.members;
-  const [open, setOpen] = useState(false);
   const indent = detailIndent(useAgentLogosShown());
   // A row of a device that is gone keeps its record and its delete; resuming waits for the device (B13).
   const away = useShellStore((s) => row.device_id !== localDeviceId(s.rest) && !deviceConnected(s.rest, row.device_id));
@@ -657,17 +658,7 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
             </button>
             {parts ? <PartsMark parts={parts} /> : null}
             <MissionChip agent={{ session: root.session }} onOpen={(id) => actions.openMission(id)} />
-            <span className="flex shrink-0 items-center" onClick={(event) => event.stopPropagation()}>
-              <Elapsed since={row.archived_at_unix_ms} className={cn("text-micro text-muted-foreground tabular-nums", resting(open))} />
-              <span data-row-actions="" className={cn("items-center gap-xxs", revealed(open))}>
-                <EntryDropdown label={label} title={root.title} items={items} onSelect={select} onOpenChange={setOpen} data-archived-menu={row.id}
-                  trigger={
-                    <Button variant="row-action" size="icon-xs" aria-label={label} data-archived-more={row.id}>
-                      <EllipsisIcon />
-                    </Button>
-                  } />
-              </span>
-            </span>
+            <RowTimeSlot since={row.archived_at_unix_ms} label={label} title={root.title} items={items} onSelect={select} menu={{ "data-archived-menu": row.id }} more={{ "data-archived-more": row.id }} />
           </div>
           {showProject || state ? (
             <div className={cn(indent, "flex min-w-0 items-baseline gap-xs text-micro")} data-archived-line="">
@@ -717,16 +708,6 @@ function RevisitButton({ agent, on, disabled, actions }: { agent: AgentRow; on: 
 }
 
 /**
- * A row's buttons take the time's place in the line under the pointer or
- * focus, and while their menu is open: at rest the row keeps only its time's
- * width, and on hover the title gives way, so the buttons never cover the PR
- * mark or mission chip the pointer is heading for. An input with no hover
- * always shows the buttons.
- */
-const revealed = (open: boolean) => (open ? "flex" : "hidden group-hover/task:flex group-focus-within/task:flex hoverless:flex");
-const resting = (open: boolean) => (open ? "hidden" : "group-hover/task:hidden group-focus-within/task:hidden hoverless:hidden");
-
-/**
  * The time a row shows: in 내 차례 how long its ask has waited and on a read
  * ask in 쉬는 중 since when it asks, the times the asks are ordered by, so the
  * times read in order down the list (operator decisions 2026-11-14,
@@ -738,16 +719,15 @@ function waitedSince(entry: TaskEntry): number | null | undefined {
 }
 
 /**
- * The time, and in its place under the pointer or focus the record button
- * and `⋯` (B15, B18).
+ * The time, and in its place under the pointer or focus the ☆, the record
+ * button and `⋯` (B15, B18), in the slot every 태스크 row draws.
  */
 function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, revisit }: { agent: AgentRow; since?: number | null | undefined; record: (() => void) | null; menu: TaskMenu; revisit?: { on: boolean; disabled: boolean; actions: Actions } }) {
   const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
   return (
-    <span className="flex shrink-0 items-center" onClick={(event) => event.stopPropagation()}>
-      <Elapsed since={since} data-agent-elapsed="true" className={cn("text-micro text-muted-foreground tabular-nums", resting(open))} />
-      <span data-row-actions="" className={cn("items-center gap-xxs", revealed(open))}>
+    <RowTimeSlot since={since} label={t("taskLens.more", { name: agent.identity_label })} title={agent.identity_label} items={menu.items} onSelect={menu.select}
+      elapsed={{ "data-agent-elapsed": "true" }} menu={{ "data-task-menu": agent.pane_id }} more={{ "data-task-more": agent.pane_id }}
+      before={<>
         {revisit ? <RevisitButton agent={agent} {...revisit} /> : null}
         {record ? (
           <Hint label={t("taskLens.menu.record")} shortcut="Space">
@@ -756,14 +736,7 @@ function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, r
             </Button>
           </Hint>
         ) : null}
-        <EntryDropdown label={t("taskLens.more", { name: agent.identity_label })} title={agent.identity_label} items={menu.items} onSelect={menu.select} onOpenChange={setOpen} data-task-menu={agent.pane_id}
-          trigger={
-            <Button variant="row-action" size="icon-xs" aria-label={t("taskLens.more", { name: agent.identity_label })} data-task-more={agent.pane_id}>
-              <EllipsisIcon />
-            </Button>
-          } />
-      </span>
-    </span>
+      </>} />
   );
 }
 

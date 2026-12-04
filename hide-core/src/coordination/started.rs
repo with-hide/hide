@@ -99,6 +99,10 @@ pub(crate) struct BotWork {
     pub(crate) pane_id: String,
     pub(crate) session: Option<String>,
     pub(crate) machine: String,
+    /// The intent of the spawn the thread made for it, which keys Desk's
+    /// mark of the job (`desk::JobMark`); none for what a session of the
+    /// thread delegated, or handed off.
+    pub(crate) intent: Option<String>,
 }
 
 impl BotWork {
@@ -314,6 +318,13 @@ fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
         })
         .collect();
     let owner = below(ledger, roots);
+    // The spawn each child came from, for the sessions a thread started.
+    let spawned: HashMap<&str, &str> = ledger
+        .spawns
+        .iter()
+        .filter(|spawn| threads.contains_key(spawn.parent.as_str()))
+        .filter_map(|spawn| Some((spawn.child.as_deref()?, spawn.intent.as_str())))
+        .collect();
     let registered = ledger
         .agents
         .iter()
@@ -326,6 +337,9 @@ fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
                 pane_id: agent.actor.pane_id.clone(),
                 session: agent.actor.session.clone(),
                 machine: agent.machine.clone(),
+                intent: spawned
+                    .get(agent.id.as_str())
+                    .map(|intent| (*intent).to_owned()),
             })
         });
     // A start still owed its registration (`SpawnRecord::going`) under the
@@ -349,6 +363,7 @@ fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
             pane_id: wait.pane.clone(),
             session: None,
             machine: wait.machine.clone(),
+            intent: threads.contains_key(parent).then(|| spawn.intent.clone()),
         })
     });
     registered.chain(starting).collect()
@@ -392,6 +407,7 @@ fn bot_handoffs(ledger: &Ledger) -> Vec<BotWork> {
                 pane_id: agent.actor.pane_id.clone(),
                 session: agent.actor.session.clone(),
                 machine: agent.machine.clone(),
+                intent: None,
             })
         })
         .collect()
