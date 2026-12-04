@@ -367,7 +367,10 @@ fn a_question_read_from_a_childs_words_is_told_with_its_turns_end_once() {
         family.child_row(Some(TurnEnd::Done), 20, reading);
         let told = family.told();
         assert_eq!(told.len(), 1, "{name}: read before the end: {told:?}");
-        assert!(told[0].contains("ended its turn without a report"), "{name}");
+        assert!(
+            told[0].contains("ended its turn without a report"),
+            "{name}"
+        );
 
         let mut family = Family::new();
         family.child_row(Some(TurnEnd::Done), 20, |_| {});

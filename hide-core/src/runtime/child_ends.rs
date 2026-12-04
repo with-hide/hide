@@ -377,8 +377,7 @@ impl Runtime {
             if matches!(parent, Parent::Agent(_)) {
                 let stands = match row {
                     Some(row) => {
-                        row.turn.number == end.turn
-                            && crate::agent_state::turn::turn_over(row)
+                        row.turn.number == end.turn && crate::agent_state::turn::turn_over(row)
                     }
                     None => end.end == SessionEnd::Exited,
                 };

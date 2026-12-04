@@ -1069,8 +1069,15 @@ mod tests {
     fn a_read_names_the_suggestion_an_agent_drew_in_its_empty_composer() {
         let suggested = read(CLAUDE_SUGGESTED, Some("claude"));
         assert_eq!(suggested["suggestion"], "CI 결과 알려줘");
-        assert_eq!(suggested["text"], "● 보고서를 다 썼습니다.\n\n❯ CI 결과 알려줘\n");
-        assert!(read(CLAUDE_TYPED, Some("claude")).get("suggestion").is_none());
+        assert_eq!(
+            suggested["text"],
+            "● 보고서를 다 썼습니다.\n\n❯ CI 결과 알려줘\n"
+        );
+        assert!(
+            read(CLAUDE_TYPED, Some("claude"))
+                .get("suggestion")
+                .is_none()
+        );
         assert!(read(CLAUDE_SUGGESTED, None).get("suggestion").is_none());
     }
 
