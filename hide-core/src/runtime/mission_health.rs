@@ -2181,7 +2181,10 @@ impl Runtime {
         if !mission.status.open() {
             return;
         }
-        let due = (mission.device_id.clone(), mission.project.clone());
+        let due = (
+            mission.device_id.clone(),
+            self.mission_pull_root(mission).to_owned(),
+        );
         self.missions.reads_due.insert(due);
         self.drain_mission_reads(std::time::Instant::now());
     }
