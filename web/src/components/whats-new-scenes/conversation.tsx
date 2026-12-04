@@ -195,7 +195,7 @@ function LargePicture({ shown }: { shown: number }) {
         <Button variant="outline" size="icon-sm" className="rounded-full shadow-overlay" data-scene-picture-close><XIcon aria-hidden="true" /></Button>
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center px-xl pb-md">
-        <img src={SCREENSHOT} alt="" className="max-h-full max-w-full rounded-sm object-contain shadow-modal" style={{ transform: `scale(${0.9 + shown * 0.1})` }} />
+        <img src={SCREENSHOT} alt="" className="max-h-full max-w-full rounded-sm object-contain shadow-modal dark:shadow-overlay" style={{ transform: `scale(${0.9 + shown * 0.1})` }} />
       </div>
     </div>
   );
