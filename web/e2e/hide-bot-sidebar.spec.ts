@@ -169,6 +169,10 @@ test("a thread's row shows Hide AI's line, an unread question's dot and its post
     await words.click();
     await row.locator("time").first().click();
     await files.locator('[data-desk-attachment-kind="file"]').click();
+    await files.locator("[data-desk-attachment-open]").click();
+    await expect(page.locator("[data-image-preview]")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-image-preview]")).toHaveCount(0);
     await row.click({ position: { x: (await row.boundingBox())!.width - 8, y: 8 } });
     await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
