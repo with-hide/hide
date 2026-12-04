@@ -213,8 +213,10 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     const at = placed.current;
     if (at === null) return;
     placed.current = null;
-    box.current?.focus();
+    // A text box scrolls to its caret when it takes the keyboard, not when a caret is set from code, so it takes it anew.
+    box.current?.blur();
     box.current?.setSelectionRange(at, at);
+    box.current?.focus();
   }, [text]);
   const write = (next: { text: string; caret: number }) => {
     placed.current = next.caret;
