@@ -103,8 +103,8 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
-import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
+import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -1028,7 +1028,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
   /** The Workspace in front, whose View areas an open lands in; in Desk's room, Desk's own desk (PRD desk-own-desk D-03). */
   const frontViewWorkspace = (): ViewWorkspace | null => {
-    const desk = deskWorkspaceOf(rest());
+    const desk = deskWorkspaceOf(rest(), deskThread(ui().deskRoom));
     if (ui().screen?.kind === "desk" && desk) return desk;
     const view = workspaceViewOf(rest());
     return view ? { device_id: view.device_id, path: view.path } : null;
@@ -1038,7 +1038,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const linkPlace = (): LinkPlace => {
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
-    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest()) };
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThread(ui().deskRoom)) };
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
@@ -1789,6 +1789,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     noteWindowFocus(screen: "workspace" | "desk" | null) {
       dispatch({ schema_version: 2, kind: "window_focus", payload: screen ? { focused: true, screen } : { focused: false } });
+    },
+    /** The thread whose desk this window's room shows, null for the room's own: the core's desk in front (`desk_front`). */
+    noteDeskFront(thread: number | null) {
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { thread } });
     },
     /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */
     noteWindowScreen() {
@@ -3076,8 +3080,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if ("link" in sent) return this.openLink(sent.link, false);
       if (ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom(showDesk);
-      const desk = deskWorkspaceOf(rest());
-      let payload = sent.send;
+      // It opens on the desk of the thread the room shows, which the core brings in front with it (operator decision
+      // 2026-12-04).
+      const thread = deskThread(ui().deskRoom);
+      const desk = deskWorkspaceOf(rest(), thread);
+      let payload: Record<string, unknown> = { ...sent.send, thread };
       if ("card" in sent.focus) ui().setViewFocusRequest(sent.focus);
       else if (desk && "receipt" in sent.focus) payload = { ...payload, request_id: followBrowserOpen(desk) };
       else if (desk && "opened" in sent.focus) ui().setViewFocusRequest({ workspace: workspaceKey(desk), opened: sent.focus.opened });
@@ -3113,7 +3120,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (ui().screen?.kind === "desk" && !room.session && room.thread !== null) return ui().requestDeskFiles();
       if (ui().screen?.kind !== "desk" || !room.session) return diagnostic("desk explorer: no session open beside Desk");
       if (!room.explorer && !checkoutOfPane(rest(), room.session)) return diagnostic("desk explorer: the session's checkout is not listed");
-      const tabs = deskTabCount(deskViewOf(rest()));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
       ui().setDeskRoom((now) => toggleDeskExplorer(now, tabs));
     },
 
@@ -3125,7 +3132,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const room = ui().deskRoom;
       if (ui().screen?.kind !== "desk" || room.session || room.thread === null) return diagnostic("desk files: no thread's replies open beside Desk");
       if (room.folder !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the thread's project is not listed");
-      const tabs = deskTabCount(deskViewOf(rest()));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
       ui().setDeskRoom((now) => toggleThreadFiles(now, project, tabs));
     },
 
@@ -4389,7 +4396,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * and Escape close it. A desk with no tab has nothing to show, which only the log says.
      */
     deskToggleDesk() {
-      const view = deskViewOf(rest());
+      const view = deskViewOf(rest(), deskThread(ui().deskRoom));
       const tabs = deskTabCount(view);
       if (deskShown(ui().deskRoom, tabs)) return ui().setDeskRoom(hideDesk);
       if (!view || tabs === 0) return diagnostic("toggle_lane: Desk's desk holds no tab to show");
@@ -4699,7 +4706,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openPageFile(workspace: ViewWorkspace, pageId: string, root: string, path: string) {
       if (isDeskWorkspace(workspace)) {
-        const layout = deskViewOf(rest())?.layout;
+        const layout = deskViewAt(rest(), workspace)?.layout;
         const origin = layout ? locateDisplay(layout.root, pageId)?.display.origin : undefined;
         if (!origin) return diagnostic("page file link: the Desk page has no checkout");
         return this.deskOpen({ kind: "file", device_id: origin.device_id, root, path }, { beside: true });
