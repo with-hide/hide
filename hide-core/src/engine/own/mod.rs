@@ -153,6 +153,9 @@ struct Shared {
     /// The resumes typed since the core last took them
     /// ([`Engine::take_resumed`]), one per pane, so bounded by the panes.
     resumed: Mutex<Vec<crate::engine::ResumedPane>>,
+    /// The write of the session each pane's last hook named, until the core
+    /// takes it to answer that hook ([`Engine::saved_wait`]); one per pane.
+    named: Mutex<BTreeMap<String, store::SaveTicket>>,
 }
 
 /// A prompt file as long as a node's may name it, for the bound a start line
@@ -411,6 +414,7 @@ impl OwnEngine<'static> {
                 early: Mutex::default(),
                 healed: Mutex::default(),
                 resumed: Mutex::default(),
+                named: Mutex::default(),
             }),
             gates: Vec::new(),
             saver: None,
@@ -1855,6 +1859,15 @@ impl<'g> Engine for OwnEngine<'g> {
         }
         if applied.session_named {
             self.session_named();
+            // The hook is answered once this session is written; a report
+            // that names the session the pane has already waits for nothing.
+            if let Some(saving) = self.shared.saving.get() {
+                self.shared
+                    .named
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(pane.to_owned(), saving.ticket());
+            }
         } else if applied.changed {
             self.changed();
         }
@@ -2571,8 +2584,13 @@ impl<'g> Engine for OwnEngine<'g> {
         }
     }
 
-    fn saved_wait(&self) -> Option<super::SavedWait> {
-        let ticket = self.shared.saving.get()?.ticket();
+    fn saved_wait(&self, pane: &str) -> Option<super::SavedWait> {
+        let ticket = self
+            .shared
+            .named
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(pane)?;
         Some(super::SavedWait(Box::new(move |within| {
             ticket.wait(within)
         })))
@@ -4291,6 +4309,50 @@ mod tests {
         while told.try_recv().is_ok() {}
         holders.say(&waited, &running("2.1.318", ScreenState::Working));
         assert_eq!(saved_on_telling(&waited).as_deref(), Some("s-3"));
+    }
+
+    /// Every turn report of an agent carries its session: only the report
+    /// that names a new one waits for its write, so a turn report does not
+    /// wait behind another pane's change settling (#3505).
+    #[test]
+    fn only_a_hook_that_names_a_new_session_waits_for_its_write() {
+        use hide_node_link::holders::ScreenState;
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let holders = Holders::found(HolderRecovery::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        holders.say(&pane, &running("2.1.318", ScreenState::Working));
+        engine
+            .hook_session(&pane, "claude-code", "s-1", None)
+            .unwrap();
+        let named = engine
+            .saved_wait(&pane)
+            .expect("a new session is waited for");
+        assert!(named.wait(Duration::from_secs(10)));
+        // Another change settling, and the same session reported again.
+        engine.rename_pane(WAIT, &pane, Some("renamed")).unwrap();
+        engine
+            .hook_session(&pane, "claude-code", "s-1", None)
+            .unwrap();
+        assert!(
+            engine.saved_wait(&pane).is_none(),
+            "a turn report waits for nothing"
+        );
+        // A ticket is given once.
+        engine
+            .hook_session(&pane, "claude-code", "s-2", None)
+            .unwrap();
+        assert!(engine.saved_wait(&pane).is_some());
+        assert!(engine.saved_wait(&pane).is_none());
     }
 
     fn restore_error(engine: &OwnEngine<'_>, pane: &str) -> Option<String> {

@@ -515,9 +515,11 @@ pub(crate) trait Engine: Send + Sync {
     /// disk, or `within` has passed: the core's stop, which the process may
     /// not outlive. An engine that saves nothing answers at once.
     fn save_now(&self, _within: Duration) {}
-    /// What waits, on any thread, for the write that holds every change
-    /// made so far; none for an engine that saves nothing.
-    fn saved_wait(&self) -> Option<SavedWait> {
+    /// What waits, on any thread, for the write of the session `pane`'s
+    /// last hook named ([`Engine::hook_session`]), given once; none when
+    /// that hook named the session the pane already had, or for an engine
+    /// that saves nothing.
+    fn saved_wait(&self, _pane: &str) -> Option<SavedWait> {
         None
     }
     /// The pane's shell and its foreground processes.

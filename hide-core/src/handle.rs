@@ -1304,7 +1304,7 @@ impl Core {
     /// (`HookCommand::Status`), with the processes from its sender up to the
     /// pane's shell when that machine's kernel could name them. A short
     /// admission that records it in memory; the coordinator it wakes
-    /// publishes what changed. A report that names a session answers the
+    /// publishes what changed. A report that names a new session answers the
     /// wait for the engine's write of it, which the caller waits on off this
     /// thread before it answers the hook, so an agent goes on only once its
     /// session is on disk for the next daemon (#3505).
@@ -1336,7 +1336,7 @@ impl Core {
                     runtime.take_heal(device, engine.as_ref(), crate::links::now_ms());
                     runtime.hook_after_heal(device, caller, healed);
                     drop(runtime);
-                    return Ok(engine.saved_wait());
+                    return Ok(engine.saved_wait(&pane));
                 }
                 Err(error) => crate::diagnostic!(serde_json::json!({
                     "component": "agent_hooks", "kind": "hook_session.refused",
