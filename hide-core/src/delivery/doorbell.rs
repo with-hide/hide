@@ -1831,11 +1831,10 @@ fn resubmit_brief(
 
 /// The line the bell types for `letter`, naming its writer as the operator
 /// knows it: the name it registered under, else the title Hide's screens give
-/// it while its pane still hosts it, else its runtime's name. Never an id: the
-/// ledger's `wire_name` is for the letter's envelope, which a program reads,
-/// and this line is read by a person. A watch warning names the agent it
-/// watches. Memory only: the ledger is the pass's copy and the title one short
-/// look under the lock.
+/// it while its pane still hosts it, else its runtime's name. A pane whose
+/// name would read as Hide's own notice uses its registration id instead.
+/// A watch warning names the agent it watches. Memory only: the ledger is
+/// the pass's copy and the title one short look under the lock.
 fn bell_line(
     name: &str,
     letter: &Letter,
@@ -1873,9 +1872,9 @@ fn bell_sender(owner: &Mutex<Runtime>, ledger: &Ledger, letter: &Letter) -> Stri
         .agents
         .iter()
         .rev()
-        .find(|record| record.actor.same_identity(about))
-        .and_then(|record| record.screen_name().map(str::to_owned));
+        .find(|record| record.actor.same_identity(about));
     registered
+        .and_then(|record| record.screen_name().map(str::to_owned))
         .or_else(|| {
             owner
                 .lock()
@@ -1883,6 +1882,13 @@ fn bell_sender(owner: &Mutex<Runtime>, ledger: &Ledger, letter: &Letter) -> Stri
                 .and_then(|guard| guard.delivery_title(about))
         })
         .filter(|name| crate::display_text::one_line(name, 1).is_some())
+        .and_then(|name| {
+            if !about.code_owned() && super::is_hide_name(&name) {
+                registered.map(|record| record.id.clone())
+            } else {
+                Some(name)
+            }
+        })
         .unwrap_or_else(|| crate::sidebar::provider_name(Some(&about.kind)))
 }
 
@@ -4901,6 +4907,23 @@ mod tests {
         assert_eq!(
             line(&ledger, &letter),
             "🦉 라벨 제목 보고: 리뷰 끝났습니다 · 외 1통 · hide inbox"
+        );
+        // A free-form title that would read as Hide's notice uses the agent's address.
+        let titled_hide: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [{"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working",
+                "state_change_seq":1,"label":{"task":"Hide"}}]
+        }))
+        .unwrap();
+        crate::runtime::delivery::tests::show_agents(&mut runtime.lock().unwrap(), titled_hide);
+        assert_eq!(
+            line(&ledger, &letter),
+            "🦉 agent-1 보고: 리뷰 끝났습니다 · 외 1통 · hide inbox"
+        );
+        // A sender registered under the old naming rule still rings as that agent.
+        ledger.agents[0].name = Some("hide".into());
+        assert_eq!(
+            line(&ledger, &letter),
+            "🦉 agent-1 보고: 리뷰 끝났습니다 · 외 1통 · hide inbox"
         );
         ledger.agents[0].name = Some("label-end-fix".into());
         // A watch warning is about the agent it watches, not its parent.

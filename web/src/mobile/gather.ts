@@ -118,6 +118,17 @@ export function hereLine(listed: boolean, unreachable: boolean): HostLine | null
   return unreachable ? "offline" : "connecting";
 }
 
+/**
+ * The name a gathered row's computer chip shows, or none: a row names its computer only while the list mixes rows of two computers or
+ * more, folded rows and each computer's own lines (asks, missions, results, bot questions) included, since in a list of one
+ * computer's rows the name tells nothing (operator decision 2026-12-04). One rule for every row the gathered view draws.
+ */
+export function computerChip(rows: Iterable<{ host: GatheredHost }>): (host: GatheredHost) => string | undefined {
+  const rooms = new Set<string>();
+  for (const { host } of rows) rooms.add(host.room);
+  return rooms.size > 1 ? (host) => host.name : () => undefined;
+}
+
 /** Only a watcher's list of the groups the view carries: the rest of a computer's list is never kept. */
 export function gatheredOf(groups: readonly AgentGroup[]): AgentGroup[] {
   return groups.filter((group) => GATHERED_GROUPS.includes(group.group));
