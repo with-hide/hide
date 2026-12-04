@@ -132,11 +132,18 @@ impl WorkspaceView {
         crate::model::AgentGroupsSnapshot {
             selected: self.agent_groups.selected.clone(),
             groups: std::iter::once(ungrouped_snapshot(
-                self.agent_layout.tree.displays().map(|t| t.id.clone()).collect(),
+                self.agent_layout
+                    .tree
+                    .displays()
+                    .map(|t| t.id.clone())
+                    .collect(),
             ))
-            .chain(self.agent_groups.items.iter().map(|g| {
-                g.snapshot(g.layout.tree.displays().map(|t| t.id.clone()).collect())
-            }))
+            .chain(
+                self.agent_groups
+                    .items
+                    .iter()
+                    .map(|g| g.snapshot(g.layout.tree.displays().map(|t| t.id.clone()).collect())),
+            )
             .collect(),
             drafts: self.agent_groups.drafts.iter().cloned().collect(),
             start_receipts: crate::runtime::group_starts::receipts(self),
@@ -337,7 +344,10 @@ impl WorkspaceView {
     /// The tab thread `thread` of bot `bot` keeps in this checkout, while it
     /// is still in the bot's group.
     pub fn thread_tab(&self, bot: &str, thread: u64) -> Option<&str> {
-        self.bot_group(bot)?.threads.get(&thread).map(String::as_str)
+        self.bot_group(bot)?
+            .threads
+            .get(&thread)
+            .map(String::as_str)
     }
 
     /// Tab `tab` of bot `bot`'s group becomes thread `thread`'s tab, the one
@@ -653,7 +663,8 @@ impl WorkspaceView {
                 g.layout.tree.remove(&tab);
             }
             let layout = &g.layout;
-            g.threads.retain(|_, tab| layout.tree.display(tab).is_some());
+            g.threads
+                .retain(|_, tab| layout.tree.display(tab).is_some());
             true
         });
         if self
@@ -719,7 +730,11 @@ mod tests {
         assert_eq!(view.ensure_bot_group("b1", "other name").unwrap(), review);
         assert_eq!(
             groups(&view),
-            [(None, "리뷰 봇"), (Some("b1"), "리뷰 봇"), (Some("b2"), "리뷰 봇")]
+            [
+                (None, "리뷰 봇"),
+                (Some("b1"), "리뷰 봇"),
+                (Some("b2"), "리뷰 봇")
+            ]
         );
         assert!(own != review && review != twin);
         // Its name is its bot's: the tab bar cannot rename it.
@@ -738,7 +753,11 @@ mod tests {
     /// names it had, is read as the default bot's; nothing else changes.
     #[test]
     fn the_shared_bot_group_an_older_hide_saved_is_read_as_the_default_bot_s() {
-        for (name, role) in [("Hide Bot", true), ("Desk", true), (DESK_GROUP_BEFORE_ROLES, false)] {
+        for (name, role) in [
+            ("Hide Bot", true),
+            ("Desk", true),
+            (DESK_GROUP_BEFORE_ROLES, false),
+        ] {
             let mut view = WorkspaceView::new("local", "/bot-checkout");
             let old = view.create_agent_group(name).unwrap();
             let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
@@ -747,7 +766,10 @@ mod tests {
             }
             view.agent_groups = serde_json::from_value(saved).unwrap();
             assert!(!view.repair_agent_groups().is_empty());
-            assert_eq!(view.bot_group("hide").map(|g| g.id.as_str()), Some(old.as_str()));
+            assert_eq!(
+                view.bot_group("hide").map(|g| g.id.as_str()),
+                Some(old.as_str())
+            );
             assert_eq!(view.agent_groups.items.len(), 1);
         }
     }
@@ -765,8 +787,16 @@ mod tests {
             view.repair_agent_groups(),
             ["a second reserved Agent group became an ordinary one"]
         );
-        assert_eq!(view.bot_group("b1").map(|g| g.id.as_str()), Some(bot.as_str()));
-        let second = view.agent_groups.items.iter().find(|g| g.id == other).unwrap();
+        assert_eq!(
+            view.bot_group("b1").map(|g| g.id.as_str()),
+            Some(bot.as_str())
+        );
+        let second = view
+            .agent_groups
+            .items
+            .iter()
+            .find(|g| g.id == other)
+            .unwrap();
         assert_eq!((second.role, second.bot.as_deref()), (None, None));
     }
 
@@ -778,7 +808,10 @@ mod tests {
         reconcile(&mut view, &[("t1".into(), false), ("t2".into(), false)]);
         let group = view.ensure_bot_group("b1", "리뷰 봇").unwrap();
         view.move_agent_to_group("t2", Some(&group), 1).unwrap();
-        assert_eq!(view.set_thread_tab("b1", 12, "t1"), Err(GroupError::MissingTab));
+        assert_eq!(
+            view.set_thread_tab("b1", 12, "t1"),
+            Err(GroupError::MissingTab)
+        );
         view.set_thread_tab("b1", 12, "t2").unwrap();
         // Saved and read back, as a restart does.
         view.agent_groups =
@@ -808,7 +841,12 @@ mod tests {
 
         assert!(view.follow_bots(|_| None));
         assert!(view.agent_groups.items.is_empty());
-        let open: Vec<_> = view.agent_layout.tree.displays().map(|t| t.id.as_str()).collect();
+        let open: Vec<_> = view
+            .agent_layout
+            .tree
+            .displays()
+            .map(|t| t.id.as_str())
+            .collect();
         assert_eq!(open, ["t1", "t2"]);
         assert!(!view.can_undo_agent_group());
     }

@@ -277,7 +277,12 @@ impl Runtime {
             .desk
             .threads
             .line(thread)
-            .map(|line| line.spawned.iter().map(|spawned| spawned.intent.as_str()).collect())
+            .map(|line| {
+                line.spawned
+                    .iter()
+                    .map(|spawned| spawned.intent.as_str())
+                    .collect()
+            })
             .unwrap_or_default();
         let ledger = self.delivery_state().ok();
         let age = |pane: &str| -> Option<usize> {
@@ -294,7 +299,11 @@ impl Runtime {
                 .as_str();
             started.iter().position(|started| *started == intent)
         };
-        halved(&layout.root, |pane| self.terminal_sizes.get(pane).copied(), age)
+        halved(
+            &layout.root,
+            |pane| self.terminal_sizes.get(pane).copied(),
+            age,
+        )
     }
 }
 
@@ -327,7 +336,9 @@ fn halved(
         if (left - right).abs() > 1e-6 {
             return left.total_cmp(&right);
         }
-        age(a.0).map_or(-1, |age| age as i64).cmp(&age(b.0).map_or(-1, |age| age as i64))
+        age(a.0)
+            .map_or(-1, |age| age as i64)
+            .cmp(&age(b.0).map_or(-1, |age| age as i64))
     })?;
     Some((pane.to_owned(), width * columns < 2.0 * height * rows))
 }
@@ -395,17 +406,29 @@ mod tests {
         // A window measured the panes as the drawing numbers them.
         let measured = |rows, columns| move |_: &str| Some((rows, columns));
         let one = pane("s1");
-        assert_eq!(halved(&one, measured(44, 160), age), Some(("s1".into(), false)));
+        assert_eq!(
+            halved(&one, measured(44, 160), age),
+            Some(("s1".into(), false))
+        );
         let two = split(Right, pane("s1"), pane("s2"));
-        assert_eq!(halved(&two, measured(44, 80), age), Some(("s2".into(), true)));
+        assert_eq!(
+            halved(&two, measured(44, 80), age),
+            Some(("s2".into(), true))
+        );
         let three = split(Right, pane("s1"), split(Down, pane("s2"), pane("s3")));
-        assert_eq!(halved(&three, measured(44, 80), age), Some(("s1".into(), true)));
+        assert_eq!(
+            halved(&three, measured(44, 80), age),
+            Some(("s1".into(), true))
+        );
         let four = split(
             Right,
             split(Down, pane("s1"), pane("s4")),
             split(Down, pane("s2"), pane("s3")),
         );
-        assert_eq!(halved(&four, measured(21, 80), age), Some(("s4".into(), false)));
+        assert_eq!(
+            halved(&four, measured(21, 80), age),
+            Some(("s4".into(), false))
+        );
         // A tab no window measured reads the same at a window's usual shape.
         let unmeasured = |_: &str| None;
         assert_eq!(halved(&two, unmeasured, age), Some(("s2".into(), true)));

@@ -2,8 +2,8 @@ use super::workspace_view::with_new_views;
 use super::*;
 use crate::agent_groups::GroupRole;
 use crate::coordination::started::tests::{Child, register, spawn};
-use crate::delivery::ledger::Ledger;
 use crate::delivery::Actor;
+use crate::delivery::ledger::Ledger;
 use crate::model::{AgentGroupSnapshot, DeskJobActivity, DeskJobState};
 use serde_json::{Value, json};
 
@@ -191,7 +191,10 @@ fn a_thread_s_first_session_makes_its_tab_in_its_bot_s_group_and_the_screen_stay
         }]
     );
     assert_eq!(job_state(&runtime), DeskJobState::Open);
-    assert!(runtime.pane_relocations_in_flight.is_empty(), "no engine move");
+    assert!(
+        runtime.pane_relocations_in_flight.is_empty(),
+        "no engine move"
+    );
 
     // A second pass places nothing again.
     place(&mut runtime);
@@ -234,7 +237,10 @@ fn a_thread_s_first_session_in_the_tab_in_front_stays_on_screen_in_its_bot_s_gro
 
     let group = bot_group(&runtime, "hide").expect("the bot's group was made");
     assert_eq!(group.tabs, [TABS[0]]);
-    assert_eq!(shown(&runtime), (group.id.clone(), Some(TABS[0].to_owned())));
+    assert_eq!(
+        shown(&runtime),
+        (group.id.clone(), Some(TABS[0].to_owned()))
+    );
 }
 
 /// Operator decision 2026-12-04: every later session of the thread is split
@@ -253,14 +259,23 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
             .map(|asked| asked.into.clone())
     };
     let join = |runtime: &mut Runtime, pane: &str| match runtime.desk_thread_place(pane, thread) {
-        crate::runtime::desk::thread_tab::ThreadPlace::Join(join) => (join.tab, join.target, join.down),
+        crate::runtime::desk::thread_tab::ThreadPlace::Join(join) => {
+            (join.tab, join.target, join.down)
+        }
         _ => panic!("{pane} joins its thread's tab"),
     };
     place(&mut runtime);
     let group = bot_group(&runtime, "hide").unwrap();
     assert_eq!(group.tabs, [TABS[1]], "the first session made the tab");
-    assert_eq!(into(&runtime, "w-order:t3:p"), Some(Some(TABS[1].to_owned())));
-    assert_eq!(into(&runtime, "w-order:t4:p"), None, "the tab takes one move at a time");
+    assert_eq!(
+        into(&runtime, "w-order:t3:p"),
+        Some(Some(TABS[1].to_owned()))
+    );
+    assert_eq!(
+        into(&runtime, "w-order:t4:p"),
+        None,
+        "the tab takes one move at a time"
+    );
     assert_eq!(
         join(&mut runtime, "w-order:t3:p"),
         (TABS[1].to_owned(), "w-order:t2:p".to_owned(), false)
@@ -272,12 +287,36 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
     thread_rows(&mut runtime, thread, &[TABS[1], TABS[2], TABS[3]]);
     place(&mut runtime);
     assert_eq!(into(&runtime, "w-order:t3:p"), None, "that move is done");
-    assert_eq!(into(&runtime, "w-order:t4:p"), Some(Some(TABS[1].to_owned())));
+    assert_eq!(
+        into(&runtime, "w-order:t4:p"),
+        Some(Some(TABS[1].to_owned()))
+    );
     assert_eq!(
         join(&mut runtime, "w-order:t4:p"),
         (TABS[1].to_owned(), "w-order:t3:p".to_owned(), true)
     );
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
+}
+
+/// Sessions found on one pass (an update, a restart) are placed in the
+/// order they started, whatever order their rows come in: the thread's
+/// first session makes its tab.
+#[test]
+fn sessions_found_together_make_the_thread_tab_where_the_first_started() {
+    let mut runtime = setup_in(&[TABS[1], TABS[2], TABS[3]]);
+    let thread = runtime.test_thread();
+    // The rows list the newest first, as the engine's list does.
+    thread_rows(&mut runtime, thread, &[TABS[3], TABS[2], TABS[1]]);
+    place(&mut runtime);
+    assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
+    assert_eq!(
+        runtime
+            .pane_relocations_in_flight
+            .get("w-order:t3:p")
+            .map(|asked| asked.into.clone()),
+        Some(Some(TABS[1].to_owned())),
+        "the second started joins first"
+    );
 }
 
 /// A thread tab the operator closed is made again by the thread's next
@@ -366,14 +405,20 @@ fn an_older_hide_s_shared_bot_group_hands_each_session_to_its_own_bot_s_group() 
     place(&mut runtime);
     runtime.refresh_desk_jobs();
     let hide = bot_group(&runtime, "hide").unwrap();
-    assert_eq!((hide.id.as_deref(), hide.name.as_deref()), (Some(shared.as_str()), Some("Hide")));
+    assert_eq!(
+        (hide.id.as_deref(), hide.name.as_deref()),
+        (Some(shared.as_str()), Some("Hide"))
+    );
     assert_eq!(hide.tabs, [TABS[1]]);
     assert_eq!(hide.threads[0].tab_id, TABS[1]);
     let review = bot_group(&runtime, "b1").expect("the other bot's group was made");
     assert_eq!(review.name.as_deref(), Some("리뷰 봇"));
     assert_eq!(review.tabs, [TABS[2]]);
     assert_eq!(review.threads[0].tab_id, TABS[2]);
-    assert!(runtime.pane_relocations_in_flight.is_empty(), "no pane moved");
+    assert!(
+        runtime.pane_relocations_in_flight.is_empty(),
+        "no pane moved"
+    );
     assert_eq!(groups(&runtime).0, None, "the group in front stays");
     assert!(
         runtime

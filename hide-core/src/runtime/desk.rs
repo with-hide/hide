@@ -3381,7 +3381,12 @@ impl Runtime {
     /// A made bot `id` named `name`, beside the default one.
     pub(in crate::runtime) fn test_make_bot(&mut self, id: &str, name: &str) {
         // A list with a made bot was read, from a folder of the test's own.
-        let folder = self.test_dirs.first().expect("a test's own folder").path().join("desk");
+        let folder = self
+            .test_dirs
+            .first()
+            .expect("a test's own folder")
+            .path()
+            .join("desk");
         self.desk.bots.test_read_from(folder);
         let mut bot = self.desk.bots.list.bots[0].clone();
         bot.id = id.to_owned();

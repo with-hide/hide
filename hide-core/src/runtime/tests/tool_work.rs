@@ -433,7 +433,11 @@ fn a_bot_threads_session_reaches_none_of_the_operators_lists() {
 fn a_bot_threads_session_in_its_thread_tab_is_drawn_in_the_tree_alone() {
     for doing in [Doing::Working, Doing::Question, Doing::Done] {
         let mut runtime = settled(vec![row(Owner::Bot, doing)]);
-        assert_eq!(reach_in(&runtime), pool_only(), "{doing:?}: no thread tab yet");
+        assert_eq!(
+            reach_in(&runtime),
+            pool_only(),
+            "{doing:?}: no thread tab yet"
+        );
         runtime.snapshot.navigator.workspaces[0].checkouts[0].agent_groups =
             Some(crate::model::AgentGroupsSnapshot {
                 selected: None,

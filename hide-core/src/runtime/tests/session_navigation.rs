@@ -141,9 +141,13 @@ fn local_tab_creation_acknowledgement_preserves_the_created_pane_focus() {
 fn a_refused_relocation_keeps_its_stamp() {
     let mut runtime = runtime();
     let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), Relocation { asked_at, into: None });
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            into: None,
+        },
+    );
 
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
@@ -176,9 +180,13 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), Relocation { asked_at, into: None });
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            into: None,
+        },
+    );
 
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {

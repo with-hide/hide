@@ -2253,9 +2253,9 @@ impl Runtime {
             .collect::<BTreeMap<_, _>>();
         let now = unix_milliseconds();
         let waiting = |relocations: &BTreeMap<String, Relocation>, pane: &str| {
-            relocations
-                .get(pane)
-                .is_some_and(|asked| now.saturating_sub(asked.asked_at) < RELOCATION_RETRY_INTERVAL_MS)
+            relocations.get(pane).is_some_and(|asked| {
+                now.saturating_sub(asked.asked_at) < RELOCATION_RETRY_INTERVAL_MS
+            })
         };
         let mut requests = Vec::new();
         let mut settled = Vec::new();
@@ -2303,6 +2303,17 @@ impl Runtime {
                 label: agent.id.clone(),
             });
         }
+        // A thread's first session makes its tab, so sessions found on one
+        // pass (an update, a restart) are placed in the order they started:
+        // the ledger's, which the threads' work keeps.
+        let node = self.node.as_str();
+        let started = |pane: &str| {
+            self.hide_started
+                .bot_work
+                .iter()
+                .position(|work| work.pane(node) == pane)
+        };
+        bot_sessions.sort_by_key(|(pane, _)| started(pane).unwrap_or(usize::MAX));
         let mut joins = Vec::new();
         let mut retry = Vec::new();
         for (pane_id, thread) in bot_sessions {
