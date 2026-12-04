@@ -37,6 +37,23 @@ describe("withdrawBatches", () => {
 });
 
 describe("KeptNotifications", () => {
+  it("closes only gone notices of the peer that reconnected", () => {
+    const kept = new KeptNotifications<number>();
+    const peer = "a".repeat(64);
+    const left = `peer:${peer}|hide:list|earlier`;
+    const standing = `peer:${peer}|hide:list|later`;
+    const differentPeer = `peer:${"b".repeat(64)}|hide:list|earlier`;
+    for (const tag of [left, standing, differentPeer, `peer:${peer}|phone|Phone`, "node|local"]) {
+      kept.keep(`agent:${tag}`, 1);
+    }
+    expect(kept.endedByPeerState({ peer, kept: [differentPeer] })).toEqual({ refused: "length" });
+    const gone = kept.endedByPeerState({ peer, kept: [standing] });
+    expect(gone).toEqual([`agent:${left}`]);
+    for (const id of gone as string[]) kept.take(id);
+    expect(kept.endedByPeerState({ peer, kept: [standing] })).toEqual([]);
+    expect(kept.size).toBe(4);
+  });
+
   it("keeps the newest for their click and lets the oldest go", () => {
     const kept = new KeptNotifications<number>();
     for (let n = 0; n < NOTIFY_KEPT; n += 1) expect(kept.keep(`id-${n}`, n)).toBeNull();

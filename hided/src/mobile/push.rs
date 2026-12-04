@@ -266,7 +266,7 @@ pub fn app_request(
     registration: &ApnsRegistration,
     payload: &Value,
 ) -> Result<PushRequest, &'static str> {
-    let plaintext = app_plaintext(payload)?;
+    let plaintext = notice_plaintext(payload, MAX_APP_PLAINTEXT)?;
     let body = encrypt_for(&registration.p256dh, &registration.auth, &plaintext)
         .map_err(|_| "encrypt_failed")?;
     let auth = URL_SAFE_NO_PAD
@@ -290,7 +290,7 @@ pub fn fcm_request(
     registration: &FcmRegistration,
     payload: &Value,
 ) -> Result<FcmRequest, &'static str> {
-    let plaintext = app_plaintext(payload)?;
+    let plaintext = notice_plaintext(payload, MAX_APP_PLAINTEXT)?;
     let body = encrypt_for(&registration.p256dh, &registration.auth, &plaintext)
         .map_err(|_| "encrypt_failed")?;
     Ok(FcmRequest {
@@ -300,15 +300,18 @@ pub fn fcm_request(
     })
 }
 
-/// The notice JSON inside the relay's ciphertext bound. Tags to close are the
-/// one part that can shrink, from the end: a notification the phone does not
-/// close is better than none. Past that the notice does not fit.
-fn app_plaintext(payload: &Value) -> Result<Vec<u8>, &'static str> {
+/// Fit the notice to its transport. The receiver may reconcile only a
+/// whole state. The legacy clear list is best effort and can be shortened.
+fn notice_plaintext(payload: &Value, budget: usize) -> Result<Vec<u8>, &'static str> {
     let mut payload = payload.clone();
     loop {
         let text = payload.to_string();
-        if text.len() <= MAX_APP_PLAINTEXT {
+        if text.len() <= budget {
             return Ok(text.into_bytes());
+        }
+        if payload["notice_state"]["complete"] == true {
+            payload["notice_state"] = json!({"tags": [], "complete": false});
+            continue;
         }
         let Some(clear) = payload
             .get_mut("clear")
@@ -356,7 +359,8 @@ pub fn prepare(
     if !endpoint_allowed(&push.endpoint) {
         return Err("the endpoint is not a known push service".to_owned());
     }
-    let body = encrypt(push, payload.to_string().as_bytes())?;
+    let plaintext = notice_plaintext(payload, MAX_PLAINTEXT_SIZE)?;
+    let body = encrypt(push, &plaintext)?;
     let authorization = vapid.authorization(&origin_of(&push.endpoint), subject, now_secs)?;
     let topic = URL_SAFE_NO_PAD.encode(
         &ring::digest::digest(
@@ -458,6 +462,16 @@ pub fn payload(notice: &Notice, clear: &BTreeSet<AgentKey>) -> Value {
         "count": notice.count,
         "clear": clear.iter().map(AgentKey::tag).collect::<Vec<_>>(),
     })
+}
+
+/// Reconciliation for a phone that advertised the capability. Its exact
+/// size is checked again together with the notice before encryption.
+pub(super) fn with_notice_state(payload: &mut Value, tags: Vec<String>) {
+    payload["notice_state"] = json!(crate::notifier::notice_state(tags, MAX_PLAINTEXT_SIZE));
+    payload
+        .as_object_mut()
+        .expect("notice payload")
+        .remove("clear");
 }
 
 /// What a notice asks of the person, for the app's notification to offer the action that fits (a Reply to a
@@ -571,14 +585,43 @@ pub(super) mod tests {
     fn an_app_plaintext_sheds_tags_to_close_and_never_its_notice() {
         let tags: Vec<String> = (0..400).map(|n| format!("device-1:w1:p{n}")).collect();
         let payload = json!({"title": "task", "tag": "device-1:w1:p1", "clear": tags});
-        let plain: Value = serde_json::from_slice(&app_plaintext(&payload).unwrap()).unwrap();
+        let plain: Value =
+            serde_json::from_slice(&notice_plaintext(&payload, MAX_APP_PLAINTEXT).unwrap())
+                .unwrap();
         assert!(plain.to_string().len() <= MAX_APP_PLAINTEXT);
         assert_eq!(plain["title"], "task");
         let kept = plain["clear"].as_array().unwrap();
         assert!(!kept.is_empty() && kept.len() < 400);
         assert_eq!(kept[0], "device-1:w1:p0");
         let huge = json!({"title": "x".repeat(MAX_APP_PLAINTEXT), "clear": []});
-        assert_eq!(app_plaintext(&huge), Err("payload_too_large"));
+        assert_eq!(
+            notice_plaintext(&huge, MAX_APP_PLAINTEXT),
+            Err("payload_too_large")
+        );
+    }
+
+    #[test]
+    fn notice_state_that_cannot_fit_with_a_push_is_marked_incomplete() {
+        let mut payload =
+            json!({"title": "x".repeat(MAX_APP_PLAINTEXT / 2), "clear": ["node|gone"]});
+        with_notice_state(
+            &mut payload,
+            vec![
+                "hide:list|z".repeat(40),
+                "hide:list|y".repeat(40),
+                "hide:list|w".repeat(40),
+            ],
+        );
+        assert_eq!(payload["notice_state"]["complete"], true);
+        let plain: Value =
+            serde_json::from_slice(&notice_plaintext(&payload, MAX_APP_PLAINTEXT).unwrap())
+                .unwrap();
+        assert_eq!(plain["title"], payload["title"]);
+        assert_eq!(
+            plain["notice_state"],
+            json!({"tags": [], "complete": false})
+        );
+        assert!(plain.get("clear").is_none());
     }
 
     /// A message encrypted for a subscription decrypts with the phone's key.

@@ -1,12 +1,7 @@
 //! Ordered delivery regressions: the real Mobile delivery boundary and a
 //! loopback relay, decrypting the push as its phone would. No provider is used.
 use super::*;
-use futures_util::{SinkExt, StreamExt};
-use hide_relay_protocol::admission::{
-    ClientMessage, PendingAdmission, PushOutcome, PushResult, ServerMessage,
-};
 use tokio::net::TcpListener;
-use tokio_tungstenite::tungstenite::Message;
 
 #[path = "../../tests/fixtures/push_key.rs"]
 mod push_key;
@@ -34,30 +29,6 @@ fn notice(pane: &str) -> push::Notice {
         subject: None,
         place: String::new(),
     }
-}
-
-/// What one notifier pass hands delivery: `notices` to ring, none of them
-/// placed on the phones by the place rule, and the panes whose notices close.
-fn deliver(mobile: &Arc<Mobile>, notices: Vec<push::Notice>, closed: &[&str]) {
-    mobile.deliver(
-        Judged {
-            rings: rings(notices, &BTreeSet::new()),
-            seen: closed.iter().map(|pane| key(pane)).collect(),
-            lines: 0,
-        },
-        &Projection::default(),
-    );
-}
-
-fn rings(notices: Vec<push::Notice>, placed: &BTreeSet<AgentKey>) -> Vec<PhoneRing> {
-    notices
-        .into_iter()
-        .map(|notice| PhoneRing {
-            placed: placed.contains(&notice.key),
-            lead: notice.clone(),
-            notice,
-        })
-        .collect()
 }
 
 /// The runtime has one blocking worker: this fence completes after every
@@ -88,17 +59,6 @@ async fn block_jobs() -> Gate {
     Gate(Some(release))
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Discard {
-    Job,
-    Close,
-    Replace,
-    Cap,
-    Expire,
-    Withdraw,
-    Preflight,
-}
-
 fn with_runtime(scenario: impl std::future::Future<Output = ()>) {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -109,228 +69,8 @@ fn with_runtime(scenario: impl std::future::Future<Output = ()>) {
         .block_on(async {
             tokio::time::timeout(GUARD, scenario)
                 .await
-                .expect("clear reaches the loopback phone");
+                .expect("loopback phone delivery finishes");
         });
-}
-
-fn run(discard: Discard) {
-    with_runtime(scenario(discard));
-}
-
-async fn start(directory: &std::path::Path, relay_port: u16) -> crate::RunningDaemon {
-    let state = directory.join("state");
-    let mut env = crate::env::load_from(|name| match name {
-        "HOME" | "USERPROFILE" => Some(directory.to_string_lossy().into_owned()),
-        "HIDE_STATE_DIR" => Some(state.to_string_lossy().into_owned()),
-        "HIDE_RELAY_URL" => Some(format!("ws://127.0.0.1:{}/ws", relay_port)),
-        _ => None,
-    })
-    .unwrap();
-    env.bind = "127.0.0.1:0".parse().unwrap();
-    env.keep_alive = true;
-    crate::start_daemon(env).await.unwrap()
-}
-
-async fn scenario(discard: Discard) {
-    let directory = tempfile::tempdir().unwrap();
-    let phone_key = AppKey::new();
-    let registration = phone_key.registration(&"ab".repeat(32));
-    let state = directory.path().join("state");
-    assert!(store::write_logged(
-        &store::settings_path(&state),
-        &json!({
-            "enabled": true, "method": "relay", "push_mode": "always",
-        }),
-    ));
-    assert!(store::write_logged(
-        &store::phones_path(&state),
-        &json!({"phones": [{
-            "id": PHONE, "name": "Phone", "credential_sha256": "0".repeat(64),
-            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(),
-            "notifications": "on", "origin": "relay",
-            "apns": {"token": registration["token"], "environment": "sandbox",
-                "p256dh": registration["key"]["p256dh"], "auth": registration["key"]["auth"]},
-        }]}),
-    ));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let running = start(directory.path(), listener.local_addr().unwrap().port()).await;
-    let mobile = &running.mobile;
-    // A was already shown on the phone; its close must outlive B, the
-    // next notice that would have carried it, and arrive with a later notice.
-    let gate = if matches!(discard, Discard::Job) {
-        Some(block_jobs().await)
-    } else {
-        None
-    };
-    let mut b = notice("b");
-    if matches!(discard, Discard::Preflight) {
-        b.title = "x".repeat(push::MAX_APP_PLAINTEXT + 1);
-    }
-    deliver(mobile, vec![b], &["a"]);
-    if gate.is_none() {
-        fence().await;
-        assert_eq!(
-            mobile.lock().held[PHONE].len(),
-            1,
-            "B is held before its discard"
-        );
-    }
-    let mut expected = 1;
-    match discard {
-        Discard::Job | Discard::Close => deliver(mobile, vec![], &["b"]),
-        Discard::Replace => {
-            let mut replacement = notice("b");
-            replacement.title = "replacement".into();
-            deliver(mobile, vec![replacement], &[]);
-            fence().await;
-            assert_eq!(mobile.lock().held[PHONE].len(), 1);
-        }
-        Discard::Cap => {
-            for index in 0..HELD_PER_PHONE {
-                deliver(mobile, vec![notice(&format!("new-{index}"))], &[]);
-            }
-            fence().await;
-            let inner = mobile.lock();
-            assert_eq!(inner.held[PHONE].len(), HELD_PER_PHONE);
-            assert!(
-                inner.held[PHONE]
-                    .iter()
-                    .all(|held| held.notice.payload["tag"] != "node|b")
-            );
-            expected = HELD_PER_PHONE;
-        }
-        Discard::Expire => {
-            mobile.lock().held.get_mut(PHONE).unwrap()[0].at -=
-                HELD_MAX_AGE + Duration::from_secs(1);
-            assert_eq!(
-                mobile.flush_held().unwrap().await.unwrap(),
-                [Handoff::Expired]
-            );
-        }
-        Discard::Withdraw => mobile.withdraw_waiting(),
-        Discard::Preflight => {}
-    }
-    if !matches!(discard, Discard::Replace | Discard::Cap) {
-        deliver(mobile, vec![notice("c")], &[]);
-    }
-    drop(gate);
-    fence().await;
-    // Accepting admission only now makes every earlier relay send a hold.
-    let (stream, _) = listener.accept().await.unwrap();
-    let mut relay = tokio_tungstenite::accept_async(stream).await.unwrap();
-    let Message::Text(hello) = relay.next().await.unwrap().unwrap() else {
-        panic!("device hello")
-    };
-    let ClientMessage::Device { hello } = ClientMessage::decode(&hello).unwrap() else {
-        panic!("device hello")
-    };
-    let pending = PendingAdmission::new(hello, 0).unwrap();
-    relay
-        .send(Message::Text(
-            ServerMessage::Challenge {
-                challenge: pending.challenge().clone(),
-            }
-            .encode()
-            .unwrap()
-            .into(),
-        ))
-        .await
-        .unwrap();
-    let Message::Text(proof) = relay.next().await.unwrap().unwrap() else {
-        panic!("device proof")
-    };
-    let ClientMessage::Proof { signature } = ClientMessage::decode(&proof).unwrap() else {
-        panic!("device proof")
-    };
-    pending.verify(&signature, 1).unwrap();
-    relay
-        .send(Message::Text(
-            ServerMessage::Registered {
-                push: true,
-                fcm: false,
-            }
-            .encode()
-            .unwrap()
-            .into(),
-        ))
-        .await
-        .unwrap();
-    let mut first = None;
-    for _ in 0..expected {
-        let request = loop {
-            match relay.next().await.unwrap().unwrap() {
-                Message::Text(text) => {
-                    let ClientMessage::Push(request) = ClientMessage::decode(&text).unwrap() else {
-                        panic!("push request")
-                    };
-                    break request;
-                }
-                Message::Ping(bytes) => relay.send(Message::Pong(bytes)).await.unwrap(),
-                _ => {}
-            }
-        };
-        if first.is_none() {
-            first = Some(request.payload.clone());
-        }
-        relay
-            .send(Message::Text(
-                ServerMessage::PushResult(PushResult {
-                    id: request.id,
-                    result: PushOutcome::Delivered,
-                })
-                .encode()
-                .unwrap()
-                .into(),
-            ))
-            .await
-            .unwrap();
-    }
-    let body = URL_SAFE_NO_PAD.decode(first.unwrap()).unwrap();
-    let received: Value = serde_json::from_slice(&phone_key.decrypt(&body)).unwrap();
-    running.stop();
-    assert!(
-        received["clear"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("node|a")),
-        "{discard:?}: the next actual push must close A, received {received}"
-    );
-}
-
-#[test]
-fn a_clear_survives_a_withdrawn_job() {
-    run(Discard::Job);
-}
-#[test]
-fn a_clear_survives_a_closed_held_notice() {
-    run(Discard::Close);
-}
-#[test]
-fn a_clear_survives_a_replaced_held_notice() {
-    run(Discard::Replace);
-}
-#[test]
-fn a_clear_survives_the_held_notice_cap() {
-    run(Discard::Cap);
-}
-#[test]
-fn a_clear_survives_an_expired_held_notice() {
-    run(Discard::Expire);
-}
-#[test]
-fn a_clear_survives_follower_withdrawal() {
-    run(Discard::Withdraw);
-}
-#[test]
-fn a_clear_survives_app_preflight_failure() {
-    run(Discard::Preflight);
-}
-
-/// Web preparation can fail before its HTTP request exists, too. Observe the
-/// next request at a local push service, rather than only the pending set.
-#[test]
-fn a_clear_survives_web_preflight_failure() {
-    with_runtime(web_preflight());
 }
 
 /// The relay's first pass is what used to make the keys its room names, and a
@@ -444,20 +184,28 @@ async fn placed_through_a_hold() {
                     .collect()
             })
     };
-    // What the follower's pass hands delivery: the notices, and which of
-    // them the place rule gave the phones.
+    // Enter at the transport boundary so the test controls which jobs
+    // the place rule gave the phones.
     let send = |panes: &[&str], placed: &[&str]| {
-        mobile.deliver(
-            Judged {
-                rings: rings(
-                    panes.iter().map(|pane| notice(pane)).collect(),
-                    &placed.iter().map(|pane| key(pane)).collect(),
-                ),
-                seen: BTreeSet::new(),
-                lines: 0,
-            },
-            &Projection::default(),
-        );
+        let jobs = panes
+            .iter()
+            .map(|pane| {
+                let payload = mobile
+                    .push_payload(&notice(pane), &BTreeSet::new())
+                    .unwrap();
+                Job {
+                    phone_id: PHONE.into(),
+                    route: Route::App,
+                    notice: Outgoing {
+                        payload,
+                        generation: Some(mobile.lock().live.stamp(key(pane).tag())),
+                        notice_key: Some(key(pane)),
+                        placed: placed.contains(pane),
+                    },
+                }
+            })
+            .collect();
+        mobile.send_jobs(jobs, "mailto:hide@localhost")
     };
     let flush = || async { mobile.flush_held().unwrap().await.unwrap() };
 
@@ -486,7 +234,7 @@ async fn placed_through_a_hold() {
     fence().await;
     assert_eq!(held(), ["node|placed", "node|closing"]);
     // One of them is seen before the link is up: withdrawn where it is held.
-    deliver(&mobile, vec![], &["closing"]);
+    Mobile::close_waiting(&mut mobile.lock(), &BTreeSet::from([key("closing")]));
     assert_eq!(held(), ["node|placed"]);
     // The link comes up while the computer is still in use: the placed
     // notice reaches the send, once.
@@ -510,92 +258,6 @@ fn room(mobile: &Arc<Mobile>) -> String {
         .clone()
         .expect("the pair is in memory")
         .room()
-}
-
-async fn web_preflight() {
-    let directory = tempfile::tempdir().unwrap();
-    let phone_key = AppKey::new();
-    let registration = phone_key.registration(&"ab".repeat(32));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let state = directory.path().join("state");
-    assert!(store::write_logged(
-        &store::settings_path(&state),
-        &json!({
-            "enabled": true, "method": "relay", "push_mode": "always",
-        })
-    ));
-    assert!(store::write_logged(
-        &store::phones_path(&state),
-        &json!({"phones": [{
-            "id": PHONE, "name": "Phone", "credential_sha256": "0".repeat(64),
-            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(),
-            "notifications": "on", "origin": "relay",
-            "push": {"endpoint": format!("http://{}/push", listener.local_addr().unwrap()),
-                "p256dh": registration["key"]["p256dh"], "auth": registration["key"]["auth"]},
-        }]})
-    ));
-    let (sent, mut received) = tokio::sync::mpsc::channel(1);
-    let app = axum::Router::new().route(
-        "/push",
-        axum::routing::post(move |body: axum::body::Bytes| {
-            let sent = sent.clone();
-            async move {
-                sent.send(body).await.unwrap();
-                axum::http::StatusCode::NO_CONTENT
-            }
-        }),
-    );
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let running = start(directory.path(), relay.local_addr().unwrap().port()).await;
-    let mobile = &running.mobile;
-    let mut oversized = notice("b");
-    oversized.title = "x".repeat(4096);
-    deliver(mobile, vec![oversized], &["a"]);
-    fence().await;
-    assert!(
-        received.try_recv().is_err(),
-        "preflight never posts the oversized notice"
-    );
-    // A close arrives while another sender owns the earlier subset.
-    let failed: Result<(), &str> = mobile.prepare_with_clear(PHONE, &json!({}), |_| {
-        deliver(mobile, vec![], &["d"]);
-        Err("preparation failed")
-    });
-    assert_eq!(failed, Err("preparation failed"));
-    deliver(mobile, vec![notice("c")], &[]);
-    let body = received.recv().await.unwrap();
-    fence().await;
-    server.abort();
-    let _ = server.await;
-    let payload: Value = serde_json::from_slice(&phone_key.decrypt(&body)).unwrap();
-    assert!(
-        payload["clear"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("node|a")),
-        "{payload}"
-    );
-    assert!(
-        payload["clear"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("node|d")),
-        "{payload}"
-    );
-    deliver(mobile, vec![], &["e"]);
-    let failed: Result<(), &str> = mobile.prepare_with_clear(PHONE, &json!({}), |_| {
-        mobile.revoke(PHONE, "test");
-        Err("preparation failed")
-    });
-    assert_eq!(failed, Err("preparation failed"));
-    assert!(
-        !mobile.lock().pending_clear.contains_key(PHONE),
-        "revocation ends ownership"
-    );
-    running.stop();
 }
 
 /// The follower's shared judge/settle pass and actual HTTP push boundary,
@@ -720,6 +382,32 @@ impl RestFixture {
     async fn pass(&self, projection: &Projection, at: std::time::Instant) {
         self.queue_pass(projection, at);
         fence().await;
+    }
+
+    fn register_push_key(&self, modern: bool) -> AppKey {
+        // The test key decrypts one message. Rotate it as a registration
+        // refresh of the same phone, so its standing notices stay scoped to it.
+        let key = AppKey::new();
+        let registration = key.registration(&"ab".repeat(32));
+        let mut inner = self.mobile.lock();
+        let mut push = inner.phones.get("phone-0").unwrap().push.clone().unwrap();
+        push.p256dh = registration["key"]["p256dh"].as_str().unwrap().to_owned();
+        push.auth = registration["key"]["auth"].as_str().unwrap().to_owned();
+        assert!(inner.phones.set_registration(
+            "phone-0",
+            phones::Way::Web(push),
+            Opens {
+                own: modern,
+                list: modern,
+                notice_state: modern
+            },
+        ));
+        key
+    }
+
+    fn decrypt_next(&mut self, key: AppKey) -> Value {
+        let (_, _, body) = self.received.try_recv().unwrap();
+        serde_json::from_slice(&key.decrypt(&body)).unwrap()
     }
 
     fn take(&mut self) -> Vec<(String, String)> {
@@ -854,6 +542,7 @@ fn a_bot_question_rings_only_a_phone_whose_app_opens_it() {
                 Opens {
                     own: opens_own,
                     list: opens_own,
+                    notice_state: false,
                 },
             ));
         };
@@ -1538,5 +1227,86 @@ fn an_eligible_settle_uses_the_device_at_send_and_a_resting_candidate_never_repl
                 "no second send or replay after a discarded settle"
             );
         }
+    });
+}
+
+#[test]
+fn notice_state_for_a_phone_keeps_its_notice_when_a_computer_only_ring_ends() {
+    with_runtime(async {
+        let mut fixture = RestFixture::new(1).await;
+        let first_key = fixture.register_push_key(true);
+        let desktop = &fixture.mobile.config.desktop;
+        let t = std::time::Instant::now();
+        let step = crate::notifier::SETTLE;
+        fixture.pass(&roots(3, &[0, 1, 2], &[]), t).await;
+        desktop.activity(1, false);
+        fixture.pass(&roots(3, &[1, 2], &[]), t).await;
+        fixture.pass(&roots(3, &[1, 2], &[]), t + step).await;
+        let first = fixture.decrypt_next(first_key);
+        assert_eq!(
+            first["notice_state"],
+            json!({"tags": [first["tag"].clone()], "complete": true})
+        );
+        assert!(first.get("clear").is_none());
+
+        fixture.mobile.config.desktop.activity(1, true);
+        fixture.pass(&roots(3, &[2], &[]), t + step * 2).await;
+        fixture.pass(&roots(3, &[2], &[]), t + step * 3).await;
+        assert!(
+            fixture.take().is_empty(),
+            "the second notice was computer-only"
+        );
+
+        fixture.mobile.config.desktop.activity(1, false);
+        let next_key = fixture.register_push_key(true);
+        fixture.pass(&roots(3, &[1], &[]), t + step * 4).await;
+        fixture.pass(&roots(3, &[1], &[]), t + step * 5).await;
+        let latest = fixture.decrypt_next(next_key);
+        assert_eq!(
+            latest["notice_state"],
+            json!({
+                "tags": [first["tag"].clone(), latest["tag"].clone()], "complete": true,
+            })
+        );
+        assert!(latest.get("clear").is_none());
+        assert_eq!(
+            fixture.mobile.phone_notice_state("phone-0"),
+            Some(json!({
+                "type": "notice_state",
+                "tags": [first["tag"].clone(), latest["tag"].clone()],
+                "complete": true,
+            }))
+        );
+    });
+}
+
+#[test]
+fn a_legacy_phone_gets_one_same_pass_clear_without_notice_state() {
+    with_runtime(async {
+        let mut fixture = RestFixture::new(1).await;
+        let first_key = fixture.register_push_key(false);
+        assert!(fixture.mobile.phone_notice_state("phone-0").is_none());
+        fixture.mobile.config.desktop.activity(1, false);
+        let t = std::time::Instant::now();
+        let step = crate::notifier::SETTLE;
+        fixture.pass(&roots(3, &[0, 1, 2], &[]), t).await;
+        fixture.pass(&roots(3, &[1, 2], &[]), t).await;
+        fixture.pass(&roots(3, &[1, 2], &[]), t + step).await;
+        let first = fixture.decrypt_next(first_key);
+        assert_eq!(first["clear"], json!([]));
+        assert!(first.get("notice_state").is_none());
+        let next_key = fixture.register_push_key(false);
+        fixture.pass(&roots(3, &[2], &[]), t + step * 2).await;
+        fixture.pass(&roots(3, &[0, 2], &[]), t + step * 3).await;
+        let next = fixture.decrypt_next(next_key);
+        assert_eq!(next["clear"], json!([first["tag"]]));
+        assert!(next.get("notice_state").is_none());
+        let final_key = fixture.register_push_key(false);
+        fixture.pass(&roots(3, &[0], &[]), t + step * 4).await;
+        fixture.pass(&roots(3, &[0], &[]), t + step * 5).await;
+        let last = fixture.decrypt_next(final_key);
+        assert_eq!(last["clear"], json!([]));
+        assert!(last.get("notice_state").is_none());
+        assert!(fixture.take().is_empty());
     });
 }

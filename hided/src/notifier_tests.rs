@@ -280,8 +280,7 @@ fn every_kind_of_line_rings_once_and_is_withdrawn_when_it_leaves() {
                     computer: false,
                     phone: true,
                 },
-                lead: None,
-                handed: Vec::new(),
+                legacy: Default::default(),
             }],
             "{name}: withdrawn where it went"
         );
@@ -373,7 +372,6 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
     );
     assert_eq!(sent_record("desktop", ring)["batch"], 3);
     let batch = ring.notice.key.clone();
-    let lead = ring.lead.key.clone();
     notices.went(
         &batch,
         Went {
@@ -406,8 +404,7 @@ fn lines_within_one_window_ring_as_one_notice_withdrawn_when_none_stands() {
                 computer: true,
                 phone: false,
             },
-            lead: Some(lead),
-            handed: Vec::new(),
+            legacy: Default::default(),
         }]
     );
 
@@ -585,9 +582,9 @@ fn the_rung_ledger_drops_the_oldest_finished_asks_at_its_cap() {
         "the oldest finished go"
     );
     assert!(rung.contains("ask-3") && rung.contains(&format!("ask-{}", RUNG_CAP + 1)));
-    let full = rung.save(Vec::new(), Vec::new(), HashSet::new()).unwrap();
+    let full = rung.save(Vec::new(), HashSet::new()).unwrap();
     rung.extend(&["later".to_owned()]);
-    let later = rung.save(Vec::new(), Vec::new(), HashSet::new()).unwrap();
+    let later = rung.save(Vec::new(), HashSet::new()).unwrap();
     later.run();
     full.run();
     let loaded = Rung::load(state);
@@ -801,10 +798,6 @@ fn a_notice_shown_before_a_restart_is_withdrawn_under_its_own_tag_after_it() {
                 }
             )],
             "the batch's own tag, where it went (restored late: {restored_late})"
-        );
-        assert!(
-            pass.withdrawn[0].lead.is_some(),
-            "kept from before the restart, with the first line an older computer showed"
         );
     }
 
@@ -1055,4 +1048,100 @@ fn a_pane_that_asks_again_past_the_cap_rings_each_new_ask_once() {
     assert_eq!(turn(&mut restarted, next, &mut at), 1);
     assert_eq!(turn(&mut restarted, next + 2, &mut at), 1);
     assert_eq!(restarted.rung.len(), RUNG_CAP);
+}
+
+#[test]
+fn notice_state_keeps_the_successor_batch_on_each_recipient_across_a_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let state_dir = directory.path();
+    let at = Instant::now();
+    let no_asks = list(&[
+        agent("w1:p1", false, 1),
+        agent("w1:p2", false, 1),
+        agent("w1:p3", false, 1),
+    ]);
+    let ab = list(&[
+        agent("w1:p1", true, 5),
+        agent("w1:p2", true, 5),
+        agent("w1:p3", false, 1),
+    ]);
+    let ac_and_b = list(&[
+        agent("w1:p1", true, 8),
+        agent("w1:p2", true, 5),
+        agent("w1:p3", true, 8),
+    ]);
+    let ac = list(&[
+        agent("w1:p1", true, 8),
+        agent("w1:p2", false, 9),
+        agent("w1:p3", true, 8),
+    ]);
+    let peer = Recipient::Peer("macbook".into());
+    let phone = Recipient::Phone("phone".into());
+    let other_phone = Recipient::Phone("other".into());
+    let mut notifier = Notifier::new(Rung::load(state_dir));
+    notifier.observe(&no_asks, at, MS);
+    notifier.observe(&ab, at, MS);
+    let first = notifier.observe(&ab, at + SETTLE, MS).rings.remove(0);
+    notifier.observe(&ac_and_b, at + SETTLE * 2, MS);
+    let second = notifier
+        .observe(&ac_and_b, at + SETTLE * 3, MS)
+        .rings
+        .remove(0);
+    assert_eq!(first.lead.key, second.lead.key);
+    assert_eq!(first.rows[1].pane_id, "w1:p2");
+    assert_eq!(second.rows[1].pane_id, "w1:p3");
+    for recipient in [&peer, &phone] {
+        notifier.delivered(&first.notice.key, recipient.clone(), None);
+        notifier.delivered(&second.notice.key, recipient.clone(), None);
+        let tags = notifier.tags_for(recipient);
+        assert_eq!(tags.len(), 2);
+        assert!(tags.contains(&first.notice.key.tag()));
+        assert!(tags.contains(&second.notice.key.tag()));
+    }
+    // This phone has only ever seen the newer batch.
+    notifier.delivered(&second.notice.key, other_phone.clone(), None);
+    assert_eq!(notifier.tags_for(&other_phone), [second.notice.key.tag()]);
+    notifier.save().unwrap().run();
+
+    // Older ledger fields, if present, are ignored on read and absent when rewritten.
+    let path = notifier.rung.file.as_ref().unwrap().path.clone();
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["owed"] = json!(["ignore this old field"]);
+    file["out"][0][1]["handed"] = json!(["ignore this old field"]);
+    file["out"][0][1]["lead"] = json!("ignore this old field");
+    std::fs::write(&path, file.to_string()).unwrap();
+    let mut notifier = Notifier::new(Rung::load(state_dir));
+    assert_eq!(notifier.tags_for(&peer).len(), 2);
+    assert_eq!(notifier.tags_for(&phone).len(), 2);
+    assert!(notifier.observe(&ac_and_b, at, MS).rings.is_empty());
+    let expired = notifier.observe(&ac, at + SETTLE, MS).withdrawn;
+    assert_eq!(
+        expired.iter().map(|notice| &notice.key).collect::<Vec<_>>(),
+        [&first.notice.key]
+    );
+    for recipient in [&peer, &phone, &other_phone] {
+        assert_eq!(notifier.tags_for(recipient), [second.notice.key.tag()]);
+    }
+    notifier.save().unwrap().run();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(saved.get("owed").is_none());
+    assert!(saved["out"][0][1].get("lead").is_none());
+    assert!(saved["out"][0][1].get("handed").is_none());
+}
+
+#[test]
+fn notice_state_at_the_standing_cap_is_whole_and_a_byte_cut_is_incomplete() {
+    let tags: Vec<_> = (0..RUNG_CAP).map(|n| format!("hide:list|{n}")).collect();
+    let whole = notice_state(
+        tags.clone(),
+        hide_peer::protocol::core::MAX_NOTICE_STATE_BYTES,
+    );
+    assert!(whole.complete);
+    assert_eq!(whole.tags, tags);
+    let cut = notice_state(tags, 1024);
+    assert!(!cut.complete);
+    assert!(
+        cut.tags.is_empty(),
+        "the device must make no absence-based withdrawal"
+    );
 }

@@ -40,7 +40,7 @@ pub mod store;
 pub mod tailscale;
 pub mod uploads;
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -51,6 +51,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 
 use crate::core::CoreHandle;
+use crate::notifier::Recipient;
 use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
@@ -190,6 +191,8 @@ struct Outgoing {
     payload: Value,
     /// A waiting root's notice's serial (`LiveNotices`); `None` for a human delivery notice.
     generation: Option<u64>,
+    /// The canonical notice, even on a legacy phone that sees a batch's lead.
+    notice_key: Option<AgentKey>,
     /// The place rule gave this notice to the phones because no computer takes it (`Judged::placed`): no computer
     /// shows it later, so it goes whatever the phones' rest says, at its first send and after a hold alike.
     placed: bool,
@@ -228,11 +231,11 @@ impl LiveNotices {
         self.current.remove(tag);
     }
 
-    fn is_current(&self, payload: &Value, generation: Option<u64>) -> bool {
-        generation.is_none_or(|generation| {
-            payload
-                .get("tag")
-                .and_then(Value::as_str)
+    fn is_current(&self, notice: &Outgoing) -> bool {
+        notice.generation.is_none_or(|generation| {
+            let tag = notice.notice_key.as_ref().map(AgentKey::tag);
+            tag.as_deref()
+                .or_else(|| notice.payload.get("tag").and_then(Value::as_str))
                 .and_then(|tag| self.current.get(tag))
                 == Some(&generation)
         })
@@ -263,6 +266,8 @@ struct Judged {
     rings: Vec<PhoneRing>,
     /// The notices that close, by key.
     seen: BTreeSet<AgentKey>,
+    /// Pass-local legacy clears, sent only with a push from this pass.
+    legacy: BTreeMap<Recipient, BTreeSet<String>>,
     /// How many lines 내 차례 has as this pass read it, which each notice
     /// carries for the phone's app icon number (`push::with_lines`).
     lines: usize,
@@ -330,8 +335,6 @@ struct Inner {
     relay_link: Option<relay::Link>,
     /// Renderer connections with Settings › Devices open.
     observers: HashSet<u64>,
-    /// Closes owned by each phone until transport preparation succeeds (PRD D-21).
-    pending_clear: HashMap<String, BTreeSet<AgentKey>>,
     /// Notices for an iOS app phone that found no relay link, kept until one is up (`Held`).
     held: HashMap<String, VecDeque<Held>>,
     /// Which waiting root's notice is current (`LiveNotices`).
@@ -565,6 +568,7 @@ pub struct Mobile {
     answers: watch::Sender<start::Answers>,
     starts: start::Desk,
     meta: watch::Sender<PhoneMeta>,
+    notice_moves: watch::Sender<()>,
     live: Mutex<HashMap<u64, LivePhone>>,
     /// The agents the core was last told the phones have open
     /// (`announce_viewing`); held while the core is told, so two changes
@@ -670,7 +674,6 @@ impl Mobile {
                 relay_keys: None,
                 relay_link: None,
                 observers: HashSet::new(),
-                pending_clear: HashMap::new(),
                 held: HashMap::new(),
                 live: LiveNotices::default(),
                 notices: crate::notifier::Notifier::new(crate::notifier::Rung::load(
@@ -700,6 +703,7 @@ impl Mobile {
                 ..PhoneMeta::default()
             })
             .0,
+            notice_moves: watch::channel(()).0,
             live: Mutex::new(HashMap::new()),
             viewing_announced: Mutex::new(BTreeSet::new()),
             vapid,
@@ -709,6 +713,11 @@ impl Mobile {
             relay_task: Mutex::new(None),
             resident_task: Mutex::new(None),
         });
+        let restored = mobile.lock().notices.standing_tags();
+        crate::desktop_notices::DesktopNotices::publish_peers(
+            &mobile.config.desktop.peer_notices(),
+            &restored,
+        );
         // A notice for an app phone carries the relay room, which comes from these keys. The
         // supervisor's first pass makes them too, but a notice can be delivered before that pass
         // runs (`push_payload`), and one that finds no keys is dropped with its closes; making
@@ -884,7 +893,10 @@ impl Mobile {
     /// desktop window has notifications on, or a computer that may open
     /// this machine is connected), so they share one snapshot read per burst.
     fn follower_active(&self) -> bool {
-        self.keep_alive() || self.config.desktop.judging()
+        self.config.desktop.judging() || {
+            let inner = self.lock();
+            !inner.phones.none_current() || inner.notices.has_recipients()
+        }
     }
 
     /// Republishes the phone's automations when they changed, and records
@@ -985,6 +997,27 @@ impl Mobile {
 
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
         self.catalog.subscribe()
+    }
+
+    pub(super) fn subscribe_notice_moves(&self) -> watch::Receiver<()> {
+        self.notice_moves.subscribe()
+    }
+
+    pub(super) fn phone_notice_state(&self, phone_id: &str) -> Option<Value> {
+        let inner = self.lock();
+        if !inner
+            .phones
+            .get(phone_id)
+            .is_some_and(|phone| phone.opens().notice_state)
+        {
+            return None;
+        }
+        let tags = inner
+            .notices
+            .tags_for(&Recipient::Phone(phone_id.to_owned()));
+        let state =
+            crate::notifier::notice_state(tags, hide_core::agent_state::phone::FRAME_LIMIT - 32);
+        Some(json!({"type": "notice_state", "tags": state.tags, "complete": state.complete}))
     }
 
     pub fn subscribe_meta(&self) -> watch::Receiver<PhoneMeta> {
@@ -1277,10 +1310,7 @@ impl Mobile {
         let mut payload = push::payload(notice, clear);
         // One lock and one clone on the path every notice takes: the pair is made when the roads
         // come to be wanted (`prepare_relay_keys`), and this reads what that left. A delivery that
-        // still finds none makes it rather than dropping the notice over its room, because the
-        // notice carries the closes: a start whose key write failed would otherwise lose both.
-        // That one write is the price of not losing the notice, and only a daemon that never made
-        // its pair pays it.
+        // still finds none makes it before the first notice needs its room.
         let prepared = self.lock().relay_keys.clone();
         let keys = match prepared {
             Some(keys) => keys,
@@ -1623,10 +1653,15 @@ impl Mobile {
     pub fn revoke(&self, phone_id: &str, reason: &str) {
         let removed = {
             let mut inner = self.lock();
-            inner.pending_clear.remove(phone_id);
             inner.inputs.remove(phone_id);
             inner.held.remove(phone_id);
-            inner.phones.revoke(phone_id)
+            let removed = inner.phones.revoke(phone_id);
+            if removed.is_some() {
+                inner
+                    .notices
+                    .forget_recipient(&Recipient::Phone(phone_id.to_owned()));
+            }
+            removed
         };
         if let Some(phone) = removed {
             hide_core::diagnostic!(json!({
@@ -2018,6 +2053,7 @@ impl Mobile {
             .phones
             .set_registration(phone_id, phones::Way::Web(push), opens);
         if changed {
+            self.notice_moves.send_replace(());
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.stored", "phone_id": phone_id,
                 "opens_own": opens.own, "opens_list": opens.list,
@@ -2074,6 +2110,7 @@ impl Mobile {
         }
         let changed = self.lock().phones.set_registration(phone_id, way, opens);
         if changed {
+            self.notice_moves.send_replace(());
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.stored", "phone_id": phone_id,
                 "service": service, "opens_own": opens.own, "opens_list": opens.list,
@@ -2081,47 +2118,6 @@ impl Mobile {
             self.publish();
         }
         true
-    }
-
-    /// Reserve a phone's closes only while preparing a transport request. Jobs
-    /// and holds own no closes. Crypto/signing runs outside the lock; failure
-    /// restores this subset alongside closes recorded by concurrent senders.
-    fn prepare_with_clear<T, E>(
-        &self,
-        phone_id: &str,
-        payload: &Value,
-        prepare: impl FnOnce(&Value) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let clear = self
-            .lock()
-            .pending_clear
-            .remove(phone_id)
-            .unwrap_or_default();
-        if clear.is_empty() {
-            return prepare(payload);
-        }
-        let mut outgoing = payload.clone();
-        let mut tags = payload
-            .get("clear")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        tags.extend(clear.iter().map(|key| json!(key.tag())));
-        outgoing["clear"] = json!(tags);
-        let prepared = prepare(&outgoing);
-        if prepared.is_err() {
-            let mut inner = self.lock();
-            // Revocation owns removal of the phone's state, even if it raced
-            // preparation. Do not resurrect it on a later failure.
-            if inner.phones.get(phone_id).is_some() {
-                inner
-                    .pending_clear
-                    .entry(phone_id.to_owned())
-                    .or_default()
-                    .extend(clear);
-            }
-        }
-        prepared
     }
 
     fn send_web(
@@ -2132,9 +2128,24 @@ impl Mobile {
         subscription: &PushSubscription,
         payload: &Value,
     ) -> push::SendOutcome {
-        match self.prepare_with_clear(phone_id, payload, |payload| {
-            push::prepare(vapid, subject, subscription, payload, now_ms() / 1000)
-        }) {
+        let payload = {
+            let inner = self.lock();
+            let mut payload = payload.clone();
+            if inner
+                .phones
+                .get(phone_id)
+                .is_some_and(|phone| phone.opens().notice_state)
+            {
+                push::with_notice_state(
+                    &mut payload,
+                    inner
+                        .notices
+                        .tags_for(&Recipient::Phone(phone_id.to_owned())),
+                );
+            }
+            payload
+        };
+        match push::prepare(vapid, subject, subscription, &payload, now_ms() / 1000) {
             Ok(request) => request.send(),
             Err(message) => push::SendOutcome::Failed(message),
         }
@@ -2148,7 +2159,7 @@ impl Mobile {
     /// dropped (`token_gone`); every other `Err` names why nothing was
     /// delivered, and none is retried (`docs/RELAY_PROTOCOL.md`, Push relay).
     pub fn push_to_app(&self, phone_id: &str, payload: &Value) -> Result<(), &'static str> {
-        let (registration, link) = {
+        let (registration, link, payload) = {
             let inner = self.lock();
             let phone = inner.phones.current().find(|phone| phone.id == phone_id);
             // Judged with the registration it goes by: a phone that registered
@@ -2166,7 +2177,16 @@ impl Mobile {
                 })
                 .ok_or("no_registration")?;
             let link = inner.relay_link.clone().ok_or("relay_unavailable")?;
-            (registration, link)
+            let mut payload = payload.clone();
+            if phone.is_some_and(|phone| phone.opens().notice_state) {
+                push::with_notice_state(
+                    &mut payload,
+                    inner
+                        .notices
+                        .tags_for(&Recipient::Phone(phone_id.to_owned())),
+                );
+            }
+            (registration, link, payload)
         };
         // The token the answer is about, the service for the diagnostic, and
         // Apple's environment, which says which build a refused token is for.
@@ -2174,15 +2194,14 @@ impl Mobile {
             AppRegistration::Apns(apns) => (apns.token.clone(), "apns", Some(apns.environment)),
             AppRegistration::Fcm(fcm) => (fcm.token.clone(), "fcm", None),
         };
-        let request =
-            self.prepare_with_clear(phone_id, payload, |payload| match &registration {
-                AppRegistration::Apns(apns) => {
-                    push::app_request(apns, payload).map(relay::AppRequest::Apns)
-                }
-                AppRegistration::Fcm(fcm) => {
-                    push::fcm_request(fcm, payload).map(relay::AppRequest::Fcm)
-                }
-            })?;
+        let request = match &registration {
+            AppRegistration::Apns(apns) => {
+                push::app_request(apns, &payload).map(relay::AppRequest::Apns)
+            }
+            AppRegistration::Fcm(fcm) => {
+                push::fcm_request(fcm, &payload).map(relay::AppRequest::Fcm)
+            }
+        }?;
         match link.push(request)? {
             PushOutcome::Delivered => Ok(()),
             PushOutcome::TokenGone => {
@@ -2223,6 +2242,7 @@ impl Mobile {
             Outgoing {
                 payload,
                 generation,
+                notice_key: None,
                 placed: false,
             },
         );
@@ -2261,10 +2281,13 @@ impl Mobile {
 
     /// Keeps a notice for `phone_id` until the relay link is up, replacing the one held for the same agent tag and
     /// dropping the oldest past `HELD_PER_PHONE`; a waiting notice whose root stopped waiting is not kept (`false`).
-    fn hold(&self, phone_id: &str, notice: Outgoing) -> bool {
+    fn hold(&self, phone_id: &str, mut notice: Outgoing) -> bool {
         let mut inner = self.lock();
-        if !inner.live.is_current(&notice.payload, notice.generation) {
+        if !inner.live.is_current(&notice) {
             return false;
+        }
+        if let Some(payload) = notice.payload.as_object_mut() {
+            payload.remove("clear");
         }
         let held = inner.held.entry(phone_id.to_owned()).or_default();
         hold_in(held, notice, std::time::Instant::now());
@@ -2274,9 +2297,7 @@ impl Mobile {
     /// Whether a notice is still worth sending: always for a human delivery notice, and for a waiting root's only
     /// while its serial is current. Asked right before each send, under the lock a close takes.
     fn is_current(&self, notice: &Outgoing) -> bool {
-        self.lock()
-            .live
-            .is_current(&notice.payload, notice.generation)
+        self.lock().live.is_current(notice)
     }
 
     /// Whether the phones' rest holds `notice` back now: a waiting root's notice while a computer is in use
@@ -2293,7 +2314,7 @@ impl Mobile {
         }
         let Inner { live, held, .. } = inner;
         for queue in held.values_mut() {
-            queue.retain(|held| live.is_current(&held.notice.payload, held.notice.generation));
+            queue.retain(|held| live.is_current(&held.notice));
         }
     }
 
@@ -2802,10 +2823,10 @@ impl Mobile {
         if !phone_on {
             self.withdraw_phones();
         }
-        let (judged, save) = {
+        let judged = {
             let mut inner = self.lock();
             let phone_mode = phone_on.then_some(inner.settings.push_mode);
-            let judged = notice_pass(
+            notice_pass(
                 &mut inner.notices,
                 phone_mode,
                 &self.config.desktop,
@@ -2813,58 +2834,37 @@ impl Mobile {
                 read,
                 std::time::Instant::now(),
                 now_ms(),
-            );
-            (judged, inner.notices.save())
+            )
         };
-        if let Some(save) = save {
-            tokio::task::spawn_blocking(move || save.run());
-        }
         if let Some(judged) = judged {
             self.deliver(judged, current);
+            self.notice_moves.send_replace(());
+        }
+        if let Some(save) = self.lock().notices.save() {
+            tokio::task::spawn_blocking(move || save.run());
         }
     }
 
-    /// Sends each ring to every subscribed phone, on a blocking thread: a
-    /// push service's latency never holds the follower. A phone whose app
-    /// reads no batch is sent its first line's own notice, and one whose app
-    /// opens no line an agent row does not carry is sent none of those
-    /// (`store::Opens`). `seen` are the notices that close: they ride as
-    /// tags to close on each phone's next push, and none of them is sent or
-    /// held from now on (`LiveNotices`). Each notice carries how many lines
-    /// 내 차례 has (`lines`).
+    /// Prepares one job for each routed phone. Record the intended
+    /// recipients before a job can go out, and recheck before sending.
     fn deliver(self: &Arc<Self>, judged: Judged, projection: &Projection) {
-        let Judged { rings, seen, lines } = judged;
+        let Judged {
+            rings,
+            seen,
+            lines,
+            legacy,
+        } = judged;
         let (targets, subject) = {
             let mut inner = self.lock();
-            let ids: Vec<String> = inner
-                .phones
-                .current()
-                .map(|phone| phone.id.clone())
-                .collect();
-            if !seen.is_empty() {
-                for id in &ids {
-                    inner
-                        .pending_clear
-                        .entry(id.clone())
-                        .or_default()
-                        .extend(seen.iter().cloned());
-                }
-                Self::close_waiting(&mut inner, &seen);
-            }
-            let targets: Vec<(String, Route, store::Opens)> = inner
+            Self::close_waiting(&mut inner, &seen);
+            let targets: Vec<_> = inner
                 .phones
                 .current()
                 .filter_map(|phone| {
                     Route::of(phone).map(|route| (phone.id.clone(), route, phone.opens()))
                 })
                 .collect();
-            let subject = inner
-                .settings
-                .serve
-                .as_ref()
-                .map(|serve| format!("https://{}", serve.dns_name))
-                .unwrap_or_else(|| "mailto:hide@localhost".to_owned());
-            (targets, subject)
+            (targets, Self::push_subject(&inner))
         };
         let mut jobs = Vec::new();
         for ring in rings {
@@ -2876,7 +2876,7 @@ impl Mobile {
                 }));
                 continue;
             }
-            let mut stamped: HashMap<String, u64> = HashMap::new();
+            let generation = self.lock().live.stamp(ring.notice.key.tag());
             for (phone_id, route, opens) in &targets {
                 let notice = if ring.notice.kind == push::LineKind::List && !opens.list {
                     &ring.lead
@@ -2886,23 +2886,42 @@ impl Mobile {
                 if push::is_own(&notice.key) && !opens.own {
                     continue;
                 }
-                let tag = notice.key.tag();
-                let generation = *stamped
-                    .entry(tag.clone())
-                    .or_insert_with(|| self.lock().live.stamp(tag));
-                // A withdrawable job or held notice must never own a close.
                 match self.push_payload(notice, &BTreeSet::new()) {
                     Ok(mut payload) => {
                         if let Some(agent) = projection.find(&notice.key) {
                             push::with_ask(&mut payload, agent);
                         }
                         push::with_lines(&mut payload, lines);
+                        let to = Recipient::Phone(phone_id.clone());
+                        let mut inner = self.lock();
+                        if !inner
+                            .phones
+                            .get(phone_id)
+                            .is_some_and(|phone| phone.opens() == *opens)
+                        {
+                            continue;
+                        }
+                        if !inner
+                            .notices
+                            .can_deliver(&ring.notice.key, &to, phones::MAX_PHONES)
+                        {
+                            hide_core::diagnostic!(json!({
+                                "component": "mobile_push", "kind": "push.failed", "reason": "notice_recipients_full",
+                            }));
+                            continue;
+                        }
+                        inner.notices.delivered(
+                            &ring.notice.key,
+                            to,
+                            (!opens.notice_state).then(|| notice.key.tag()),
+                        );
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
                             route: route.clone(),
                             notice: Outgoing {
                                 payload,
                                 generation: Some(generation),
+                                notice_key: Some(ring.notice.key.clone()),
                                 placed: ring.placed,
                             },
                         });
@@ -2919,18 +2938,28 @@ impl Mobile {
             return;
         }
         let mobile = Arc::clone(self);
-        tokio::task::spawn_blocking(move || mobile.send_jobs(jobs, &subject));
+        tokio::task::spawn_blocking(move || mobile.send_jobs_with_legacy(jobs, &subject, legacy));
     }
 
     /// Sends the jobs of one burst in order, on a blocking thread. Each is
     /// checked right before it goes: one whose root stopped waiting since
     /// `deliver` made it is withdrawn, not sent or held.
+    #[cfg(test)]
     fn send_jobs(&self, jobs: Vec<Job>, subject: &str) -> Vec<Handoff> {
+        self.send_jobs_with_legacy(jobs, subject, BTreeMap::new())
+    }
+
+    fn send_jobs_with_legacy(
+        &self,
+        jobs: Vec<Job>,
+        subject: &str,
+        mut legacy: BTreeMap<Recipient, BTreeSet<String>>,
+    ) -> Vec<Handoff> {
         let mut outcomes = Vec::new();
         for Job {
             phone_id,
             route,
-            notice,
+            mut notice,
         } in jobs
         {
             if !self.is_current(&notice) {
@@ -2942,6 +2971,22 @@ impl Mobile {
             }
             if self.rested(&notice) {
                 continue;
+            }
+            let to = Recipient::Phone(phone_id.clone());
+            if let Some(tags) = legacy.remove(&to) {
+                let inner = self.lock();
+                if inner
+                    .phones
+                    .get(&phone_id)
+                    .is_some_and(|phone| !phone.opens().notice_state)
+                {
+                    let cleared: Vec<_> = tags
+                        .into_iter()
+                        .filter(|tag| !inner.notices.legacy_stands(&to, tag))
+                        .take(hide_peer::protocol::core::MAX_CLEAR_TAGS)
+                        .collect();
+                    notice.payload["clear"] = json!(cleared);
+                }
             }
             outcomes.push(Handoff::Tried);
             let subscription = match route {
@@ -3029,59 +3074,60 @@ fn notice_pass(
     at: std::time::Instant,
     unix_ms: u64,
 ) -> Option<Judged> {
-    use crate::desktop_notices::Placed;
+    use crate::desktop_notices::{DesktopNotices, MAX_COMPUTERS, Placed};
     use crate::notifier::record_withdrawn;
     let mut judged = Judged {
         lines: list.len(),
         ..Judged::default()
     };
-    // The list as it is now comes first: what left it is withdrawn wherever
-    // it went, a notice handed to another computer included, before anything
-    // that computer did not take is placed again, so a line answered in the
-    // same pass as a computer's timeout goes nowhere (structure review of
-    // 2026-12-04).
+    let peer_notices = desktop.peer_notices();
+    // Withdraw before expiring handoffs, so an answered row never falls
+    // through to the next place in the same pass (B71).
     let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
     let mut computers = Vec::new();
-    // The closes owed from before go first: a computer that was not
-    // connected then may be now.
-    let mut closes = notifier.take_owed();
     for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
         record_withdrawn(withdrawn);
-        closes.extend(withdrawn.handed.iter().cloned());
+        for (to, tag) in &withdrawn.legacy {
+            judged
+                .legacy
+                .entry(to.clone())
+                .or_default()
+                .insert(tag.clone());
+        }
         if withdrawn.went.computer {
             computers.push(withdrawn.key.clone());
         }
         if withdrawn.went.phone {
             judged.seen.insert(withdrawn.key.clone());
-            // A phone that reads no batch showed its first line under that
-            // line's tag, unless a newer notice of that line stands under it.
-            judged
-                .seen
-                .extend(withdrawn.lead.clone().filter(|lead| !notifier.stands(lead)));
         }
     }
     desktop.withdraw_notices(&computers);
-    let unsent = desktop.close_on(closes);
-    notifier.owe(unsent);
     let always = phone_mode == Some(PushMode::Always);
     // What another computer was handed and did not take by now goes to its
     // next place (B71), if its line still stands. A phone that is sent
     // every ring already has it.
-    for (ring, placed) in desktop.expire(at, |key| notifier.stands(key)) {
+    let expired = desktop.expire_routed(
+        at,
+        |key| notifier.stands(key),
+        |tag, peer| notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS),
+    );
+    let replaced = !expired.is_empty();
+    for (ring, placed) in expired {
         let phone =
             phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
-        record_ring(notifier, desktop, &mut judged, ring, &placed, phone, true);
+        record_ring(notifier, &mut judged, ring, &placed, phone, true);
     }
-    let Some(pass) = pass else {
-        return (!judged.rings.is_empty()).then_some(judged);
-    };
-    for ring in pass.rings {
-        let placed = desktop.ring(&ring, at);
+    let moved = pass
+        .as_ref()
+        .is_some_and(|pass| !pass.withdrawn.is_empty() || !pass.rings.is_empty());
+    for ring in pass.into_iter().flat_map(|pass| pass.rings) {
+        let placed = desktop.route(&ring, at, |tag, peer| {
+            notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
+        });
         let phone =
             phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
         record_ring(
             notifier,
-            desktop,
             &mut judged,
             ring,
             &placed,
@@ -3089,16 +3135,29 @@ fn notice_pass(
             placed == Placed::Fell,
         );
     }
+    if moved || replaced {
+        DesktopNotices::publish_peers(&peer_notices, &notifier.standing_tags());
+    }
+    judged.legacy.retain(|to, tags| {
+        let Recipient::Peer(peer) = to else {
+            return true;
+        };
+        let gone = tags
+            .iter()
+            .filter(|tag| !notifier.legacy_stands(to, tag))
+            .cloned()
+            .collect();
+        desktop.clear_legacy(peer, gone);
+        false
+    });
     (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
 }
 
 /// Records where one ring went, each place on its own record (rule 5), and
-/// the computer and tag it was handed under for its close, and hands the
-/// phones theirs; `placed` on a phone ring sends it though the
+/// the recipients of the standing notice, and hands the phones theirs; `placed` on a phone ring sends it though the
 /// phones rest.
 fn record_ring(
     notifier: &mut crate::notifier::Notifier,
-    desktop: &crate::desktop_notices::DesktopNotices,
     judged: &mut Judged,
     ring: crate::notifier::Ring,
     placed: &crate::desktop_notices::Placed,
@@ -3112,7 +3171,12 @@ fn record_ring(
             record_sent("desktop", &ring);
             true
         }
-        Placed::Computer(_) => {
+        Placed::Computer { key, legacy_tag } => {
+            notifier.delivered(
+                &ring.notice.key,
+                Recipient::Peer(key.clone()),
+                legacy_tag.clone(),
+            );
             record_sent("computer", &ring);
             true
         }
@@ -3124,9 +3188,6 @@ fn record_ring(
         record_sent("none", &ring);
     }
     notifier.went(&ring.notice.key, Went { computer, phone });
-    if let Placed::Computer(_) = placed {
-        notifier.handed(&ring.notice.key, &desktop.handed_of(&ring.notice.key));
-    }
     if phone {
         judged.rings.push(PhoneRing {
             notice: ring.notice,
@@ -3640,7 +3701,7 @@ mod tests {
             std::mem::take(&mut *self.told.lock().unwrap())
                 .into_iter()
                 .filter_map(|(_, message)| match message {
-                    hide_peer::protocol::core::CoreMessage::Notice { id, notice } => {
+                    hide_peer::protocol::core::CoreMessage::Notice { id, notice, .. } => {
                         Some((id, notice.tag()))
                     }
                     _ => None,
@@ -3673,13 +3734,11 @@ mod tests {
         )
     }
 
-    /// A computer's tag belongs to the newest notice sent under it (review
-    /// of #3528, R13): a computer that reads no batch shows A+B as A; once
-    /// A rings alone to it, B's answer ends the batch with no close of A's
-    /// newer notice, and A's answer closes it. A phone that reads no batch
-    /// is spared the same wrong close.
+    /// An older computer uses the same display tag for a batch led by A
+    /// and for A alone. Its one clear waits until no standing notice on
+    /// that computer uses the tag.
     #[test]
-    fn ending_an_older_batch_never_closes_its_first_lines_newer_notice() {
+    fn a_legacy_peer_receives_one_clear_after_the_last_notice_under_its_tag_ends() {
         let mut notices = notifier();
         let desktop = DesktopNotices::new();
         let computer = Arc::new(Recording {
@@ -3746,150 +3805,12 @@ mod tests {
             [("macbook".to_owned(), vec!["node|w1:p1".to_owned()])]
         );
 
-        // The phones: a batch's first line is cleared only while no newer
-        // notice of it stands.
-        let mut notices = notifier();
-        let desktop = DesktopNotices::new();
-        let mut judge = |current: &Projection, at| {
-            notice_pass(
-                &mut notices,
-                Some(PushMode::AppClosed),
-                &desktop,
-                &turn_list(current),
-                true,
-                at,
-                now_ms(),
-            )
-        };
-        judge(&rows(&[]), at);
-        judge(&rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]), at);
         judge(
-            &rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]),
-            at + crate::notifier::SETTLE,
-        );
-        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]), later);
-        let judged = judge(
-            &rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]),
-            later + crate::notifier::SETTLE,
-        )
-        .expect("A rings alone");
-        assert!(judged.seen.is_empty(), "the batch still stands for B");
-        let judged =
-            judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", None)]), end).expect("the batch ends");
-        assert!(
-            judged.seen.iter().all(|key| key.pane_id != "w1:p1"),
-            "{:?}",
-            judged.seen
-        );
-        assert_eq!(judged.seen.len(), 1);
-    }
-
-    /// A close a computer cannot be told now (not connected) is kept, across
-    /// a restart too, and told under its exact tag at a pass once it can be,
-    /// with no ring (review of #3528, R2).
-    #[test]
-    fn a_close_a_computer_could_not_be_told_reaches_it_once_it_is_back() {
-        let directory = tempfile::tempdir().unwrap();
-        let state = directory.path();
-        let computer = Arc::new(Recording::default());
-        let at = std::time::Instant::now();
-        let two = || rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]);
-        let batch_tag = {
-            let mut notices = crate::notifier::Notifier::new(crate::notifier::Rung::load(state));
-            let desktop = DesktopNotices::new();
-            desktop
-                .set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
-            desktop.peer_seat("macbook", in_use());
-            notice_pass(
-                &mut notices,
-                None,
-                &desktop,
-                &turn_list(&rows(&[])),
-                true,
-                at,
-                now_ms(),
-            );
-            notice_pass(
-                &mut notices,
-                None,
-                &desktop,
-                &turn_list(&two()),
-                true,
-                at,
-                now_ms(),
-            );
-            notice_pass(
-                &mut notices,
-                None,
-                &desktop,
-                &turn_list(&two()),
-                true,
-                at + crate::notifier::SETTLE,
-                now_ms(),
-            );
-            let sent = computer.notices();
-            assert_eq!(sent.len(), 1);
-            notices.save().expect("a write owed").run();
-            sent[0].1.clone()
-        };
-        // The next daemon: its computer is not connected when the lines end.
-        let mut notices = crate::notifier::Notifier::new(crate::notifier::Rung::load(state));
-        let desktop = DesktopNotices::new();
-        desktop.set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
-        computer
-            .unreachable
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(
-            notice_pass(
-                &mut notices,
-                None,
-                &desktop,
-                &turn_list(&two()),
-                true,
-                at,
-                now_ms()
-            )
-            .is_none()
-        );
-        let answered = rows(&[("w1:p1", None), ("w1:p2", None)]);
-        notice_pass(
-            &mut notices,
-            None,
-            &desktop,
-            &turn_list(&answered),
-            true,
-            at + crate::notifier::SETTLE,
-            now_ms(),
+            &rows(&[("w1:p1", None), ("w1:p2", None)]),
+            end + crate::notifier::SETTLE * 2,
         );
         assert_eq!(computer.clears(), []);
-        notices.save().expect("the owed close is written").run();
-
-        // And a restart later, the computer is back: the close reaches it.
-        let mut notices = crate::notifier::Notifier::new(crate::notifier::Rung::load(state));
-        computer
-            .unreachable
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        notice_pass(
-            &mut notices,
-            None,
-            &desktop,
-            &turn_list(&answered),
-            true,
-            at,
-            now_ms(),
-        );
-        assert_eq!(computer.clears(), [("macbook".to_owned(), vec![batch_tag])]);
-        assert_eq!(computer.notices(), [], "nothing rings again");
-        notice_pass(
-            &mut notices,
-            None,
-            &desktop,
-            &turn_list(&answered),
-            true,
-            at + crate::notifier::SETTLE,
-            now_ms(),
-        );
-        assert_eq!(computer.clears(), [], "told once");
+        assert_eq!(computer.notices(), []);
     }
 
     /// `count` root agents of one project, the first `asking` of them
@@ -3947,7 +3868,7 @@ mod tests {
             let notice = hide_core::agent_state::push::agent_notice(&key, agent);
             assert!(matches!(
                 desktop.ring(&ringing(&notice, &notice), at),
-                crate::desktop_notices::Placed::Computer(_)
+                crate::desktop_notices::Placed::Computer { .. }
             ));
         }
         let judge = |current: &Projection, at| {
@@ -3984,6 +3905,7 @@ mod tests {
             route: Route::App,
             notice: Outgoing {
                 payload: tagged(&ring.notice.key.tag()),
+                notice_key: None,
                 generation: Some(mobile.lock().live.stamp(ring.notice.key.tag())),
                 placed,
             },
@@ -4100,6 +4022,7 @@ mod tests {
         Outgoing {
             payload,
             generation,
+            notice_key: None,
             placed: false,
         }
     }

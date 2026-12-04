@@ -157,7 +157,18 @@ pub enum CoreMessage {
     /// One notification of the sending core's work, for the receiving
     /// computer to show because someone is at it (D-60). `id` names the
     /// answer.
-    Notice { id: u64, notice: Notice },
+    Notice {
+        id: u64,
+        notice: Notice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice_state: Option<NoticeState>,
+    },
+    /// The standing notices of the sender on this computer, on connect and
+    /// whenever the set changes. An incomplete set never withdraws a notice.
+    NoticeState {
+        #[serde(flatten)]
+        state: NoticeState,
+    },
     /// Whether the receiving computer showed notice `id`. One that no one
     /// uses any more did not, and the sender goes on to its next place, as
     /// it does when no answer comes (B71).
@@ -332,6 +343,26 @@ pub struct Notice {
     pub count: Option<u32>,
 }
 
+/// Notice tags from one sender, for one authenticated recipient.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeState {
+    pub tags: Vec<String>,
+    pub complete: bool,
+}
+
+impl NoticeState {
+    pub fn valid(&self) -> bool {
+        self.tags.len() <= MAX_NOTICE_STATE_TAGS && self.tags.iter().all(|tag| valid_tag(tag))
+    }
+}
+
+/// A state contains at most the notifier's 4,096 standing notices. The
+/// sender marks a state that exceeds the transport's byte budget incomplete.
+pub const MAX_NOTICE_STATE_TAGS: usize = 4096;
+/// Bytes the state can occupy inside a core frame, with space left for one
+/// notice. Oversized sets are sent as incomplete.
+pub const MAX_NOTICE_STATE_BYTES: usize = crate::frame::MAX_MESSAGE / 2;
+
 /// The kinds a [`Notice`] names.
 pub const NOTICE_KINDS: [&str; 5] = ["agent", "mission", "bot", "automation", "list"];
 
@@ -409,7 +440,7 @@ pub fn valid_phone_name(phone: &str) -> bool {
 }
 
 impl CoreMessage {
-    pub const TYPES: [&'static str; 12] = [
+    pub const TYPES: [&'static str; 13] = [
         "letter",
         "letter_taken",
         "letter_refused",
@@ -420,6 +451,7 @@ impl CoreMessage {
         "notice",
         "notice_answer",
         "notice_clear",
+        "notice_state",
         "phone_paired",
         "work_names",
     ];

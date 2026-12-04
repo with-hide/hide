@@ -41,7 +41,12 @@ That computer's daemon shows it by its own place rule, only while someone is at 
 A computer that answers no, cannot be written to, or says nothing within `notice_place::TAKEN_WITHIN` (5 s, the follower's own timer) is at no seat until it tells its seat again, and the notice goes to the place that is first then: this machine if someone sat down, another computer, or the phones, where `DesktopNotices::expire` sends the line to the phones at once, and nothing for one the phones were already sent (B71).
 A computer of a build before the one notifier (no `notice_lines` in its hello) is handed an agent's line alone, and a batch as its first line when that is an agent's; a line no agent row carries goes on to the next place (`Computers::reads_lines`).
 The notice's `kind` and `count` are additive fields an older reader ignores.
-When its line leaves 내 차례, `notice_clear` closes the notice on the computer that showed it or was sent it.
+A computer that advertises `notice_state` in its hello gets the set of this machine's turn-notice tags standing on that computer.
+Each `notice` on the peer-opened core stream includes an optional `notice_state: {tags, complete}` for that computer.
+The sender also sends a standalone `notice_state` on that stream when it opens and when the set changes.
+Only the machine holding the grant receives the set, and its desktop host closes that peer's retained turn notices absent from a complete set.
+An oversized set is sent with `complete: false` and no tags, which leaves every retained notice alone.
+An older computer that is still connected when a notice ends receives a best-effort `notice_clear` for its displayed tag, provided no other standing notice on it uses that tag.
 A phone that pairs with this machine is told once to each computer that told it a seat, the connected ones that may open it, as `phone_paired` with the phone's name alone (at most 64 characters, `core::valid_phone_name`) and nothing of the code, the link or the phone's keys (`DesktopNotices::phone_paired`, PRD device-connect-iroh D-70); one that is not connected then is not told.
 The receiver keeps it only from a machine it opens one to, and every window there that takes notifications shows it, whoever is at that computer, as an `agent_notice` frame's `phones` entry tagged `peer:<connection id>|phone|<name>`, which a click opens on that machine's tile.
 A machine that may open this one no longer, or left, loses its seat here and what it had not answered goes on at once.

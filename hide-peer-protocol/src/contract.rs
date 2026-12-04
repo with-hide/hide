@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::build::{self, BuildFile, FileMessage};
-use crate::core::{Agent, Ask, CoreMessage, Item, Party};
+use crate::core::{self, Agent, Ask, CoreMessage, Item, Party};
 use crate::event::{self, Acked, Event};
 use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange};
 use crate::launch::{
@@ -257,6 +257,7 @@ fn core_messages() -> Vec<CoreMessage> {
             | CoreMessage::Work { .. }
             | CoreMessage::Seat { .. }
             | CoreMessage::Notice { .. }
+            | CoreMessage::NoticeState { .. }
             | CoreMessage::NoticeAnswer { .. }
             | CoreMessage::NoticeClear { .. }
             | CoreMessage::PhonePaired { .. }
@@ -304,6 +305,16 @@ fn core_messages() -> Vec<CoreMessage> {
         CoreMessage::Notice {
             id: 0,
             notice: sample_notice(),
+            notice_state: Some(core::NoticeState {
+                tags: vec![text()],
+                complete: true,
+            }),
+        },
+        CoreMessage::NoticeState {
+            state: core::NoticeState {
+                tags: vec![text()],
+                complete: true,
+            },
         },
         CoreMessage::NoticeAnswer {
             id: 0,
@@ -563,6 +574,7 @@ pub fn shape() -> Value {
             "notice_states": ["needs_you", "done"],
             "notice_kinds": crate::core::NOTICE_KINDS,
             "max_clear_tags": crate::core::MAX_CLEAR_TAGS,
+            "max_notice_state_tags": crate::core::MAX_NOTICE_STATE_TAGS,
             "max_phone_name_chars": crate::core::MAX_PHONE_NAME_CHARS,
             "work_name_fields": fields(&sample_work_name()),
             "max_work_names": crate::core::MAX_WORK_NAMES,

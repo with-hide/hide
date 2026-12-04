@@ -26,13 +26,13 @@ The notifier keeps five rules for every kind of line:
 
 1. A line that enters the list rings once, after the settle window (`notifier::SETTLE`, 3 s from the first line of the window).
 2. Right before it rings, the line is read again from the list as it is then; one that left, or whose asks were all rung meanwhile, rings nothing (`notice.not_listed`).
-3. When a line leaves the list, the notice that stood for it is withdrawn wherever it went: this machine's windows, the computer that was handed it, the phones as a `clear` tag on their next push.
-   An agent line whose root left the projection (a device that dropped) keeps its notice for the ten-minute grace (`notifier::VANISHED_TTL`) and is the same line when it comes back; the grace's end is the notifier's own deadline (`Notifier::next_due`), so the follower wakes for it with nothing else changed.
-   Each line belongs to the newest notice that rang for it: a line that rings again, alone or in a batch, leaves the notice it stood in, and a notice left standing for no line is withdrawn, so the notices that stand are never more than the lines listed and those in their grace.
-   Each place is told the tag it was sent: a computer that reads no batch showed the batch's first line, and its close names that line's tag.
-   A computer's tag belongs to the newest notice sent under it: when a line's own notice replaces a batch's first line there, ending the batch closes nothing of it, and a phone that reads no batch is not told to close a first line whose own notice stands.
-4. A line never rings again for an ask already rung, across a restart too: the rung asks, the notices that stand (each with its lines, its first line, where it went and each other computer it was handed to with the tag it was sent) and the closes owed are kept in `notices-rung.json` in the state folder (`hide_kit::layout::notices_rung`), written off every lock at every change.
-   The file keeps at most 4,096 asks, as many notices and as many owed closes (`notifier::RUNG_CAP`): to make room the oldest ask no line asks any more is dropped first (an ask a listed line asks, or one a line in its grace had, kept in the file too, is not; an answered ask of a pane that asks anew is), and when every ask kept is still asked a line that would add one is refused and rings nothing (`notice.rung_full`, once until there is room), since dropping a standing ask would ring it again; a file past the cap is read to its newest.
+3. When the last line of a notice leaves the list, the host here closes it and the notifier drops it from the standing set for each remote device that received it.
+   An agent line whose root left the projection (a device that dropped) keeps its notice for the ten-minute grace (`notifier::VANISHED_TTL`) and is the same line when it comes back.
+   The grace's end is the notifier's own deadline (`Notifier::next_due`), so the follower wakes for it with nothing else changed.
+   Each line belongs to the newest notice that rang for it, so the standing notices are bounded by listed lines and lines in their grace.
+4. A line never rings again for an ask already rung, across a restart too.
+   The rung asks and standing notices, with their lines and the modern recipients where they stand, are kept in `notices-rung.json` in the state folder (`hide_kit::layout::notices_rung`), written off every lock.
+   The file keeps at most 4,096 asks and as many notices (`notifier::RUNG_CAP`): to make room the oldest ask no line asks any more is dropped first (an ask a listed line asks, or one a line in its grace had, kept in the file too, is not; an answered ask of a pane that asks anew is), and when every ask kept is still asked a line that would add one is refused and rings nothing (`notice.rung_full`, once until there is room), since dropping a standing ask would ring it again; a file past the cap is read to its newest.
 5. Every send and every withdrawal is one structured diagnostic, `notice.sent` (channel, line kind, an opaque `line_id`, the line's age and the batch's size) or `notice.withdrawn`, with no text of the line.
 
 The core names every ask a line stands for, by keys that stay the same across a restart (`TurnRow::asks`).
@@ -40,8 +40,9 @@ An agent's are `RowState::ask_keys`: each question the core laid on the row by t
 A mission's are each thing it asks by kind, nodes and since when; a Hide Bot question's is its ask id, new for each question; an automation's is when it stopped.
 So a mission decision rings once however often its Conductor's row turns unread again (the operator's report of 2026-11-25: one decision rang nine times in eight minutes), a root back in 내 차례 with only asks already rung rings nothing, and a new ask on a line rings it once more, worded by the new person's turn when the row still leads with one already rung.
 The first pass after the follower starts, or after no one could be told anything, seeds: what stands then never rings, and every ask it stands for is kept rung.
-After a restart, a notice kept in the file stands on for its lines; a line of one that the first read does not list yet (a pane restored later, a section read a pass later) keeps it through the grace, so its leaving withdraws it under the tag it was shown by, a batch's included, and nothing rings again.
-A kept notice's close is told to each computer it was handed to, under the tag that computer was sent; a computer that is not connected then is owed the close, which the file keeps and the next pass that can reach it tells, with nothing rung again.
+After a restart, a notice kept in the file stands for its lines, including a line in its grace that the first read does not list yet.
+A reconnect sends each modern device its current standing tags, with nothing rung again.
+Older ledger files still load and obsolete fields are ignored.
 
 Lines that enter within one settle window go as one notice: "내 차례 N건" as the title and "<first line> 외 N-1건" as the body (`LineKind::List`, tag `hide:list|<id>`), whose tap opens 내 차례 and which is withdrawn once none of its lines stands.
 A single line keeps its own words and tap target.
@@ -59,18 +60,21 @@ With no desktop window connected the phones are the place, as before.
 A phone's registration says what its app opens beyond an agent's line (`opens`): `own` for a line no agent row carries and `list` for a batch.
 A phone that does not say `list` is sent a batch's first line in its place, and one that does not say `own` is sent no line that is no agent's; the phone app's own notification code says `own` only, until it words a batch, and the phone page's worker says both.
 A computer of a build before the one notifier (no `notice_lines` in its hello) is handed an agent's line alone and a batch as its first line when that is an agent's; a line it cannot read goes on to the next place.
-The new wire fields (`kind`, `count`) are additive; an older reader ignores them, and a notice an older computer hands over is an agent's.
+A receiver that advertises `notice_state` gets its own standing tags.
+An older computer gets a best-effort `notice_clear` while connected, and an older phone gets `clear` only on a push from the same pass.
+The fallback names the tag the receiver was shown, provided no standing notice on that receiver still uses it.
+An older device can miss a clear while offline or when no push carries it.
 
 ### Phone notices
 
-A close rides as a `clear` tag on each phone's next push, which the PWA's worker closes, and a later notice of the same line replaces it by tag and APNs collapse id.
-Mobile keeps closes per phone until transport preparation succeeds, separately from the notice carrying them, so withdrawing a queued job or closing, replacing, capping or expiring a held notice loses no close.
-Preparation failure restores the reserved closes alongside newer ones; crypto, signing and network work stay outside the Mobile lock.
-A prepared notice follows the existing transport's delivery outcome without retrying the notice; the app may still trim trailing clear tags to fit its existing plaintext bound.
-Each notice handed to delivery takes a serial of the Mobile's life (`LiveNotices`), and a close withdraws it: the worker checks it right before each send, a hold for a relay that is down refuses it, a flush checks it right before each send, and what is held for a closed line goes, so a notice closed before it went out is never sent; one already handed to the network is not recalled.
-Relay-only holds keep their eight-per-phone payload cap and sixty-second expiry, and recheck resting before transport on reconnect.
-When the follower stops (Mobile off with no computer to show a notice, or the follower ends) every phone notice it handed out is withdrawn and the notifier seeds again at its next pass; what was rung stays rung.
-Known gap: the iOS app's notification extension does not apply `clear`, so on iOS an answered ask stays on the lock screen until that agent asks again or the operator dismisses it; closing it needs the extension to remove delivered notifications whose thread is listed in `clear`.
+Each push to a modern app carries `notice_state: {tags, complete}` for that phone, and the authenticated app connection also carries it on connect and whenever it changes.
+On a complete state the phone closes this computer's turn notices absent from the set.
+If the full set cannot fit within the transport budget, the sender sets `complete: false` with an empty list and the phone makes no withdrawals from that frame.
+The phone app's reconciliation, including the operating system's background delivery limits, is owned by the companion app.
+Each notice handed to delivery takes a serial of the daemon's life (`LiveNotices`).
+The worker checks the serial before each send and again after any hold, so a closed notice that has yet to go out is withdrawn from delivery.
+Relay-only holds keep their eight-per-phone payload cap and sixty-second expiry, and recheck resting on reconnect before transport.
+The notifier tracks standing notices for offline modern recipients until they end.
 Regression owners: `hided/src/notifier_tests.rs` (the five rules and batching for every kind, the restart through a real save and load, the ledger at its cap), `hided/src/mobile/mod.rs` (`a_new_line_rings_in_one_place`, `after_stepping_away_only_new_lines_reach_the_phones`, the B71 cases), the loopback ciphertext regressions in `hided/src/mobile/clear_tests.rs`, `hided/src/desktop_notices.rs` (`an_older_computer_is_handed_only_an_agents_line`), and `a_conductors_decision_is_announced_once_however_often_its_row_comes_back_to_it` in `hide-core/src/runtime/tests/missions.rs`.
 
 ### With and without Hide AI
