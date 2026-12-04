@@ -377,14 +377,16 @@ it("comes back to this machine's own screen when its agent's notice is clicked f
 });
 
 it("reads which pane a handed-over notice names, and none for a new phone", () => {
-  expect(peerNoticePane("ab12|node|w1:p1")).toEqual({ key: "ab12", pane: "w1:p1" });
+  expect(peerNoticePane("ab12|node|w1:p1")).toEqual({ key: "ab12", pane: "w1:p1", line: null });
   // The pane id is that machine's own address of it, whatever device of it runs the agent.
-  expect(peerNoticePane("ab12|ssh-box|remote:ssh-box:pane:w2:p3")).toEqual({ key: "ab12", pane: "remote:ssh-box:pane:w2:p3" });
-  expect(peerNoticePane("ab12|phone|Pixel")).toEqual({ key: "ab12", pane: null });
-  expect(peerNoticePane("ab12|node|")).toEqual({ key: "ab12", pane: null });
-  expect(peerNoticePane("ab12")).toEqual({ key: "ab12", pane: null });
-  // A line no agent row carries names no pane of that machine.
-  expect(peerNoticePane("ab12|hide:mission|mission-1")).toEqual({ key: "ab12", pane: null });
+  expect(peerNoticePane("ab12|ssh-box|remote:ssh-box:pane:w2:p3")).toEqual({ key: "ab12", pane: "remote:ssh-box:pane:w2:p3", line: null });
+  expect(peerNoticePane("ab12|phone|Pixel")).toEqual({ key: "ab12", pane: null, line: null });
+  expect(peerNoticePane("ab12|node|")).toEqual({ key: "ab12", pane: null, line: null });
+  expect(peerNoticePane("ab12")).toEqual({ key: "ab12", pane: null, line: null });
+  // A line no agent row carries names no pane of that machine, but the line it opens there; a kind this build does not know, nothing.
+  expect(peerNoticePane("ab12|hide:mission|mission-1")).toEqual({ key: "ab12", pane: null, line: { kind: "mission", id: "mission-1" } });
+  expect(peerNoticePane("ab12|hide:list|1790000000000-2")).toEqual({ key: "ab12", pane: null, line: { kind: "list", id: "1790000000000-2" } });
+  expect(peerNoticePane("ab12|hide:later|x")).toEqual({ key: "ab12", pane: null, line: null });
 });
 
 it("opens another computer's agent from its notice on that computer's screen with the agent's pane chosen, and its tile where no screen of it can be drawn", async () => {
@@ -424,6 +426,18 @@ it("opens another computer's agent from its notice on that computer's screen wit
     await act(async () => open?.(`agent:peer:${key}|phone|Pixel`));
     expect(go).toHaveBeenCalledTimes(1);
     expect(events.filter((event) => event.kind === "focus_device")).toEqual([{ schema_version: 2, kind: "focus_device", payload: { device_id: "mini" } }]);
+    // Its mission, automation, Hide Bot question and several lines at once open on that computer's screen as there.
+    go.mockClear();
+    for (const [tag, line] of [
+      ["hide:mission|mission-7", { kind: "mission", id: "mission-7" }],
+      ["hide:automation|auto-3", { kind: "automation", id: "auto-3" }],
+      ["hide:bot|desk:12:4", { kind: "bot", id: "desk:12:4" }],
+      ["hide:list|1790000000000-2", { kind: "list", id: "1790000000000-2" }],
+    ] as const) {
+      await act(async () => open?.(`agent:peer:${key}|${tag}`));
+      expect(go).toHaveBeenLastCalledWith({ device: "mini", key, work: { op: "open", line } });
+    }
+    expect(go).toHaveBeenCalledTimes(4);
     await act(async () => root.unmount());
 
     // A window that cannot draw that computer's screen (a browser tab, an older desktop app): its tile, as before.
@@ -432,8 +446,9 @@ it("opens another computer's agent from its notice on that computer's screen wit
     const again = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => again.render(<Probe actions={actions} />));
     await act(async () => open?.(`agent:peer:${key}|node|w1:p2`));
-    expect(events.filter((event) => event.kind === "focus_device")).toEqual([{ schema_version: 2, kind: "focus_device", payload: { device_id: "mini" } }]);
-    expect(go).toHaveBeenCalledTimes(1);
+    await act(async () => open?.(`agent:peer:${key}|hide:list|1790000000000-2`));
+    expect(events.filter((event) => event.kind === "focus_device")).toEqual(Array(2).fill({ schema_version: 2, kind: "focus_device", payload: { device_id: "mini" } }));
+    expect(go).toHaveBeenCalledTimes(4);
     await act(async () => again.unmount());
   } finally {
     useUiStore.setState({ remoteScreen: null });

@@ -24,6 +24,7 @@ import { AGENT_NOTICE_PREFIX } from "./firstRun";
 import type { AgentNotice } from "./generated/hided-ws";
 import { hostBridge } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
+import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import type { SnapshotRest } from "./snapshot";
 import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { useShellStore } from "./store";
@@ -31,12 +32,29 @@ import { useShellStore } from "./store";
 /** How hided tags a line no agent row carries, or a batch: `hide:<kind>|<id>` (`hide_core::agent_state::push`). */
 const OWN_TAG_PREFIX = "hide:";
 
-/** What the tag of a line no agent row carries names, or null for an agent's. */
-export function ownNoticeTarget(tag: string): { kind: string; id: string } | null {
+/** What the tag of a line no agent row carries names, or null for an agent's or a kind this build does not know. */
+export function ownNoticeTarget(tag: string): OwnLine | null {
   if (!tag.startsWith(OWN_TAG_PREFIX)) return null;
   const bar = tag.indexOf("|");
   if (bar < 0) return null;
-  return { kind: tag.slice(OWN_TAG_PREFIX.length, bar), id: tag.slice(bar + 1) };
+  const kind = OWN_LINE_KINDS.find((known) => known === tag.slice(OWN_TAG_PREFIX.length, bar));
+  return kind ? { kind, id: tag.slice(bar + 1) } : null;
+}
+
+/**
+ * Opens what a line no agent row carries opens, on this window's own screen:
+ * several at once open 내 차례, a mission or an automation its page, a Hide
+ * Bot question its thread to reply in. The same for this machine's notice and
+ * for one another computer's screen is handed (`RemoteWork` `open`).
+ */
+export function openOwnLine(actions: Pick<Actions, "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread">, line: OwnLine): void {
+  if (line.kind === "list") actions.showScreen(null, () => actions.setSidebarProject(null, "tasks"));
+  else if (line.kind === "mission") actions.showScreen(null, () => actions.openMission(line.id));
+  else if (line.kind === "automation") actions.showScreen(null, () => actions.openAutomation(line.id, null));
+  else {
+    const thread = deskThread(line.id);
+    if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread, undefined, { reply: true }));
+  }
 }
 
 /** The Hide Bot thread a question's ask id (`desk:<thread>:<item>`) is in. */
@@ -83,15 +101,16 @@ const PEER_TAG_PREFIX = "peer:";
  * that runs an agent is named by its machine id, and only an SSH device not
  * yet connected, which runs none, goes by an id its alias makes
  * (docs/ARCHITECTURE.md, A machine has one id); a line no agent row carries
- * (`hide:<kind>|<id>`) names no pane either.
+ * (`hide:<kind>|<id>`) names no pane but the line it opens there.
  */
-export function peerNoticePane(tag: string): { key: string; pane: string | null } {
+export function peerNoticePane(tag: string): { key: string; pane: string | null; line: OwnLine | null } {
   const bar = tag.indexOf("|");
-  if (bar < 0) return { key: tag, pane: null };
+  if (bar < 0) return { key: tag, pane: null, line: null };
   const theirs = tag.slice(bar + 1);
+  const line = ownNoticeTarget(theirs);
   const at = theirs.indexOf("|");
   const pane = at < 0 || theirs.startsWith("phone|") || theirs.startsWith(OWN_TAG_PREFIX) ? "" : theirs.slice(at + 1);
-  return { key: tag.slice(0, bar), pane: pane || null };
+  return { key: tag.slice(0, bar), pane: pane || null, line };
 }
 
 type Listener = (notice: AgentNotice) => void;
@@ -181,23 +200,16 @@ export function useAgentNotifications(actions: Actions) {
       const tag = id.slice(AGENT_NOTICE_PREFIX.length);
       // A line no agent row carries opens what its row in 내 차례 opens; several at once open 내 차례.
       const own = ownNoticeTarget(tag);
-      if (own) {
-        if (own.kind === "list") actions.showScreen(null, () => actions.setSidebarProject(null, "tasks"));
-        else if (own.kind === "mission") actions.showScreen(null, () => actions.openMission(own.id));
-        else if (own.kind === "automation") actions.showScreen(null, () => actions.openAutomation(own.id, null));
-        else if (own.kind === "bot") {
-          const thread = deskThread(own.id);
-          if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread, undefined, { reply: true }));
-        }
-        return;
-      }
-      // Another machine's agent opens on that machine's screen with its pane chosen, as pressing its row does (D-50, D-78);
+      if (own) return openOwnLine(actions, own);
+      // Another machine's agent opens on that machine's screen with its pane chosen, as pressing its row does (D-50, D-78),
+      // and its mission, automation, Hide Bot question or several lines at once open there as its own click opens them;
       // a new phone of it, or a window that cannot draw its screen, selects its tile.
       if (tag.startsWith(PEER_TAG_PREFIX)) {
         const handed = peerNoticePane(tag.slice(PEER_TAG_PREFIX.length));
         const machine = useShellStore.getState().rest?.navigator?.peers?.find((peer) => peer.key === handed.key);
         if (!machine) return;
         if (handed.pane) actions.openComputerAgent(machine.device_id, handed.pane);
+        else if (handed.line) actions.openComputerLine(machine.device_id, handed.line);
         else actions.focusDevice(machine.device_id);
         return;
       }

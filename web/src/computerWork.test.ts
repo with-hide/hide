@@ -29,7 +29,10 @@ function page(initial: SnapshotRest | null) {
   let live = true;
   let open = true;
   const listeners = new Set<() => void>();
-  const actions = { openListedAgent: vi.fn(), openGuestPane: vi.fn(), startAgent: vi.fn(), createWorktree: vi.fn(), createWorkspace: vi.fn() };
+  const actions = {
+    openListedAgent: vi.fn(), openGuestPane: vi.fn(), startAgent: vi.fn(), createWorktree: vi.fn(), createWorkspace: vi.fn(),
+    showScreen: vi.fn((_device: string | null, then: () => void) => then()), setSidebarProject: vi.fn(), openMission: vi.fn(), openAutomation: vi.fn(), openDeskThread: vi.fn(),
+  };
   const results: RemoteWorkResult[] = [];
   const note = vi.fn();
   const stop = takeComputerWork(
@@ -143,6 +146,22 @@ describe("work asked of another computer's screen", () => {
     expect(view.actions.openListedAgent).toHaveBeenCalledWith("w1:p2");
     view.snapshot(snapshot([]));
     expect(view.actions.openListedAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a line of its own 내 차례 a notice of it named, as the notice's own click opens it here", () => {
+    const view = page(null);
+    view.ask({ op: "open", line: { kind: "mission", id: "mission-7" } });
+    expect(view.actions.openMission).not.toHaveBeenCalled();
+    view.snapshot(snapshot([]));
+    expect(view.actions.openMission).toHaveBeenCalledWith("mission-7");
+    view.ask({ op: "open", line: { kind: "automation", id: "auto-3" } });
+    expect(view.actions.openAutomation).toHaveBeenCalledWith("auto-3", null);
+    view.ask({ op: "open", line: { kind: "bot", id: "desk:12:4" } });
+    expect(view.actions.openDeskThread).toHaveBeenCalledWith(12, undefined, { reply: true });
+    view.ask({ op: "open", line: { kind: "list", id: "1790000000000-2" } });
+    expect(view.actions.setSidebarProject).toHaveBeenCalledWith(null, "tasks");
+    expect(view.actions.showScreen).toHaveBeenCalledTimes(4);
+    expect(view.results).toEqual([]);
   });
 
   // The click that shows a hidden tile hands its ask before the page's socket reopens; made then, the event would be dropped.
