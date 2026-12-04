@@ -57,8 +57,9 @@ function ledger(node: string, live: string, repo: string, liveSession: string): 
 /** One thread's index line and body: the operator's post and Hide Bot's reply, which may name sessions. */
 function threadOf(number: number, text: string, reply: string, mentions: unknown[], spawned: unknown[]): { line: unknown; body: unknown } {
   const at = POSTED + (number - 1) * 600_000;
+  const repliedAt = at + 60_000;
   const line = {
-    number, opener: { kind: "operator" }, at_ms: at, last_at_ms: at + 60_000, agent: "claude", text, replies: 1, files: 0,
+    number, opener: { kind: "operator" }, at_ms: at, last_at_ms: repliedAt, last_reply_at_ms: repliedAt, agent: "claude", text, replies: 1, files: 0,
     preview: { kind: "text", text: reply }, last_reply: 2, seen: 2, spawned,
   };
   const body = {
@@ -66,7 +67,7 @@ function threadOf(number: number, text: string, reply: string, mentions: unknown
     number,
     head: { item: 1, text, mentions: [], attachments: [], at_ms: at },
     conversation: { generation: 1, dropped: 0, next_id: 3, items: [
-      { kind: "reply", id: 2, agent: "claude", text: reply, at_ms: at + 60_000, state: "done", thought_ms: null, mentions, missions: [] },
+      { kind: "reply", id: 2, agent: "claude", text: reply, at_ms: repliedAt, state: "done", thought_ms: null, mentions, missions: [] },
     ] },
     queued: [],
   };

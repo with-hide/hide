@@ -1,13 +1,15 @@
 import { RepeatIcon, UserIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
+import { agentProductName } from "../agentAdapters";
 import { useInterfaceTranslation } from "../i18n/client";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
 import type { DeskAttachment, RowMark } from "../snapshot";
+import { MarkCircle } from "./mark-shapes";
 import { markLook } from "./status-mark";
 
 /**
@@ -146,21 +148,53 @@ export function AutomationFace({ className }: { className?: string }) {
 
 /**
  * A bot's dot on its face's upper-right corner (PRD Hide Bot 2 B2; operator 2026-12-03): orange while a line of its
- * threads stands in 내 차례, blue while a reply is unread; in a ring of the ground under it so it reads on any face.
- * The sidebar's tile and a room's unread post wear the same one. Given a `mark` instead, the core's status mark of a
+ * threads stands in 내 차례, green while a reply is unread (something finished to see; blue is work in progress, operator
+ * 2026-12-04); in a ring of the ground under it so it reads on any face.
+ * The sidebar's tile, a room's unread post and the phone's both wear the same one. Given a `mark` instead, the core's status mark of a
  * thread the face stands for (a reply bar's, operator 2026-12-04) in the same place and size, in that mark's own
  * colour and breath (`markLook`), dimmed when `read`; none for a thread at rest, whose mark is no dot.
  */
-export function BotDot({ dot, mark, read = false, className, ...data }: ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>) {
+type BotDotProps = ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>;
+
+export function BotDot({ dot, mark, read = false, className, ...data }: BotDotProps) {
   const look = mark === undefined ? null : markLook(mark);
   if (mark !== undefined && (look === null || !look.filled)) return null;
   return (
     <span aria-hidden="true" data-bot-dot={dot ?? "mark"} data-mark={mark} data-mark-read={read ? "true" : undefined} {...data}
-      className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-agent-working" : "bg-background", read && "opacity-(--opacity-read-turn)", className)}>
+      className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "bg-background", read && "opacity-(--opacity-read-turn)", className)}>
       {look ? (
         <svg viewBox="0 0 12 12" className="block size-full">
-          <circle cx="6" cy="6" r="6" className={cn("status-mark-circle", look.working && "motion-safe:animate-working-pulse", look.className)} />
+          <MarkCircle filled={look.filled} working={look.working} fullSize className={look.className} />
         </svg>
+      ) : null}
+    </span>
+  );
+}
+
+/** A bot's face and status corner, with the replying agent's logo in the lower corner of a reply line. */
+export function BotFaceWithDot({ face, badge, agent, size = "tile", className, ringClassName }: {
+  face: ReactNode;
+  badge: BotDotProps | null;
+  agent?: string | null;
+  size?: "tile" | "reply";
+  className?: string;
+  ringClassName?: string;
+}) {
+  const reply = size === "reply";
+  const replyAgent = reply ? agent : null;
+  return (
+    <span className={cn("relative flex shrink-0", replyAgent && "mr-xs", className)} data-bot-face-with-dot={size}>
+      {face}
+      {badge ? (
+        <BotDot {...badge} className={cn("absolute", reply
+          ? "-top-(--size-reply-bar-badge-ring) -right-(--size-reply-bar-badge-ring) size-(--size-status-mark) ring-(length:--size-reply-bar-badge-ring)"
+          : "-top-xxs -right-xxs", ringClassName, badge.className)} />
+      ) : null}
+      {replyAgent ? (
+        <span className={cn("pointer-events-none absolute -right-xs -bottom-xs flex rounded-(--radius-reply-bar-agent) bg-background ring-(length:--size-reply-bar-badge-ring) ring-background", ringClassName)} data-bot-reply-agent={replyAgent}>
+          <AgentLogo kind={replyAgent} className="size-(--size-agent-mark)! rounded-(--radius-reply-bar-agent)!" />
+          <span className="sr-only">{agentProductName(replyAgent)}</span>
+        </span>
       ) : null}
     </span>
   );

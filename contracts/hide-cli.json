@@ -3164,8 +3164,73 @@
         },
         "pane_read": {
             "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {
+                "InputAuthor": {
+                    "description": "Who put the input box's text there.",
+                    "oneOf": [
+                        {
+                            "description": "Nothing, or only a hint the agent always draws there.",
+                            "enum": [
+                                "empty"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "The agent's own guess at the next prompt, drawn in the pen its definition names for one: nobody typed it, and it is no one's words.",
+                            "enum": [
+                                "suggestion"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Typed or pasted into the box and not sent, by whoever typed into the pane: the operator, Hide or another agent.",
+                            "enum": [
+                                "typed"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Hide cannot tell who put it there: the agent draws its guesses in a pen typed text can take, or the box was not found or read.",
+                            "enum": [
+                                "unknown"
+                            ],
+                            "type": "string"
+                        }
+                    ]
+                },
+                "PaneInput": {
+                    "description": "What an agent's input box shows and who put it there. `text` keeps the same words wherever the box shows them; only this says whose they are.",
+                    "properties": {
+                        "author": {
+                            "$ref": "#/definitions/InputAuthor"
+                        },
+                        "text": {
+                            "description": "What the box shows, its lines joined by newlines; null for an empty box and for one Hide did not find.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "author"
+                    ],
+                    "type": "object"
+                }
+            },
             "description": "`hide pane read` and `hide agent read`: text in the requested form.",
             "properties": {
+                "input": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/PaneInput"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Who put what the agent's input box shows there, read from the pane's visible screen by the agent's composer declaration; absent for a pane that runs no agent Hide observes (`docs/delivery/pane-commands.md`)."
+                },
                 "pane": {
                     "description": "The pane read, as the caller uses it: a pane of the caller's own machine bare, as `hide ps` lists it there (`w1:p2`), one this core runs on another machine as `remote:<device>:pane:<id>`, and one another machine's own core keeps as `core:<device>:pane:<id>`.",
                     "type": "string"
@@ -12783,7 +12848,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:160d01ab5645ea1fc753d3644b930cb8569e329bd0335a7d769d9e13258d8a13",
+    "digest": "sha256:07f7cd782d878d32c3372661134033e21ac6390792bd566c0d15d472bd6891aa",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -136,9 +136,32 @@
         "type": { "const": "workspace_result" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
         "ok": { "type": "boolean" },
-        "result": { "type": "object" },
+        "result": {
+          "type": "object",
+          "if": { "required": ["pane", "text", "truncated"] },
+          "then": { "$ref": "#/$defs/paneRead" }
+        },
         "reason": { "type": "string" },
         "next_action": { "type": "string" }
+      }
+    },
+    "paneRead": {
+      "description": "Result of pane read or agent read. An older daemon or a pane without an observed agent omits input.",
+      "type": "object",
+      "required": ["pane", "text", "truncated"],
+      "properties": {
+        "pane": { "type": "string" },
+        "text": { "type": "string" },
+        "truncated": { "type": "boolean" },
+        "input": {
+          "description": "What the agent's input box shows and who put it there.",
+          "type": "object",
+          "required": ["author", "text"],
+          "properties": {
+            "author": { "enum": ["empty", "suggestion", "typed", "unknown"] },
+            "text": { "type": ["string", "null"] }
+          }
+        }
       }
     },
     "serverFrame": {

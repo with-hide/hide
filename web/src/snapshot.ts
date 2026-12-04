@@ -4000,6 +4000,7 @@ export type DeskThreadRow = {
   opener: DeskThreadOpener;
   at_unix_ms: number;
   last_at_unix_ms: number;
+  last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;
   /** The first line of the first post, 120 characters. */
