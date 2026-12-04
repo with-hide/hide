@@ -1760,6 +1760,11 @@ pub(super) struct ColorThemeSetPayload {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct LinkOpenSetPayload {
+    pub(super) link_open: crate::model::LinkOpen,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct TerminalScrollPayload {
     pub(super) pane_id: String,
     pub(super) direction: String,
@@ -1991,6 +1996,7 @@ pub(super) enum Event {
     AgentLogoModeSet(AgentLogoModeSetPayload),
     PaneTurnRowModeSet(PaneTurnRowModeSetPayload),
     ColorThemeSet(ColorThemeSetPayload),
+    LinkOpenSet(LinkOpenSetPayload),
     InterfaceLanguageSet(InterfaceLanguageSetPayload),
     UsagePinSet(UsagePinSetPayload),
     UsageHiddenSet(UsageHiddenSetPayload),
@@ -2416,6 +2422,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "agent_logo_mode_set" => decode!(AgentLogoModeSetPayload, AgentLogoModeSet),
         "pane_turn_row_mode_set" => decode!(PaneTurnRowModeSetPayload, PaneTurnRowModeSet),
         "color_theme_set" => decode!(ColorThemeSetPayload, ColorThemeSet),
+        "link_open_set" => decode!(LinkOpenSetPayload, LinkOpenSet),
         "usage_pin_set" => decode!(UsagePinSetPayload, UsagePinSet),
         "usage_hidden_set" => decode!(UsageHiddenSetPayload, UsageHiddenSet),
         "interface_language_set" => decode!(InterfaceLanguageSetPayload, InterfaceLanguageSet),
@@ -4780,6 +4787,14 @@ impl Runtime {
                 color_theme: Some(payload.color_theme),
                 ..AppearanceSet::default()
             }),
+            Event::LinkOpenSet(payload) => {
+                if self.snapshot.ui_state.link_open == payload.link_open {
+                    return false;
+                }
+                self.snapshot.ui_state.link_open = payload.link_open;
+                self.persist_ui_state();
+                true
+            }
             Event::ChangesSelect(payload) => {
                 let Some(path) = payload.path else {
                     if self.snapshot.changes.selected_path.is_none() {
@@ -5008,6 +5023,8 @@ impl Runtime {
                     pane_turn_row_mode: current.pane_turn_row_mode,
                     // `color_theme_set` owns the color theme the same way.
                     color_theme: current.color_theme,
+                    // `link_open_set` owns where a web link opens the same way.
+                    link_open: current.link_open,
                     interface_language: current.interface_language,
                     usage: current.usage,
                     // `agent_onboarding_*` events own the first-run choice.

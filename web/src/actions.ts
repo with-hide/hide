@@ -11,7 +11,7 @@ import { findArea as findAgentArea, activeDisplay as activeAgentDisplay, adjacen
 // the same code against the same snapshot. Each action is one core event
 // (dispatch is fire-and-forget; a sequence would arrive as several frames).
 
-import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
+import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, LinkOpenSetPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
 import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import type { InterfaceLanguage } from "./i18n/locale";
@@ -94,7 +94,7 @@ import { isHtmlFile } from "./address";
 import { fileUrl, focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
-import { linkWhere, type LinkPressed, type LinkWhere } from "./linkOpen";
+import { linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
 import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
 import type { AiItemRef } from "./hideAi";
 import { automationOpening, homeOpening } from "./hideAiOrigin";
@@ -1049,11 +1049,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     return view ? { device_id: view.device_id, path: view.path } : null;
   };
 
-  /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
-  const linkHere = (pressed: LinkPressed, external: boolean): LinkWhere => {
+  /** Where a link is pressed now: the screen, its Views and the operator's choice for a web address (`ui_state.link_open`). */
+  const linkPlace = (): LinkPlace => {
     const view = workspaceViewOf(rest());
-    return linkWhere(pressed, external, ui().screen, view ? { device_id: view.device_id, path: view.path } : null, deskWorkspaceOf(rest()));
+    const front = view ? { device_id: view.device_id, path: view.path } : null;
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest()), linkOpen: rest()?.ui_state?.link_open ?? "hide" };
   };
+
+  /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
+  const linkHere = (pressed: LinkPressed, external: boolean): LinkWhere => linkWhere(pressed, external, linkPlace());
 
   /** The frame an action acts on, or null with a diagnostic naming the action. */
   const frameFor = (action: string): ViewFrame | null => {
@@ -1590,6 +1594,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** One typed event; the core owns the choice and stores it (D-15). */
     setTheme(theme: ThemeChoice) {
       dispatch({ schema_version: 2, kind: "theme_set", payload: { theme } });
+    },
+    /** One typed event; the core owns where a plain click on a web link opens and stores it (Settings > General > Opening). */
+    setLinkOpen(link_open: LinkOpenSetPayload["link_open"]) {
+      const payload = { link_open } satisfies LinkOpenSetPayload;
+      dispatch({ schema_version: 2, kind: "link_open_set", payload });
     },
     /** One typed event; the core owns the color theme and stores it (hide-color-theme D-08). */
     setColorTheme(color_theme: ColorThemeSetPayload["color_theme"]) {
@@ -4726,7 +4735,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // machine's browser or loopback.
       const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
       if ((isRemoteView() || onDevice) && localNetworkLink(url)) {
-        const there = linkHere("page", false);
+        // This computer's browser cannot reach that machine's network, so the choice of browser does not apply.
+        const there = linkWhere("page", false, { ...linkPlace(), linkOpen: "hide" });
         if (there.to !== "workspace") return diagnostic("open link: another machine's local address with no Workspace in front");
         this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
         return;

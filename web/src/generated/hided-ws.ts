@@ -126,6 +126,8 @@ export type SnapshotSections =
   | PaneTurnRowMode
   | PaneTurnRowModeSetPayload
   | ColorThemeSetPayload
+  | LinkOpen
+  | LinkOpenSetPayload
   | TerminalFrame
   | AgentNotice
   | DesktopNoticesPayload
@@ -157,6 +159,10 @@ export type PaneTurnRowMode = "one_line" | "two_lines" | "off";
  * The palette every window draws in, `ui_state.color_theme`: hide is the landing page's Owl Field colors and the default (a store without the field opens hide), neutral the grey chrome. Independent of `ui_state.theme`, which picks light, dark or system. A stored value the core does not know opens hide with the diagnostic ui_state.color_theme_unknown.
  */
 export type ColorTheme = "hide" | "neutral";
+/**
+ * Where a plain click on a web link opens, `ui_state.link_open`: hide as a browser display (in the Workspace in front, or on Hide Bot's desk in a bot's room) and the default (a store without the field opens hide), browser in the default browser. Cmd-click (Ctrl off macOS) always opens the other way. Files and folders are not covered. A stored value the core does not know opens hide with the diagnostic ui_state.link_open_unknown.
+ */
+export type LinkOpen = "hide" | "browser";
 /**
  * What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.
  */
@@ -824,6 +830,12 @@ export interface PaneTurnRowModeSetPayload {
  */
 export interface ColorThemeSetPayload {
   color_theme: ColorTheme;
+}
+/**
+ * Payload of link_open_set. This event alone edits where a web link opens; ui_state_update never changes it, a value outside linkOpen is refused, and the current value again saves nothing.
+ */
+export interface LinkOpenSetPayload {
+  link_open: LinkOpen;
 }
 /**
  * Payload of a terminal frame: pane output from the screen-side hub (PRD core-host-node-terminal D-11, D-22), in the order the panes' nodes produced it. One sequence numbers every pane's chunks; terminal_sequence is the client's cursor after this frame, which it names as have_terminal_sequence, with terminal_epoch as have_terminal_epoch, when it reconnects; each daemon's hub has its own epoch, so a cursor resumes only on the hub that gave it. After a whole snapshot the client resets every terminal and is sent a terminal frame with no chunks that gives its new cursor. A pane whose output a client left unsent past 1 MiB, or that a resume cannot reach, sends that client nothing more until a full frame redraws it. Keys go the other way as the `key` event {pane_id or pending_request, bytes_base64, paste?}, where `paste: true` marks text the screen pasted, its line breaks carriage returns, which the pane's holder wraps in bracketed paste only when the program turned that mode on (the screen cannot know: the fragments it draws never carry the mode), and a view's grid as `terminal_viewport` {pane_id, cols, rows, new_view}; both reach the pane's node directly and never the core.

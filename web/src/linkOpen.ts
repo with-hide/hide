@@ -5,6 +5,7 @@
 // `linkWhere` and opens the link there.
 
 import { createContext } from "react";
+import type { LinkOpen } from "./generated/hided-ws";
 import type { Screen } from "./ui";
 import type { ViewWorkspace } from "./viewLayout";
 
@@ -27,15 +28,25 @@ export type LinkWhere =
 export type LinkPressed = "page" | "file" | "folder" | "outside";
 
 /**
- * `external` is the modifier (⌘ on macOS, Ctrl elsewhere: `holdsCommandKey`);
- * `front` is the Workspace whose Views are in front, `desk` Hide Bot's desk,
- * null while Hide Bot is off. A press in a bot's room never leaves the room:
- * what Hide Bot's desk cannot hold (a folder, a file outside every checkout)
- * goes to the system as the modifier sends it, where the desktop host reveals
- * a folder or a program rather than running it.
+ * Where the press happened: the screen, the Workspace whose Views are in
+ * front, Hide Bot's desk (null while Hide Bot is off), and the operator's
+ * choice of where a plain click on a web address opens (Settings > General >
+ * Opening, `ui_state.link_open`).
  */
-export function linkWhere(pressed: LinkPressed, external: boolean, screen: Screen | null | undefined, front: ViewWorkspace | null, desk: ViewWorkspace | null): LinkWhere {
-  if (external) return { to: "system" };
+export type LinkPlace = { screen: Screen | null | undefined; front: ViewWorkspace | null; desk: ViewWorkspace | null; linkOpen: LinkOpen };
+
+/**
+ * `external` is the modifier (⌘ on macOS, Ctrl elsewhere: `holdsCommandKey`).
+ * The setting flips a web address alone: with `browser` a plain click goes
+ * to the system and the modifier opens it in Hide; a file or a folder always
+ * opens in Hide on a plain click. A press in a bot's room never leaves the
+ * room: what Hide Bot's desk cannot hold (a folder, a file outside every
+ * checkout) goes to the system as the modifier sends it, where the desktop
+ * host reveals a folder or a program rather than running it.
+ */
+export function linkWhere(pressed: LinkPressed, external: boolean, { screen, front, desk, linkOpen }: LinkPlace): LinkWhere {
+  const outward = pressed === "page" && linkOpen === "browser" ? !external : external;
+  if (outward) return { to: "system" };
   if (screen?.kind === "workspace" && front) return { to: "workspace", workspace: front };
   if (screen?.kind === "desk" && desk) return pressed === "folder" || pressed === "outside" ? { to: "system" } : { to: "desk", workspace: desk };
   return { to: "none" };
