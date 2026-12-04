@@ -31,6 +31,7 @@ mod seat;
 mod seats;
 mod thread_call;
 pub(super) mod thread_cards;
+pub(super) mod thread_tab;
 mod threads;
 pub(super) mod views;
 mod worker;
@@ -3491,6 +3492,37 @@ impl Runtime {
         )
     }
 
+    /// A made bot `id` named `name`, beside the default one.
+    pub(in crate::runtime) fn test_make_bot(&mut self, id: &str, name: &str) {
+        // A list with a made bot was read, from a folder of the test's own.
+        let folder = self
+            .test_dirs
+            .first()
+            .expect("a test's own folder")
+            .path()
+            .join("desk");
+        self.desk.bots.test_read_from(folder);
+        let mut bot = self.desk.bots.list.bots[0].clone();
+        bot.id = id.to_owned();
+        bot.name = name.to_owned();
+        self.desk.bots.list.bots.push(bot);
+    }
+
+    /// Thread `thread` started the session `intent`, as its admission
+    /// records it; `bot` is the bot whose room it is in, none for the
+    /// default bot's.
+    pub(in crate::runtime) fn test_thread_started(
+        &mut self,
+        thread: u64,
+        bot: Option<&str>,
+        intent: &str,
+    ) {
+        if let Some(line) = self.desk.threads.line_mut(thread) {
+            line.bot = bot.map(str::to_owned);
+        }
+        self.desk_thread_spawned(thread, intent);
+    }
+
     /// The newest thread's conversation, for a test that writes one.
     pub(in crate::runtime) fn test_conversation(&mut self) -> &mut Conversation {
         let thread = self.test_thread();
@@ -3523,6 +3555,26 @@ impl Runtime {
     /// build left it.
     pub(in crate::runtime) fn test_desk_stored(&mut self) -> &mut Stored {
         &mut self.desk.stored
+    }
+}
+
+impl Desk {
+    /// Thread `number`'s title, as its rows show it, from the index, which
+    /// keeps every thread and not only the rows' newest; none for a thread
+    /// it no longer has, or before it is read.
+    pub(in crate::runtime) fn thread_title(&self, number: u64) -> Option<String> {
+        self.threads.line(number).map(threads::thread_title)
+    }
+
+    /// Where the session started by `intent` stands in the order thread
+    /// `number` started its sessions (its line's `spawned`); none for one it
+    /// did not record.
+    pub(in crate::runtime) fn thread_started_at(&self, number: u64, intent: &str) -> Option<usize> {
+        self.threads
+            .line(number)?
+            .spawned
+            .iter()
+            .position(|spawned| spawned.intent == intent)
     }
 }
 

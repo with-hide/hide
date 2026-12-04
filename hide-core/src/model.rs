@@ -535,6 +535,25 @@ pub struct AgentGroupSnapshot {
     /// surface's own mark; absent on the operator's own groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<crate::agent_groups::GroupRole>,
+    /// The bot a `desk` group is kept for, by id; the screens draw the bot's
+    /// face and read its name from Desk's bot list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// A bot group's thread tabs, each drawn with its thread's number and
+    /// title; absent while it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<AgentGroupThreadSnapshot>,
+}
+
+/// One thread's tab in its bot's group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AgentGroupThreadSnapshot {
+    pub thread: u64,
+    pub tab_id: String,
+    /// The thread's title, which names the tab wherever it is drawn; none
+    /// while Hide Bot's threads are unread, or for a thread it no longer has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

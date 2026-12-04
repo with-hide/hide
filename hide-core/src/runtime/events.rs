@@ -4350,6 +4350,9 @@ impl Runtime {
                 }
                 let size = (payload.rows, payload.cols);
                 let previous = self.terminal_sizes.insert(payload.pane_id.clone(), size);
+                if previous != Some(size) {
+                    self.measure_pane_tab(&payload.pane_id, size);
+                }
                 // A view reporting the size the pane is already running at is
                 // the common case right after an attach. Sending it on would
                 // make the engine answer with a second full frame for a size that
