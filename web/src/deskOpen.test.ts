@@ -127,6 +127,16 @@ describe("what Desk opens on its own desk", () => {
     expect(sent).toEqual([]);
   });
 
+  // Doop 12-04 ⑨, 3: on a thread's replies tab the chord (⇧⌘E, `toggle_lane_explorer`) is that tab's 파일, which knows
+  // the thread's projects; it asks the tab and moves nothing itself.
+  it("hands the Explorer chord on a thread's replies tab to that tab's 파일, moving no room and sending nothing", () => {
+    const replies = { ...DESK_ROOM_CLOSED, thread: 7 };
+    useUiStore.setState({ deskRoom: replies });
+    const before = useUiStore.getState().deskFilesRequest;
+    actions.deskToggleExplorer();
+    expect([useUiStore.getState().deskFilesRequest - before, useUiStore.getState().deskRoom, sent]).toEqual([1, replies, []]);
+  });
+
   it("keeps the desk shown through a session change, and hides it with its tabs kept (B13, B18)", () => {
     actions.deskOpen(mission);
     expect(shown()).toBe(true);
