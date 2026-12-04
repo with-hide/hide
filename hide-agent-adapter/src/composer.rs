@@ -311,6 +311,25 @@ impl Composer {
         Ok(Some(lines.join("\n")))
     }
 
+    /// What the agent itself drew in its composer while it holds nothing of
+    /// the operator's, as the same judgment reads it: the text of each line
+    /// that is one of its placeholders, such as the next prompt Claude Code
+    /// suggests (dim) or Grok predicts (italic), or Codex's `Ask Codex to do
+    /// anything`, trimmed and joined by new lines. `None` when the composer
+    /// holds the operator's text, shows nothing, or is not on the screen as
+    /// declared. Nobody typed it, so a reader of the pane is told so
+    /// (`hide pane read`, docs/delivery/pane-commands.md).
+    pub fn drawn(&self, screen: &str) -> Option<String> {
+        self.explain(screen).ok()?;
+        let (region, _) = self.content(screen).ok()?;
+        let lines: Vec<String> = region
+            .iter()
+            .filter(|line| !blank(line))
+            .map(|line| visible(line).trim().to_owned())
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
     /// Whether the composer shows `text` and nothing else: input typed into
     /// it that was never submitted. Whitespace is ignored, since a terminal
     /// wraps and indents pasted lines; a composer declared as one line

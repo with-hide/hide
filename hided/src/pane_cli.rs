@@ -236,11 +236,7 @@ pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
         Ok(answer) if answer["ok"] == true => {
             let value = &answer["result"];
             if raw {
-                let text = value["text"].as_str().unwrap_or_default();
-                print!("{text}");
-                if !text.ends_with('\n') {
-                    println!();
-                }
+                print!("{}", plain_read(value));
             } else {
                 crate::cli_answer::print(&json!({"ok":true,"value":value}));
             }
@@ -265,9 +261,43 @@ pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
     }
 }
 
+/// What `hide pane read` and `hide agent read` print without `--json`: the
+/// pane's text as its screen shows it, ending in a line break, then, when
+/// the pane's agent drew text in its own empty input box, one line that says
+/// so (`PaneRead::suggestion`), since plain text drops the style that tells
+/// it from text someone typed.
+fn plain_read(value: &serde_json::Value) -> String {
+    let mut out = value["text"].as_str().unwrap_or_default().to_owned();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if let Some(suggestion) = value["suggestion"].as_str() {
+        out.push_str(&format!(
+            "[hide] The input box is empty: the agent drew {suggestion:?} in it itself; nobody typed it.\n"
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// mission-130 child-rewake: a plain read prints the screen as it is and
+    /// then says what the agent drew in its own empty input box, which
+    /// nobody typed; a read with none prints the screen alone.
+    #[test]
+    fn a_plain_read_says_the_agents_own_suggestion_is_not_typed() {
+        let screen = "● done\n\n❯ CI 결과 알려줘";
+        assert_eq!(plain_read(&json!({"text": screen})), format!("{screen}\n"));
+        assert_eq!(
+            plain_read(&json!({"text": screen, "suggestion": "CI 결과 알려줘"})),
+            format!(
+                "{screen}\n[hide] The input box is empty: the agent drew \"CI 결과 알려줘\" in it \
+                 itself; nobody typed it.\n"
+            )
+        );
+    }
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()

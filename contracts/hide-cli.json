@@ -3170,6 +3170,13 @@
                     "description": "The pane read, as the caller uses it: a pane of the caller's own machine bare, as `hide ps` lists it there (`w1:p2`), one this core runs on another machine as `remote:<device>:pane:<id>`, and one another machine's own core keeps as `core:<device>:pane:<id>`.",
                     "type": "string"
                 },
+                "suggestion": {
+                    "description": "What the pane's agent itself drew in its empty input box, which `text` shows as the screen does: the next prompt it suggests (Claude Code dim, Grok italic) or its placeholder (Codex's `Ask Codex to do anything`), as its composer declaration reads it. Nobody typed it. Absent when the box holds typed text or nothing, when the pane's agent declares no composer, and when its screen could not be read; a read with styling (`--format ansi`) never carries it, since the style is in its text.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "text": {
                     "type": "string"
                 },

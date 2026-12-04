@@ -201,6 +201,49 @@ fn claude_reads_its_suggestion_as_empty_and_anything_typed_or_taken_as_text() {
     assert!(claude.holds(&taken, "CI 결과 알려줘"));
 }
 
+/// mission-130 child-rewake (operator report 2026-12-04): what an agent drew
+/// in its empty composer, its suggested next prompt or its placeholder, is
+/// named as the agent's own for `hide pane read`, by the same declaration
+/// that reads it empty; a composer that holds anything typed, pasted or
+/// taken, or no composer on the screen, names nothing.
+#[test]
+fn what_an_agent_drew_in_its_empty_composer_is_named_and_nothing_typed_is() {
+    let claude = AgentId::ClaudeCode.adapter().composer.supported().unwrap();
+    for step in ["0-suggested", "2-erased", "5-cleared"] {
+        assert_eq!(
+            claude
+                .drawn(&screen(&format!("claude-2.1.332-suggest-{step}")))
+                .as_deref(),
+            Some("CI 결과 알려줘"),
+            "{step}"
+        );
+    }
+    for step in ["1-typed", "3-partly-erased", "4-pasted", "6-taken"] {
+        assert_eq!(
+            claude.drawn(&screen(&format!("claude-2.1.332-suggest-{step}"))),
+            None,
+            "{step}"
+        );
+    }
+    assert_eq!(
+        claude.drawn(&screen("claude-0-empty")).as_deref(),
+        Some("Try \"write a test for actions.ts\"")
+    );
+    let grok = AgentId::Grok.adapter().composer.supported().unwrap();
+    assert_eq!(
+        grok.drawn(&screen("grok-suggest-0-suggested")).as_deref(),
+        Some("OK")
+    );
+    assert_eq!(grok.drawn(&screen("grok-suggest-1-typed")), None);
+    let codex = AgentId::Codex.adapter().composer.supported().unwrap();
+    assert_eq!(
+        codex.drawn(&screen("codex-0-empty")).as_deref(),
+        Some("Ask Codex to do anything")
+    );
+    assert_eq!(codex.drawn(&screen("codex-1-typed")), None);
+    assert_eq!(claude.drawn("plain output\nno composer here"), None);
+}
+
 /// omp 19.2.1 in the agent journey's pane at 80 columns on Linux on
 /// 2026-11-28 (hand run 46094104848), after its last turn ended: the next
 /// prompt it predicts stands in the empty composer as ghost text in its

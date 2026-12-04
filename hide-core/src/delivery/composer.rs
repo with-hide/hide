@@ -347,6 +347,15 @@ pub(crate) fn left(
     composer.shown(&screen).map_err(|_| UNREADABLE)
 }
 
+/// What the agent of `kind` drew in `pane`'s empty composer itself
+/// (`Composer::drawn`), for a read of the pane to name apart from typed text:
+/// none when the composer holds anything else, and none when the screen
+/// cannot be read whole, which the read then answers without.
+pub(crate) fn drawn(engine: &dyn Engine, pane: &str, kind: &str) -> Option<String> {
+    let (composer, screen) = read(engine, pane, kind).ok()?;
+    composer.drawn(&screen)
+}
+
 /// The declaration of `kind`'s composer and `pane`'s visible screen read
 /// with styling, whole: a kind with no declaration, a failed read and a cut
 /// screen are [`UNCONFIRMED`].

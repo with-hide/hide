@@ -149,6 +149,16 @@ impl Runtime {
         // for the draft guard and for typed input waiting on someone to answer
         // the agent's screen (`delivery::typed`).
         let mut sent = None;
+        // The kind of agent a read reads, so the read names what the agent
+        // drew in its own empty composer (`PaneRead::suggestion`).
+        let mut read_kind = None;
+        let kind_at = |machine: &str, raw: &str| {
+            let observed =
+                crate::address::pane_for_caller(crate::address::Reader::On(node), machine, raw);
+            self.delivery_observations
+                .get(&observed)
+                .map(|observation| observation.actor.kind.clone())
+        };
         let (machine, step) = match command {
             PaneCommand::ReadScreen { pane } => {
                 let (machine, raw, pane) = target(&pane);
@@ -156,6 +166,7 @@ impl Runtime {
             }
             PaneCommand::Read { pane, lines } => {
                 let (machine, raw, pane) = target(&pane);
+                read_kind = kind_at(&machine, &raw);
                 (machine, Step::Read { pane, raw, lines })
             }
             PaneCommand::Send {
@@ -189,6 +200,7 @@ impl Runtime {
             }
             PaneCommand::AgentRead { agent, lines } => {
                 let observation = self.agent_read_target(device, &agent, own)?;
+                read_kind = Some(observation.actor.kind.clone());
                 (
                     observation.actor.device_id.clone(),
                     // The answer names the agent's pane as `hide pane send`
@@ -240,7 +252,8 @@ impl Runtime {
             agent_kind: sent
                 .as_ref()
                 .and_then(|pane| self.delivery_observations.get(pane))
-                .map(|observation| observation.actor.kind.clone()),
+                .map(|observation| observation.actor.kind.clone())
+                .or(read_kind),
             noted: sent,
             caller: caller_pane.to_owned(),
             runtime: std::sync::Weak::new(),
