@@ -389,12 +389,18 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
 
 test("past the composer's cap the caret's line stays in view after Shift+Enter, a paste and an @ pick, and a line written inside the view scrolls nothing, in Desk's box and the session's (mission-130 composer-caret) @platform", async ({ page }) => {
   // e2e: whether a line is in view is the real window's layout and scrolling, which jsdom does not have.
+  // The budget is for `startDesk`, an engine, a daemon started twice and two stand-in agents, whose own waits can
+  // together pass the default 30 s on a loaded runner; the steps after it only read the page.
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-caret");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   try {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: desk.daemon.origin });
     await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
-    for (const scope of [page.locator("[data-desk-chat-column]"), panel]) {
+    // Desk's box draws a picked session as a chip; the session's text box holds its words.
+    for (const [scope, chips] of [[page.locator("[data-desk-chat-column]"), 1], [panel, 0]] as const) {
       const input = scope.locator("[data-desk-composer-input]");
       // The words end where the caret stands, so its line shows when less than half a line is left under the view.
       const endShows = () => expect.poll(() => input.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop < parseFloat(getComputedStyle(box).lineHeight) / 2)).toBe(true);
@@ -406,13 +412,11 @@ test("past the composer's cap the caret's line stays in view after Shift+Enter, 
       await expect.poll(() => input.evaluate((box) => box.scrollTop)).toBeGreaterThan(0);
       await endShows();
 
-      await input.evaluate((box) => {
-        const clipboardData = new DataTransfer();
-        clipboardData.setData("text/plain", "pasted one\npasted two\npasted three\n");
-        // Only Desk's box inserts a paste from code; a text box's paste is the browser's own, which this does not drive.
-        if (box instanceof HTMLTextAreaElement) return;
-        box.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-      });
+      // The paste the operator makes: Desk's box inserts it from code, the session's text box by the browser itself.
+      await page.evaluate(() => navigator.clipboard.writeText("pasted one\npasted two\npasted three\n"));
+      await input.evaluate((box) => { box.scrollTop = 0; });
+      await page.keyboard.press("ControlOrMeta+KeyV");
+      await expect.poll(() => input.evaluate((box) => (box instanceof HTMLTextAreaElement ? box.value : box.textContent))).toContain("pasted three");
       await endShows();
 
       // A pick while the operator has scrolled up to read: its words land at the caret, out of view until shown.
@@ -423,12 +427,24 @@ test("past the composer's cap the caret's line stays in view after Shift+Enter, 
       await expect(page.locator("[data-desk-mention-popover]")).toHaveCount(0);
       await endShows();
 
+      // Stepping over a picked chip places the caret from code beside it: back over the space after it, then over
+      // the chip and forward over it again.
+      await expect(input.locator("[data-desk-token]")).toHaveCount(chips);
+      await page.keyboard.press("ArrowLeft");
+      for (const key of ["ArrowLeft", "ArrowRight"]) {
+        await input.evaluate((box) => { box.scrollTop = 0; });
+        await page.keyboard.press(key);
+        await endShows();
+      }
+      await page.keyboard.press("ArrowRight");
+
       // A line started inside the view moves nothing.
       for (let line = 0; line < 4; line += 1) await page.keyboard.press("ArrowUp");
       const still = await input.evaluate((box) => box.scrollTop);
       await page.keyboard.press("Shift+Enter");
       expect(await input.evaluate((box) => box.scrollTop)).toBe(still);
     }
+    expect(errors).toEqual([]);
   } finally {
     desk.daemon.stop();
     desk.engine.stop();

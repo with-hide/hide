@@ -64,20 +64,22 @@ function selectionIn(box: HTMLElement): { start: number; end: number } | null {
   return { start: offsetOf(box, range.startContainer, range.startOffset), end: offsetOf(box, range.endContainer, range.endOffset) };
 }
 
-/** Where the caret's line is drawn. A caret on an empty line or beside a chip has no rect of its own, so what stands after it, or else before it, is read. */
+/** Where the caret's line is drawn. A caret on an empty line or beside a chip has no rect of its own, so the node standing after it, or else before it, is measured, whatever kind it is. */
 function caretRect(range: Range): DOMRect | undefined {
   const own = range.getClientRects()[0];
   if (own) return own;
   const { startContainer: container, startOffset: offset } = range;
-  if (container instanceof Text) {
-    if (offset < container.length) {
-      const next = range.cloneRange();
-      next.setEnd(container, offset + 1);
-      return next.getClientRects()[0];
-    }
-    return (container.nextSibling as Element | null)?.getBoundingClientRect();
+  const beside = range.cloneRange();
+  if (container instanceof Text && offset < container.length) {
+    beside.setEnd(container, offset + 1);
+    return beside.getClientRects()[0];
   }
-  return ((container.childNodes[offset] ?? container.childNodes[offset - 1]) as Element | undefined)?.getBoundingClientRect();
+  const after = container instanceof Text ? container.nextSibling : container.childNodes[offset];
+  const node = after ?? (container instanceof Text ? container.previousSibling : container.childNodes[offset - 1]);
+  if (!node) return undefined;
+  beside.selectNode(node);
+  const rects = beside.getClientRects();
+  return after ? rects[0] : rects[rects.length - 1];
 }
 
 /** Scrolls the box, and nothing around it, just enough to show the caret's line: the browser does so for its own typing, never for a caret placed from code. */
