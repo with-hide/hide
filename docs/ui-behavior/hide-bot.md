@@ -91,7 +91,8 @@ Words before a later tool call keep their place on the activity rail and stay ou
 Earlier replies retain the format they were saved with.
 The phone bot thread shows closing words in the reply body and earlier words on the activity rail, including the explanation before a question or approval.
 If the card is on an older page, the explanation is shown with the reply until that page is loaded.
-A turn with work on the rail and no closing words shows its activity.
+A turn with work on the rail and no closing words shows its activity when answering the operator or stopped short.
+A successful wake with nothing to tell the operator ends without a reply ([the closing rule](../adr/0032-desk.md)).
 The phone keeps the stopped label even when the bot left no closing words, and shows the completion label for a command that finished silently.
 The bot's message draws its steps on the conversation's activity rail ([Session Thread](session-thread.md)): a session it started is a node with that agent's logo, `<session> 새 세션`; a letter a session the thread started sent it is an envelope in the bot's message (its chip, its kind, when it came and its first line, opening to the whole letter), never the operator's message, and the reply that read it follows; what the thread's agent typed or chose in one of its sessions' prompts is one step, `<session> Hide Bot이 답함 · <what>` (PRD Hide Bot 2 B16, B17).
 That `<what>` is the text it typed, its marked sessions and projects as chips, else what its first answering key did, `선택함` for Enter and `거절함` for Esc or Ctrl-C, never a key's name and never which choice it picked, since nothing the core holds establishes the row its keys landed on (operator 2026-12-04).
