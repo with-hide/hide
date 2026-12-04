@@ -688,6 +688,43 @@ impl Runtime {
                     next_action: "Check the HTML file and retry",
                 });
             }
+            // An HTML file has one View (`html_views.rs`): the View showing
+            // its source turns into its page where it stands, rather than a
+            // page opening beside it; a source with unsaved work refuses and
+            // nothing moves. A page bound to an area or a new target is the
+            // window gateway's own.
+            if !*new_target
+                && area_id.is_none()
+                && let Some((path, suffix)) = hide_platform::path::from_file_url(url)
+            {
+                let turned = self
+                    .agent_turn_to_page(key, place, &path, suffix)
+                    .map_err(|refused| {
+                        if refused.kind == super::html_views::UNSAVED_SOURCE {
+                            SOURCE_UNSAVED
+                        } else {
+                            Refusal {
+                                reason: "view_placement_failed",
+                                next_action: "Run hide view list to inspect the Workspace and retry",
+                            }
+                        }
+                    })?;
+                if let Some(view_id) = turned {
+                    let load = self
+                        .view_displays(key)
+                        .find(|display| display.id == view_id)
+                        .map(|display| display.load);
+                    let area_id = self.view_area(key, &view_id);
+                    return Ok(ActionResult {
+                        context: context.clone(),
+                        request_id: request_id.to_owned(),
+                        changed: true,
+                        view_id,
+                        area_id,
+                        load,
+                    });
+                }
+            }
             let load = self.next_browser_load();
             // The page the checkout holds already: a tray takes it (D-20),
             // no tray leaves it where it is; bound to an area, only a page of
@@ -786,19 +823,29 @@ impl Runtime {
                 });
             }
             let is_file = matches!(action, Action::OpenFile { .. });
-            if !self.admit_view_open(
-                key,
-                place,
-                path,
-                if is_file {
-                    DisplayKind::File
-                } else {
-                    DisplayKind::Diff
-                },
-                if is_file { None } else { Some(false) },
-                false,
-                false,
-            ) {
+            // An HTML file's source opens in the View that shows its page,
+            // turned in place (`html_views.rs`): one View per file.
+            let turned = if is_file && hide_platform::path::is_html_file(path) {
+                self.agent_page_to_turn(key, place, path)
+            } else {
+                None
+            };
+            let place = turned.as_ref().map_or(place, |(_, at)| at);
+            if turned.is_none()
+                && !self.admit_view_open(
+                    key,
+                    place,
+                    path,
+                    if is_file {
+                        DisplayKind::File
+                    } else {
+                        DisplayKind::Diff
+                    },
+                    if is_file { None } else { Some(false) },
+                    false,
+                    false,
+                )
+            {
                 return Err(Refusal {
                     reason: "view_limit",
                     next_action: "Close an unused View or area and retry",
@@ -818,7 +865,8 @@ impl Runtime {
                 }
                 tab_id
             };
-            self.place_document(key, place, &tab_id, false, false, None, None);
+            let replace = turned.as_ref().map(|(id, _)| id.as_str());
+            self.place_document(key, place, &tab_id, false, false, None, replace);
             let kind = if is_file {
                 DisplayKind::File
             } else {
@@ -1339,6 +1387,13 @@ impl Runtime {
 }
 
 /// `split` and `move` of a View on no tray (PRD lane-desk-pair-view D-36).
+/// An HTML file's page asked for while its source holds unsaved work in
+/// Hide: the page shows the saved file, so the source stays (`html_views.rs`).
+const SOURCE_UNSAVED: Refusal = Refusal {
+    reason: "source_unsaved",
+    next_action: "The file's source has unsaved work in Hide; ask the operator to save it, then open its page again",
+};
+
 const VIEW_NOT_IN_LANE: Refusal = Refusal {
     reason: "view_not_in_lane",
     next_action: "The operator has not put this View on their tab's Views yet; it waits in your pane's Views list until they open it, so leave its layout to them",

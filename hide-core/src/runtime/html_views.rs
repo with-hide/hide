@@ -31,7 +31,8 @@ pub(super) struct ViewShowAsPayload {
     pub(super) form: HtmlForm,
 }
 
-const UNSAVED_SOURCE: &str = "view.source_unsaved";
+pub(super) const UNSAVED_SOURCE: &str = "view.source_unsaved";
+const UNSAVED_MESSAGE: &str = "Save the source first: its page shows the saved file";
 const NOT_HTML: &str = "view.not_html";
 
 fn refusal(kind: &'static str, message: &str) -> LayoutRefusal {
@@ -145,6 +146,83 @@ impl Runtime {
         Some(self.turn_to_page(key, &place, &id, suffix).map(|()| id))
     }
 
+    /// The View of `key` an agent's open of the HTML file `path` in `form`
+    /// turns: the one showing it in the other form, the one at `place` first,
+    /// else the one focused last, as an agent's open picks a View it reopens
+    /// (`claim_existing_view`). Read only: it moves nothing.
+    fn agent_html_view(
+        &self,
+        key: &WorkspaceKey,
+        place: &Place,
+        path: &str,
+        form: HtmlForm,
+    ) -> Option<String> {
+        let other = |display: &&Display| {
+            display.origin.is_none()
+                && html_shown(display)
+                    .is_some_and(|(shown, shown_as)| shown == path && shown_as != form)
+        };
+        self.view_layout_at(key, place)
+            .and_then(|layout| {
+                layout
+                    .displays()
+                    .filter(other)
+                    .max_by_key(|d| d.last_focused_unix_ms)
+                    .map(|d| d.id.clone())
+            })
+            .or_else(|| {
+                self.view_displays(key)
+                    .filter(other)
+                    .max_by_key(|d| d.last_focused_unix_ms)
+                    .map(|d| d.id.clone())
+            })
+    }
+
+    /// An agent's open of the HTML file `path` as its page: the View that
+    /// shows its source turns into its page where it stands, brought to
+    /// `place` as the agent's open brings any View it reopens, with the
+    /// `file:` address's `suffix`. A source with unsaved work refuses before
+    /// anything moves. The View, or `None` when no View shows its source.
+    pub(super) fn agent_turn_to_page(
+        &mut self,
+        key: &WorkspaceKey,
+        place: &Place,
+        path: &str,
+        suffix: &str,
+    ) -> Result<Option<String>, LayoutRefusal> {
+        let Some(id) = self.agent_html_view(key, place, path, HtmlForm::Page) else {
+            return Ok(None);
+        };
+        let kept = self
+            .view_displays(key)
+            .find(|display| display.id == id)
+            .and_then(|display| display.tab_id.as_deref())
+            .is_some_and(|tab| self.document_kept(tab));
+        if kept {
+            return Err(refusal(UNSAVED_SOURCE, UNSAVED_MESSAGE));
+        }
+        let Some((id, at)) = self.claim_existing_view(key, place, |display| display.id == id)
+        else {
+            return Ok(None);
+        };
+        self.turn_to_page(key, &at, &id, suffix)?;
+        Ok(Some(id))
+    }
+
+    /// An agent's open of the HTML file `path` as its source: the View that
+    /// shows its page, brought to `place` as the agent's open brings any View
+    /// it reopens, for the read document to replace in place. The View and
+    /// where it stands, or `None` when no View shows its page.
+    pub(super) fn agent_page_to_turn(
+        &mut self,
+        key: &WorkspaceKey,
+        place: &Place,
+        path: &str,
+    ) -> Option<(String, Place)> {
+        let id = self.agent_html_view(key, place, path, HtmlForm::Source)?;
+        self.claim_existing_view(key, place, |display| display.id == id)
+    }
+
     /// The source View `id` of an HTML file turns into its page in place,
     /// and its document leaves the editor when no other View shows it. A
     /// source with unsaved work stays: the page would show the saved file.
@@ -166,10 +244,7 @@ impl Runtime {
         }
         let tab = display.tab_id.clone();
         if tab.as_deref().is_some_and(|tab| self.document_kept(tab)) {
-            return Err(refusal(
-                UNSAVED_SOURCE,
-                "Save the source first: its page shows the saved file",
-            ));
+            return Err(refusal(UNSAVED_SOURCE, UNSAVED_MESSAGE));
         }
         let url = hide_platform::path::to_file_url(&path, suffix);
         let load = self.next_browser_load();

@@ -2043,3 +2043,104 @@ fn hide_memory_reads_a_person_only_in_a_pane_no_agent_runs_in() {
         MemoryCaller::Agent(Some(("claude".to_owned(), "s1".to_owned())))
     );
 }
+
+/// An agent's `hide file open` of an HTML file shows its page, `--source`
+/// turns that one View into its text where it stands, and a plain open turns
+/// it back: one View throughout, its id, its area and its openers kept. A
+/// source with unsaved work in Hide refuses the page and nothing moves
+/// (operator decision 2026-12-04, `html_views.rs`).
+#[test]
+fn an_agents_open_of_an_html_file_turns_its_one_view_between_page_and_source() {
+    let (mut runtime, dir) = caller_fixture();
+    let root = dir.path().to_string_lossy().into_owned();
+    runtime.snapshot.navigator.workspaces[1].path = root.clone();
+    runtime.snapshot.navigator.workspaces[1].checkouts[0].path = root;
+    runtime.sync_agent_lineage_layouts();
+    let path = dir.path().join("목업.html");
+    std::fs::write(&path, "<title>목업</title>\n").unwrap();
+    let expected = runtime
+        .workspace_control_query(crate::node::TEST_NODE, "pane-b", Query::Info)
+        .unwrap()
+        .context;
+    let open = |runtime: &mut Runtime, id: &str, source: bool| {
+        let action = Action::OpenFile {
+            path: path.to_string_lossy().into_owned(),
+            source,
+        };
+        let id = action_id(id);
+        let material = match runtime.workspace_control_prepare_action(
+            crate::node::TEST_NODE,
+            "pane-b",
+            &expected,
+            &id,
+            &action,
+        )? {
+            ActionPreparation::Read(source) => source.read().map(Some),
+            ActionPreparation::Ready => Ok(None),
+            ActionPreparation::Cached(cached) => return cached,
+        };
+        runtime.workspace_control_action(
+            crate::node::TEST_NODE,
+            "pane-b",
+            &expected,
+            &id,
+            action,
+            material,
+        )
+    };
+    let views = |runtime: &Runtime| {
+        runtime
+            .workspace_control_query(crate::node::TEST_NODE, "pane-b", Query::ViewList)
+            .unwrap()
+            .views
+            .unwrap()
+            .into_iter()
+            .map(|view| {
+                let openers: Vec<String> = view.openers.into_iter().map(|o| o.name).collect();
+                (view.view_id, view.area_id, view.kind, openers)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let page = open(&mut runtime, "page", false).expect("its page opens");
+    let first = views(&runtime);
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        (first[0].0.as_str(), first[0].2),
+        (page.view_id.as_str(), "browser")
+    );
+    assert!(page.load.is_some(), "a page answers its load");
+
+    let source = open(&mut runtime, "source", true).expect("its source opens");
+    let turned = views(&runtime);
+    assert_eq!(source.view_id, page.view_id, "the same View");
+    assert_eq!(turned.len(), 1, "no second View");
+    assert_eq!(turned[0].2, "file");
+    assert_eq!(
+        (&turned[0].1, &turned[0].3),
+        (&first[0].1, &first[0].3),
+        "where it stands, with its openers"
+    );
+
+    let back = open(&mut runtime, "back", false).expect("its page again");
+    assert_eq!(back.view_id, page.view_id);
+    assert_eq!(views(&runtime), first);
+
+    open(&mut runtime, "source again", true).expect("its source again");
+    let tab = runtime
+        .snapshot
+        .editor
+        .tabs
+        .iter()
+        .find(|tab| tab.path == path.to_string_lossy())
+        .map(|tab| tab.id.clone())
+        .expect("its document");
+    runtime.dispatch_json(&explorer_event(
+        "file_draft",
+        serde_json::json!({"tab_id": tab, "contents_utf8": "<title>바뀜</title>\n"}),
+    ));
+    let before = views(&runtime);
+    let refused = open(&mut runtime, "unsaved", false).expect_err("an unsaved source stays");
+    assert_eq!(refused.reason, "source_unsaved");
+    assert_eq!(views(&runtime), before, "nothing moved");
+}
