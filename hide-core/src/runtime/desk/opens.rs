@@ -1,8 +1,9 @@
 //! What Desk's agent opens for the operator with `hide file open`: the file
-//! goes in front of Desk's own desk (PRD desk-own-desk D-13, B35), as a
-//! press in Desk's room opens it. Whether the desk is drawn is the window's:
-//! a window showing Desk shows it for the open (`desk_view.opened`), and one
-//! on another screen moves nothing. `hide diff open` is refused Desk: Desk's
+//! goes in front of the desk of the thread whose seat asked (PRD
+//! desk-own-desk D-13, B35; operator decision 2026-12-04), as a press in that
+//! thread opens it. Whether the desk is drawn is the window's: a window
+//! showing that thread's desk shows it for the open (`desk_view.opened`), and
+//! one on another screen or another thread moves nothing. `hide diff open` is refused Desk: Desk's
 //! desk has no diff tab, and the core reads a diff only for the checkout in
 //! front (`changes_request`).
 //!
@@ -185,10 +186,15 @@ impl Runtime {
                 next_action: "Desk is switched off; the operator turns it on in Settings",
             });
         }
-        // A refusal is the agent's to read, and neither counts as an open nor
-        // stands for this request, so asking again once there is room opens.
+        // It lands on the desk of the thread whose seat asked, the room's
+        // when no thread sits there (operator decision 2026-12-04). A refusal
+        // is the agent's to read, and neither counts as an open nor stands
+        // for this request, so asking again once there is room opens.
+        let thread = self.desk_grant_thread(grant);
+        let slot = crate::desk::DeskSlot::of_thread(thread);
+        let key = self.desk_key(slot);
         let Some(view) =
-            self.desk_open_read_file(&target.workspace_id, &target.checkout_id, material)
+            self.desk_open_read_file(&key, &target.workspace_id, &target.checkout_id, material)
         else {
             return Err(Refusal {
                 reason: "desk_open_refused",
@@ -197,12 +203,10 @@ impl Runtime {
         };
         // The View it landed in is Desk's agent's open, for the operator to
         // look at (한눈에), as a pane agent's open marks its View.
-        let key = self.desk_key();
-        let opener = self.desk_opener(self.desk_grant_thread(grant));
+        let opener = self.desk_opener(thread);
         self.stamp_view_opener(&key, &view, Some(opener));
         self.mark_view_unseen(&key, &view);
-        self.note_desk_agent_open();
-        let id = self.desk.views_opened;
+        let id = self.note_desk_agent_open(slot);
         let answered = &mut self.desk.opens.answered;
         if answered.len() >= OPENS_ANSWERED {
             answered.pop_front();

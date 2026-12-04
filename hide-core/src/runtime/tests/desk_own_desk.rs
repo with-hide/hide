@@ -16,7 +16,9 @@ fn desk_runtime(name: &str) -> (Runtime, String, PathBuf) {
     (runtime, checkout_id, directory)
 }
 
-/// `desk_runtime` with a second checkout, not in front.
+/// `desk_runtime` with a second checkout, not in front, and Desk's agent
+/// sitting in a thread's seat, whose desk the window shows, as it does while
+/// the operator is in that thread.
 pub(super) fn desk_runtime_with_other(name: &str) -> (Runtime, PathBuf, String) {
     let (mut runtime, _, directory) = strip_checkout(name);
     let (other, other_checkout) = second_checkout(&mut runtime, &directory);
@@ -24,6 +26,8 @@ pub(super) fn desk_runtime_with_other(name: &str) -> (Runtime, PathBuf, String) 
     // This machine's engine is connected, as an agent's file open requires.
     runtime.snapshot.status.engine.state = "connected".into();
     runtime.open_test_desk(4);
+    let seat = runtime.test_thread();
+    show_desk(&mut runtime, Some(seat));
     (runtime, other, other_checkout)
 }
 
@@ -56,10 +60,11 @@ fn open_on_desk_as(
     runtime.dispatch_json(&explorer_event("desk_view_open", payload));
 }
 
+/// A `view_layout` on the desk in front, the one the window draws.
 fn desk_layout(runtime: &mut Runtime, action: serde_json::Value) {
     let mut payload = action;
     payload["workspace"] =
-        serde_json::json!({"device_id": runtime.node.as_str(), "path": "hide:desk"});
+        serde_json::json!({"device_id": runtime.node.as_str(), "path": runtime.front_desk_key().1});
     runtime.dispatch_json(&explorer_event("view_layout", payload));
 }
 
@@ -613,11 +618,19 @@ fn a_file_desks_agent_opens_goes_in_front_of_desks_desk() {
 fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_again_after_room_is_made()
  {
     let (mut runtime, other, checkout) = desk_runtime_with_other("own-desk-agent-full");
-    // Thirty-two Views of unsaved work, none of which may close to make room (B28).
+    // Thirty-two Views of unsaved work on the seat's thread's desk, none of
+    // which may close to make room (B28).
+    let seat = serde_json::json!({"thread": runtime.test_thread()});
     for n in 0..crate::view_layout::MAX_VIEW_DISPLAYS {
         let file = other.join(format!("f{n:02}.md"));
         std::fs::write(&file, "x\n").expect("fixture");
-        open_on_desk(&mut runtime, "workspace:other", &checkout, &file);
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &checkout,
+            &file,
+            seat.clone(),
+        );
         let tab = open_tab(&runtime, &file).expect("open");
         runtime.dispatch_json(&explorer_event(
             "file_draft",
@@ -766,7 +779,7 @@ fn a_page_of_desks_desk_is_the_core_machines_and_resolves_to_load_there() {
         Some(node.clone())
     );
     let load = runtime
-        .view_display(&runtime.desk_key(), &page.id)
+        .view_display(&runtime.front_desk_key(), &page.id)
         .map(|display| display.load)
         .expect("the page's display");
     let source = runtime
@@ -1082,7 +1095,7 @@ fn an_output_that_does_not_open_on_desks_desk_stays_to_look_at() {
 #[test]
 fn a_file_of_a_device_that_is_away_waits_naming_it_and_no_read_begins() {
     let (mut runtime, _, _) = desk_runtime("own-desk-device-wait");
-    let views = runtime.desk_views_mut().expect("Desk's desk");
+    let views = runtime.room_desk_for_test();
     let area = views.active_area().id.clone();
     let mut file = views.new_display(
         &format!("{DEVICE_ROOT}/plan.md"),
@@ -1268,4 +1281,193 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
     open_output_named(&mut runtime, &key, &outside, "follow:outside");
     let refused = open_receipt(&runtime, "follow:outside").expect("the refusal's receipt");
     assert_eq!((refused.ok, refused.display_id), (false, None));
+}
+
+// A desk per Hide Bot thread (operator decision 2026-12-04): each thread has
+// its own desk and the room one of its own; the core keeps one desk in
+// front, which the window names (`desk_front`) and an open in a thread
+// brings forward, and only that desk is the snapshot's `desk_view`.
+
+fn show_desk(runtime: &mut Runtime, thread: Option<u64>) {
+    runtime.dispatch_json(&explorer_event(
+        "desk_front",
+        serde_json::json!({"thread": thread}),
+    ));
+}
+
+fn desk_paths(runtime: &mut Runtime) -> Vec<String> {
+    desk_views(runtime)
+        .into_iter()
+        .map(|display| display.path)
+        .collect()
+}
+
+fn desk_in_front(runtime: &Runtime) -> (Option<u64>, String, u64) {
+    let view = runtime.snapshot.desk_view.as_ref().expect("Desk's desk");
+    (view.thread, view.path.clone(), view.opened)
+}
+
+fn write(path: &Path) -> String {
+    std::fs::write(path, "text\n").expect("fixture");
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn each_thread_opens_on_its_own_desk_and_only_the_desk_in_front_is_published() {
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("thread-desks-own");
+    let first = runtime.test_thread();
+    let second = runtime.test_new_thread();
+    let plan = other.join("plan.md");
+    let notes = other.join("notes.md");
+    let (plan_path, notes_path) = (write(&plan), write(&notes));
+
+    let thread = |thread: u64| serde_json::json!({"thread": thread});
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &plan,
+        thread(first),
+    );
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &notes,
+        thread(second),
+    );
+
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    assert_eq!(
+        desk_paths(&mut runtime),
+        std::slice::from_ref(&notes_path),
+        "the open's thread is in front"
+    );
+    assert_eq!(
+        desk_in_front(&runtime),
+        (Some(second), format!("hide:desk/thread/{second}"), 0)
+    );
+    show_desk(&mut runtime, Some(first));
+    assert_eq!(
+        desk_paths(&mut runtime),
+        std::slice::from_ref(&plan_path),
+        "each thread its own tabs"
+    );
+    show_desk(&mut runtime, None);
+    assert!(
+        desk_paths(&mut runtime).is_empty(),
+        "the room's desk holds neither"
+    );
+    assert_eq!(desk_in_front(&runtime), (None, "hide:desk".to_owned(), 0));
+
+    // Every desk holds its documents, and the documents section carries the
+    // front desk's alone.
+    let plan_tab = open_tab(&runtime, &plan).expect("its document");
+    let notes_tab = open_tab(&runtime, &notes).expect("its document");
+    assert!(runtime.desk_holds_tab(&plan_tab) && runtime.desk_holds_tab(&notes_tab));
+    show_desk(&mut runtime, Some(first));
+    assert!(runtime.visible_view_documents().contains(&plan_tab));
+    assert!(!runtime.visible_view_documents().contains(&notes_tab));
+
+    // A thread that is not there has no desk to bring in front.
+    show_desk(&mut runtime, Some(second + 100));
+    assert_eq!(desk_in_front(&runtime).0, Some(first));
+}
+
+#[test]
+fn a_seats_open_lands_on_its_threads_desk_and_shows_only_where_that_thread_is_in_front() {
+    let (mut runtime, other, _) = desk_runtime_with_other("thread-desks-seat");
+    let seat = runtime.test_thread();
+    let elsewhere = runtime.test_new_thread();
+    let file = other.join("plan.md");
+    let path = write(&file);
+    show_desk(&mut runtime, Some(elsewhere));
+
+    agent_open(&mut runtime, "r-1", &file).expect("Desk opens a file of a project");
+
+    assert!(
+        desk_paths(&mut runtime).is_empty(),
+        "another thread's desk takes nothing"
+    );
+    assert_eq!(desk_in_front(&runtime).2, 0, "nothing moves there");
+    show_desk(&mut runtime, Some(seat));
+    assert_eq!(desk_paths(&mut runtime), std::slice::from_ref(&path));
+    assert!(
+        desk_in_front(&runtime).2 > 0,
+        "the seat's thread's desk counts the open"
+    );
+    let layout = runtime.desk_views().expect("the seat's thread's desk");
+    let active = layout.active_area().active.clone().expect("a tab in front");
+    assert_eq!(
+        layout.display(&active).map(|display| display.path.clone()),
+        Some(path),
+        "in front of its desk"
+    );
+}
+
+#[test]
+fn past_sixteen_thread_desks_the_one_changed_longest_ago_goes_and_lets_its_document_go() {
+    use crate::desk::MAX_THREAD_DESKS;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("thread-desks-cap");
+    let threads: Vec<u64> = (0..=MAX_THREAD_DESKS)
+        .map(|_| runtime.test_new_thread())
+        .collect();
+    let files: Vec<PathBuf> = (0..threads.len())
+        .map(|n| {
+            let file = other.join(format!("t{n}.md"));
+            write(&file);
+            file
+        })
+        .collect();
+    // The first thread's desk changed again, after the second's.
+    for (thread, file) in threads.iter().zip(&files).take(2) {
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &other_checkout,
+            file,
+            serde_json::json!({"thread": thread}),
+        );
+    }
+    let again = other.join("again.md");
+    write(&again);
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &again,
+        serde_json::json!({"thread": threads[0]}),
+    );
+    for (thread, file) in threads.iter().zip(&files).skip(2) {
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &other_checkout,
+            file,
+            serde_json::json!({"thread": thread}),
+        );
+    }
+
+    let kept: Vec<u64> = runtime
+        .desk_stored_for_test()
+        .thread_views
+        .iter()
+        .map(|desk| desk.thread)
+        .collect();
+    assert_eq!(kept.len(), MAX_THREAD_DESKS);
+    assert!(
+        !kept.contains(&threads[1]),
+        "the desk changed longest ago went"
+    );
+    assert!(kept.contains(&threads[0]), "one changed since stays");
+    assert!(
+        open_tab(&runtime, &files[1]).is_none(),
+        "its document was let go"
+    );
+    assert!(open_tab(&runtime, &files[0]).is_some());
+    show_desk(&mut runtime, Some(threads[1]));
+    assert!(
+        desk_paths(&mut runtime).is_empty(),
+        "its thread comes back to an empty desk"
+    );
 }

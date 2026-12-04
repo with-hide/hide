@@ -629,8 +629,8 @@ impl Runtime {
     /// The tree at `place` of the Workspace `key`.
     pub(super) fn view_layout_at(&self, key: &WorkspaceKey, place: &Place) -> Option<&Layout> {
         if *place == Place::Desk || self.is_desk_key(key) {
-            return (*place == Place::Desk && self.is_desk_key(key))
-                .then(|| self.desk_views())
+            return (*place == Place::Desk)
+                .then(|| self.desk_views_at(key))
                 .flatten();
         }
         self.workspace_views
@@ -648,7 +648,7 @@ impl Runtime {
     /// Where the View `id` of the Workspace `key` sits.
     pub(super) fn view_place(&self, key: &WorkspaceKey, id: &str) -> Option<Place> {
         if self.is_desk_key(key) {
-            return self.desk_views()?.display(id).map(|_| Place::Desk);
+            return self.desk_views_at(key)?.display(id).map(|_| Place::Desk);
         }
         self.workspace_views
             .as_ref()?
@@ -660,7 +660,7 @@ impl Runtime {
     /// The View `id` of the Workspace `key`, on a desk or not.
     pub(super) fn view_display(&self, key: &WorkspaceKey, id: &str) -> Option<&Display> {
         if self.is_desk_key(key) {
-            return self.desk_views()?.display(id);
+            return self.desk_views_at(key)?.display(id);
         }
         self.workspace_views
             .as_ref()?
@@ -671,7 +671,7 @@ impl Runtime {
 
     /// Every View of the Workspace, on each desk and then on the shelf.
     pub(super) fn view_displays(&self, key: &WorkspaceKey) -> impl Iterator<Item = &Display> {
-        let desk = self.is_desk_key(key).then(|| self.desk_views()).flatten();
+        let desk = self.desk_views_at(key);
         let workspace = self
             .workspace_views
             .as_ref()
@@ -684,11 +684,11 @@ impl Runtime {
 
     /// Every tree of every Workspace, each with the Workspace and the place
     /// it is.
-    /// Desk's desk is one of them, under its own key, while Desk is on.
+    /// Desk's desks are among them, each under its own key, while Desk is on.
     pub(super) fn every_view_layout(&self) -> impl Iterator<Item = (WorkspaceKey, Place, &Layout)> {
         let desk = self
-            .desk_views()
-            .map(|layout| (self.desk_key(), Place::Desk, layout));
+            .every_desk()
+            .map(|(key, layout)| (key, Place::Desk, layout));
         self.workspace_views
             .iter()
             .flat_map(|store| {
@@ -701,12 +701,11 @@ impl Runtime {
             .chain(desk)
     }
 
-    /// Every View of every Workspace, and of Desk's desk while Desk is on.
+    /// Every View of every Workspace, and of Desk's desks while Desk is on.
     pub(super) fn every_view(&self) -> impl Iterator<Item = (WorkspaceKey, &Display)> {
         let desk = self
-            .desk_views()
-            .into_iter()
-            .flat_map(|layout| layout.displays().map(|display| (self.desk_key(), display)));
+            .every_desk()
+            .flat_map(|(key, layout)| layout.displays().map(move |display| (key.clone(), display)));
         self.workspace_views
             .iter()
             .flat_map(|store| {
@@ -882,7 +881,7 @@ impl Runtime {
             if *place != Place::Desk || !self.is_desk_key(key) {
                 return Err(LayoutError::UnknownArea(key.1.clone()));
             }
-            return self.change_desk_views(change);
+            return self.change_desk_views(key, change);
         }
         let now = unix_milliseconds();
         let Some(store) = self.workspace_views.as_mut() else {
@@ -2116,10 +2115,10 @@ impl Runtime {
         }
         let ViewLayoutPayload { workspace, action } = payload;
         let key = (workspace.device_id, workspace.path);
-        // Desk's desk is in front wherever the window drew it; a Workspace's
-        // only while it is the one in front.
+        // Desk's desk the window drew is acted on wherever it is; a
+        // Workspace's only while it is the one in front.
         if self.is_desk_key(&key) {
-            if self.desk_views().is_none() {
+            if !self.desk_views_on() {
                 self.set_error("view_layout.desk_off", "Desk is switched off", false);
                 return true;
             }
@@ -2639,7 +2638,7 @@ impl Runtime {
             (Some(workspace), _) => {
                 let key = (workspace.device_id, workspace.path);
                 if self.is_desk_key(&key) {
-                    if self.desk_views().is_none() {
+                    if !self.desk_views_on() {
                         return Err(browser_refusal("Desk is switched off"));
                     }
                 } else if !self.catalog_has_workspace(&key) {
@@ -2954,7 +2953,7 @@ impl Runtime {
         }
         if self.is_desk_key(&key) {
             return self
-                .change_desk_views(|layout, _| {
+                .change_desk_views(&key, |layout, _| {
                     let display = layout
                         .display_mut(&display_id)
                         .ok_or_else(|| LayoutError::UnknownDisplay(display_id.clone()))?;
@@ -3359,14 +3358,9 @@ impl Runtime {
             })
             .collect();
         let roots = self.checkout_roots();
-        // Desk's desk binds its files first, so no Workspace takes in a
-        // document it shows (PRD desk-own-desk D-11).
-        if let Some(layout) = self.desk_views_mut() {
-            let (changed, stored) = reconcile_desk_layout(layout, &tabs);
-            if changed {
-                self.desk_views_changed(stored);
-            }
-        }
+        // Desk's desks bind their files first, so no Workspace takes in a
+        // document one shows (PRD desk-own-desk D-11).
+        self.change_every_desk(|layout| reconcile_desk_layout(layout, &tabs));
         let store = self.workspace_views.as_ref().expect("checked above");
         let shown = ShownByViews::of(
             self.every_view_layout()
@@ -3494,7 +3488,7 @@ impl Runtime {
                 );
             }
         }
-        if let Some(layout) = self.desk_views() {
+        for (_, layout) in self.every_desk() {
             for display in layout.displays() {
                 if let Some(tab_id) = &display.tab_id {
                     *every_preview.entry(tab_id.clone()).or_insert(true) &= display.preview;

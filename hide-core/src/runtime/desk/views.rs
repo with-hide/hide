@@ -1,26 +1,36 @@
-//! Desk's own desk (PRD desk-own-desk D-01-D-04, D-10-D-13): the View areas
-//! Desk opens files, pages and cards in, the same tree a Workspace's Agent
-//! tab keeps and the same operations on it, but no checkout's.
+//! Desk's own desks (PRD desk-own-desk D-01-D-04, D-10-D-13): the View
+//! areas Desk opens files, pages and cards in, the same tree a Workspace's
+//! Agent tab keeps and the same operations on it, but no checkout's. The
+//! room has one, for what is opened outside any thread, and each Hide Bot
+//! thread has its own, for what its bot, its sessions and the operator opened
+//! in it (operator decision 2026-12-04).
 //!
-//! The tree is kept in Desk's store (`Stored::views`, written off the lock
-//! with the rest of it) and reached by the runtime's View code under its own
-//! key, [`Runtime::desk_key`], whose place is always [`Place::Desk`]: a `view_layout`,
-//! `browser_open` or `browser_state` that names that key acts on Desk's desk,
-//! and the shell reads it from the snapshot's `desk_view`. A file on it names
-//! its checkout (`Display::origin`) and is that checkout's own document,
-//! read, edited and saved as the Workspace's file view does; the core holds
-//! the document while a View of Desk's desk shows it, and no Workspace takes
-//! it in for that (`reconcile_view_displays`). A page is the operator's and
-//! no agent drives it; a card reads its data while it is in front.
+//! The trees are kept in Desk's store (`Stored::views` and
+//! `Stored::thread_views`, written off the lock with the rest of it) and
+//! reached by the runtime's View code each under its own key,
+//! [`Runtime::desk_key`] of its [`DeskSlot`], whose place is always
+//! [`Place::Desk`]: a `view_layout`, `browser_open` or `browser_state` that
+//! names a desk's key acts on that desk. A file on one names its checkout
+//! (`Display::origin`) and is that checkout's own document, read, edited and
+//! saved as the Workspace's file view does; the core holds the document
+//! while a View of a desk shows it, and no Workspace takes it in for that
+//! (`reconcile_view_displays`). A page is the operator's and no agent drives
+//! it; a card reads its data while it is in front.
 //!
-//! Whether the desk is drawn is the window's: the core keeps the tabs, the
-//! areas and each area's tab in front. Desk switched off lets every
-//! document go and keeps the tree, and switched on reads them back.
+//! One desk is in front, as one Workspace is (`desk_front`): the window
+//! names the thread its room shows, and an open names the thread it was
+//! made in. Only the desk in front is in the snapshot's `desk_view`, has its
+//! documents and its card read, and has its tab in front seen; every desk
+//! holds its documents and loads its pages. Whether the desk is drawn is the
+//! window's: the core keeps the tabs, the areas and each area's tab in
+//! front. Desk switched off lets every document go and keeps the trees, and
+//! switched on reads back the front desk's.
 
 use std::collections::HashSet;
 
 use serde::Deserialize;
 
+use crate::desk::{DeskSlot, MAX_THREAD_DESKS, ThreadDesk};
 use crate::model::{BrowserViewInventoryRow, DeskViewSnapshot, DetailItem};
 use crate::runtime::Runtime;
 use crate::runtime::documents::OpenRequestFields;
@@ -28,11 +38,43 @@ use crate::runtime::workspace_view::WorkspaceKey;
 use crate::view_layout::{DisplayKind, Layout, LayoutError, ViewOrigin};
 use crate::workspace_views::Place;
 
-/// The folder Desk's desk is keyed under: Desk's caller name, which no
-/// checkout's absolute path can be on any system. Its device is the core's
-/// own node, where Desk runs; a page a session opened loads on that
-/// session's machine (`Display::origin`).
-pub(in crate::runtime) const DESK_VIEWS_PATH: &str = crate::workspace_control::DESK_CALLER;
+/// `desk_view_open`: what a press in Desk's room opens, and the thread it
+/// was pressed in, whose desk it opens on and brings in front (none: the
+/// room's own).
+#[derive(Debug)]
+pub(in crate::runtime) struct ViewOpen {
+    thread: Option<u64>,
+    open: OpenPayload,
+}
+
+impl<'de> Deserialize<'de> for ViewOpen {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let fields = value
+            .as_object_mut()
+            .ok_or_else(|| D::Error::custom("desk_view_open is an object"))?;
+        let thread = match fields.remove("thread") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(thread) => Some(
+                thread
+                    .as_u64()
+                    .filter(|thread| *thread > 0)
+                    .ok_or_else(|| D::Error::custom("desk_view_open.thread is a thread number"))?,
+            ),
+        };
+        let open = OpenPayload::deserialize(value).map_err(D::Error::custom)?;
+        Ok(Self { thread, open })
+    }
+}
+
+/// `desk_front`: the thread whose desk the window's room shows, none for
+/// the room's own.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::runtime) struct FrontPayload {
+    thread: Option<u64>,
+}
 
 /// `desk_view_open`: what a press in Desk's room opens on Desk's desk, in
 /// front (PRD desk-own-desk B10, B11, B14, B37-B39).
@@ -86,18 +128,32 @@ pub(in crate::runtime) enum OpenPayload {
 }
 
 impl Runtime {
-    /// The key the runtime's View code reaches Desk's desk under.
-    pub(in crate::runtime) fn desk_key(&self) -> WorkspaceKey {
-        (self.node.as_str().to_owned(), DESK_VIEWS_PATH.to_owned())
+    /// The key the runtime's View code reaches the desk `slot` under: the
+    /// core's own node, where Desk runs, and the desk's own folder (a page a
+    /// session opened loads on that session's machine, `Display::origin`).
+    pub(in crate::runtime) fn desk_key(&self, slot: DeskSlot) -> WorkspaceKey {
+        (self.node.as_str().to_owned(), slot.path())
     }
 
-    /// Whether `key` is Desk's desk: Desk's folder on the core's own node,
-    /// the one answer every place that asks reads.
+    /// The desk `key` is, if it is one of Desk's: a desk's folder on the
+    /// core's own node, the one answer every place that asks reads.
+    pub(in crate::runtime) fn desk_slot_of(&self, key: &WorkspaceKey) -> Option<DeskSlot> {
+        (key.0 == self.node.as_str())
+            .then(|| DeskSlot::of_path(&key.1))
+            .flatten()
+    }
+
+    /// Whether `key` is one of Desk's desks.
     pub(in crate::runtime) fn is_desk_key(&self, key: &WorkspaceKey) -> bool {
-        key.1 == DESK_VIEWS_PATH && key.0 == self.node.as_str()
+        self.desk_slot_of(key).is_some()
     }
 
-    /// Whether Desk's desk is in use: Desk installed and on, in a shell
+    /// The key of the desk in front.
+    pub(in crate::runtime) fn front_desk_key(&self) -> WorkspaceKey {
+        self.desk_key(self.desk.front)
+    }
+
+    /// Whether Desk's desks are in use: Desk installed and on, in a shell
     /// that draws View areas.
     pub(in crate::runtime) fn desk_views_on(&self) -> bool {
         self.desk.worker.is_some()
@@ -105,26 +161,61 @@ impl Runtime {
             && self.separate_view_areas()
     }
 
-    /// Desk's desk while it is in use.
-    pub(in crate::runtime) fn desk_views(&self) -> Option<&Layout> {
-        self.desk_views_on().then_some(&self.desk.stored.views)
-    }
-
-    pub(in crate::runtime) fn desk_views_mut(&mut self) -> Option<&mut Layout> {
-        if !self.desk_views_on() {
-            return None;
+    /// The tree of the desk `slot`, in use or not; none for a thread whose
+    /// desk holds no tab.
+    fn desk_layout(&self, slot: DeskSlot) -> Option<&Layout> {
+        match slot {
+            DeskSlot::Room => Some(&self.desk.stored.views),
+            DeskSlot::Thread(thread) => self
+                .desk
+                .stored
+                .thread_views
+                .iter()
+                .find(|desk| desk.thread == thread)
+                .map(|desk| &desk.views),
         }
-        Some(&mut self.desk.stored.views)
     }
 
-    /// Raised on every change of Desk's desk, so the reconcile and the
-    /// browser inventory see it as they see the Workspaces' generation.
+    /// The desk `key` while Desk's desks are in use.
+    pub(in crate::runtime) fn desk_views_at(&self, key: &WorkspaceKey) -> Option<&Layout> {
+        let slot = self.desk_slot_of(key)?;
+        self.desk_views_on()
+            .then(|| self.desk_layout(slot))
+            .flatten()
+    }
+
+    /// The desk in front while Desk's desks are in use; none for a thread
+    /// whose desk holds no tab yet.
+    pub(in crate::runtime) fn desk_views(&self) -> Option<&Layout> {
+        self.desk_views_on()
+            .then(|| self.desk_layout(self.desk.front))
+            .flatten()
+    }
+
+    /// Every desk while Desk's desks are in use, each with its key: the
+    /// room's, then each thread's.
+    pub(in crate::runtime) fn every_desk(&self) -> impl Iterator<Item = (WorkspaceKey, &Layout)> {
+        let on = self.desk_views_on();
+        let room = on.then(|| (self.desk_key(DeskSlot::Room), &self.desk.stored.views));
+        let threads = self
+            .desk
+            .stored
+            .thread_views
+            .iter()
+            .filter(move |_| on)
+            .map(|desk| (self.desk_key(DeskSlot::Thread(desk.thread)), &desk.views));
+        room.into_iter().chain(threads)
+    }
+
+    /// Raised on every change of a desk, and of which one is in front, so
+    /// the reconcile and the browser inventory see it as they see the
+    /// Workspaces' generation.
     pub(in crate::runtime) fn desk_views_generation(&self) -> u64 {
         self.desk.views_generation
     }
 
-    /// Desk's desk changed: counted, and saved when the change is one the
-    /// store keeps (a binding to a document is not).
+    /// A desk changed: counted, and saved when the change is one the store
+    /// keeps (a binding to a document is not).
     pub(in crate::runtime) fn desk_views_changed(&mut self, stored: bool) {
         self.desk.views_generation += 1;
         if stored {
@@ -132,45 +223,272 @@ impl Runtime {
         }
     }
 
-    /// `change_view_layout` on Desk's desk: one change applied whole, or the
-    /// tree as it was and why not.
+    /// `change_view_layout` on the desk `key`: one change applied whole, or
+    /// the tree as it was and why not. A thread's desk is made by its first
+    /// tab and goes with its last; one made past [`MAX_THREAD_DESKS`] takes
+    /// the place of the thread desk changed longest ago.
     pub(in crate::runtime) fn change_desk_views<T>(
         &mut self,
+        key: &WorkspaceKey,
         change: impl FnOnce(&mut Layout, u64) -> Result<(T, bool), LayoutError>,
     ) -> Result<T, LayoutError> {
         let now = crate::runtime::unix_milliseconds();
-        let Some(layout) = self.desk_views_mut() else {
-            return Err(LayoutError::UnknownArea(DESK_VIEWS_PATH.to_owned()));
+        let (Some(slot), true) = (self.desk_slot_of(key), self.desk_views_on()) else {
+            return Err(LayoutError::UnknownArea(key.1.clone()));
         };
+        let thread = slot.thread();
+        // A desk is made only for a thread that is there.
+        if let Some(thread) = thread
+            && self.desk.threads.line(thread).is_none()
+        {
+            return Err(LayoutError::UnknownArea(key.1.clone()));
+        }
+        let made = thread.is_some_and(|thread| {
+            let desks = &mut self.desk.stored.thread_views;
+            let new = !desks.iter().any(|desk| desk.thread == thread);
+            if new {
+                desks.push(ThreadDesk {
+                    thread,
+                    used_ms: now,
+                    views: Layout::default(),
+                });
+            }
+            new
+        });
+        let layout = self.desk_layout_mut(slot).expect("made above");
         let before = layout.clone();
         let stamp = layout.next_stamp(now);
-        let (value, changed) = match change(layout, stamp) {
-            Ok(done) => done,
+        let outcome = match change(layout, stamp) {
+            Ok((value, true)) => Ok(value),
+            Ok((value, false)) => {
+                *layout = before;
+                self.drop_empty_thread_desk(slot, made);
+                return Ok(value);
+            }
             Err(error) => {
                 *layout = before;
+                self.drop_empty_thread_desk(slot, made);
                 return Err(error);
             }
         };
-        if !changed {
-            *layout = before;
-            return Ok(value);
+        if let Some(thread) = thread {
+            // The list is kept in the order the desks changed, the one
+            // changed last at the end.
+            let desks = &mut self.desk.stored.thread_views;
+            if let Some(at) = desks.iter().position(|desk| desk.thread == thread) {
+                let mut desk = desks.remove(at);
+                desk.used_ms = now;
+                desks.push(desk);
+            }
+            if !self.drop_empty_thread_desk(slot, false) && made {
+                self.hold_thread_desks(thread);
+            }
         }
         self.desk_views_changed(true);
-        Ok(value)
+        outcome
     }
 
-    /// Whether a View of Desk's desk shows the document of editor tab
-    /// `tab_id`: the core holds it for that, and no Workspace takes it in.
+    fn desk_layout_mut(&mut self, slot: DeskSlot) -> Option<&mut Layout> {
+        match slot {
+            DeskSlot::Room => Some(&mut self.desk.stored.views),
+            DeskSlot::Thread(thread) => self
+                .desk
+                .stored
+                .thread_views
+                .iter_mut()
+                .find(|desk| desk.thread == thread)
+                .map(|desk| &mut desk.views),
+        }
+    }
+
+    /// A thread's desk left with no tab goes: only a desk holding a tab is
+    /// kept. `quiet` for one this change made, which was never a desk.
+    /// Whether it went.
+    fn drop_empty_thread_desk(&mut self, slot: DeskSlot, quiet: bool) -> bool {
+        let DeskSlot::Thread(thread) = slot else {
+            return false;
+        };
+        let desks = &mut self.desk.stored.thread_views;
+        let before = desks.len();
+        desks.retain(|desk| desk.thread != thread || desk.views.display_count() > 0);
+        let gone = desks.len() < before;
+        if gone {
+            self.desk.opened_on.remove(&slot);
+            if !quiet {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk",
+                    "kind": "desk_views.thread_desk_emptied",
+                    "thread": thread,
+                }));
+            }
+        }
+        gone
+    }
+
+    /// Past [`MAX_THREAD_DESKS`], the thread desks changed longest ago go,
+    /// the first of the list, never `keep`'s, which just took its first tab,
+    /// nor the one in front: their documents are let go as Desk switched off
+    /// lets them go and their pages close (engineering principle 15).
+    fn hold_thread_desks(&mut self, keep: u64) {
+        while self.desk.stored.thread_views.len() > MAX_THREAD_DESKS {
+            let front = self.desk.front.thread();
+            let Some(oldest) = self
+                .desk
+                .stored
+                .thread_views
+                .iter()
+                .find(|desk| desk.thread != keep && Some(desk.thread) != front)
+                .map(|desk| desk.thread)
+            else {
+                return;
+            };
+            self.remove_thread_desk(oldest, "desk_views.thread_desk_dropped");
+        }
+    }
+
+    /// The desks of threads that left (deleted, their bot deleted, swept
+    /// past the cap of threads) go with them, and the room's desk is in
+    /// front where one of them was. With a thread index this build could
+    /// not read, no thread is known to have left. Whether one went.
+    pub(in crate::runtime) fn drop_left_thread_desks(&mut self) -> bool {
+        if self.desk.threads.unreadable() {
+            return false;
+        }
+        let left: Vec<u64> = self
+            .desk
+            .stored
+            .thread_views
+            .iter()
+            .map(|desk| desk.thread)
+            .filter(|thread| self.desk.threads.line(*thread).is_none())
+            .collect();
+        if let Some(front) = self.desk.front.thread()
+            && self.desk.threads.line(front).is_none()
+        {
+            self.desk.front = DeskSlot::Room;
+            self.desk.views_generation += 1;
+        }
+        for thread in &left {
+            self.remove_thread_desk(*thread, "desk_views.thread_desk_left");
+        }
+        if !left.is_empty() {
+            self.desk_views_changed(true);
+        }
+        !left.is_empty()
+    }
+
+    /// Thread `thread`'s desk goes: its tabs close, a document no other View
+    /// shows and that holds no unsaved work is let go, and the desktop host
+    /// closes its pages once the inventory no longer lists them.
+    fn remove_thread_desk(&mut self, thread: u64, kind: &'static str) {
+        let desks = &mut self.desk.stored.thread_views;
+        let Some(at) = desks.iter().position(|desk| desk.thread == thread) else {
+            return;
+        };
+        let mut desk = desks.remove(at);
+        self.desk.opened_on.remove(&DeskSlot::Thread(thread));
+        let tabs: Vec<String> = desk
+            .views
+            .displays_mut()
+            .into_iter()
+            .filter_map(|display| display.tab_id.take())
+            .collect();
+        let tab_count = desk.views.display_count();
+        let released = self.release_desk_documents(tabs);
+        self.desk.views_generation += 1;
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": kind,
+            "thread": thread,
+            "tabs": tab_count,
+            "documents": released,
+        }));
+    }
+
+    /// Lets go of the documents of `tabs`, which a desk no longer shows,
+    /// unless another View shows one or it holds unsaved work, which its
+    /// checkout then takes in as any document no View shows. How many went.
+    fn release_desk_documents(&mut self, tabs: Vec<String>) -> usize {
+        let mut released = 0;
+        for tab_id in tabs {
+            let shown = self
+                .every_view()
+                .any(|(_, display)| display.tab_id.as_deref() == Some(tab_id.as_str()));
+            if shown || self.document_kept(&tab_id) {
+                continue;
+            }
+            if self.close_file_tab_now(&tab_id) {
+                released += 1;
+            }
+        }
+        released
+    }
+
+    /// Applies `change` to every desk in use, as the View reconcile does to
+    /// every Workspace's (`changed`, `stored`); a thread's desk it leaves
+    /// with no tab goes.
+    pub(in crate::runtime) fn change_every_desk(
+        &mut self,
+        mut change: impl FnMut(&mut Layout) -> (bool, bool),
+    ) {
+        if !self.desk_views_on() {
+            return;
+        }
+        let (mut changed, mut stored) = change(&mut self.desk.stored.views);
+        let mut emptied = Vec::new();
+        for desk in &mut self.desk.stored.thread_views {
+            let (moved, keeps) = change(&mut desk.views);
+            changed |= moved;
+            stored |= keeps;
+            if desk.views.display_count() == 0 {
+                emptied.push(DeskSlot::Thread(desk.thread));
+            }
+        }
+        for slot in emptied {
+            self.drop_empty_thread_desk(slot, false);
+        }
+        if changed {
+            self.desk_views_changed(stored);
+        }
+    }
+
+    /// `desk_front`: the window's room shows `thread`'s desk, or the room's
+    /// own. Returns whether the snapshot changed.
+    pub(in crate::runtime) fn desk_front(&mut self, payload: FrontPayload) -> bool {
+        let slot = DeskSlot::of_thread(payload.thread);
+        self.set_front_desk(slot)
+    }
+
+    /// Brings the desk `slot` in front, a thread that has left refused, and
+    /// reads back the files on it. Whether it moved.
+    fn set_front_desk(&mut self, slot: DeskSlot) -> bool {
+        if let Some(thread) = slot.thread()
+            && self.desk.threads.line(thread).is_none()
+        {
+            return super::refused("desk_front_thread_unknown");
+        }
+        if self.desk.front == slot {
+            return false;
+        }
+        self.desk.front = slot;
+        self.desk.views_generation += 1;
+        self.restore_desk_views();
+        true
+    }
+
+    /// Whether a View of one of Desk's desks shows the document of editor
+    /// tab `tab_id`: the core holds it for that, and no Workspace takes it
+    /// in.
     pub(in crate::runtime) fn desk_holds_tab(&self, tab_id: &str) -> bool {
-        self.desk_views().is_some_and(|layout| {
+        self.every_desk().any(|(_, layout)| {
             layout
                 .displays()
                 .any(|display| display.tab_id.as_deref() == Some(tab_id))
         })
     }
 
-    /// The checkout a document opened at `key` is of, when `key` is Desk's
-    /// desk: a View there names it.
+    /// The checkout a document opened at `key` is of, when `key` is one of
+    /// Desk's desks: a View there names it.
     pub(in crate::runtime) fn desk_origin(
         &self,
         key: &WorkspaceKey,
@@ -196,12 +514,17 @@ impl Runtime {
             .map(|(device_id, path)| ViewOrigin { device_id, path })
     }
 
-    /// `desk_view_open`. Returns whether the snapshot changed.
-    pub(in crate::runtime) fn desk_view_open(&mut self, payload: OpenPayload) -> bool {
+    /// `desk_view_open`: the desk of the thread it was pressed in comes in
+    /// front, and the open lands on it. Returns whether the snapshot changed.
+    pub(in crate::runtime) fn desk_view_open(&mut self, payload: ViewOpen) -> bool {
         if !self.separate_view_areas() {
             return super::refused("desk_views_unsupported");
         }
-        match payload {
+        let slot = DeskSlot::of_thread(payload.thread);
+        if self.desk.front != slot && !self.set_front_desk(slot) {
+            return false;
+        }
+        match payload.open {
             OpenPayload::File {
                 workspace_id,
                 checkout_id,
@@ -231,7 +554,9 @@ impl Runtime {
                 // A refusal sets the error the window shows, a change too.
                 true
             }
-            OpenPayload::Card { card } => self.open_card_on(&self.desk_key(), &Place::Desk, card),
+            OpenPayload::Card { card } => {
+                self.open_card_on(&self.front_desk_key(), &Place::Desk, card)
+            }
             OpenPayload::Output {
                 device_id,
                 checkout,
@@ -242,7 +567,7 @@ impl Runtime {
     }
 
     /// The HTML file `path` of the checkout `workspace_id`/`checkout_id` as a
-    /// page of Desk's desk, in front: the page at the file's `file:` address
+    /// page of the desk in front, in front: the page at the file's `file:` address
     /// (`hide_platform::path::to_file_url`, the one spelling a terminal's
     /// click on it opens), loading from that checkout on its machine. `named`
     /// is the machine the event named, none or empty for this one: hided
@@ -289,16 +614,16 @@ impl Runtime {
         let url = hide_platform::path::to_file_url(path, "");
         let page = self.desk_open_page(
             &url,
-            ViewOrigin {
+            Some(ViewOrigin {
                 device_id,
                 path: checkout,
-            },
+            }),
         );
         self.desk_open_receipt(request_id, page);
     }
 
-    /// A file of the checkout `workspace_id`/`checkout_id` in front of Desk's
-    /// desk, as the Workspace's file view opens one (B14, B37, B38). Returns
+    /// A file of the checkout `workspace_id`/`checkout_id` in front of the
+    /// desk in front, as the Workspace's file view opens one (B14, B37, B38). Returns
     /// whether the file was placed or its read began; a refusal (the checkout
     /// gone, no room, an unreadable file) is the error the window shows.
     pub(in crate::runtime) fn desk_open_file(
@@ -318,7 +643,7 @@ impl Runtime {
             return false;
         }
         let placed = self.open_file_in_view(
-            &self.desk_key(),
+            &self.front_desk_key(),
             workspace_id,
             checkout_id,
             path,
@@ -337,18 +662,19 @@ impl Runtime {
     }
 
     /// Desk's agent's `hide file open`: the file its host already read, put
-    /// in front of Desk's desk now through the tab a pane's open takes
-    /// (`read_file_tab`), so the View it lands in is known here and can
-    /// carry who opened it. The View's id, or `None` when the open was
-    /// refused.
+    /// in front of the desk `key` (its thread's) now through the tab a
+    /// pane's open takes (`read_file_tab`), so the View it lands in is known
+    /// here and can carry who opened it. The View's id, or `None` when the
+    /// open was refused.
     pub(in crate::runtime) fn desk_open_read_file(
         &mut self,
+        key: &WorkspaceKey,
         workspace_id: &str,
         checkout_id: &str,
         material: crate::workspace_control::ActionMaterial,
     ) -> Option<String> {
         let path = material.path;
-        let key = self.desk_key();
+        let key = key.clone();
         let origin = self.desk_origin(&key, workspace_id, checkout_id);
         // Room first, as a pane's open asks it before its tab exists: a
         // refused open leaves no tab behind for a Workspace to take in (B15).
@@ -396,28 +722,29 @@ impl Runtime {
         view
     }
 
-    /// A View a session opened, as a tab of Desk's desk (D-12): a file of
-    /// its checkout, a page at its address as a new page of Desk's that loads
-    /// on the session's machine, a card as itself; a diff shows its file,
-    /// since Desk's desk has no diff tab. The session's View stays where it
-    /// is, and is seen once it opened here (B25, B34); one that did not open
-    /// stays to look at.
+    /// A View a session opened, as a tab of the desk in front (D-12): a file
+    /// of its checkout, a page at its address as a new page of Desk's that
+    /// loads on the session's machine, a card as itself; a diff shows its
+    /// file, since Desk's desk has no diff tab. The session's View stays
+    /// where it is, and is seen once it opened here (B25, B34); one that did
+    /// not open stays to look at. A View of another of Desk's desks opens as
+    /// one of a session's does, from the checkout it names.
     fn desk_open_output(
         &mut self,
         key: WorkspaceKey,
         id: &str,
         request_id: Option<String>,
     ) -> bool {
-        let desk = self.desk_key();
+        let desk = self.front_desk_key();
         let Some(display) = self.view_display(&key, id).cloned() else {
             self.desk_open_receipt(request_id, Err("desk_output_gone"));
             return super::refused("desk_output_gone");
         };
-        // A View already on Desk's desk (one Desk's agent opened, listed in
-        // 한눈에) comes in front where it is, and is seen.
-        if self.is_desk_key(&key) {
+        // A View already on the desk in front (one Desk's agent opened,
+        // listed in 한눈에) comes in front where it is, and is seen.
+        if key == desk {
             let focused =
-                self.change_desk_views(|layout, stamp| Ok(((), layout.focus(id, stamp)?)));
+                self.change_desk_views(&desk, |layout, stamp| Ok(((), layout.focus(id, stamp)?)));
             if let Err(error) = &focused {
                 crate::diagnostic!(serde_json::json!({
                     "component": "desk",
@@ -434,7 +761,7 @@ impl Runtime {
         }
         let opened = match display.kind {
             DisplayKind::File | DisplayKind::Diff => {
-                match self.display_source(&key, &display.path) {
+                match self.display_source_of(&key, &display) {
                     Some((workspace_id, checkout_id)) => {
                         let opened = self.desk_open_file(
                             &workspace_id,
@@ -480,9 +807,15 @@ impl Runtime {
                     .url
                     .clone()
                     .unwrap_or_else(|| crate::view_layout::BLANK_PAGE.to_owned());
-                let origin = ViewOrigin {
-                    device_id: key.0.clone(),
-                    path: key.1.clone(),
+                // A page of another desk loads from the checkout it names,
+                // or from none when Desk opened it itself.
+                let origin = if self.is_desk_key(&key) {
+                    display.origin.clone()
+                } else {
+                    Some(ViewOrigin {
+                        device_id: key.0.clone(),
+                        path: key.1.clone(),
+                    })
                 };
                 let page = self.desk_open_page(&url, origin);
                 let opened = page.is_ok();
@@ -525,8 +858,8 @@ impl Runtime {
         true
     }
 
-    /// The receipt of an output open that named itself: the display of
-    /// Desk's desk it placed, or why not. `None` writes nothing.
+    /// The receipt of an output open that named itself: the display of the
+    /// desk in front it placed, or why not. `None` writes nothing.
     fn desk_open_receipt(
         &mut self,
         request_id: Option<String>,
@@ -535,7 +868,7 @@ impl Runtime {
         let Some(request_id) = request_id else {
             return;
         };
-        let desk = self.desk_key();
+        let desk = self.front_desk_key();
         let outcome = outcome
             .map(|display_id| (desk, display_id))
             .map_err(|kind| crate::runtime::view_areas::LayoutRefusal {
@@ -545,11 +878,16 @@ impl Runtime {
         self.record_open_receipt(request_id, outcome);
     }
 
-    /// A new page of Desk's at `url` from the checkout `origin`, or the page
-    /// Desk's desk holds at it from there brought in front and loaded again.
-    /// Its display, or why it was refused, a refusal being the window's error.
-    fn desk_open_page(&mut self, url: &str, origin: ViewOrigin) -> Result<String, &'static str> {
-        let opened = self.open_browser_at(url, self.desk_key(), Some(origin));
+    /// A new page of Desk's at `url` from the checkout `origin` (none for
+    /// one Desk opened itself), or the page the desk in front holds at it
+    /// from there brought in front and loaded again. Its display, or why it
+    /// was refused, a refusal being the window's error.
+    fn desk_open_page(
+        &mut self,
+        url: &str,
+        origin: Option<ViewOrigin>,
+    ) -> Result<String, &'static str> {
+        let opened = self.open_browser_at(url, self.front_desk_key(), origin);
         if let Err(kind) = &opened {
             crate::diagnostic!(serde_json::json!({
                 "component": "desk",
@@ -561,9 +899,9 @@ impl Runtime {
     }
 
     /// Desk was switched on or off (B33): off lets every document of Desk's
-    /// desk go, unless a Workspace's View shows it or it holds unsaved work,
+    /// desks go, unless a Workspace's View shows it or it holds unsaved work,
     /// which its checkout then takes in as any document no View shows; the
-    /// tree stays. On reads them back.
+    /// trees stay. On reads back the front desk's.
     pub(in crate::runtime) fn desk_views_switched(&mut self, on: bool) {
         self.desk.views_read.clear();
         self.desk.views_generation += 1;
@@ -571,26 +909,13 @@ impl Runtime {
             self.restore_desk_views();
             return;
         }
-        let tabs: Vec<String> = self
-            .desk
-            .stored
-            .views
-            .displays_mut()
-            .into_iter()
+        let stored = &mut self.desk.stored;
+        let tabs: Vec<String> = std::iter::once(&mut stored.views)
+            .chain(stored.thread_views.iter_mut().map(|desk| &mut desk.views))
+            .flat_map(|layout| layout.displays_mut())
             .filter_map(|display| display.tab_id.take())
             .collect();
-        let mut released = 0;
-        for tab_id in tabs {
-            let shown = self
-                .every_view()
-                .any(|(_, display)| display.tab_id.as_deref() == Some(tab_id.as_str()));
-            if shown || self.document_kept(&tab_id) {
-                continue;
-            }
-            if self.close_file_tab_now(&tab_id) {
-                released += 1;
-            }
-        }
+        let released = self.release_desk_documents(tabs);
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
             "kind": "desk_views.released",
@@ -598,9 +923,10 @@ impl Runtime {
         }));
     }
 
-    /// Reads back the documents of Desk's desk whose checkout can be read
-    /// now, once per file while Desk is on (B8, B41): after a restart, after
-    /// Desk is switched on, and as each device's checkouts become readable.
+    /// Reads back the documents of the desk in front whose checkout can be
+    /// read now, once per file while Desk is on (B8, B41): after a restart,
+    /// after Desk is switched on, as each device's checkouts become readable,
+    /// and when another desk comes in front.
     /// Nothing takes the screen: each View binds to its document when it
     /// lands. Returns whether a read began.
     pub(in crate::runtime) fn restore_desk_views(&mut self) -> bool {
@@ -664,34 +990,36 @@ impl Runtime {
         began
     }
 
-    /// The pages of Desk's desk, for the desktop host's inventory: held on
-    /// Desk's own desk, loaded while hidden as any desk's page is.
+    /// The pages of Desk's desks, for the desktop host's inventory: each
+    /// held on its own desk, loaded while hidden as any desk's page is, so a
+    /// thread's pages are as they were when its desk comes in front again.
     pub(in crate::runtime) fn desk_browser_inventory(&self) -> Vec<BrowserViewInventoryRow> {
-        let Some(layout) = self.desk_views() else {
-            return Vec::new();
-        };
-        layout
-            .areas()
-            .into_iter()
-            .flat_map(|area| {
-                area.displays
-                    .iter()
-                    .filter(|display| display.kind == DisplayKind::Browser)
-                    .map(|display| BrowserViewInventoryRow {
-                        device_id: self.node.as_str().to_owned(),
-                        path: DESK_VIEWS_PATH.to_owned(),
-                        area_id: area.id.clone(),
-                        view_id: display.id.clone(),
-                        tray: Some(DESK_VIEWS_PATH.to_owned()),
-                        url: display.url.clone(),
-                        load: display.load,
+        self.every_desk()
+            .flat_map(|((device_id, path), layout)| {
+                layout
+                    .areas()
+                    .into_iter()
+                    .flat_map(|area| {
+                        area.displays
+                            .iter()
+                            .filter(|display| display.kind == DisplayKind::Browser)
+                            .map(|display| BrowserViewInventoryRow {
+                                device_id: device_id.clone(),
+                                path: path.clone(),
+                                area_id: area.id.clone(),
+                                view_id: display.id.clone(),
+                                tray: Some(path.clone()),
+                                url: display.url.clone(),
+                                load: display.load,
+                            })
                     })
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
 
-    /// The documents in front of Desk's desk's areas, which the snapshot's
-    /// `documents` section carries beside the front Workspace's.
+    /// The documents in front of the front desk's areas, which the
+    /// snapshot's `documents` section carries beside the front Workspace's.
     pub(in crate::runtime) fn desk_front_documents(&self) -> Vec<String> {
         let Some(layout) = self.desk_views() else {
             return Vec::new();
@@ -709,7 +1037,7 @@ impl Runtime {
             .collect()
     }
 
-    /// The card in front of Desk's desk's area in use, read while it is
+    /// The card in front of the front desk's area in use, read while it is
     /// there (B4).
     pub(in crate::runtime) fn desk_front_card(&self) -> Option<&DetailItem> {
         let layout = self.desk_views()?;
@@ -720,19 +1048,30 @@ impl Runtime {
     /// The snapshot's `desk_view`, built on every snapshot read as the front
     /// Workspace's is: absent while Desk's desk is not in use.
     pub(in crate::runtime) fn publish_desk_view(&mut self) {
-        let published = self.desk_views().map(|layout| DeskViewSnapshot {
-            device_id: self.node.as_str().to_owned(),
-            path: DESK_VIEWS_PATH.to_owned(),
-            layout: self.view_layout_snapshot(&self.desk_key(), layout),
-            opened: self.desk.views_opened,
+        let published = self.desk_views_on().then(|| {
+            let slot = self.desk.front;
+            let key = self.desk_key(slot);
+            // A thread whose desk holds no tab yet is an empty desk in front.
+            let empty = Layout::default();
+            let layout = self.desk_layout(slot).unwrap_or(&empty);
+            DeskViewSnapshot {
+                device_id: key.0.clone(),
+                path: key.1.clone(),
+                thread: slot.thread(),
+                layout: self.view_layout_snapshot(&key, layout),
+                opened: self.desk.opened_on.get(&slot).copied().unwrap_or(0),
+            }
         });
         self.snapshot.desk_view = published;
     }
 
-    /// Desk's agent's `hide file open` placed a file (B35): the window that
-    /// shows Desk shows the desk for it, by this count moving.
-    pub(in crate::runtime) fn note_desk_agent_open(&mut self) {
+    /// Desk's agent's `hide file open` placed a file on the desk `slot`
+    /// (B35): the window that shows that desk shows it, by its number
+    /// moving. The open's number.
+    pub(in crate::runtime) fn note_desk_agent_open(&mut self, slot: DeskSlot) -> u64 {
         self.desk.views_opened += 1;
+        self.desk.opened_on.insert(slot, self.desk.views_opened);
+        self.desk.views_opened
     }
 
     /// The checkout Desk's Explorer changes: the registered checkout at
@@ -761,6 +1100,12 @@ impl Runtime {
                         desk: true,
                     })
             })
+    }
+
+    /// The room's desk to arrange as a stored one would be, for a test.
+    #[cfg(test)]
+    pub(in crate::runtime) fn room_desk_for_test(&mut self) -> &mut Layout {
+        &mut self.desk.stored.views
     }
 
     /// Desk's store as it stands, for a test of what is saved.
