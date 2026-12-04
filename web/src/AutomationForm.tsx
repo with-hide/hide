@@ -83,6 +83,31 @@ export function AutomationForm({ section, automation, example = null, bot = null
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [sending, setSending] = useState(false);
   const [touched, setTouched] = useState({ name: false, task: false });
+  // A field left by a press (a pointer down on 봇, 만들기, ...) gets its red line once that press has landed: drawn at the
+  // press, the line moves what is below the field, and the press's release lands on something else (PRD bot-automation e2e).
+  const pressing = useRef(false);
+  useEffect(() => {
+    const down = () => {
+      pressing.current = true;
+    };
+    const up = () => {
+      pressing.current = false;
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
+  const leave = (name: "name" | "task") => () => {
+    const mark = () => setTouched((now) => (now[name] ? now : { ...now, [name]: true }));
+    if (!pressing.current) return mark();
+    // The click ends the press; one that never comes (the pointer slid off) leaves the line to the next leave or click.
+    window.addEventListener("click", mark, { once: true });
+  };
   // An answer that lands after the form closed (cancel, back, another screen) moves nothing (B8).
   const open = useRef(true);
   useEffect(() => {
@@ -166,7 +191,7 @@ export function AutomationForm({ section, automation, example = null, bot = null
       >
         <div className="grid max-w-(--size-mission-panel-words) grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-lg gap-y-md">
           <Field label={t("automationScreen.form.name")} htmlFor="automation-name">
-            <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={() => setTouched((now) => ({ ...now, name: true }))} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
+            <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={leave("name")} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
             {field("name")}
           </Field>
           {runners ? (
@@ -183,7 +208,7 @@ export function AutomationForm({ section, automation, example = null, bot = null
             </Field>
           ) : null}
           <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">
-            <Textarea id="automation-task" rows={4} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={() => setTouched((now) => ({ ...now, task: true }))} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
+            <Textarea id="automation-task" rows={4} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={leave("task")} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
             {field("task")}
           </Field>
           {draft.runner === "agent" ? (<>

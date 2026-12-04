@@ -157,3 +157,52 @@ it("offers 봇 while Hide Bot is on and swaps the agent's fields for the bot's",
     useShellStore.setState(saved, true);
   }
 });
+
+it("draws an empty name's red line when the name is left, after the press that left it has landed on 봇", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const saved = useShellStore.getState();
+  const desk = {
+    settings: { enabled: true },
+    selection: { agent: "claude", model: null, effort: null },
+    agents: [{ id: "claude", label: "Claude", models: [], efforts: [] }],
+    bots: [{ id: "b1", name: "아침 정리", agent: null, model: null, effort: null, project: null }],
+  };
+  const line = () => container.querySelector('[data-automation-refusal-field="name"]');
+  try {
+    await act(async () => {
+      useShellStore.setState({ connection: "live", rest: {}, desk } as never);
+      root.render(<TooltipProvider><AutomationForm section={{ items: [], unseen: 0 }} automation={null} actions={createActions(() => true)} /></TooltipProvider>);
+    });
+    await answer();
+    const name = container.querySelector<HTMLInputElement>('[data-automation-field="name"]')!;
+    const bot = container.querySelector<HTMLButtonElement>('[data-automation-runner="bot"]')!;
+    // A press on 봇 takes the focus from the empty name: no line yet, so nothing under the pointer moves.
+    await act(async () => {
+      name.focus();
+      window.dispatchEvent(new Event("pointerdown"));
+      name.blur();
+    });
+    expect(line()).toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerup"));
+      bot.click();
+    });
+    expect(bot.getAttribute("aria-checked")).toBe("true");
+    expect(line()?.getAttribute("data-automation-refusal")).toBe("automation_name_missing");
+    // Left by the keyboard, the line comes at once.
+    const task = container.querySelector<HTMLTextAreaElement>('[data-automation-field="task"]')!;
+    await act(async () => {
+      task.focus();
+      task.blur();
+    });
+    expect(container.querySelector('[data-automation-refusal-field="task"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
