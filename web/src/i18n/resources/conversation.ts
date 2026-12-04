@@ -1,8 +1,8 @@
 import type { Catalog, Catalogs } from "../schema";
 
 // A conversation's rows (mockup v3 sections 1-5), which a session beside Desk, the pane conversation mode, Desk's own
-// conversation and the phone share: a run's gray line, a letter's band, a question line and where background work
-// ended.
+// conversation and the phone share: a run's gray line, a letter's band, a question line, where background work
+// ended and where the agent compacted its conversation.
 export const conversationEnglish = {
   "conversation.run.commands_one": "Ran {{count}} command",
   "conversation.run.commands_other": "Ran {{count}} commands",
@@ -49,6 +49,7 @@ export const conversationEnglish = {
   "conversation.end.done": "Ended",
   "conversation.end.stopped": "Stopped",
   "conversation.end.exited": "Exited",
+  "conversation.compacted": "Conversation summarized",
   "conversation.end.reason.interrupted": "interrupted",
   "conversation.end.reason.error": "error",
   "conversation.end.reason.limit": "usage limit",
@@ -100,6 +101,7 @@ const ko: Catalog<typeof conversationEnglish> = {
   "conversation.end.done": "끝남",
   "conversation.end.stopped": "멈춤",
   "conversation.end.exited": "종료됨",
+  "conversation.compacted": "대화를 요약함",
   "conversation.end.reason.interrupted": "중단됨",
   "conversation.end.reason.error": "오류",
   "conversation.end.reason.limit": "사용 한도",
@@ -151,6 +153,7 @@ const zh: Catalog<typeof conversationEnglish> = {
   "conversation.end.done": "已结束",
   "conversation.end.stopped": "已停止",
   "conversation.end.exited": "已退出",
+  "conversation.compacted": "已总结对话",
   "conversation.end.reason.interrupted": "已中断",
   "conversation.end.reason.error": "出错",
   "conversation.end.reason.limit": "用量上限",
@@ -202,6 +205,7 @@ const ja: Catalog<typeof conversationEnglish> = {
   "conversation.end.done": "完了",
   "conversation.end.stopped": "停止",
   "conversation.end.exited": "終了",
+  "conversation.compacted": "会話を要約",
   "conversation.end.reason.interrupted": "中断",
   "conversation.end.reason.error": "エラー",
   "conversation.end.reason.limit": "使用上限",

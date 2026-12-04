@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
-import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
+import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { splitQuote } from "../../deskQuote";
@@ -33,6 +33,7 @@ import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
+import { CompactionLine } from "../conversation/compaction-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
@@ -614,7 +615,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
  * The answer being written (`desk_live`): its words, what it did so far besides them, and the sessions and missions
  * its words name so far.
  */
-export type DeskLiveAnswer = { text: string; lines: readonly DeskTurnLine[]; cut: number; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[] };
+export type DeskLiveAnswer = { text: string; lines: readonly DeskTurnLine[]; cut: number; compactions?: readonly DeskCompaction[]; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[] };
 
 type RowContext = {
   jobs: Readonly<Record<string, DeskJob>>;
@@ -734,7 +735,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const chips = useSameList(live?.mentions ?? NO_CHIPS, (chip) => `${chip.pane_id} ${chip.name}`);
   const liveMentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
   const liveMissions = useSameList(live?.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
-  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false } : null), [live, liveMentions, liveMissions]);
+  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, compactions: live.compactions ?? [], thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false } : null), [live, liveMentions, liveMissions]);
   const footed = working !== null;
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
@@ -762,8 +763,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const writer = bot ?? { face: HIDE_FACE, name: t("desk.name"), agent: null };
   const replyOf = useMemo(() => new Map<string, Extract<DeskItem, { kind: "reply" }>>(items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, item] as const] : []))), [items]);
   // Each row's writer: mine, or the bot's with the agent it answered on; an answer's calls, sessions, letters, cards
-  // and notices stand in the bot's message, and a model change is a line between messages.
+  // and notices stand in the bot's message, and a model change and where the agent compacted are lines between messages.
   const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null }) | null => {
+    if (row.kind === "compaction") return null;
     if (row.kind !== "item") {
       const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
       const reply = replyOf.get(turn);
@@ -898,6 +900,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
               </div>
             );
           })
+          : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
           : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
           : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
         return (

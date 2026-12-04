@@ -31,6 +31,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `foot:${row.live?.id ?? "-"}`;
       case "background":
         return `background:${row.line.end.kind}:${row.line.end.result}${row.open ? ":open" : ""}`;
+      case "compaction":
+        return `compaction:${row.line.atMs ?? "-"}`;
       default:
         return row.kind;
     }
@@ -265,5 +267,29 @@ describe("where background work ended (the background end mockup, option A)", ()
     const updates = [started, ended({ call: "c1" }), say("agent_message_chunk", "다음")];
     const key = rowsOf(updates).find((row) => row.kind === "background")!.key;
     expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))).toContain("background:command:failed:open");
+  });
+});
+
+describe("where the agent compacted its conversation (operator 2026-12-04)", () => {
+  const compacted = (at: number): AcpSessionUpdate => ({ sessionUpdate: "tool_call_update", toolCallId: `compaction:${at}`, _meta: { hide: { at_ms: at, compaction: true } } });
+  const before = [say("user_message_chunk", "로그인 고쳐 줘"), run("c1", "pnpm test"), say("agent_message_chunk", "테스트가 실패해요.")];
+
+  it("draws one divider where it compacted, after the messages it kept as they were and never counted in a run", () => {
+    const rows = rowsOf([...before, compacted(5_000), run("c2", "pnpm test"), say("agent_message_chunk", "고쳤어요.")]);
+    expect(shape(rows)).toEqual(["user:로그인 고쳐 줘", "run:c1", "text:테스트가 실패해요.", "compaction:5000", "run:c2", "text:고쳤어요."]);
+    expect(shape(rows).slice(0, 3)).toEqual(shape(rowsOf(before)));
+  });
+
+  it("keeps its key when the page before it is read", () => {
+    const page = [...before, compacted(5_000)];
+    const ids = ["r@9:0", "r@9:1", "r@9:2", "r@9:3"];
+    const key = (updates: AcpSessionUpdate[], named: string[]) => conversationRows(conversationTurns(threadLines(updates, {}, undefined, named)), { working: false, open: new Set(), handed: false, foot: false }).find((row) => row.kind === "compaction")!.key;
+    expect(key([say("user_message_chunk", "옛 요청"), ...page], ["r@0:0", ...ids])).toBe(key(page, ids));
+  });
+
+  it("is an update of no call, so a screen that does not know the mark draws nothing more for it", () => {
+    // An older window or phone reads the update without the mark's meaning: an update of a call it never saw.
+    const unknown: AcpSessionUpdate = { sessionUpdate: "tool_call_update", toolCallId: "compaction:5000", _meta: { hide: { at_ms: 5_000 } } };
+    expect(threadLines([...before, unknown])).toEqual(threadLines(before));
   });
 });

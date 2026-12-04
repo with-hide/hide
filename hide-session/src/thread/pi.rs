@@ -34,6 +34,11 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         }
         return;
     }
+    // Where Pi or omp compacted; its summary stays out.
+    if crate::native_file::pi_compaction(record) {
+        thread.compacted();
+        return;
+    }
     // A change of the model or the thinking level is written when it is
     // made, before any reply runs with it.
     match record["type"].as_str() {

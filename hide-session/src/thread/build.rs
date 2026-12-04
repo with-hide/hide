@@ -434,6 +434,30 @@ impl Thread {
         ));
     }
 
+    /// Where the agent compacted its conversation: one `tool_call_update` of
+    /// its own, `compaction:<at_ms>` (`compaction` for a record with no
+    /// time), marked `_meta.hide.compaction` with when the record wrote it,
+    /// at the record that says it compacted; the id stays the same however
+    /// often the record is read, so one who keeps the mark keeps it once. It carries no
+    /// summary and changes nothing before it. A screen draws it as a divider
+    /// between messages; one that does not know the mark draws nothing for an
+    /// update of a call it never saw. Only the converters of a format whose
+    /// record marks its compaction send it.
+    pub fn compacted(&mut self) {
+        let id = match self.at_ms {
+            Some(at) => format!("compaction:{at}"),
+            None => "compaction".to_owned(),
+        };
+        let marks = self
+            .at_ms
+            .map(|at| ("at_ms", json!(at)))
+            .into_iter()
+            .chain([("compaction", json!(true))]);
+        self.updates.push(SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(id, ToolCallUpdateFields::new()).meta(hide_meta(marks)),
+        ));
+    }
+
     /// How many questions call `id` asked, when this page saw it ask.
     pub fn questions_asked(&self, id: &str) -> Option<usize> {
         self.asked.get(id).map(Vec::len)
