@@ -8,7 +8,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { agentPane, reportedMarker } from "./agent-pane";
+import { startedAgentIn } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
+import { connectStateDir, useControl } from "./hided-control.mjs";
 import { seedLedger, startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace } from "./wire";
 
@@ -117,6 +119,13 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
     fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), index);
     bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));
   });
+  // The restarted core learns its panes' agents again; until it has read the live session's, `hide` run as that agent is
+  // refused `native_identity_required`, as the first daemon's registration does not carry over a restart.
+  if (thread) {
+    const session = fs.readFileSync(reportedMarker(engine.root, live), "utf8");
+    await useControl(await connectStateDir(daemon.stateDir), (control) =>
+      control.until((rest) => startedAgentIn(rest, live)?.session_id === session || undefined, `${live} on its reported native session, read by the restarted core`, 30_000));
+  }
   await page.goto("about:blank");
   await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
   await enterWorkspace(page, "fixture");
