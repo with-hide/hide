@@ -136,7 +136,7 @@ describe("a Hide Bot thread's session tab head", () => {
       const head = container.querySelector("[data-desk-session-tab-head]")!;
       expect([...head.querySelectorAll(parts)].map(name)).toEqual(["data-desk-views", "data-pane-mission-chip", "data-desk-pulls", "data-desk-session-own-tab", "data-desk-session-files", "data-desk-session-terminal"]);
       expect(head.querySelector("[data-pane-mission-chip]")?.textContent).toContain("M129");
-      expect(head.querySelector("[data-desk-pulls]")?.textContent).toContain("#3520");
+      expect(head.querySelector("[data-desk-pulls]")?.textContent).toContain(`#${pull.number}`);
       // The tab names the session: the row draws no title or agent, and a mark only for a View still to look at.
       expect(head.querySelector("[data-desk-session-title], [data-agent-mark]")).toBeNull();
       expect([...head.querySelectorAll("[data-mark]")].map((mark) => mark.closest("[data-desk-views]") !== null)).toEqual([true]);

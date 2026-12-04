@@ -23,6 +23,8 @@ import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
 import { missionFixture } from "./MissionScene";
+import { agent } from "./sceneData";
+import { galleryAgentState } from "./agentStates";
 
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
@@ -115,18 +117,20 @@ function pull(number: number, state: SessionPull["state"], title: string): Sessi
  * tab and the replies tab draw them with the pane head's own parts.
  */
 function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; mission: Mission } {
-  const agent = (card: DeskJob, extra: Partial<AgentRow>) => ({ pane_id: card.pane_id, device_id: "local", identity_label: card.title, agent_kind: card.agent_kind, mark: "going", status_code: "working", ...extra }) as AgentRow;
+  // A working row's state, borrowed from the gallery's fixed wire values (`agentStates.json`), which name no Desk pane.
+  const state = galleryAgentState("a1", null, now - 3 * MINUTE);
+  const sessionRow = (card: DeskJob, extra: Partial<AgentRow>) => agent({ pane_id: card.pane_id!, group: "working", mark: "going", status_code: "working", elapsed: "3m", state, identity_label: card.title, agent_kind: card.agent_kind, ...extra });
   const conductor = cards.find((card) => card.id === "conductor")!;
   const workers = cards.filter((card) => card.id === "1a" || card.id === "1b");
   const mention = cards.find((card) => card.id === "mention")!;
-  const mission = { ...missionFixture("running", now).mission, id: MISSION.id, title: MISSION.title, device_id: "local" };
+  const mission = { ...missionFixture("running", now).mission, id: conductor.mission!.id, title: conductor.mission!.title, device_id: "local" };
   mission.conductor = { ...mission.conductor, pane_id: conductor.pane_id!, session: null, present: true };
   return {
     mission,
     agents: [
-      agent(conductor, { pulls: { pulls: [pull(3520, "mergeable", "봇 스레드 위쪽을 패인 머리 한 줄로")] }, lineage_child_pane_ids: workers.map((one) => one.pane_id!), direct_child_counts: { working: 1, done: 1, error: 0, approval: 0, question: 0 } } as Partial<AgentRow>),
-      ...workers.map((one) => agent(one, { lineage_parent_pane_id: conductor.pane_id, mark: one.activity === "done" ? "quiet" : "going" } as Partial<AgentRow>)),
-      agent(mention, { pulls: { pulls: [pull(1903, "pending", "mention 버튼 정리")] } } as Partial<AgentRow>),
+      sessionRow(conductor, { pulls: { pulls: [pull(3520, "mergeable", "봇 스레드 위쪽을 패인 머리 한 줄로")] }, lineage_child_pane_ids: workers.map((one) => one.pane_id!), direct_child_counts: { working: 1, done: 1, error: 0, approval: 0, question: 0 } } as Partial<AgentRow>),
+      ...workers.map((one) => sessionRow(one, { lineage_parent_pane_id: conductor.pane_id, mark: one.activity === "done" ? "quiet" : "going" } as Partial<AgentRow>)),
+      sessionRow(mention, { pulls: { pulls: [pull(1903, "pending", "mention 버튼 정리")] } } as Partial<AgentRow>),
     ],
   };
 }
@@ -153,7 +157,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const thread = OPEN[state] ?? null;
     const many = state === "tabs" || state === "conductor";
     const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : [];
-    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3] } : {}) }));
+    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
     const sessions = many ? sessionRows(now, cards) : null;
     const opened = list.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
@@ -167,7 +171,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } }, deskLive: null,
       agents: sessions?.agents ?? [],
-      rest: { ui_state: { interface_language: "ko" }, navigator: { devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
+      rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
     } as never);
     const room = thread === null ? DESK_ROOM_CLOSED : state === "conductor" ? openSession(DESK_ROOM_CLOSED, jobs.conductor!.pane_id!, { thread }) : openThread(DESK_ROOM_CLOSED, thread);
