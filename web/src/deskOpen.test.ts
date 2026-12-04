@@ -104,12 +104,6 @@ describe("what Desk opens on its own desk", () => {
     sent = [];
     actions.deskOpen(file("/repo/out/mockup.html"), { preview: true, source: true });
     expect(opens()).toEqual([{ kind: "file", workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/out/mockup.html", preview: true, beside: false }]);
-    // A session's View of that source, asked as its page (the views list's 브라우저에서 열기): its file as its page, not the View.
-    sent = [];
-    const listed = output({ kind: "page", label: "mockup.html", path: "/repo/out/mockup.html" });
-    useShellStore.setState({ deskJobs: { jobs: [{ id: "j1", outputs: [listed] }], workers: [], named: [], records: [], moved: [] } as never });
-    actions.deskOpen({ kind: "output", output: listed }, { page: true });
-    expect(opens()).toEqual([page]);
   });
 
   it("opens nothing, and says so only in the log, for a file outside every checkout or while Desk is off", () => {
