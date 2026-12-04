@@ -11,13 +11,12 @@ import { agentWithProfile, markTone, markWords, recordWords } from "./agentRow";
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { agentsByPane } from "./paneAgents";
 import { usePaneAgents } from "./PaneHeaderBand";
-import { AgentMark, ProfileBadge } from "./AgentMark";
-import { useAgentLogosShown } from "./agentLogoMode";
+import { TabMark } from "./TabMark";
 import { Button } from "./components/ui/button";
 import { Keycap } from "./components/ui/keycap";
 import { Input } from "./components/ui/input";
 import { Hint, Tooltip, TooltipTrigger, TooltipContent } from "./components/ui/tooltip";
-import type { AgentRow, AsyncOperation, Checkout, StripTab, TabAgent } from "./snapshot";
+import type { AgentRow, AsyncOperation, Checkout, StripTab } from "./snapshot";
 import { useShellStore } from "./store";
 import { tabFit, type AreaTabInteraction } from "./AreaTree";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -66,21 +65,7 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
       title={<span className="flex min-w-0 flex-1 items-center gap-xs" data-tab-title="true" data-tab-thread={thread.tab.thread}><span className="shrink-0 text-muted-foreground tabular-nums">#{thread.tab.thread}</span><span className="min-w-0 truncate">{thread.row?.title ?? ""}</span><StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} /></span>}
       active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: name })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
   }
-  return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark agent={agent} bot={botStarter(focusedAgent)} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
-}
-
-/**
- * An agent tab's mark: its status, then its logo while logos are shown or an
- * ⌥ hold peeks at them (PRD agent-logo-view-mode B7, B13), wearing the profile
- * badge of a profile agent, which stands alone while logos are hidden (PRD
- * agent-profiles B17), or the face of the 전체-mode bot that started the agent
- * in front (`bot`), which stands alone the same way; a tab with no agent is the neutral `>_` in both modes.
- */
-function TabMark({ agent, bot }: { agent: TabAgent | null | undefined; bot: string | null }) {
-  const shown = useAgentLogosShown();
-  const status = agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null;
-  if (agent && !shown) return <>{status}{bot ? <BotFace name={bot} size="mark" /> : agent.profile ? <ProfileBadge profile={agent.profile} standalone /> : null}</>;
-  return <>{status}<AgentMark kind={agent?.agent_kind} bot={bot} profile={agent?.profile} /></>;
+  return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark status={agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null} kind={agent?.agent_kind} bot={botStarter(focusedAgent)} profile={agent?.profile} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
 }
 
 function TabRenameInput({ entry, actions, onCancel }: { entry: StripTab; actions: Actions; onCancel: () => void }) {

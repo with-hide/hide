@@ -1,25 +1,27 @@
 // A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16,
-// B21, B31, B52; Doop page `가독성 (Slack처럼) 12-03`, ThreadTab): its head,
-// which names the bot, its agent and its model, a tab strip of its replies
-// and of each session it started, in the order they started, the session
-// tabs sliding past the panel's width, and under it the replies with the
-// thread's own box or the session tab's panel. The thread's body is read by
+// B21, B31, B52; Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦): a tab strip
+// of its replies and of each session it started, in the order they started,
+// the session tabs sliding past the panel's width and its `✕` at the strip's
+// end, and under it the replies with the thread's own box or the session
+// tab's panel. The thread's body is read by
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
 import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
-import { ArrowUpRightIcon, WaypointsIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AgentMark } from "../../AgentMark";
+import { ArrowUpRightIcon, FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { TabMark } from "../../TabMark";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskItem, DeskJob, DeskThreadPage, DeskThreadRow } from "../../snapshot";
+import type { DeskItem, DeskJob, DeskThreadPage } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { FilesButton } from "./desk-session";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
 
@@ -208,11 +210,17 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   const card = tab.card;
   return (
     <>
-      {card?.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} />
-        : card ? <AgentMark kind={card.agent_kind} className="size-(--size-icon)" /> : null}
-      <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
-      {card?.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
+      {/* The unread dot first, as a thread row's at its left edge; then a Workspace tab's mark (`TabMark`), its status and the
+          mission mark or the agent's, then the title, with nothing after it (operator 2026-12-04). */}
       {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
+      {card ? (
+        <TabMark
+          status={card.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
+          kind={card.agent_kind}
+          lead={card.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} /> : null}
+        />
+      ) : null}
+      <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
     </>
   );
 }
@@ -227,13 +235,79 @@ const SLIDE_FADE: Record<string, string | undefined> = {
 /** How far one wheel notch slides the session tabs, past which the browser's own wheel step would jump a whole page. */
 const WHEEL_LINE = 40;
 
+/** A project the thread's sessions went to, as the replies tab's `파일` lists it: its name and its home checkout's folder. */
+export type ThreadFolder = { id: string; label: string; path: string };
+
 /**
- * The tab strip (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html): `답글 n` stands at the left, and a tab
- * per session the thread started follows; past the strip's width the session tabs slide under it, by two fingers or
+ * ⇧⌘E on a thread's replies tab (`deskFilesRequest`), pressed as its `파일` is: one project's folder toggles and several
+ * open the pick (`picking`); with no project listed there is no `파일`, so the chord leaves a diagnostic, as
+ * `deskToggleExplorer` does where it cannot act. Only a request made while the tab stands counts, not the count it
+ * found when it came. The caller holds it above its own early return, so a row drawn empty still hears the chord.
+ */
+export function useThreadFilesRequest(request: number, folders: readonly ThreadFolder[], onToggle: (project: string) => void): { picking: boolean; onPicking: (open: boolean) => void } {
+  const [picking, onPicking] = useState(false);
+  const seen = useRef(request);
+  const one = folders.length === 1 ? folders[0]!.id : null;
+  const none = folders.length === 0;
+  useEffect(() => {
+    if (request === seen.current) return;
+    seen.current = request;
+    if (none) return useShellStore.getState().noteDiagnostic("desk files: the thread's replies list no project's folder");
+    if (one) onToggle(one);
+    else onPicking(true);
+  }, [request, one, none, onToggle]);
+  return { picking, onPicking };
+}
+
+/**
+ * The replies tab's `파일` at its row's right end (Doop 12-04 ⑨, 3): the Explorer of the project the thread worked in on
+ * Desk's desk, toggled by a press; with several projects a press first opens `파일 트리 열기`, one row per project, its
+ * name and folder, `picking` saying it is open (`useThreadFilesRequest`, which ⇧⌘E opens too). `shown` is the project
+ * whose folder the column lists now. The caller draws none for a thread with no listed project.
+ */
+export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, onToggle }: { folders: readonly ThreadFolder[]; shown: string | null; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onToggle: (project: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const one = folders.length === 1 ? folders[0]! : null;
+  if (one) {
+    return (
+      <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
+        <FilesButton open={shown === one.id} className="shrink-0" data-desk-thread-files="1" onClick={() => onToggle(one.id)} />
+      </Hint>
+    );
+  }
+  return (
+    <DropdownMenu open={picking} onOpenChange={onPicking}>
+      <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
+        <DropdownMenuTrigger asChild>
+          <FilesButton open={shown !== null} menu className="shrink-0" data-desk-thread-files={String(folders.length)} />
+        </DropdownMenuTrigger>
+      </Hint>
+      <DropdownMenuContent align="end" className="w-(--size-pr-popover)" data-desk-thread-folders={folders.length}>
+        <DropdownMenuLabel>{t("desk.room.filesPick")}</DropdownMenuLabel>
+        {folders.map((folder) => (
+          <DropdownMenuItem key={folder.id} data-desk-thread-folder={folder.id} data-shown={shown === folder.id ? "true" : undefined} onSelect={() => onToggle(folder.id)}>
+            <FolderIcon aria-hidden="true" />
+            <span className="max-w-[50%] shrink-0 truncate text-foreground">{folder.label}</span>
+            <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" title={folder.path}>{folder.path}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The thread's top (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html; Doop page `봇 스레드 위쪽 정리 (12-04)`,
+ * frame ⑦): one tab strip, `답글 n` at the left and a tab per session the thread started after it, then, while the
+ * thread has a tab in the Workspace, `작업공간 ↗` (Doop `Bot group tab 12-04` ④), and the thread's `✕`, which goes
+ * back to 개요, at its right end. No line above it names the bot, its agent or its model: the reply box's agent
+ * bar and a session's own name them. Past the strip's width the session tabs slide under `답글 n`, by two fingers or
  * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
  * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
  */
-export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, onAction, onWorkspace }: {
+export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose, onWorkspace }: {
+  /** The thread's number. */
+  thread: number;
   replies: number;
   tabs: readonly ThreadSessionTab[];
   active: string | null;
@@ -243,6 +317,7 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
   onWorkspace?: () => void;
   /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
   onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
+  onClose: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const slide = useRef<HTMLDivElement>(null);
@@ -281,9 +356,8 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
     return () => box.removeEventListener("wheel", wheel);
   }, []);
   return (
-    <div className="flex min-w-0 items-center gap-xs border-b border-border px-sm">
-    <Tabs value={active ?? "replies"} className="min-w-0 flex-1 gap-0" data-desk-thread-tabs={tabs.length}>
-      <TabsList variant="folder" className="w-full min-w-0" aria-label={t("desk.panel.title")}>
+    <Tabs value={active ?? "replies"} className="min-w-0 shrink-0 flex-row items-center gap-xs border-b border-border bg-sidebar px-sm" data-desk-thread-top={thread} data-desk-thread-tabs={tabs.length}>
+      <TabsList variant="folder" className="min-w-0 flex-1 self-end" aria-label={t("desk.panel.title")}>
         <TabsTrigger value="replies" data-desk-thread-tab="replies" onClick={onReplies}>{t("desk.panel.replies", { count: replies })}</TabsTrigger>
         <div ref={slide} className={cn("flex min-w-0 flex-1 items-end gap-xxs overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden", SLIDE_FADE[`${hidden.start}-${hidden.end}`])} data-desk-thread-slide={hidden.start || hidden.end ? "overflow" : "fits"} onScroll={edges}>
           {tabs.map((tab) => {
@@ -301,53 +375,15 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession, on
           })}
         </div>
       </TabsList>
+      {onWorkspace ? (
+        <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={onWorkspace}>
+          {t("desk.panel.workspace")}
+          <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+        </Button>
+      ) : null}
+      <Hint label={t("desk.panel.close")}>
+        <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
+      </Hint>
     </Tabs>
-    {onWorkspace ? (
-      <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={onWorkspace}>
-        {t("desk.panel.workspace")}
-        <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-      </Button>
-    ) : null}
-    </div>
-  );
-}
-
-/**
- * The top of an open thread (Doop page `가독성 (Slack처럼) 12-03`): `스레드` and the bot's name, then the one place the
- * thread's agent and model are named, `· [logo] Claude Code · Opus 5.5`, and its `✕`; the tab strip under it. The first
- * post stands whole at the head of the replies (`DeskChat`).
- */
-export function DeskThreadTop({ row, bot, agent, model, tabs, onClose }: {
-  row: DeskThreadRow;
-  /** The bot whose thread it is. */
-  bot: string;
-  /** The agent its bot runs on, its logo read from its definition and its name; none while the thread names none. */
-  agent: { id: string; label: string } | null;
-  /** The model as its menu names it; null while it reads as the agent's default. */
-  model: string | null;
-  tabs: ReactNode;
-  onClose: () => void;
-}) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className="flex shrink-0 flex-col bg-sidebar" data-desk-thread-top={row.number}>
-      <div className="flex h-xxxl min-w-0 items-center gap-xs px-lg" data-desk-thread-head="true">
-        <span className="shrink-0 text-body font-semibold text-foreground">{t("desk.panel.title")}</span>
-        <span className="min-w-0 shrink truncate text-body text-muted-foreground" data-desk-thread-bot="true">{bot}</span>
-        {agent ? (
-          <span className="flex min-w-0 shrink items-center gap-xxs text-caption text-muted-foreground" data-desk-thread-agent={agent.id}>
-            <span aria-hidden="true">·</span>
-            <AgentMark kind={agent.id} className="size-(--size-icon-sm)" />
-            <span className="truncate">{agent.label}</span>
-            {model ? <><span aria-hidden="true">·</span><span className="truncate" data-desk-thread-model="true">{model}</span></> : null}
-          </span>
-        ) : null}
-        <span className="flex-1" />
-        <Hint label={t("desk.panel.close")}>
-          <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
-        </Hint>
-      </div>
-      {tabs}
-    </div>
   );
 }
