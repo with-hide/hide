@@ -50,6 +50,15 @@ struct Machine {
     starts: Arc<Mutex<Vec<Option<Value>>>>,
     /// The event of every Memory ask the daemon took, in order.
     asked: Arc<Mutex<Vec<String>>>,
+    /// The session of every session-start ask, in order.
+    started: Arc<Mutex<Vec<String>>>,
+}
+
+/// Who runs the hook: Claude Code in a Hide pane, or in a Hide Bot seat whose
+/// process was handed the reference at this path (ADR 0068).
+enum Caller<'a> {
+    Pane,
+    Seat(&'a std::path::Path),
 }
 
 impl Machine {
@@ -76,15 +85,19 @@ impl Machine {
         };
         let starts = Arc::new(Mutex::new(starts));
         let asked = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Mutex::new(Vec::new()));
         let (answers, record) = (Arc::clone(&starts), Arc::clone(&asked));
+        let start_sessions = Arc::clone(&started);
         let daemon = StandInDaemon::serve_table(move |command| {
             let result = match command["kind"].as_str()? {
                 "memory" => {
                     let event = command["event"].as_str()?;
                     record.lock().unwrap().push(event.to_owned());
-                    assert_eq!(command["session"], SESSION, "{command}");
+                    let session = command["session"].as_str().unwrap_or_default();
+                    assert!(!session.is_empty(), "{command}");
                     match event {
                         "SessionStart" => {
+                            start_sessions.lock().unwrap().push(session.to_owned());
                             // An ask the test did not expect has no answer
                             // here, and is on the list the test reads.
                             let mut answers = answers.lock().unwrap();
@@ -109,12 +122,19 @@ impl Machine {
             hook,
             starts,
             asked,
+            started,
         }
     }
 
     /// What the hook of `event` adds to the agent's context, run as Claude
     /// Code runs it in a Hide pane.
     fn context(&self, event: &str, payload: Value) -> String {
+        self.context_as(event, payload, Caller::Pane)
+    }
+
+    /// What the hook of `event` adds to the agent's context, run as Claude
+    /// Code runs it for `caller`.
+    fn context_as(&self, event: &str, payload: Value, caller: Caller<'_>) -> String {
         let mut command = Command::new(&self.hook);
         command
             .args([
@@ -139,7 +159,10 @@ impl Machine {
                 command.env_remove(key);
             }
         }
-        command.env("HIDE_PANE_ID", "w1:p1");
+        match caller {
+            Caller::Pane => command.env("HIDE_PANE_ID", "w1:p1"),
+            Caller::Seat(reference) => command.env("HIDE_CAP_REF", reference),
+        };
         self.daemon.route(&mut command);
         let mut child = OwnedChild::spawn(&mut command).unwrap();
         let mut input = child.take_stdin().unwrap();
@@ -268,4 +291,83 @@ fn a_start_memory_answered_asks_nothing_again() {
         machine.prompt();
         assert_eq!(machine.asked(), ["SessionStart", "UserPromptSubmit"]);
     }
+}
+
+/// ADR 0068: a Hide Bot seat whose start had no answer gets all of it with
+/// its next prompt, as a pane does, from its own record: another seat that
+/// went through more sessions than one record keeps, each start unanswered,
+/// never pushes it out, and a seat whose process ended leaves no record.
+#[test]
+fn a_seat_s_unanswered_start_is_given_with_its_next_prompt_whatever_other_seats_did() {
+    let many = hide_agent_hooks::counters::SESSIONS_PER_PANE + 1;
+    // The ended seat's start, A's and each of B's have no answer.
+    let mut starts = vec![None; 2 + many];
+    starts.push(read());
+    let machine = Machine::new(starts);
+    let references = machine.home.join("pane-capabilities");
+    std::fs::create_dir_all(&references).unwrap();
+    // Each seat's reference is there while its process runs; an empty one
+    // holds no credential, so its hook asks the daemon of its route.
+    let [a, b, ended] = ["a1", "b2", "c3"].map(|name| {
+        let reference = references.join(format!("{name}.json"));
+        hide_platform::fs::private::create_new_file(&reference).unwrap();
+        reference
+    });
+    let start = |reference: &std::path::Path, session: &str| {
+        machine.context_as(
+            "SessionStart",
+            json!({"session_id": session, "hook_event_name": "SessionStart"}),
+            Caller::Seat(reference),
+        )
+    };
+    let prompt = |reference: &std::path::Path, session: &str| {
+        machine.context_as(
+            "UserPromptSubmit",
+            json!({"session_id": session, "hook_event_name": "UserPromptSubmit",
+                "prompt": "which rule holds for the granite review"}),
+            Caller::Seat(reference),
+        )
+    };
+
+    // A seat whose process then ended keeps a record until another writes.
+    start(&ended, "ended-session");
+    std::fs::remove_file(&ended).unwrap();
+    // A's start has no answer, so it owes the whole start.
+    let first = start(&a, "seat-a-session");
+    assert!(!first.contains("GLOBAL-ONCE"), "{first}");
+    // B goes through more sessions than one record keeps, none answered.
+    for at in 0..many {
+        start(&b, &format!("seat-b-session-{at}"));
+    }
+    machine.asked();
+    machine.started.lock().unwrap().clear();
+
+    let given = prompt(&a, "seat-a-session");
+    assert!(given.contains("GLOBAL-ONCE"), "{given}");
+    assert!(given.contains("INDEX-CARD-TITLE"), "{given}");
+    assert_eq!(*machine.started.lock().unwrap(), ["seat-a-session"]);
+    let later = prompt(&a, "seat-a-session");
+    assert!(!later.contains("GLOBAL-ONCE"), "{later}");
+
+    let records: Vec<String> = std::fs::read_dir(hide_agent_hooks::counters::state_directory_in(
+        &machine.daemon.records(),
+    ))
+    .map(|entries| {
+        entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect()
+    })
+    .unwrap_or_default();
+    assert!(
+        records.contains(&"hide-bot-seat-a1.json".to_owned()),
+        "{records:?}"
+    );
+    assert!(
+        records.contains(&"hide-bot-seat-b2.json".to_owned()),
+        "{records:?}"
+    );
+    assert!(
+        !records.contains(&"hide-bot-seat-c3.json".to_owned()),
+        "{records:?}"
+    );
 }

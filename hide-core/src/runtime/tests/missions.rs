@@ -7462,7 +7462,6 @@ fn a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first(
             cause,
             letter_id: None,
             since_unix_ms: Some(since),
-            human_notice: false,
         });
         if cause == Cause::HumanTurn {
             row.declared_human_turn = Some(crate::model::DeclaredHumanTurn {
@@ -8604,64 +8603,6 @@ fn a_decision_about_several_nodes_is_the_operators_one_card_for_their_raises() {
     );
 }
 
-/// PRD mission-node-simple B5, mission-126 A1: a node that waits on the
-/// operator stands on its mission's own row, never on the Conductor's, so
-/// it is told by notice once, whether the Conductor is there or not.
-#[test]
-fn a_raise_only_the_operator_settles_is_told_to_the_operator_once() {
-    use crate::delivery::worker::HumanNoticeKind;
-    use crate::missions::AttentionReason;
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    runtime.snapshot.navigator.agents = vec![conductor_row()];
-    running(&mut runtime);
-    let now = crate::runtime::unix_milliseconds();
-    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-    assert!(
-        !crate::runtime::mission_health::raise(
-            mission,
-            "fix",
-            AttentionReason::ConductorFailed,
-            None,
-            now
-        )
-        .is_empty()
-    );
-    runtime.save_missions();
-    // A raise only the operator settles reaches them at once.
-    assert_eq!(
-        node_view(&runtime, "fix")
-            .attention
-            .map(|attention| attention.to),
-        Some(crate::missions::AttentionTo::Operator)
-    );
-    let notices = runtime.claim_mission_notices();
-    assert_eq!(
-        notices
-            .iter()
-            .map(|notice| (notice.kind, notice.id.as_str(), notice.about.as_str()))
-            .collect::<Vec<_>>(),
-        [(HumanNoticeKind::MissionAttention, "mission-1", "Fix it")]
-    );
-    assert!(runtime.claim_mission_notices().is_empty(), "told once");
-    runtime.delivery_observations.remove("sender");
-    runtime.snapshot.navigator.agents.clear();
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "not again with no Conductor"
-    );
-    let stored = runtime.missions.book.get("mission-1").unwrap();
-    assert!(
-        stored
-            .node("fix")
-            .unwrap()
-            .attention
-            .as_ref()
-            .unwrap()
-            .notified
-    );
-}
-
 /// PRD hide-external-control B30, D-36, D-46, B41: while an external tool
 /// keeps the mission its agent conducts, the mission asks the tool, in the
 /// tool's cell and its grey number, and not the operator: not in a device's
@@ -8670,7 +8611,6 @@ fn a_raise_only_the_operator_settles_is_told_to_the_operator_once() {
 #[test]
 fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
     use crate::access::{Call, Mode, key_hash};
-    use crate::delivery::worker::HumanNoticeKind;
     use crate::missions::AttentionReason;
     use crate::runtime::access::AccessEvent;
     let fixture = conducting();
@@ -8739,11 +8679,6 @@ fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
         )
         .items
         .len();
-        let notices = runtime
-            .claim_mission_notices()
-            .iter()
-            .map(|notice| notice.kind)
-            .collect::<Vec<_>>();
         let cells = runtime
             .snapshot
             .navigator
@@ -8751,7 +8686,7 @@ fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
             .iter()
             .map(|cell| (cell.name.clone(), cell.turn, cell.mission_asks.clone()))
             .collect::<Vec<_>>();
-        (tool, asks, phone, notices, cells)
+        (tool, asks, phone, cells)
     };
     assert_eq!(
         reach(&mut runtime),
@@ -8759,7 +8694,6 @@ fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
             Some(("nightly".to_owned(), true)),
             Vec::new(),
             0,
-            Vec::new(),
             vec![("nightly".to_owned(), 1, vec!["mission-1".to_owned()])]
         ),
         "the tool keeps its mission, which asks the tool's cell alone"
@@ -8774,10 +8708,9 @@ fn a_mission_a_tool_keeps_asks_the_tools_cell_until_the_tool_lets_go() {
             Some(("nightly".to_owned(), false)),
             vec!["mission-1".to_owned()],
             1,
-            vec![HumanNoticeKind::MissionAttention],
             Vec::new()
         ),
-        "a disconnect hands the mission to the operator, who is told, and keeps the tool's name"
+        "a disconnect hands the mission to the operator's Needs You, and keeps the tool's name"
     );
 }
 
@@ -8882,8 +8815,7 @@ fn a_mission_raise_is_counted_once_in_its_devices_needs_you_and_never_on_its_con
 /// PRD mission-node-simple B14, mission-126 A1: a raise that reached the
 /// operator stands on its mission's own row whatever carries the mission:
 /// a resting Conductor's row, a working one, a worker's registration with no
-/// row shown or none at all. No agent row ever carries it, and the operator
-/// is told once by notice.
+/// row shown or none at all. No agent row ever carries it.
 #[test]
 fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
     use crate::missions::AttentionReason;
@@ -8924,7 +8856,6 @@ fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
 
     // A resting Conductor's row carries nothing of it.
     assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
-    assert_eq!(runtime.claim_mission_notices().len(), 1, "told once");
 
     // A working Conductor's row shows its work and carries nothing.
     let mut working = vec![conductor_row()];
@@ -8932,7 +8863,6 @@ fn a_raise_stands_on_its_missions_row_whatever_its_conductor_does() {
     runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut working);
     runtime.snapshot.navigator.agents = working;
     assert_eq!(shown(&mut runtime), (false, vec!["mission-1".to_owned()]));
-    assert!(runtime.claim_mission_notices().is_empty(), "not told again");
 
     // The Conductor gone, a worker whose registration stands with no row
     // shown carries nothing either.
@@ -9040,7 +8970,7 @@ fn conductor_turn_asking(
 /// notices it sends.
 fn conductor_announced(
     runtime: &mut Runtime,
-    transitions: &mut crate::agent_state::push::Transitions,
+    transitions: &mut crate::agent_state::push::Rings,
 ) -> (
     crate::model::SidebarAgentSnapshot,
     Vec<crate::agent_state::push::Notice>,
@@ -9080,7 +9010,7 @@ fn a_raise_never_rides_on_its_conductors_row_and_its_own_question_stays_there() 
     use crate::agent_state::push::NoticeState;
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     running(&mut runtime);
     conductor_turn(&mut runtime, "idle", 1, true);
     conductor_announced(&mut runtime, &mut transitions);
@@ -12178,7 +12108,6 @@ fn a_conductors_held_letters_show_on_its_mission_until_they_are_delivered() {
         cause: crate::agent_state::escalation::Cause::Draft,
         letter_id: Some(draft.clone()),
         since_unix_ms: Some(1),
-        human_notice: false,
     });
     runtime.snapshot.navigator.agents = vec![conductor_row(), worker];
     assert_eq!(mission_turn(&mut runtime).1, [MissionAskKind::Letters]);
@@ -12696,7 +12625,6 @@ fn the_conductors_close_settles_the_close_hide_was_refused() {
         runtime.mission_view_of("mission-1").unwrap().safety_net,
         None
     );
-    assert!(runtime.claim_mission_notices().is_empty());
     let mission = runtime.missions.book.get("mission-1").unwrap();
     assert!(
         mission
@@ -16770,59 +16698,6 @@ fn a_mission_saved_with_raises_at_the_operator_restores_them_at_the_conductor() 
     }
 }
 
-/// The safety net is told by notice once as it comes up, however many nodes
-/// it holds, and not again while it stands; a raise joining it later tells
-/// nothing new (hide-private docs/missions.md: one card per mission).
-#[test]
-fn a_safety_net_is_told_to_the_operator_once() {
-    use crate::delivery::worker::HumanNoticeKind;
-    use crate::missions::AttentionReason;
-    const MINUTE: u64 = 60_000;
-    let fixture = conducting();
-    let mut runtime = fixture.runtime.lock().unwrap();
-    let now = crate::runtime::unix_milliseconds();
-    five_raised(
-        &mut runtime,
-        AttentionReason::PrClosed,
-        true,
-        now - 10 * MINUTE,
-    );
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "under 20 minutes"
-    );
-    runtime.delivery_observations.remove("sender");
-    runtime.snapshot.navigator.agents.clear();
-    // Begin with A alone; B joins an already announced net, then A resolves.
-    let later = {
-        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-        let later = mission.nodes[1].attention.take().unwrap();
-        for node in &mut mission.nodes[2..] {
-            node.attention = None;
-        }
-        later
-    };
-    let notices = runtime.claim_mission_notices();
-    assert_eq!(
-        notices
-            .iter()
-            .map(|notice| (notice.kind, notice.id.as_str(), notice.about.as_str()))
-            .collect::<Vec<_>>(),
-        [(HumanNoticeKind::MissionAttention, "mission-1", "Node 1")]
-    );
-    runtime.missions.book.get_mut("mission-1").unwrap().nodes[1].attention = Some(later);
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "A+B inherits the notice"
-    );
-    runtime.missions.book.get_mut("mission-1").unwrap().nodes[0].attention = None;
-    assert!(
-        runtime.claim_mission_notices().is_empty(),
-        "B alone was already told"
-    );
-    assert!(runtime.claim_mission_notices().is_empty(), "told once");
-}
-
 /// The operator's own actions on a raised node stay reachable from its
 /// panel for a raise its Conductor holds: `drop` and `leave` settle it and
 /// tell the Conductor (B15-B17).
@@ -20297,9 +20172,9 @@ fn what_a_registered_conductor_saw_outlives_a_restart_of_the_core() {
 
 /// B15: a warning that stood and then became a raise is one unresolved
 /// cell: the card it held at 20 minutes stays when the raise takes over at
-/// 30, counted from the warning's start, and the operator is not told again.
+/// 30, counted from the warning's start.
 #[test]
-fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock_and_notice() {
+fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock() {
     use crate::missions::AttentionReason;
     const MINUTE: u64 = 60_000;
     let fixture = conducting();
@@ -20322,7 +20197,6 @@ fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock_and_notice() {
         Some((start, 1)),
         "the warning holds the card"
     );
-    assert_eq!(runtime.claim_mission_notices().len(), 1, "told once");
     // The warning stood: it becomes a raise on the same node.
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     assert!(
@@ -20341,7 +20215,6 @@ fn a_warning_that_becomes_a_raise_keeps_its_safety_net_clock_and_notice() {
         Some((start, 1)),
         "the card stays, counted from the warning's start"
     );
-    assert!(runtime.claim_mission_notices().is_empty(), "not told again");
 }
 
 /// B15: a raise on a node whose failed CI its worker was answering counts

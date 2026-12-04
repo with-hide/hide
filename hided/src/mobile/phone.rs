@@ -122,13 +122,20 @@ async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool 
     }
 }
 
-/// Whether a notice registration says the phone's app opens a notice of a
-/// line that is no agent's (`opens: ["own"]`); an older app's says nothing.
-fn opens_own(message: &Value) -> bool {
-    message
-        .get("opens")
-        .and_then(Value::as_array)
-        .is_some_and(|opens| opens.iter().any(|one| one == "own"))
+/// What a phone registration reads: lines beyond an agent row (`own`),
+/// batches (`list`), and the standing tags (`notice_state`).
+fn opens(message: &Value) -> super::store::Opens {
+    let says = |word: &str| {
+        message
+            .get("opens")
+            .and_then(Value::as_array)
+            .is_some_and(|opens| opens.iter().any(|one| one == word))
+    };
+    super::store::Opens {
+        own: says("own"),
+        list: says("list"),
+        notice_state: says("notice_state"),
+    }
 }
 
 /// The failure a phone already reads for the request a frame past the limit
@@ -1186,6 +1193,9 @@ async fn run(
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
     let mut meta = mobile.subscribe_meta();
+    let mut notice_moves = mobile.subscribe_notice_moves();
+    notice_moves.mark_changed();
+    let mut last_notice_state = None;
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
     let mut open = Open::default();
     let mut catalog = mobile.subscribe_catalog();
@@ -1272,6 +1282,18 @@ async fn run(
                 let reason = if mobile.phone(phone_id).is_some() { "mobile_off" } else { "revoked" };
                 refuse(socket, reason).await;
                 return;
+            }
+            changed = notice_moves.changed() => {
+                if changed.is_err() { return; }
+                let state = mobile.phone_notice_state(phone_id);
+                if state != last_notice_state {
+                    if let Some(frame) = &state
+                        && !send_frame(socket, frame, phone_id).await
+                    {
+                        return;
+                    }
+                    last_notice_state = state;
+                }
             }
             changed = projection.changed() => {
                 if changed.is_err() { return; }
@@ -1596,7 +1618,7 @@ async fn handle(
                 p256dh: field("/keys/p256dh"),
                 auth: field("/keys/auth"),
             };
-            let stored = mobile.set_subscription(phone_id, push, opens_own(message));
+            let stored = mobile.set_subscription(phone_id, push, opens(message));
             Some(push_state(stored))
         }
         // The iOS app's notifications: Apple's device token and the key this
@@ -1620,7 +1642,7 @@ async fn handle(
                         p256dh,
                         auth,
                     },
-                    opens_own(message),
+                    opens(message),
                 )
             });
             Some(push_state(stored))
@@ -1643,7 +1665,7 @@ async fn handle(
                     p256dh,
                     auth,
                 },
-                opens_own(message),
+                opens(message),
             );
             Some(push_state(stored))
         }
@@ -4334,7 +4356,7 @@ mod tests {
         let current = mobile.config.core.snapshot(0).unwrap().current_rest;
         assert_eq!(current.missions.items[0].question.as_ref().unwrap().key, 5);
         let phone = paired(&mobile);
-        mobile.config.desktop.set_waiting(1, true);
+        mobile.config.desktop.set(1, true);
         mobile.config.desktop.activity_at(
             1,
             true,

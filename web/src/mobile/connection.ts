@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openBotAsk, openMission, openPr, patch, resetForHost, setListScope, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openBotAsk, openMission, openPr, patch, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -482,7 +482,7 @@ function openPending(): void {
 /**
  * A tapped notification opens what its line opens: an agent as the row does, on 볼 것 while it has a View to look at (B11,
  * status-model.md A View to look at); a Hide Bot thread at its card (PRD Hide Bot 2 B37), a mission's page and an automation's
- * page, as their lines of 내 차례 do.
+ * page, as their lines of 내 차례 do; several lines at once open 내 차례 (mission-126).
  */
 export function openNoticed(key: AgentKey): void {
   const own = ownTarget(key);
@@ -491,7 +491,8 @@ export function openNoticed(key: AgentKey): void {
     return;
   }
   if (usePhone.getState().detail) closeDetail();
-  if (own.kind === "bot") openBotAsk(own.id);
+  if (own.kind === "list") setPhoneTab("agents");
+  else if (own.kind === "bot") openBotAsk(own.id);
   else if (own.kind === "mission") openMission(own.id);
   else openAutomation(own.id);
 }

@@ -25,7 +25,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
       case "user":
         return `user:${row.line.text}`;
       case "text":
-        return `text:${row.line.text}`;
+      case "progress":
+        return `${row.kind}:${row.line.text}`;
       case "run":
         return `run:${JSON.stringify(runCounts(row.run.lines))}`;
       case "letter":
@@ -53,7 +54,7 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     // A file read twice counts once, as the desktop counts it, because the same path is the same token.
     expect(shape(rows)).toEqual([
       "user:메모리 재 줘",
-      "text:재 볼게요.",
+      "progress:재 볼게요.",
       `run:${JSON.stringify({ commands: 2, failed: 1, read: 1, searched: 0, fetched: 0, edited: 1, added: 2, removed: 0, other: 0, thoughts: 0 })}`,
       "text:248 MB예요.",
     ]);
@@ -86,7 +87,7 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
       at({ sessionUpdate: "tool_call", toolCallId: "q1", title: "", kind: "other", status: "pending", rawInput: { questions: [token("q")] }, _meta: { hide: { question: [{ text: "어느 폴더에 둘까요?", choices: ["새 폴더", "기존 폴더"] }] } } }),
       at({ sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["새 폴더"] } } }),
     ]));
-    expect(shape(rows)).toEqual(["text:하나만 정할게요.", "question:어느 폴더에 둘까요?=새 폴더"]);
+    expect(shape(rows)).toEqual(["progress:하나만 정할게요.", "question:어느 폴더에 둘까요?=새 폴더"]);
   });
 
   it("joins one message's pieces from two frames and keeps 20,000 characters of it, cut and marked", () => {

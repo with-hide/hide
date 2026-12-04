@@ -36,7 +36,7 @@ import { RuleLine } from "../conversation/rule-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailRun, type RailLink } from "../conversation/rail";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { useSentPictures } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
@@ -224,19 +224,20 @@ function useSameList<T>(list: readonly T[], key: (one: T) => string): readonly T
   return useMemo(() => list, [names]);
 }
 
-/**
- * Desk's answer as plain Markdown (D-75), where a session it names is that
- * session's chip and a mission its one-line mission chip, in the place the
- * words name it, each pressed to open it; the core reads both as each token
- * closes, so a `live` answer shows them while it is still written; a stopped answer keeps what it said and says it
- * stopped (B7). Given `copy`, it offers `복사` of its original words, each
- * session and mission said by its name, always under it and on every code
- * block (Doop E2). A finished answer with no words is a command that ended
- * without a word, which the core keeps only for one, and it says the command
- * finished.
- */
-export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath, external: boolean) => void; copy?: CopyText }) {
-  const { t } = useInterfaceTranslation();
+type DeskReplyWordsProps = {
+  text: string;
+  live?: boolean;
+  mentions?: readonly DeskMention[];
+  missions?: readonly DeskMissionMention[];
+  onMention?: (mention: DeskMention) => void;
+  onMission?: (missionId: string) => void;
+  /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */
+  onFile?: (file: FoundAnswerPath, external: boolean) => void;
+  copy?: CopyText;
+};
+
+/** Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. */
+function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
   // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths are read under
@@ -258,10 +259,16 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
     })),
     ...files,
   ], [named.chips, missions, heldIds, onMission, bridge, files]);
-  const words = <MarkdownText text={named.text} size="chat" chips={chips} copyCode={copy} />;
+  return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} />;
+}
+
+/** A stopped reply keeps its words. A finished command with no words shows that it finished. */
+export function DeskReply({ stopped = false, ...words }: DeskReplyWordsProps & { stopped?: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const { text, live = false } = words;
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
-      {text === "" ? null : words}
+      {text === "" ? null : <DeskReplyWords {...words} />}
       {text === "" && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
       {stopped ? <span className="text-micro text-muted-foreground">{t("desk.reply.stopped")}</span> : null}
     </div>
@@ -639,6 +646,8 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
   const { source } = segment;
   const { actions } = context;
   switch (row.kind) {
+    case "progress":
+      return <RailProgress link={link}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} /></RailProgress>;
     case "text": {
       const last = row.key === segment.lastWords;
       const menu = context.post(source.key);
