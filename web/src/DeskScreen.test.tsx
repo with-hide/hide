@@ -234,17 +234,26 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  it("shows the answering agent after the reply time and omits both while waiting for a seat", async () => {
+  it("badges the bot face and keeps the preview's reply time after a follow-up", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const followup: DeskItem = { kind: "user", id: 3, text: "check one more", at_ms: 5 * 60_000, mentions: [], attachments: [] };
+    const preview = { kind: "text", text: "done" } as const;
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const bar = () => row().querySelector("[data-desk-thread-bar]")!;
-    await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
-    expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    const logo = bar().querySelector("[data-agent-mark='claude']");
-    expect(logo?.previousElementSibling?.tagName).toBe("TIME");
-    expect(logo?.closest("[data-bot-face]")).toBeNull();
+    await render(desk(), undefined, thread([answered, followup], { state: "thinking", row: { replies: 2, last_at_unix_ms: followup.at_ms, last_reply_at_unix_ms: answered.at_ms, preview } }));
+    expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("2");
+    const face = bar().querySelector('[data-bot-face-with-dot="reply"]')!;
+    expect(face.querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
+    expect(bar().querySelector("time")?.getAttribute("datetime")).toBe(new Date(answered.at_ms).toISOString());
+    expect(bar().querySelector("time")?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
     expect(bar().textContent).toContain("Claude Code");
-    await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2 } }));
+    await show(desk(), thread([answered], { row: { preview } }));
+    expect(bar().querySelector("time")).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-preview]")?.textContent).toBe("done");
+    await show(desk(), thread([answered], { row: { agent: null, last_reply_at_unix_ms: answered.at_ms } }));
+    expect(bar().querySelector("[data-bot-reply-agent]")).toBeNull();
+    expect(bar().querySelector("time")).not.toBeNull();
+    await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2, last_reply_at_unix_ms: answered.at_ms } }));
     expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
     expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
@@ -262,7 +271,7 @@ describe("Hide Bot's room", () => {
     expect(line().getAttribute("data-desk-thread-preview")).toBe("line");
     expect(line().textContent).toBe("Tests pass in web");
     // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
-    await show(desk(), thread([answered], { row: { preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
+    await show(desk(), thread([answered], { row: { last_reply_at_unix_ms: answered.at_ms, preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
     expect(line().textContent).toBe("let x = 1;");
     // A thread at rest draws no dot; the sessions it started are not counted on the row.
     expect(row().querySelector("[data-desk-thread-state]")).toBeNull();

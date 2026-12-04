@@ -2,6 +2,7 @@ import { UserIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
+import { agentProductName } from "../agentAdapters";
 import { useInterfaceTranslation } from "../i18n/client";
 import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
 import { sentAttachment } from "../deskComposer";
@@ -158,15 +159,30 @@ export function BotDot({ dot, mark, read = false, className, ...data }: BotDotPr
   );
 }
 
-/** A bot's face and corner dot, shared by the desktop and phone tiles and reply lines. */
-export function BotFaceWithDot({ face, badge, size = "tile", className }: { face: ReactNode; badge: BotDotProps | null; size?: "tile" | "reply"; className?: string }) {
+/** A bot's face and status corner, with the replying agent's logo in the lower corner of a reply line. */
+export function BotFaceWithDot({ face, badge, agent, size = "tile", className, ringClassName }: {
+  face: ReactNode;
+  badge: BotDotProps | null;
+  agent?: string | null;
+  size?: "tile" | "reply";
+  className?: string;
+  ringClassName?: string;
+}) {
+  const reply = size === "reply";
+  const replyAgent = reply ? agent : null;
   return (
-    <span className={cn("relative flex shrink-0", className)} data-bot-face-with-dot={size}>
+    <span className={cn("relative flex shrink-0", replyAgent && "mr-xs", className)} data-bot-face-with-dot={size}>
       {face}
       {badge ? (
-        <BotDot {...badge} className={cn("absolute", size === "reply"
-          ? "-top-(--size-reply-bar-dot-ring) -right-(--size-reply-bar-dot-ring) size-(--size-status-mark) ring-(length:--size-reply-bar-dot-ring)"
-          : "-top-xxs -right-xxs", badge.className)} />
+        <BotDot {...badge} className={cn("absolute", reply
+          ? "-top-(--size-reply-bar-badge-ring) -right-(--size-reply-bar-badge-ring) size-(--size-status-mark) ring-(length:--size-reply-bar-badge-ring)"
+          : "-top-xxs -right-xxs", ringClassName, badge.className)} />
+      ) : null}
+      {replyAgent ? (
+        <span className={cn("pointer-events-none absolute -right-xs -bottom-xs flex rounded-(--radius-reply-bar-agent) bg-background ring-(length:--size-reply-bar-badge-ring) ring-background", ringClassName)} data-bot-reply-agent={replyAgent}>
+          <AgentLogo kind={replyAgent} className="size-(--size-agent-mark)! rounded-(--radius-reply-bar-agent)!" />
+          <span className="sr-only">{agentProductName(replyAgent)}</span>
+        </span>
       ) : null}
     </span>
   );

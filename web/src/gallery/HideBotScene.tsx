@@ -55,8 +55,9 @@ const MINUTE = 60_000;
 const noop = () => undefined;
 
 function row(number: number, now: number, text: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
+  const at = now - (60 - number) * MINUTE;
   return {
-    number, opener: { kind: "operator" }, at_unix_ms: now - (60 - number) * MINUTE, last_at_unix_ms: now - (60 - number) * MINUTE, agent: "claude",
+    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: extra.preview ? at : undefined, agent: "claude",
     title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
     ...extra,
   };

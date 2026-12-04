@@ -51,8 +51,9 @@ function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
 }
 
 function row(number: number, text: string, part: Partial<DeskThreadRow>): DeskThreadRow {
+  const at = NOW - (12 - number) * MINUTE;
   return {
-    number, opener: { kind: "operator" }, at_unix_ms: NOW - (12 - number) * MINUTE, last_at_unix_ms: NOW - (12 - number) * MINUTE, agent: "claude", title: text, text, text_cut: false,
+    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: part.preview ? at : undefined, agent: "claude", title: text, text, text_cut: false,
     files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1, bot: DEPLOY_ID, ...part,
   };
 }

@@ -18,6 +18,7 @@ This record holds the core side: the store, the seat a thread runs in, the one p
 A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
+The line takes its preview and optional reply time from that same last reply, with a separate time for the thread's latest activity.
 `<n>.json` holds a thread's body and is read only while the thread has work or a window or the command line asks for it.
 One save thread (`LatestFiles`) writes them off the lock, keeping only each file's newest value, by tier rather than by when they were handed: every body waiting is written before the index, and each removal after the index that dropped its line.
 So however a body handed again was folded into the one that waited, the index on disk never counts on a body that is not.

@@ -1819,6 +1819,9 @@ pub struct DeskThreadRow {
     pub opener: DeskThreadOpener,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When Hide Bot sent the reply used for this row's preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_unix_ms: Option<u64>,
     /// The agent it runs to its end; none only for the thread moved from an
     /// earlier Desk that named none, until its first reply.
     pub agent: Option<AdapterId>,
