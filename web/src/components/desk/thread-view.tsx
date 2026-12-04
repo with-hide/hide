@@ -799,7 +799,9 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   // rows are built again.
   const { rows, groups } = useMemo(() => {
     const built = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
-    return { rows: built, groups: messageGroups(built, (row) => rowWriter(row, bots)) };
+    // A turn is one answer, as a bot's reply is: its rows are one message however long it took, with no time of
+    // their own in the face column (`MessageWriter.message`, review of mission-124 polish round 2).
+    return { rows: built, groups: messageGroups(built, (row) => { const writer = rowWriter(row, bots); return writer && { ...writer, message: row.turn }; }) };
   }, [listed, turns, working, open, bots, ask !== null]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));

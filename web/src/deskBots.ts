@@ -6,8 +6,9 @@
 // (`deskRoom.bot`).
 
 import { DEFAULT_BOT } from "./deskRoom";
+import { threadRow } from "./deskThreads";
 import type { DeskBotEdit } from "./deskThreadCall";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { AgentRow, DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -37,14 +38,24 @@ export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection,
 
 /**
  * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
- * conversation opens: its card, the snapshot's (`desk_jobs`, the newest cards) or its thread page's, else, in a
- * thread's session tab, that thread's row. None when nothing names one, so a session past the cards and outside its
- * thread reads its first message as typed rather than as a bot no card named; a record's card the app draws for an
- * ended session carries no bot and is never asked.
+ * conversation opens, beside Desk and over its pane: its card, the snapshot's (`desk_jobs`, the newest cards) or its
+ * thread page's; else, in a thread's session tab, that thread's row; else, past the cards, the thread its row says it
+ * is the work of (`bot_thread`), when the thread started it itself (a lineage root: a session delegated below one was
+ * handed its task by that session) and this window lists that thread's row. None when nothing names one, never a bot
+ * by default: a record's card the app draws for an ended session carries no bot and is never asked.
  */
-export function handingCard(paneId: string | null, jobs: readonly DeskJob[] | undefined, thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null): Pick<DeskJob, "bot"> | null {
+export function handingCard(
+  paneId: string | null,
+  jobs: readonly DeskJob[] | undefined,
+  thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null,
+  row: Pick<AgentRow, "bot_thread" | "lineage_parent_pane_id"> | null = null,
+  threads: Pick<DeskThreadsSection, "rows" | "live_rows"> | null = null,
+): Pick<DeskJob, "bot"> | null {
   if (paneId === null) return null;
-  return jobs?.find((one) => one.pane_id === paneId) ?? thread?.cards.find((one) => one.pane_id === paneId) ?? thread?.row ?? null;
+  const card = jobs?.find((one) => one.pane_id === paneId) ?? thread?.cards.find((one) => one.pane_id === paneId) ?? thread?.row;
+  if (card) return card;
+  const started = row?.bot_thread != null && !row.lineage_parent_pane_id ? row.bot_thread : null;
+  return started === null ? null : threadRow(started, threads);
 }
 
 /**

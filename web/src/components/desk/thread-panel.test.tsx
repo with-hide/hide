@@ -198,6 +198,29 @@ it("keeps two bots of one name apart, joins one writer's next letter with a grou
   expect(heads()[0]).toEqual(["me", "Me"]);
 });
 
+// Review of mission-124 polish round 2: an answer is one message across a letter it sent and the minutes it took.
+it("keeps one answer one message across a letter it sent and the minutes after it, with no time of its own in the face column and one light", async () => {
+  const at = new Date(2026, 11, 4, 8, 30).getTime();
+  const theirs = (text: string, id: string, ms: number) => ({ ...said(text), messageId: id, _meta: { hide: { at_ms: ms } } });
+  const updates = [
+    { sessionUpdate: "user_message_chunk", content: { type: "text", text: "README 읽어 줘" } },
+    theirs("읽을게요", "m1", at), { sessionUpdate: "tool_call", toolCallId: "sent", title: "", kind: "execute", status: "completed" },
+    theirs("보냈어요", "m2", at + 60_000), theirs("다 끝났어요", "m3", at + 7 * 60_000),
+  ];
+  const parts = { sent: { kind: "letter" as const, to: "리뷰어", body: "봐 줘", letter_kind: "reply", reply_to: "letter-7" } };
+  const { container } = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const answer = Array.from(container.querySelectorAll<HTMLElement>('[data-desk-message="agent"]'));
+  expect(answer.length).toBeGreaterThan(2);
+  // One head over the words, the letter band and the words a minute and seven minutes on.
+  expect(answer.filter((one) => !one.dataset.deskMessageGrouped)).toHaveLength(1);
+  expect(answer.some((one) => one.querySelector("[data-conversation-letter]"))).toBe(true);
+  // No row of the answer shows a time of its own in the face column.
+  expect(answer.filter((one) => one.dataset.deskMessageGrouped).map((one) => one.firstElementChild?.textContent ?? "")).toEqual(answer.slice(1).map(() => ""));
+  await act(async () => { answer.at(-1)!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })); });
+  expect(container.querySelectorAll('[data-desk-message][data-lit="true"]')).toHaveLength(answer.length);
+});
+
 it("keeps an ended session's record above the foot that stands in its box's place", async () => {
   const { container } = await mount(null, <p data-foot="true">이어서 하기</p>);
   await act(async () => useShellStore.setState({ sessionThread: section({ pane: "gone" }), sessionThreadHistory: { generation: 4, pages: [] } }));
@@ -955,7 +978,7 @@ it("draws a turn an agent recorded as interrupted as one quiet line, never as th
   expect(line?.closest("[data-desk-message]")).toBeNull();
 });
 
-it("draws a session's turns as a bot thread's messages: mine as 나 at the left, the agent's under its logo and name, a writer's lines minutes apart grouped, and 글 복사 alone on hover", async () => {
+it("draws a session's turns as a bot thread's messages: mine as 나 at the left, the agent's under its logo and name, one turn's lines one message however long it took, and 글 복사 alone on hover", async () => {
   const copied: string[] = [];
   const { container } = await mount(job, null, { onCopy: async (text) => { copied.push(text); return true; } });
   const at = new Date(2026, 11, 3, 13, 0).getTime();
@@ -964,10 +987,11 @@ it("draws a session's turns as a bot thread's messages: mine as 나 at the left,
   const tail = { record: "r1", start: 0, updates: [mine("다크도 찍어줘", at), theirs("라이트는 찍었어요.", "m1", at + 60_000), theirs("다크도 찍었어요.", "m2", at + 3 * 60_000), theirs("한 시간 뒤에 다시 봤어요.", "m3", at + 70 * 60_000)], parts: {}, sessions: {} };
   await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
-  // Each line's writer and whether it joins the one before: the agent's second line is two minutes on, its third an hour.
-  expect(messages.map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["me", null], ["agent", null], ["agent", "true"], ["agent", null]]);
+  // Each line's writer and whether it joins the one before: the agent's second line is two minutes on, its third an
+  // hour, all one answer, so one message under one head, as a bot's reply is.
+  expect(messages.map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["me", null], ["agent", null], ["agent", "true"], ["agent", "true"]]);
   const heads = messages.map((one) => one.querySelector("[data-desk-message-head]")?.querySelector("b")?.textContent ?? null);
-  expect(heads).toEqual(["Me", "Claude Code", null, "Claude Code"]);
+  expect(heads).toEqual(["Me", "Claude Code", null, null]);
   // My words stand at the left with no bubble; the agent's face is its logo, not a bot's.
   expect(container.querySelector("[data-desk-thread-bubble]")).toBeNull();
   expect(messages[0]!.querySelector("[data-my-face]")).not.toBeNull();

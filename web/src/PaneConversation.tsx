@@ -22,7 +22,7 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   // Its card as beside Desk: a job, a worker or a session Desk named; what its agent does is its row's (`ThreadPanel`).
   const job = useShellStore((s) => (s.deskJobs ? laneCards(s.deskJobs).find((one) => one.pane_id === paneId) ?? null : null));
   // A session a Hide Bot thread started reads as beside Desk: the bot writes the task it handed (operator 2026-12-04).
-  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs?.jobs, null));
+  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs?.jobs, null, row, s.deskThreads));
   const location = useMemo(() => place && checkout ? { device: place.device, checkout, folder: place.cwd ?? checkout } : null, [place, checkout]);
   // Opening the conversation over the pane is its press: the box takes the keyboard once it stands, and once only.
   const [answer, setAnswer] = useState(true);

@@ -77,4 +77,15 @@ describe("the bot that handed a session its task", () => {
     expect(handingCard("p3", [card("p1", "b1")], null)).toBeNull();
     expect(handingCard(null, [card("p1", "b1")], thread)).toBeNull();
   });
+
+  it("past the cards and outside its thread, is the thread its row says started it, and never for a session delegated below one or an ordinary one", () => {
+    const threads = { rows: [row(9, "b4")], live_rows: [] };
+    // A session the thread started itself is a lineage root carrying its thread (`bot_thread`).
+    expect(handingCard("p4", [card("p1", "b1")], null, { bot_thread: 9, lineage_parent_pane_id: null }, threads)?.bot).toBe("b4");
+    // One delegated below it was handed its task by the session above it.
+    expect(handingCard("p5", [], null, { bot_thread: 9, lineage_parent_pane_id: "p4" }, threads)).toBeNull();
+    // An ordinary session, and a thread this window does not list, name no bot: never Hide's by default.
+    expect(handingCard("p6", [], null, { bot_thread: null, lineage_parent_pane_id: null }, threads)).toBeNull();
+    expect(handingCard("p4", [], null, { bot_thread: 12, lineage_parent_pane_id: null }, threads)).toBeNull();
+  });
 });

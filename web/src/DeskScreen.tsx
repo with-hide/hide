@@ -1356,8 +1356,8 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
   const listed = useShellStore((s) => (s.deskJobs ? laneCards(s.deskJobs).find((one) => one.pane_id === paneId) ?? null : null));
   const job = listed ?? thread?.cards.find((one) => one.pane_id === paneId) ?? null;
   const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false) || (thread?.cards.some((one) => one.pane_id === paneId) ?? false);
-  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs?.jobs, thread));
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
+  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs?.jobs, thread, row, s.deskThreads));
   const pane = useShellStore((s) => paneRowOf(s.rest, paneId));
   const checkoutPath = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
   // The session's own folder and machine, where its relative paths are read.

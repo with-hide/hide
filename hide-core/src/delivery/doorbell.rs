@@ -4790,11 +4790,11 @@ mod tests {
         let node = &sender.device_id;
         assert_eq!(
             from(crate::delivery::Actor::desk_thread(15, node)),
-            "🦉 hide:thread:15 요청: 첫 줄을 한 번 더 알려 줘"
+            "🦉 hide:thread:15 요청: 첫 줄을 한 번 더 알려 줘 · hide inbox"
         );
         assert_eq!(
             from(crate::delivery::Actor::access("conn-1", "Cursor", node)),
-            "🦉 hide:access:Cursor 요청: 첫 줄을 한 번 더 알려 줘"
+            "🦉 hide:access:Cursor 요청: 첫 줄을 한 번 더 알려 줘 · hide inbox"
         );
         // The line reads back as that sender, which a session's conversation names.
         assert_eq!(
