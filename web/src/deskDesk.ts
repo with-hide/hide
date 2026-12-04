@@ -1,16 +1,23 @@
-// Desk's own desk of Views (PRD desk-own-desk D-01-D-04, D-10): the same View
-// areas a Workspace's Agent tab has, kept by the core apart from every
-// Workspace under one reserved workspace, which every `view_layout`,
-// `browser_open` and `browser_state` names it by (`desk_view` in the rest):
-// the core's own machine, where Desk runs and its pages load, and a folder
-// no checkout can be.
+// Desk's own desks of Views (PRD desk-own-desk D-01-D-04, D-10): the same
+// View areas a Workspace's Agent tab has, kept by the core apart from every
+// Workspace, the room's own and one per Hide Bot thread (operator decision
+// 2026-12-04), each under a reserved workspace every `view_layout`,
+// `browser_open` and `browser_state` names it by: the core's own machine,
+// where Desk runs and its pages load, and a folder no checkout can be. The
+// rest carries the desk in front (`desk_view`), which the window names.
 
 import { isHtmlFile } from "./address";
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
 import type { ViewWorkspace } from "./viewLayout";
 
-/** The folder Desk's desk goes by on the wire (`hide-core/src/runtime/desk/views.rs`, `DESK_VIEWS_PATH`). */
+/** The folder the room's own desk goes by on the wire, and before a thread's number a thread's (`DeskSlot::path` in `hide-core/src/desk.rs`). */
 const DESK_PATH = "hide:desk";
+const DESK_THREAD_PATH = /^hide:desk\/thread\/[1-9][0-9]*$/u;
+
+/** The folder the desk of `thread` goes by, the room's own for null. */
+export function deskPath(thread: number | null): string {
+  return thread === null ? DESK_PATH : `${DESK_PATH}/thread/${thread}`;
+}
 
 /**
  * The keyboard owner's name for Desk's room (`data-workspace-screen`), where
@@ -18,19 +25,30 @@ const DESK_PATH = "hide:desk";
  */
 export const DESK_SCREEN = "hide:desk";
 
+/** Whether `workspace` is one of Desk's desks. */
 export function isDeskWorkspace(workspace: ViewWorkspace | null | undefined): boolean {
-  return workspace?.path === DESK_PATH;
+  return workspace?.path === DESK_PATH || DESK_THREAD_PATH.test(workspace?.path ?? "");
 }
 
-/** Desk's desk, absent while Desk is off. */
-export function deskViewOf(rest: SnapshotRest | null | undefined): DeskViewSnapshot | null {
-  return rest?.desk_view ?? null;
+/**
+ * The desk of `thread` (null: the room's own) when it is the one in front, absent while Desk is off or while the core
+ * has not yet brought it in front, so a move to another thread never draws the last one's tabs.
+ */
+export function deskViewOf(rest: SnapshotRest | null | undefined, thread: number | null): DeskViewSnapshot | null {
+  const view = rest?.desk_view ?? null;
+  return view && (view.thread ?? null) === thread ? view : null;
 }
 
-/** The workspace Desk's desk goes by, as the core names it; null while Desk is off. */
-export function deskWorkspaceOf(rest: SnapshotRest | null | undefined): ViewWorkspace | null {
-  const view = deskViewOf(rest);
-  return view ? { device_id: view.device_id, path: view.path } : null;
+/** The desk in front when it is the one `workspace` names. */
+export function deskViewAt(rest: SnapshotRest | null | undefined, workspace: ViewWorkspace | null | undefined): DeskViewSnapshot | null {
+  const view = rest?.desk_view ?? null;
+  return view && workspace && view.device_id === workspace.device_id && view.path === workspace.path ? view : null;
+}
+
+/** The workspace the desk of `thread` goes by, on the core's machine; null while Desk is off. */
+export function deskWorkspaceOf(rest: SnapshotRest | null | undefined, thread: number | null): ViewWorkspace | null {
+  const view = rest?.desk_view ?? null;
+  return view ? { device_id: view.device_id, path: deskPath(thread) } : null;
 }
 
 /** Desk's desk as its View areas draw it: its workspace and its layout. */

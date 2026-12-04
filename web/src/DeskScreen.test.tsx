@@ -1335,7 +1335,7 @@ describe("Hide Bot's room", () => {
     expect(reads).toMatchObject([{ path: "/home/me/wt/shot.png", length: 1, device_id: "deepbox", root: "/home/me/wt" }]);
     await press("[data-desk-hide-part='view'] [data-desk-output='view-9'] [data-desk-tile-open]");
     // The card lists it: the core opens the same file on Desk's desk and marks the session's View seen.
-    expect(lastOpen()).toEqual({ kind: "output", device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
+    expect(lastOpen()).toEqual({ kind: "output", thread: null, device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
   });
 
   it("keeps one working line from the send to the turn's end, saying its step, and drops it while an approval waits (feedback 1 c3)", async () => {
@@ -1943,8 +1943,11 @@ describe("Hide Bot's room", () => {
     expect(sent("session_thread_open")).toHaveLength(1);
 
     stubTabStripTokens();
+    // The quick view keeps the desk of the thread it came out of (operator decision 2026-12-04).
+    const from = useUiStore.getState().deskRoom.from;
+    expect(from).not.toBeNull();
     const layout = { root: { area: { id: "a1", active: "d1", displays: [{ id: "d1", tab_id: null, path: "", label: "1.3.0", kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: { kind: "mission" as const, mission: "mission-39" } }] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
-    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk", layout, opened: 0 } } }));
+    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: `hide:desk/thread/${from}`, thread: from, layout, opened: 0 } } }));
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: true })));
     expect(document.body.querySelector("[data-desk-tab-panel]")?.getAttribute("data-desk-tab-panel")).toBe("beside_session");
     // Escape runs the innermost layer the shell's Escape owner holds, and with none open closes the session beside Desk,

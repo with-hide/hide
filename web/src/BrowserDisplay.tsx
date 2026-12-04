@@ -26,7 +26,8 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { browserCommentKey, commentsOn, useFeedbackStore, noteBrowserComment } from "./viewFeedback";
 import { OpenerMark, PageNoteLayer, useCommentsTaken, useViewFeedback } from "./ViewComments";
-import { deskViewOf, isDeskWorkspace } from "./deskDesk";
+import { deskViewAt, deskViewOf, isDeskWorkspace } from "./deskDesk";
+import { deskThread } from "./deskRoom";
 import { externalBridge, pendingDeadline, settlePendingGrants, syncedGrants, useExternalStore } from "./externalFiles";
 import { windowDeviceId } from "./screenMachine";
 import { composingKey } from "./keys";
@@ -395,7 +396,8 @@ export function BrowserHost({ actions }: { actions: Actions }) {
   // In Desk's room the pages in front are Desk's own desk's (PRD desk-own-desk B3).
   const onDesk = useUiStore((s) => s.screen?.kind === "desk");
   const workspaceView = useShellStore((s) => workspaceViewOf(s.rest));
-  const deskView = useShellStore((s) => deskViewOf(s.rest));
+  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const deskView = useShellStore((s) => deskViewOf(s.rest, thread));
   const view = onDesk ? deskView : workspaceView;
   const inventory = useShellStore((s) => s.rest?.browser_views);
   const scopes = useShellStore((s) => s.rest?.browser_scopes);
@@ -479,7 +481,8 @@ export function BrowserHost({ actions }: { actions: Actions }) {
         if (workspace) latest.current.openPageFile(workspace, event.id, event.root, event.path);
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
-        const current = useUiStore.getState().screen?.kind === "desk" ? deskViewOf(rest) : workspaceViewOf(rest);
+        const ui = useUiStore.getState();
+        const current = ui.screen?.kind === "desk" ? deskViewOf(rest, deskThread(ui.deskRoom)) : workspaceViewOf(rest);
         if (!current?.layout || workspaceKey({ device_id: current.device_id, path: current.path }) !== event.workspace) return;
         const located = locateDisplay(current.layout.root, event.id);
         if (located && (current.layout.active_area !== located.area.id || located.area.active !== event.id)) latest.current.focusView(event.id);
@@ -499,7 +502,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
 function useAreaOf(workspace: ViewWorkspace | null, displayId: string): string | null {
   const desk = isDeskWorkspace(workspace);
   return useShellStore((s) => {
-    const layout = desk ? deskViewOf(s.rest)?.layout : workspaceViewOf(s.rest)?.layout;
+    const layout = desk ? deskViewAt(s.rest, workspace)?.layout : workspaceViewOf(s.rest)?.layout;
     return layout ? (locateDisplay(layout.root, displayId)?.area.id ?? null) : null;
   });
 }
