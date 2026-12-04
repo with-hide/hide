@@ -852,6 +852,11 @@ impl Runtime {
         Some(waits)
     }
 
+    /// Whether `id` names a bot this machine keeps.
+    pub(in crate::runtime) fn desk_bot_live(&self, id: &str) -> bool {
+        self.desk.bots.live(Some(id)).is_ok()
+    }
+
     /// A thread that left (deleted, cancelled or swept) leaves every bot
     /// room's right side with it.
     pub(super) fn desk_sides_drop_gone_threads(&mut self) {

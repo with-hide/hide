@@ -1853,11 +1853,9 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
     );
     // Each bot's room is a place of the recent order of its own.
     for bot in ["b1", "hide"] {
-        assert!(event(
-            &mut runtime,
-            "place_visit",
-            json!({"place": {"kind": "desk", "bot": bot}})
-        ));
+        assert!(runtime.record_place_visit(crate::model::RecentPlace::Desk {
+            bot: bot.to_owned()
+        }));
     }
     let places =
         |runtime: &Runtime| serde_json::to_value(&runtime.snapshot.ui_state.recent_places).unwrap();

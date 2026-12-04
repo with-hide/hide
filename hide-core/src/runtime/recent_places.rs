@@ -67,7 +67,7 @@ impl Runtime {
             RecentPlace::Pane { pane_id } => self.pane_listed(pane_id),
             RecentPlace::Mission { mission_id } => self.missions.book.get(mission_id).is_some(),
             RecentPlace::Automation { automation_id } => self.automation_held(automation_id),
-            RecentPlace::Desk { bot } => self.desk.bots.live(Some(bot)).is_ok(),
+            RecentPlace::Desk { bot } => self.desk_bot_live(bot),
         }
     }
 
