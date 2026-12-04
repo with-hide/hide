@@ -2443,6 +2443,7 @@ impl Runtime {
             }
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
+            let automations = automation_mentions(&turn.answer);
             body.conversation.push(DeskItem::Reply {
                 id,
                 agent: turn.agent,
@@ -2461,6 +2462,7 @@ impl Runtime {
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
+                automations,
             });
             self.desk.threads.changed(thread);
             // The sessions it names get their cards (D-86).
@@ -3470,7 +3472,20 @@ fn live_turn(turn: &Turn) -> DeskLiveTurn {
         lines_cut: turn.lines.cut,
         mentions: session_chips(&turn.answer),
         missions: mission_mentions(&turn.answer),
+        automations: automation_mentions(&turn.answer),
     }
+}
+
+/// The automations `answer` names so far.
+fn automation_mentions(answer: &hide_desk::Answer) -> Vec<crate::model::DeskAutomationMention> {
+    answer
+        .automations()
+        .iter()
+        .map(|(id, name)| crate::model::DeskAutomationMention {
+            id: id.clone(),
+            name: name.clone(),
+        })
+        .collect()
 }
 
 /// The sessions `answer` names so far, as its chips.
@@ -4994,6 +5009,16 @@ mod tests {
             tag: send.tag,
             text: "it".into(),
         }));
+        // An automation the bot made is its chip too (PRD bot-automation B7).
+        runtime.test_seat_report(SeatReport::Text {
+            tag: send.tag,
+            text: " @automation(85hleh 아침 이슈 정리)".into(),
+        });
+        let automation = [crate::model::DeskAutomationMention {
+            id: "85hleh".into(),
+            name: "아침 이슈 정리".into(),
+        }];
+        assert_eq!(live(&runtime).unwrap().automations, automation);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
@@ -5010,14 +5035,16 @@ mod tests {
             thought_ms,
             lines,
             missions,
+            automations,
             ..
         }) = items.last()
         else {
             panic!("no reply");
         };
+        assert_eq!(automations, &automation);
         assert_eq!(
             text,
-            "two sessions in @mission(mission-63 결제 흐름 정리 (11-25))."
+            "two sessions in @mission(mission-63 결제 흐름 정리 (11-25)). @automation(85hleh 아침 이슈 정리)"
         );
         assert_eq!(
             missions,
@@ -5027,7 +5054,8 @@ mod tests {
             }]
         );
         assert!(thought_ms.is_some());
-        let said = text.len();
+        // The calls and the thought came before the automation's words.
+        let said = text.len() - " @automation(85hleh 아침 이슈 정리)".len();
         assert_eq!(
             lines,
             &[

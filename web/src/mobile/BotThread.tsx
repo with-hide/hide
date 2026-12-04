@@ -7,7 +7,7 @@
 // page. Read with `bot_thread` when it opens and again when its row moves;
 // opening it reads its replies here and on the desktop.
 
-import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
+import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -34,7 +34,7 @@ import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage, PhoneThreadRow } from "./protocol";
-import { closeThread, openMission, setBotDraft, usePhone } from "./store";
+import { closeThread, openAutomation, openMission, setBotDraft, usePhone } from "./store";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -199,6 +199,21 @@ function SessionName({ name, agent = null, mark = null }: { name: string; agent?
  * A mission a reply names (B49): the phone's mission chip with its title, as the desktop's reply draws it, which opens the
  * phone's page of it while this phone holds it; else its title alone.
  */
+/** An automation a reply names (PRD bot-automation B7, B20): its chip, pressed to open it on the automations tab; its name while the phone holds none of that id. */
+function AutomationName({ id, name }: { id: string; name: string }) {
+  const { t } = useInterfaceTranslation();
+  const held = usePhone((s) => s.automations?.some((one) => one.id === id) === true);
+  if (!held) return <span className="font-medium" data-phone-bot-automation={id}>{name}</span>;
+  return (
+    <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("mobile.bots.automation", { name })} data-phone-bot-automation={id} onClick={() => openAutomation(id)}>
+      <PhoneChip className="text-subtle-foreground">
+        <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+        <span className="min-w-0 truncate text-foreground">{name}</span>
+      </PhoneChip>
+    </Button>
+  );
+}
+
 function MissionName({ id, title }: { id: string; title: string }) {
   const { t } = useInterfaceTranslation();
   const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
@@ -283,7 +298,8 @@ function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply"
   const parts = useMemo<InlinePart[]>(() => [
     ...item.sessions.map((session) => ({ token: `@session(${session.pane_id} ${session.name})`, node: <SessionName name={session.name} agent={session.agent_kind} mark={session.mark} /> })),
     ...item.missions.map((mission) => ({ token: markedMission(mission), node: <MissionName id={mission.id} title={mission.title} /> })),
-  ], [item.sessions, item.missions]);
+    ...(item.automations ?? []).map((automation) => ({ token: `@automation(${automation.id} ${automation.name})`, node: <AutomationName id={automation.id} name={automation.name} /> })),
+  ], [item.sessions, item.missions, item.automations]);
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
       {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}

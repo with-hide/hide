@@ -16,7 +16,7 @@ use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMentionKind,
-    DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskAutomationMention, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -132,6 +132,10 @@ pub enum PhoneItem {
         state: DeskReplyState,
         sessions: Vec<PhoneSession>,
         missions: Vec<DeskMissionMention>,
+        /// The automations it names as `@automation(<id> <name>)` (PRD
+        /// bot-automation B7, B20); none from a Mac before them.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        automations: Vec<DeskAutomationMention>,
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
@@ -273,6 +277,8 @@ enum ItemIn {
         mentions: Vec<PhoneSession>,
         #[serde(default)]
         missions: Vec<DeskMissionMention>,
+        #[serde(default)]
+        automations: Vec<DeskAutomationMention>,
     },
     Letter {
         id: u64,
@@ -543,6 +549,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             state,
             mentions,
             missions,
+            automations,
         } => {
             let (text, truncated) = capped(text);
             PhoneItem::Reply {
@@ -554,6 +561,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 state,
                 sessions: mentions,
                 missions,
+                automations,
             }
         }
         ItemIn::Letter {

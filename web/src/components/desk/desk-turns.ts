@@ -5,6 +5,7 @@
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
 import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
+import type { DeskAutomationMention } from "../../snapshot";
 import { chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
@@ -20,6 +21,8 @@ export type DeskTurnSource = {
   thoughtMs: number | null;
   mentions: readonly DeskMention[];
   missions: readonly DeskMissionMention[];
+  /** The automations it names (PRD bot-automation B7). */
+  automations?: readonly DeskAutomationMention[];
   live: boolean;
   stopped: boolean;
 };
@@ -161,7 +164,7 @@ export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed });
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed });
   });
   const turns = [...sources.values(), ...(live ? [live] : [])];
   const placed = placedIds(turns);

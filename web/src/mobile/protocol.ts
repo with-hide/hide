@@ -14,7 +14,7 @@ import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, S
 import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
-import type { DeskAgentId, DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskAgentId, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -646,7 +646,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
   | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[] }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   | { kind: "answered"; id: number; name: string; sent: string; at_ms: number }

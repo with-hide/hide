@@ -4,7 +4,8 @@ import { ToneMark, useWords } from "../../automationMarks";
 import { recordText, scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { Automation, DeskSection } from "../../snapshot";
+import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
+import { useShellStore } from "../../store";
 import { Button } from "../ui/button";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
@@ -41,6 +42,35 @@ export function GlanceAutomations({ automations, desk, onOpen, onNew }: {
       </h3>
       {automations.map((automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} />)}
     </section>
+  );
+}
+
+/**
+ * An automation a bot's reply names (`@automation(<id> <name>)`, PRD bot-automation B7): one chip of its name, schedule and
+ * next time, pressed to open it on the automation screen. One the app no longer holds is its name as the reply wrote it.
+ */
+export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutomationMention; onOpen?: (id: string) => void }) {
+  const words = useWords();
+  const { t } = words;
+  const automation = useShellStore((s) => s.automations?.items.find((one) => one.id === mention.id) ?? null);
+  if (!automation || !onOpen) return <span className="font-semibold text-foreground" data-desk-automation-mention={mention.id}>{mention.name}</span>;
+  const next = automation.paused ? null : automation.next_run_at_unix_ms;
+  const parts = [automation.name, scheduleText(automation.reads_as, words.language, t), next != null ? whenText(next, words.now, words.zone, words.language, t) : null].filter(Boolean);
+  return (
+    <button
+      type="button"
+      aria-label={parts.join(" · ")}
+      className="relative z-10 inline-flex max-w-full min-w-0 items-center gap-xxs rounded-xs bg-secondary px-xs align-middle text-caption text-subtle-foreground outline-none hover:fill-hovered focus-visible:ring-1 focus-visible:ring-ring"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen(automation.id);
+      }}
+      data-desk-automation-chip={automation.id}
+    >
+      <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <span className="truncate font-semibold text-foreground">{automation.name}</span>
+      <span className="truncate">· {parts.slice(1).join(" · ")}</span>
+    </button>
   );
 }
 

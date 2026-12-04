@@ -1,13 +1,16 @@
-//! Desk's answer as it streams, and the sessions and missions it names: a
-//! `@session(<pane> <name>)` or `@mission(<id> <title>)` token is read the
-//! moment its `)` arrives, so its chip shows while the rest of the answer is
-//! still being written (mission-106 answer, picture section 2).
+//! Desk's answer as it streams, and the sessions, missions and automations
+//! it names: a `@session(<pane> <name>)`, `@mission(<id> <title>)` or
+//! `@automation(<id> <name>)` token is read the moment its `)` arrives, so
+//! its chip shows while the rest of the answer is still being written
+//! (mission-106 answer, picture section 2; PRD bot-automation B7).
 
 const SESSION_OPEN: &str = "@session(";
 const MISSION_OPEN: &str = "@mission(";
-/// Both opens are this long, so a tail one byte shorter may still be the
-/// start of one.
-const OPEN_LEN: usize = 9;
+const AUTOMATION_OPEN: &str = "@automation(";
+const OPENS: [&str; 3] = [SESSION_OPEN, MISSION_OPEN, AUTOMATION_OPEN];
+/// The longest open, so a tail one byte shorter may still be the start of
+/// one.
+const OPEN_LEN: usize = AUTOMATION_OPEN.len();
 /// The longest token read as a chip, its open and `)` included: a name that
 /// runs longer is words, so a token left open costs a chunk this much
 /// reading again at most.
@@ -35,6 +38,7 @@ pub struct Answer {
     open_at: usize,
     sessions: Vec<(String, String)>,
     missions: Vec<(String, String)>,
+    automations: Vec<(String, String)>,
 }
 
 impl Answer {
@@ -80,6 +84,11 @@ impl Answer {
         &self.missions
     }
 
+    /// The automations named so far, as `(id, name)`.
+    pub fn automations(&self) -> &[(String, String)] {
+        &self.automations
+    }
+
     fn read_open(&mut self) {
         let mut from = self.open_at;
         loop {
@@ -91,13 +100,13 @@ impl Answer {
                     .filter(|at| self.text.is_char_boundary(*at))
                     .find(|at| {
                         let rest = &self.text[*at..];
-                        SESSION_OPEN.starts_with(rest) || MISSION_OPEN.starts_with(rest)
+                        OPENS.iter().any(|open| open.starts_with(rest))
                     })
                     .unwrap_or(self.text.len());
                 return;
             };
-            let inner = start + OPEN_LEN;
-            let close = match closing(&self.text[inner..]) {
+            let inner = start + open.len();
+            let close = match closing(&self.text[inner..], open.len()) {
                 Close::Open => {
                     self.open_at = start;
                     return;
@@ -119,10 +128,10 @@ impl Answer {
                 self.text.replace_range(start..end, &token);
                 from = start + token.len();
             }
-            let found = if open == SESSION_OPEN {
-                &mut self.sessions
-            } else {
-                &mut self.missions
+            let found = match open {
+                SESSION_OPEN => &mut self.sessions,
+                MISSION_OPEN => &mut self.missions,
+                _ => &mut self.automations,
             };
             if !found.iter().any(|(seen, _)| *seen == id) {
                 found.push((id, name));
@@ -131,12 +140,12 @@ impl Answer {
     }
 }
 
-/// The first `@session(` or `@mission(` at or past `from`.
+/// The first token open at or past `from`.
 fn next_open(text: &str, from: usize) -> Option<(usize, &'static str)> {
     let mut at = from;
     while let Some(found) = text[at..].find('@') {
         let start = at + found;
-        for open in [SESSION_OPEN, MISSION_OPEN] {
+        for open in OPENS {
             if text[start..].starts_with(open) {
                 return Some((start, open));
             }
@@ -160,10 +169,10 @@ enum Close {
 /// Where the parenthesis already open before `text` closes, on its line.
 /// The name may hold parentheses of its own, `(11-25)`, as long as they
 /// close.
-fn closing(text: &str) -> Close {
+fn closing(text: &str, open_len: usize) -> Close {
     let mut depth = 0usize;
     for (at, char) in text.char_indices() {
-        if at + OPEN_LEN >= MAX_TOKEN_BYTES {
+        if at + open_len >= MAX_TOKEN_BYTES {
             return Close::Words;
         }
         match char {
@@ -212,6 +221,23 @@ mod tests {
             .iter()
             .map(|(id, name)| (id.as_str(), name.as_str()))
             .collect()
+    }
+
+    /// PRD bot-automation B7: an automation the answer names is read as a
+    /// mission is, once per id, its token written with its name unquoted,
+    /// also when a chunk ends inside its open.
+    #[test]
+    fn an_automation_token_is_read_with_its_id_and_name() {
+        let mut answer = Answer::default();
+        answer.push("매일 9시에 쓸게요: @automa");
+        assert!(answer.automations().is_empty());
+        answer.push("tion(85hleh \"아침 이슈 정리\") 그리고 다시 @automation(85hleh 아침 이슈 정리).");
+        assert_eq!(
+            answer.text(),
+            "매일 9시에 쓸게요: @automation(85hleh 아침 이슈 정리) 그리고 다시 @automation(85hleh 아침 이슈 정리)."
+        );
+        assert_eq!(pairs(answer.automations()), [("85hleh", "아침 이슈 정리")]);
+        assert!(answer.missions().is_empty() && answer.sessions().is_empty());
     }
 
     #[test]

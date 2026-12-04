@@ -9,7 +9,8 @@ import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskAttachment, DeskSessionChip } from "../../snapshot";
+import type { DeskAttachment, DeskAutomationMention, DeskSessionChip } from "../../snapshot";
+import { AutomationMentionChip } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
@@ -184,6 +185,7 @@ function DeskMissionMention({ mention }: { mention: DeskMissionMention }) {
 /** A reply's defaults, one array each, so a live answer that names nothing keeps the same chips while its words stream. */
 const NO_REPLY_MENTIONS: readonly DeskMention[] = [];
 const NO_REPLY_MISSIONS: readonly DeskMissionMention[] = [];
+const NO_REPLY_AUTOMATIONS: readonly DeskAutomationMention[] = [];
 
 /**
  * `list` as the array it was while it names the same things, so a chunk that
@@ -207,7 +209,7 @@ function useSameList<T>(list: readonly T[], key: (one: T) => string): readonly T
  * without a word, which the core keeps only for one, and it says the command
  * finished.
  */
-export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
+export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention, onMission, onAutomation, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; automations?: readonly DeskAutomationMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; onAutomation?: (id: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
   const { t } = useInterfaceTranslation();
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
@@ -227,8 +229,12 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
       token: markedMission(mission),
       node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? <MissionChipOf id={mission.id} lines={1} onOpen={onMission} /> : <DeskMissionMention mention={mission} />),
     })),
+    ...automations.map((automation) => ({
+      token: `@automation(${automation.id} ${automation.name})`,
+      node: bridge(<AutomationMentionChip mention={automation} onOpen={onAutomation} />),
+    })),
     ...files,
-  ], [mentions, missions, heldIds, onMention, onMission, bridge, files]);
+  ], [mentions, missions, automations, heldIds, onMention, onMission, onAutomation, bridge, files]);
   const words = <MarkdownText text={text} size="chat" chips={chips} copyCode={copy} />;
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
@@ -469,6 +475,8 @@ export type DeskChatActions = DeskJobCardActions & {
   onCopy: CopyText;
   onMention: (mention: DeskMention) => void;
   onHanded: (paneId: string) => void;
+  /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
+  onAutomation?: (id: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
   onFile?: (file: FoundAnswerPath) => void;
 };
@@ -549,7 +557,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
  * The answer being written (`desk_live`): its words, what it did so far besides them, and the sessions and missions
  * its words name so far.
  */
-export type DeskLiveAnswer = { text: string; lines: readonly DeskTurnLine[]; cut: number; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[] };
+export type DeskLiveAnswer = { text: string; lines: readonly DeskTurnLine[]; cut: number; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[]; automations?: readonly DeskAutomationMention[] };
 
 type RowContext = {
   jobs: Readonly<Record<string, DeskJob>>;
@@ -572,7 +580,7 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
       const menu = context.post(source.key);
       const words = (
         <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-turn-words={row.key}>
-          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
+          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
         </div>
       );
       return menu ? <PostMenu post={menu.post} menu={menu.actions}>{words}</PostMenu> : words;
@@ -652,7 +660,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const chips = useSameList(live?.mentions ?? NO_CHIPS, (chip) => `${chip.pane_id} ${chip.name}`);
   const liveMentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
   const liveMissions = useSameList(live?.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
-  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false } : null), [live, liveMentions, liveMissions]);
+  const liveAutomations = useSameList(live?.automations?.length ? live.automations : NO_REPLY_AUTOMATIONS, (automation) => `${automation.id} ${automation.name}`);
+  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, automations: liveAutomations, live: true, stopped: false } : null), [live, liveMentions, liveMissions, liveAutomations]);
   const footed = working !== null;
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.

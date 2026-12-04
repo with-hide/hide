@@ -1044,6 +1044,11 @@ pub enum DeskItem {
         /// the app's mission chip.
         #[serde(default)]
         missions: Vec<DeskMissionMention>,
+        /// The automations the reply names as `@automation(<id> <name>)`,
+        /// each the automation's chip (PRD bot-automation B7); none in a
+        /// reply kept before them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        automations: Vec<DeskAutomationMention>,
     },
     /// A letter Desk sent a session that already runs (B16): work it
     /// handed (`kind` `request`) or word it passed on. It changes no state
@@ -1412,6 +1417,14 @@ pub struct DeskSessionChip {
 pub struct DeskMissionMention {
     pub id: String,
     pub title: String,
+}
+
+/// An automation a reply names (PRD bot-automation B7): its id, and the name
+/// the reply wrote, shown while the app holds no automation of that id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskAutomationMention {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1951,6 +1964,8 @@ pub struct DeskLiveTurn {
     pub lines_cut: u32,
     pub mentions: Vec<DeskSessionChip>,
     pub missions: Vec<DeskMissionMention>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<DeskAutomationMention>,
 }
 
 /// A call on Hide Bot's threads (`desk_thread_call` from a window, `hide
