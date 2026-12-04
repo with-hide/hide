@@ -2104,6 +2104,7 @@ mod tests {
             provider: "claude".into(),
             name: "release-state-session".into(),
             profile: None,
+            thread: Some(1),
         };
         for folder in folders {
             let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
@@ -2156,7 +2157,7 @@ mod tests {
                 Some(device),
                 "{tag}"
             );
-            assert_eq!(page.openers, [opener.clone()], "{tag}");
+            assert_eq!(page.openers, std::slice::from_ref(&opener), "{tag}");
         }
     }
 
