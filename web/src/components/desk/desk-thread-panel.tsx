@@ -9,7 +9,7 @@
 
 import { EntryContextMenu, type MenuEntry } from "../entry-menu";
 import { commandLabel } from "../../shortcutLabels";
-import { WaypointsIcon, XIcon } from "lucide-react";
+import { FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentMark } from "../../AgentMark";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
@@ -20,6 +20,8 @@ import type { DeskItem, DeskJob, DeskThreadPage } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { FilesButton } from "./desk-session";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
 
@@ -226,6 +228,55 @@ const SLIDE_FADE: Record<string, string | undefined> = {
 
 /** How far one wheel notch slides the session tabs, past which the browser's own wheel step would jump a whole page. */
 const WHEEL_LINE = 40;
+
+/** A project the thread's sessions went to, as the replies tab's `파일` lists it: its name and its home checkout's folder. */
+export type ThreadFolder = { id: string; label: string; path: string };
+
+/**
+ * The replies tab's `파일` at its row's right end (Doop 12-04 ⑨, 3): the Explorer of the project the thread worked in on
+ * Desk's desk, toggled by a press; with several projects a press first opens `파일 트리 열기`, one row per project, its
+ * name and folder. `shown` is the project whose folder the column lists now. `request` moves on ⇧⌘E, which presses it
+ * (`deskFilesRequest`). The caller draws none for a thread with no listed project.
+ */
+export function ThreadFilesButton({ folders, shown, chord, request, onToggle }: { folders: readonly ThreadFolder[]; shown: string | null; chord: string | null; request: number; onToggle: (project: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  const one = folders.length === 1 ? folders[0]! : null;
+  // Only a request made while it stands presses it, not the count it found when it came.
+  const seen = useRef(request);
+  useEffect(() => {
+    if (request === seen.current) return;
+    seen.current = request;
+    if (one) onToggle(one.id);
+    else setOpen(true);
+  }, [request, one, onToggle]);
+  if (one) {
+    return (
+      <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
+        <FilesButton open={shown === one.id} className="shrink-0" data-desk-thread-files="1" onClick={() => onToggle(one.id)} />
+      </Hint>
+    );
+  }
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
+        <DropdownMenuTrigger asChild>
+          <FilesButton open={shown !== null} className="shrink-0" data-desk-thread-files={String(folders.length)} />
+        </DropdownMenuTrigger>
+      </Hint>
+      <DropdownMenuContent align="end" className="w-(--size-pr-popover)" data-desk-thread-folders={folders.length}>
+        <DropdownMenuLabel>{t("desk.room.filesPick")}</DropdownMenuLabel>
+        {folders.map((folder) => (
+          <DropdownMenuItem key={folder.id} data-desk-thread-folder={folder.id} data-shown={shown === folder.id ? "true" : undefined} onSelect={() => onToggle(folder.id)}>
+            <FolderIcon aria-hidden="true" />
+            <span className="max-w-[50%] shrink-0 truncate text-foreground">{folder.label}</span>
+            <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" title={folder.path}>{folder.path}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 /**
  * The thread's top (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html; Doop page `봇 스레드 위쪽 정리 (12-04)`,

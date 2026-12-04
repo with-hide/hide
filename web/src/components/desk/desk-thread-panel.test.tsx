@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskJob, DeskMission } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { ThreadTabStrip, type ThreadSessionTab } from "./desk-thread-panel";
+import { ThreadFilesButton, ThreadTabStrip, type ThreadFolder, type ThreadSessionTab } from "./desk-thread-panel";
 
 // Expected answers are PRD Hide Bot 2 B39 and B48 (drawing tabs.html): `답글 n` stands outside the row that slides, every
 // session tab is in that row with none folded away, and a Conductor's tab leads with the mission mark in place of its
@@ -68,4 +68,33 @@ it("is the thread's top with its ✕ after the sliding tabs, and no line above i
   expect(host.querySelector("[data-desk-thread-head], [data-desk-thread-agent], [data-desk-thread-model]")).toBeNull();
   await act(async () => close.click());
   expect(closed).toEqual(["closed"]);
+});
+
+// Doop 12-04 ⑨, 3: the replies tab's 파일 toggles its one project's folder; with several a press, or ⇧⌘E (`request`),
+// first opens `Open file tree`, one row per project.
+async function files(folders: ThreadFolder[], toggled: string[], request = 0) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  mounted.push(root);
+  const draw = (count: number) => root.render(<TooltipProvider><ThreadFilesButton folders={folders} shown={null} chord={null} request={count} onToggle={(id) => toggled.push(id)} /></TooltipProvider>);
+  await act(async () => draw(request));
+  return { press: (count: number) => act(async () => draw(count)) };
+}
+const APP: ThreadFolder = { id: "ws-app", label: "app", path: "/repo/app" };
+const DOCS: ThreadFolder = { id: "ws-docs", label: "docs", path: "/repo/docs" };
+
+it("toggles a thread's one project's folder with a press or the chord, and asks which of several first", async () => {
+  const toggled: string[] = [];
+  const one = await files([APP], toggled, 4);
+  expect(toggled, "a request made before it stood presses nothing").toEqual([]);
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-files]")!.click());
+  await one.press(5);
+  expect(toggled).toEqual(["ws-app", "ws-app"]);
+  document.body.innerHTML = "";
+  const several = await files([APP, DOCS], toggled);
+  await several.press(1);
+  expect(Array.from(document.querySelectorAll<HTMLElement>("[data-desk-thread-folder]")).map((row) => row.textContent)).toEqual(["app/repo/app", "docs/repo/docs"]);
+  await act(async () => document.querySelector<HTMLElement>('[data-desk-thread-folder="ws-docs"]')!.click());
+  expect(toggled).toEqual(["ws-app", "ws-app", "ws-docs"]);
 });

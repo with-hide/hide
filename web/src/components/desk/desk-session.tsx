@@ -1,5 +1,5 @@
 import { ArrowUpRightIcon, EllipsisIcon, FolderIcon, MoonIcon, SquareTerminalIcon, WaypointsIcon } from "lucide-react";
-import { useMemo, useRef, type ReactNode } from "react";
+import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import type { DeskJob, DeskOutput, DeskPullRequest } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -197,7 +197,7 @@ function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, termina
         </Hint>
       )}
       <Hint label={t("desk.room.files")} shortcut={filesChord ?? undefined}>
-        <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={explorerOpen} className={cn(tool, explorerOpen && "bg-secondary text-foreground")} data-desk-session-files="true" onClick={onFiles}><FolderIcon /></Button>
+        <FilesButton open={explorerOpen} data-desk-session-files="true" onClick={onFiles} />
       </Hint>
       {sleeping ? null : (
         <Hint label={t("desk.room.terminal")} shortcut={terminalChord ?? undefined}>
@@ -207,6 +207,15 @@ function SessionHeadTools({ paneId, title, pane, sleeping, explorerOpen, termina
       {pane && !sleeping ? <SessionPaneMenu pane={pane} title={title} actions={deskActions} /> : null}
     </div>
   );
+}
+
+/**
+ * `파일` as an icon, drawn pressed while its Explorer column shows on Desk's desk: a session's, and a Hide Bot thread's
+ * replies tab's (Doop 12-04 ⑨, 3), one part so the two read alike. A menu's trigger passes its own props through.
+ */
+export function FilesButton({ open, className, ...props }: ComponentProps<typeof Button> & { open: boolean }) {
+  const { t } = useInterfaceTranslation();
+  return <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.files")} aria-pressed={open} className={cn("text-muted-foreground", open && "bg-secondary text-foreground", className)} {...props}><FolderIcon /></Button>;
 }
 
 /**
