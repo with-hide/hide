@@ -862,10 +862,11 @@ export function textMentions(text: string, own: readonly DeskMention[]): DeskMen
   const found = [...own];
   for (const match of text.matchAll(MARKED)) {
     const [token, kind, inside] = [match[0], match[1]!, match[2]!];
-    if (kind === "thread" || seen.has(token)) continue;
+    // A mission's and an automation's chips are drawn from the reply's own lists (`DeskReply`).
+    if ((kind !== "session" && kind !== "project") || seen.has(token)) continue;
     seen.add(token);
     const name = markedName(kind, inside);
-    found.push({ kind: kind as "session" | "project", id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+    found.push({ kind, id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
   }
   return found;
 }
