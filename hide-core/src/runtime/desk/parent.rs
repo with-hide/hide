@@ -2118,7 +2118,14 @@ pub(super) mod tests {
             assert!(bot.sends().is_empty(), "the same question wakes it no more");
             // Thread #11: Hide AI reads the declining reply as the thread's own
             // question to the operator too, so both stand on the one line.
-            let reply = bot.runtime.desk.threads.line(1).unwrap().last_reply.unwrap();
+            let reply = bot
+                .runtime
+                .desk
+                .threads
+                .line(1)
+                .unwrap()
+                .last_reply
+                .unwrap();
             bot.runtime.desk_report(Report::Verdict {
                 thread: 1,
                 reply,
