@@ -476,11 +476,12 @@ async fn phones_paired_the_old_tailscale_way_are_listed_to_scan_again_and_start_
     running.stop();
 }
 
-/// An entry an older build left on 443 (the `/m/` page's) has its record
-/// dropped when no Tailscale command is there to remove it, and the relay
-/// carries the phone on.
+/// An entry an older build left on 443 (the `/m/` page's) keeps its record
+/// while no Tailscale command is there to ask whether it is still there, so
+/// a CLI that comes back can remove it (the `mobile` tests prove that), and
+/// the relay carries the phone on.
 #[tokio::test]
-async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carries_on() {
+async fn a_missing_tailscale_cli_keeps_an_older_serve_record_and_the_relay_carries_on() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("state")).unwrap();
     std::fs::write(
@@ -501,17 +502,11 @@ async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carri
     let _device = accept(&listener).await;
     let shown = state(&mut shell, |s| s["qr"].is_string()).await;
     assert!(shown.get("failure").is_none(), "{shown}");
-    let deadline = std::time::Instant::now() + GUARD;
-    loop {
-        let saved: Value =
-            serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
-                .unwrap();
-        if saved["serve"].is_null() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "{saved}");
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the door's pass runs on the resident loop's tick
-    }
+    running.mobile.reconcile().await;
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["serve"]["port"], 1234, "{saved}");
     running.stop();
 }
 
