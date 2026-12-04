@@ -193,6 +193,11 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
   return { projects: listed, folders: folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0)) };
 }
 
+/** The places' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
+export function threadPlacesKey(places: { projects: readonly ThreadProject[]; folders: readonly AnswerFolder[] }): string {
+  return [...places.projects.map((project) => `p\t${project.id}\t${project.label}`), ...places.folders.map((folder) => `f\t${folder.device}\t${folder.cwd}`)].join("\n");
+}
+
 type Check = { exists: boolean; at: number };
 const checks = new Map<string, Check>();
 /** Checks being read now, so a second answer naming the same file waits on the same read. */

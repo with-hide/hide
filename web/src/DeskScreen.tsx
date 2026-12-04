@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, threadPlaces, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
+import { answerPlace, threadPlaces, threadPlacesKey, type AnswerPlace, type FoundAnswerPath, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -808,7 +808,10 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   // projects, then what the bot opened in it (`threadPlaces`, operator 2026-12-04).
   const snapshot = useShellStore((s) => s.rest);
   const glance = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
-  const places = useMemo(() => threadPlaces(snapshot, row?.projects ?? NO_PROJECTS, glance.filter((file) => file.thread === thread)), [snapshot, row?.projects, glance, thread]);
+  const latest = useMemo(() => threadPlaces(snapshot, row?.projects ?? NO_PROJECTS, glance.filter((file) => file.thread === thread)), [snapshot, row?.projects, glance, thread]);
+  // Kept while its content holds (its key names it all), so each reply reads its relative paths again only when the folders change.
+  const placesKey = threadPlacesKey(latest);
+  const places = useMemo(() => latest, [placesKey]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   return (
