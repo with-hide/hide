@@ -22,7 +22,8 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Sender;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hide_desk::AdapterId;
@@ -43,6 +44,18 @@ const MAX_PAGES: usize = 8;
 /// whose end a read taken as it closed, or the next turn's read after the
 /// agent rested, may still be bringing in.
 pub(super) const TURNS: usize = 2;
+
+/// Keep each turn's original prompt time and discard attribution to older
+/// turns, whose replies the runtime can no longer place a mark in.
+fn remember_turn(turns: &mut VecDeque<(u64, u64)>, tag: u64, since_ms: u64) {
+    if turns.back().is_some_and(|(held, _)| *held == tag) {
+        return;
+    }
+    if turns.len() == TURNS {
+        turns.pop_front();
+    }
+    turns.push_back((tag, since_ms));
+}
 
 /// Where background work started or ended, or where the agent compacted,
 /// for turn `tag`: the reader's update kept as a turn's line
@@ -91,13 +104,7 @@ impl Record {
 
     /// Turn `tag`'s prompt went out at `since_ms`.
     fn turn(&mut self, tag: u64, since_ms: u64) {
-        if self.turns.back().is_some_and(|(held, _)| *held == tag) {
-            return;
-        }
-        if self.turns.len() == TURNS {
-            self.turns.pop_front();
-        }
-        self.turns.push_back((tag, since_ms));
+        remember_turn(&mut self.turns, tag, since_ms);
     }
 
     /// Reads what the record wrote since the last read and answers the
@@ -176,53 +183,91 @@ impl Record {
     }
 }
 
-/// One read the worker asks for: turn `tag`, whose prompt went out at
-/// `since_ms`, through `node`, the core's own.
-struct Ask {
-    tag: u64,
-    since_ms: u64,
-    node: Arc<dyn NodeLink>,
+/// What the seat asked for and the thread has not read yet: the newest
+/// [`TURNS`] turns with when each one's prompt went out, and the node the
+/// newest ask named. Asks that come while a read runs fold into it, so it
+/// never holds more than [`TURNS`] turns however many calls the running turn
+/// makes, and one read takes everything the record wrote until then.
+#[derive(Default)]
+struct Pending {
+    turns: VecDeque<(u64, u64)>,
+    node: Option<Arc<dyn NodeLink>>,
+    /// The seat let its [`Follow`] go: the thread ends once what is pending
+    /// was read.
+    closed: bool,
 }
 
-/// The thread that reads one Desk session's record. Dropping it closes its
-/// channel, and the thread ends after the read under way and one ask that
-/// waited behind it, each at most [`MAX_PAGES`] pages of [`READ_TIMEOUT`]
-/// (160 s together); the seat's runner never waits for it.
+impl Pending {
+    /// An ask for turn `tag`, whose prompt went out at `since_ms`, through
+    /// `node`, the core's own.
+    fn ask(&mut self, tag: u64, since_ms: u64, node: Arc<dyn NodeLink>) {
+        remember_turn(&mut self.turns, tag, since_ms);
+        self.node = Some(node);
+    }
+}
+
+type Shared = Arc<(Mutex<Pending>, Condvar)>;
+
+fn pending(shared: &Shared) -> MutexGuard<'_, Pending> {
+    shared.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The thread that reads one Desk session's record. Dropping it ends the
+/// thread after the read under way and what was asked behind it, each at
+/// most [`MAX_PAGES`] pages of [`READ_TIMEOUT`] (160 s together); the seat's
+/// runner never waits for it.
 pub(super) struct Follow {
-    asks: Sender<Ask>,
+    shared: Shared,
 }
 
 impl Follow {
     /// Starts the thread over `record`; what it finds goes to the seat's
     /// runner as [`SeatOrder::Background`].
     pub(super) fn start(record: Record, orders: Sender<SeatOrder>) -> std::io::Result<Self> {
-        let (asks, received) = mpsc::channel();
+        let shared = Shared::default();
+        let thread = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("hide-core-desk-record".into())
-            .spawn(move || follow(record, &received, &orders))?;
-        Ok(Self { asks })
+            .spawn(move || follow(record, &thread, &orders))?;
+        Ok(Self { shared })
     }
 
     /// Asks for what the record wrote since the last read, for turn `tag`.
     pub(super) fn read(&self, tag: u64, since_ms: u64, node: Arc<dyn NodeLink>) {
-        let _ = self.asks.send(Ask {
-            tag,
-            since_ms,
-            node,
-        });
+        pending(&self.shared).ask(tag, since_ms, node);
+        self.shared.1.notify_one();
     }
 }
 
-/// Reads the record on each ask. Asks that waited behind a slow read are
-/// taken as one read, since one read takes everything written until then.
-fn follow(mut record: Record, asks: &Receiver<Ask>, orders: &Sender<SeatOrder>) {
-    while let Ok(mut ask) = asks.recv() {
-        record.turn(ask.tag, ask.since_ms);
-        while let Ok(next) = asks.try_recv() {
-            record.turn(next.tag, next.since_ms);
-            ask = next;
+impl Drop for Follow {
+    fn drop(&mut self) {
+        pending(&self.shared).closed = true;
+        self.shared.1.notify_one();
+    }
+}
+
+/// Reads the record each time something is pending, taking every ask that
+/// waited behind a slow read as one read, since one read takes everything
+/// written until then.
+fn follow(mut record: Record, shared: &Shared, orders: &Sender<SeatOrder>) {
+    loop {
+        let (turns, node) = {
+            let mut waiting = pending(shared);
+            while waiting.node.is_none() && !waiting.closed {
+                waiting = shared
+                    .1
+                    .wait(waiting)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            let Some(node) = waiting.node.take() else {
+                return;
+            };
+            (std::mem::take(&mut waiting.turns), node)
+        };
+        for (tag, since_ms) in turns {
+            record.turn(tag, since_ms);
         }
-        for mark in record.read(ask.node.as_ref()) {
+        for mark in record.read(node.as_ref()) {
             let sent = orders.send(SeatOrder::Background {
                 tag: mark.tag,
                 line: mark.line,
@@ -301,6 +346,99 @@ mod tests {
             .map(|mark| (mark.tag, mark.line["toolCallId"].as_str().unwrap()))
             .collect();
         assert_eq!(owned, [(2, "bg:b2")]);
+    }
+
+    /// Asks that come while a read runs, one per call the running turn
+    /// makes, fold into one pending read that keeps the newest [`TURNS`]
+    /// turns with each one's first prompt time and the newest node; past it
+    /// nothing grows.
+    #[test]
+    fn asks_behind_a_read_fold_into_the_newest_turns_and_never_grow() {
+        let first = Arc::new(Pages::of([page(
+            1,
+            json!([end("in-flight", Some(150))]),
+            false,
+        )]));
+        let (started, reading) = std::sync::mpsc::channel();
+        let (resume, released) = std::sync::mpsc::channel();
+        let blocked = Arc::new(BlockedPage {
+            pages: first.clone(),
+            started,
+            released: Mutex::new(released),
+        });
+        let next = Arc::new(Pages::of([page(
+            2,
+            json!([
+                end("old", Some(160)),
+                end("previous", Some(210)),
+                end("current", Some(310))
+            ]),
+            false,
+        )]));
+        let (orders, received) = std::sync::mpsc::channel();
+        let follow = Follow::start(record(), orders).unwrap();
+        follow.read(7, 100, blocked);
+        reading
+            .recv_timeout(READ_TIMEOUT)
+            .expect("first read started");
+        for _ in 0..1_000 {
+            follow.read(7, 100, first.clone());
+        }
+        follow.read(8, 200, first.clone());
+        for _ in 0..1_000 {
+            follow.read(8, 250, first.clone());
+        }
+        follow.read(9, 300, first.clone());
+        follow.read(9, 350, next.clone());
+        assert_eq!(pending(&follow.shared).turns, [(8, 200), (9, 300)]);
+        drop(follow);
+        resume.send(()).unwrap();
+
+        for (expected_tag, expected_id) in
+            [(7, "bg:in-flight"), (8, "bg:previous"), (9, "bg:current")]
+        {
+            let SeatOrder::Background { tag, line } =
+                received.recv_timeout(READ_TIMEOUT).expect("record mark")
+            else {
+                panic!("the record worker only sends marks");
+            };
+            assert_eq!(
+                (tag, line["toolCallId"].as_str()),
+                (expected_tag, Some(expected_id))
+            );
+        }
+        assert!(matches!(
+            received.recv_timeout(READ_TIMEOUT),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(first.reads(), [ThreadRead::Newest]);
+        assert_eq!(
+            next.reads().iter().map(position).collect::<Vec<_>>(),
+            [Some(1)]
+        );
+    }
+
+    /// Hold the first node response so every later request meets a busy reader.
+    struct BlockedPage {
+        pages: Arc<Pages>,
+        started: Sender<()>,
+        released: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl NodeLink for BlockedPage {
+        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+            self.pages.reader_features()
+        }
+
+        fn call(
+            &self,
+            call: Call,
+            timeout: Duration,
+        ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+            self.started.send(()).unwrap();
+            self.released.lock().unwrap().recv_timeout(timeout).unwrap();
+            self.pages.call(call, timeout)
+        }
     }
 
     /// The core's own node as the record read meets it: each read answers

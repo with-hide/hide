@@ -534,6 +534,23 @@ describe("Hide Bot's room", () => {
     expect(firstReply.querySelector("[data-desk-message-head]")?.textContent).not.toContain("Claude");
   });
 
+  // Mission-124 compaction-line: where the bot's agent compacted is no one's line between its messages, so the reply's
+  // words after it stand under a new head.
+  it("draws where the bot's agent compacted as a line between messages that ends the bot's message", async () => {
+    const at = new Date(2026, 11, 3, 9, 0).getTime();
+    const items: DeskItem[] = [{ kind: "reply", id: 2, agent: "claude", text: "앞 말. 뒷 말.", at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [], compactions: [{ at: 9, before: 0, at_ms: at }] }];
+    await render(desk(), undefined, thread(items, { row: { replies: 1 } }));
+    const line = document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-conversation-compaction]`);
+    expect(line).toHaveLength(1);
+    expect(line[0]!.textContent).toBe("Conversation summarized");
+    expect(line[0]!.closest("[data-desk-message]")).toBeNull();
+    const rows = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-message], ${OPEN} [data-conversation-compaction]`)];
+    expect(rows.map((one) => one.dataset.deskMessage ?? "divider")).toEqual(["me", "bot", "divider", "bot"]);
+    expect(rows[1]!.textContent).toContain("앞 말.");
+    expect(rows[3]!.textContent).toContain("뒷 말.");
+    expect(rows[3]!.hasAttribute("data-desk-message-grouped")).toBe(false);
+  });
+
   // Operator 2026-12-03: a 내 차례 press opens its thread with the keyboard in the reply box, a waiting card above it.
   it("puts the keyboard in the reply box when a 내 차례 press opens the thread, under its waiting card", async () => {
     const card: DeskItem = { kind: "ask", id: 2, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };

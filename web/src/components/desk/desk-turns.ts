@@ -4,7 +4,7 @@
 // stands under the owl. Desk's own items (the operator's words, cards, notices, marker lines) keep their place: one
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
-import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
+import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
@@ -16,6 +16,8 @@ export type DeskTurnSource = {
   lines: readonly DeskTurnLine[];
   /** Lines a cap dropped from its front. */
   cut: number;
+  /** Where the agent compacted during the turn, beside its lines (`DeskCompaction`). */
+  compactions: readonly DeskCompaction[];
   /** How long the agent thought before its first words. */
   thoughtMs: number | null;
   mentions: readonly DeskMention[];
@@ -42,7 +44,9 @@ export type DeskRow =
   /** A turn with no words, its stop or finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
   /** A turn whose lines a cap took all of: its gray line says so with nothing to open. */
-  | { key: string; kind: "cut"; source: DeskTurnSource };
+  | { key: string; kind: "cut"; source: DeskTurnSource }
+  /** Where the agent compacted during a turn: no one's line between the turn's messages, which it splits. */
+  | { key: string; kind: "compaction"; source: DeskTurnSource };
 
 /** The item a part or a letter row stands for, by the line (a session Desk started) or the letter's peer (one it sent). */
 export type DeskRowItems = WeakMap<object, DeskItem>;
@@ -89,15 +93,32 @@ function readCalls(sources: readonly DeskTurnSource[]): ReadCalls {
   return lines;
 }
 
+/** Where the agent compacted, as a piece of its turn. */
+type Compacted = { compacted: DeskCompaction };
+
 /**
  * A turn's words and lines as lines of the rule, cut into segments wherever one of Desk's own items that the rule does
- * not draw (an approval card, a notice) came: words between two `at`s are one piece, a call is its thread line, a
- * session Desk started a part, a letter it sent a letter.
+ * not draw (an approval card, a notice) came, and wherever the agent compacted, before the line the core placed it
+ * before (`DeskCompaction.before`): words between two `at`s are one piece, a call is its thread line, a session Desk
+ * started a part, a letter it sent a letter.
  */
-function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>, items: DeskRowItems, calls: ReadCalls): (ThreadLine[] | DeskItem)[] {
+function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>, items: DeskRowItems, calls: ReadCalls): (ThreadLine[] | DeskItem | Compacted)[] {
   const bytes = encoder.encode(source.text);
-  const pieces: (ThreadLine[] | DeskItem)[] = [];
+  const pieces: (ThreadLine[] | DeskItem | Compacted)[] = [];
   let segment: ThreadLine[] = [];
+  const compactions = [...source.compactions].sort((one, other) => one.before - other.before || one.at - other.at);
+  let compacted = 0;
+  // Every compaction standing before line `index` cuts the turn there.
+  const compactUntil = (index: number) => {
+    while (compacted < compactions.length && compactions[compacted]!.before <= index) {
+      const mark = compactions[compacted]!;
+      words(mark.at);
+      if (segment.length) pieces.push(segment);
+      segment = [];
+      pieces.push({ compacted: mark });
+      compacted += 1;
+    }
+  };
   let at = 0;
   const words = (until: number) => {
     const end = Math.min(Math.max(until, at), bytes.length);
@@ -106,6 +127,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
     at = end;
   };
   source.lines.forEach((line, index) => {
+    compactUntil(index);
     words(line.at);
     switch (line.kind) {
       case "tool": {
@@ -113,7 +135,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
         if (!read) return;
         // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
         const id = `${source.key}~${read.id}`;
-        segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" || read.kind === "background" || read.kind === "compaction" ? { ...read, id, at: id } : { ...read, id });
+        segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" || read.kind === "background" ? { ...read, id, at: id } : { ...read, id });
         return;
       }
       case "thought":
@@ -143,6 +165,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
       }
     }
   });
+  compactUntil(Infinity);
   words(bytes.length);
   if (segment.length) pieces.push(segment);
   return pieces;
@@ -163,7 +186,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed });
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed });
   });
   const turns = [...sources.values(), ...(live ? [live] : [])];
   const placed = placedIds(turns);
@@ -178,6 +201,10 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     let lastWords: string | null = null;
     const segments: DeskSegment[] = [];
     pieces.forEach((piece, at) => {
+      if ("compacted" in piece) {
+        rows.push({ key: `${source.key}~compacted:${piece.compacted.at_ms ?? "undated"}`, kind: "compaction", source });
+        return;
+      }
       if (!Array.isArray(piece)) {
         rows.push({ key: `${source.key}~item${piece.id}`, kind: "item", item: piece, index: items.indexOf(piece), turn: source.key });
         return;
