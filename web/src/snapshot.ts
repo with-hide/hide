@@ -3978,6 +3978,7 @@ export type DeskThreadRow = {
   opener: { kind: "operator" };
   at_unix_ms: number;
   last_at_unix_ms: number;
+  last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;
   /** The first line of the first post, 120 characters. */
@@ -4569,7 +4570,6 @@ export type SnapshotRest = {
     product_analytics_enabled?: boolean;
     /** Settings > General's gray counts on the tool rail's Project and Hide AI icons; absent reads as on. */
     rail_counts_shown?: boolean;
-    desktop_notifications_done?: boolean;
     usage?: UsagePreferences;
     /** The screens whose one-line introduction was shown (B43). */
     screen_intros_seen?: ScreenIntro[];

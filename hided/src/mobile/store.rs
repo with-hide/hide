@@ -215,6 +215,36 @@ pub struct PhoneRecord {
     /// agent's, so it is sent none. An older build reads past it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens_own: bool,
+    /// Its app opens 내 차례 from a notice that stands for several lines at
+    /// once (`kind: list`, mission-126), as its last registration said. An
+    /// older app is sent the batch's first line instead. An older build
+    /// reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens_list: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_notice_state: bool,
+}
+
+impl PhoneRecord {
+    /// What its app opens of a notice, as its last registration said.
+    pub fn opens(&self) -> Opens {
+        Opens {
+            own: self.opens_own,
+            list: self.opens_list,
+            notice_state: self.reads_notice_state,
+        }
+    }
+}
+
+/// What a phone's app opens of a notice beyond an agent's line, as its
+/// registration says (`opens`): a line no agent row carries (`own`), and a
+/// batch that opens 내 차례 (`list`). A newer app says so before it is sent
+/// anything new; an older one says nothing and is sent what it opens.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Opens {
+    pub own: bool,
+    pub list: bool,
+    pub notice_state: bool,
 }
 
 impl PhoneRecord {
@@ -344,6 +374,8 @@ mod tests {
                 fcm: None,
                 origin: PhoneOrigin::Relay,
                 opens_own: true,
+                opens_list: false,
+                reads_notice_state: false,
             }],
         };
         write(&path, &file).unwrap();

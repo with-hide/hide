@@ -93,6 +93,11 @@ describe("staleTags", () => {
     expect(staleTags(tags, [])).toEqual([]);
   });
 
+  // mission-126: several lines rung as one stand until the computer closes them, which it does once none of them stands.
+  it("leaves a batch of 내 차례 for its computer to close", () => {
+    expect(staleTags(["hide:list|1700000000000-3"], [], { bot: [], mission: [], automation: [] })).toEqual([]);
+  });
+
   it("retains a read root question even though its group is Seen", () => {
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root", "root", "question") }] }])).toEqual([]);
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root") }] }])).toEqual(["local|root"]);

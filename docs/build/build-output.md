@@ -18,6 +18,10 @@ Redirecting a release build with `CARGO_TARGET_DIR`, `--target-dir` or `--build-
 `scripts/verify-cargo.sh` therefore sets `CARGO_TARGET_DIR` to the worktree's own `target/` on every invocation, whatever the caller carried.
 
 The cost of this layout is one full build cache per worktree, which is why a worktree is removed when its branch lands rather than kept around.
+Remove a checkout Hide shows with `hide checkout remove <path>`, which closes its workspace and panes first; a raw `git worktree remove` leaves them open on a folder that is gone ([Removing a worktree](../delivery/pane-commands.md#removing-a-worktree-hide-checkout-remove)).
+
+The root checkout stays on `main`; every branch is worked on in its own sibling worktree directory.
+`scripts/hooks/root-worktree-main-only.sh` is a `PreToolUse` hook ([CI gates, Agent hooks](../contributing/ci-gates.md#agent-hooks)) that refuses a `git checkout`/`git switch` off `main` in the root worktree and answers with the `git worktree add` form to use instead.
 
 A release `hided` carries `web/dist` inside the binary: `hided/build.rs` embeds every file under it when the profile is `release` and fails the build when `web/dist/index.html` is missing, so a release build is always `pnpm --dir web build` first, then `cargo build --release --locked -p hided --bins -p hide-agent-hooks --bin hide-agent-hooks -p hide-holder --bin hide-holder` (`scripts/verify-cargo.sh release`), which prepares hide-vt's Zig inputs first because the pane holder links it ([The terminal parser and Zig](terminal-parser.md#the-terminal-parser-and-zig)); every job that builds release binaries restores the vt lane's entries (`.github/actions/vt-cache`).
 `desktop/scripts/package.mjs` performs that build before staging the release binaries into the app bundle, so a packaged app's SessionStart probe has a matching `hide-agent-hooks` executable even without a separate CLI on `PATH`.

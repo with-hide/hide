@@ -11,7 +11,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { appHost } from "./appHost";
 import { relayReady } from "./relayRuntime";
-import { isScanRefusal, scanInApp, WebScanner, type ScanError } from "./ScanQr";
+import { isScannerFailure, isScanRefusal, scanInApp, WebScanner, type ScanError } from "./ScanQr";
 import { AboutSection, DisplaySection, ROW_INSET, Section } from "./SettingsParts";
 
 /** One numbered step: a bold title with an optional line under it, or, `plain`, one sentence in the body's weight. */
@@ -42,11 +42,14 @@ export type StartError = ScanError | "storage" | "loadError" | "limit";
 
 /**
  * The QR scan as the screen's one big button, with why the last try gave no pairing on one warning line above it (a
- * `mobile.relay.*` key); after a code was read and refused the button reads 다시 스캔.
+ * `mobile.relay.*` key); after a code was read and refused the button reads 다시 스캔. On a screen with the paste row
+ * (`paste`), a scanner that did not open also says the link can be pasted there.
  */
-function ScanButton({ t, error, onScan }: { t: TFunction; error: StartError | null; onScan: () => void }) {
+function ScanButton({ t, error, onScan, paste }: { t: TFunction; error: StartError | null; onScan: () => void; paste?: boolean }) {
   return <>
-    {error ? <p role="alert" className="break-keep pb-md text-center text-body text-warning wrap-anywhere" data-phone-scan-error={error}>{t(`mobile.relay.${error}`)}</p> : null}
+    {error ? <p role="alert" className="break-keep pb-md text-center text-body text-warning wrap-anywhere" data-phone-scan-error={error}>
+      {t(`mobile.relay.${error}`)}{paste && isScannerFailure(error) ? <> {t("mobile.relay.scannerPaste")}</> : null}
+    </p> : null}
     <Button className="min-h-(--size-touch-target) gap-sm text-subhead" data-phone-scan="true" onClick={onScan}>
       <QrCodeIcon aria-hidden="true" className="size-(--size-icon)" />{t(isScanRefusal(error) ? "mobile.relay.scanAgain" : "mobile.relay.scan")}
     </Button>
@@ -106,7 +109,7 @@ export function AddScreen({ t, full, onBack, onPair }: { t: TFunction; full: boo
       </ol>
       <div className="min-h-xl flex-1" />
       {full ? <p role="status" className="break-keep pb-md text-body text-muted-foreground wrap-anywhere" data-phone-add-full="true">{t("mobile.relay.limit")}</p> : null}
-      <ScanButton t={t} error={error} onScan={() => {
+      <ScanButton t={t} error={error} paste onScan={() => {
         setError(null);
         if (appHost()) void scanInApp(t, onPair, setError);
         else setCamera(true);

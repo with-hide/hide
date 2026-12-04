@@ -1603,6 +1603,8 @@ impl Runtime {
             line.stopped = None;
         }
         let resume = line.session.clone();
+        let retell = resume.is_some()
+            && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str());
         let (model, effort) = (line.model.clone(), line.effort.clone());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
@@ -1641,6 +1643,7 @@ impl Runtime {
                 carried,
                 recent,
                 resume,
+                retell,
                 model,
                 effort,
                 kind,
@@ -1883,10 +1886,24 @@ impl Runtime {
         if !held.host.open {
             return;
         }
-        if let Some((_, session)) = held.untold.take_if(|(untold, _)| *untold == agent)
-            && let Some(line) = self.desk.threads.line_mut(thread)
-        {
+        let untold = held.untold.take_if(|(untold, _)| *untold == agent);
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return;
+        };
+        let mut changed = false;
+        if let Some((_, session)) = untold {
             line.session = Some(session);
+            changed = true;
+        }
+        // An ordinary message's turn that ended done handed the session the
+        // current instructions, with it or before it, new or replacing older
+        // ones; only now does the thread keep that its session has them.
+        let guide = hide_desk::instructions_digest();
+        if line.guide.as_deref() != Some(guide.as_str()) {
+            line.guide = Some(guide);
+            changed = true;
+        }
+        if changed {
             self.desk.threads.line_changed(thread);
         }
     }
@@ -2612,6 +2629,13 @@ impl Runtime {
                     held.host.state = Some(DeskHostState::Starting);
                 }
             }
+            SeatReport::Bound { grant, .. } => {
+                // The process's identity acts from its bind, so the hooks
+                // its session start runs are answered (D-06, ADR 0068).
+                if let Some(held) = self.desk.seats.get_mut(seat) {
+                    held.grant = Some(grant);
+                }
+            }
             SeatReport::Opened {
                 tag: _,
                 adapter,
@@ -2628,7 +2652,7 @@ impl Runtime {
                     detail: None,
                     open: true,
                 };
-                // The process's identity acts from now (D-06).
+                // The process's identity, which acts from its bind (D-06).
                 held.grant = Some(grant);
                 held.rss_bytes = None;
                 // A new session whose first message is a command is not told
@@ -2686,6 +2710,13 @@ impl Runtime {
                     .and_then(|held| held.turn.as_ref())
                     .filter(|running| running.tag == turn)
                     .map(|running| running.thread);
+                // A process that never opened its session took its identity
+                // with it; one refused after its open still ends with it.
+                if let Some(held) = self.desk.seats.get_mut(seat)
+                    && !held.host.open
+                {
+                    held.grant = None;
+                }
                 self.desk_requeue_untaken(seat);
                 self.desk_close_turn(seat, TurnOutcome::Cancelled);
                 if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
@@ -4907,6 +4938,109 @@ mod tests {
             "desk_select",
             json!({"agent": "claude"})
         ));
+    }
+
+    /// A thread whose session was told older instructions than Hide Bot's
+    /// current ones (one kept by an earlier build) has them told again with
+    /// the turn that loads it; a session told the current ones is not, and
+    /// the thread keeps which instructions its session was told.
+    #[test]
+    fn a_session_told_older_instructions_is_told_the_current_ones_when_it_loads() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "one"})));
+        let one = sent(&received);
+        assert_eq!((one.resume.as_deref(), one.retell), (None, false));
+        opened(&mut runtime, AdapterId::CLAUDE);
+        let guide = |runtime: &Runtime| {
+            runtime
+                .desk
+                .threads
+                .line(1)
+                .and_then(|line| line.guide.clone())
+        };
+        // Kept only once the turn that handed them over ended done.
+        assert_eq!(guide(&runtime), None);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: one.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(guide(&runtime), Some(hide_desk::instructions_digest()));
+
+        assert!(say(&mut runtime, json!({"text": "two"})));
+        let two = sent(&received);
+        assert_eq!(
+            (two.resume.as_deref(), two.retell),
+            (Some("claude-session"), false)
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: two.tag,
+            outcome: TurnOutcome::Done,
+        });
+
+        runtime.desk.threads.line_mut(1).unwrap().guide = None;
+        assert!(say(&mut runtime, json!({"text": "three"})));
+        let three = sent(&received);
+        assert_eq!(
+            (three.resume.as_deref(), three.retell),
+            (Some("claude-session"), true)
+        );
+        // A turn that failed handed nothing over: the next one tells again.
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: three.tag,
+            outcome: TurnOutcome::Failed(None),
+        });
+        assert_eq!(guide(&runtime), None);
+        assert!(say(&mut runtime, json!({"text": "four"})));
+        let four = sent(&received);
+        assert!(four.retell);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: four.tag,
+            outcome: TurnOutcome::Done,
+        });
+        // Told: kept, with the same session, whose conversation goes on.
+        assert_eq!(guide(&runtime), Some(hide_desk::instructions_digest()));
+        assert_eq!(
+            runtime
+                .desk
+                .threads
+                .line(1)
+                .and_then(|line| line.session.clone()),
+            Some("claude-session".into())
+        );
+    }
+
+    /// ADR 0068: the seat's process acts as its grant from its bind, so the
+    /// hooks its session start runs before the session opens are answered;
+    /// a process that never opened its session takes the grant with it.
+    #[test]
+    fn a_seat_s_grant_acts_while_its_session_opens_and_not_after_it_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "what runs now?"})));
+        let send = sent(&received);
+        assert!(runtime.test_seat_report(SeatReport::Starting { tag: send.tag }));
+        assert!(runtime.test_seat_report(SeatReport::Bound {
+            tag: send.tag,
+            grant: 41,
+        }));
+        assert!(runtime.desk_authority("test-node", 41).is_ok());
+        assert_eq!(
+            runtime.desk_authority("test-node", 42),
+            Err("desk_not_running".into())
+        );
+
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Failed("the session did not open".into()),
+            turn: send.tag,
+        });
+        assert_eq!(
+            runtime.desk_authority("test-node", 41),
+            Err("desk_not_running".into())
+        );
     }
 
     #[test]

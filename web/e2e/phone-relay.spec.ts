@@ -693,13 +693,13 @@ test("an already subscribed phone gives its subscription again once a connection
   await pair(page, relay);
   const subscriptions = () => relay.received.filter((frame) => frame.type === "push_subscription");
   await expect.poll(() => subscriptions().length).toBe(1);
-  expect(subscriptions()[0]).toMatchObject({ opens: ["own"] });
+  expect(subscriptions()[0]).toMatchObject({ opens: ["own", "list"] });
   await page.reload();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
   await expect.poll(() => subscriptions().length).toBe(2);
   // The same subscription, not a new one; that a later sync on the same connection gives nothing more is
   // `reconnecting reconciles a subscription after unchanged`.
-  expect(subscriptions()[1]).toMatchObject({ subscription: subscriptions()[0]!.subscription, opens: ["own"] });
+  expect(subscriptions()[1]).toMatchObject({ subscription: subscriptions()[0]!.subscription, opens: ["own", "list"] });
 });
 
 test("a receiving choice that cannot be saved survives visibility and Settings remount", async ({ page, relay }) => {
@@ -818,7 +818,7 @@ for (const reason of ["unchanged", "gone", "key_changed"]) test(`reconnecting re
     // No new subscription: the same one is given again once on the new connection, saying what this phone opens.
     const given = relay.received.filter((frame) => frame.type === "push_subscription");
     expect(given).toHaveLength(2);
-    expect(given[1]).toMatchObject({ subscription: before, opens: ["own"] });
+    expect(given[1]).toMatchObject({ subscription: before, opens: ["own", "list"] });
     return;
   }
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_subscription").length).toBe(2);

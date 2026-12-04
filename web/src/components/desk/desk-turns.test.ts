@@ -80,6 +80,25 @@ describe("deskRows", () => {
     expect(shape(deskRows([], { ...live, text: `${code}\n\n다음 확인.` }, working).rows)).toEqual([`text:${code}`, "background", "text:다음 확인.", "foot:"]);
   });
 
+  it("keeps a fence whole whether a canceled task's start is in the conversation or outside it", () => {
+    const opening = "확인 중이에요.\n\n```sh";
+    const body = `${opening}\n  printf ok`;
+    const code = `${body}\n\`\`\``;
+    const done = `${code}\n\n다음 확인.`;
+    const start: DeskTurnLine = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call_update", toolCallId: "bg:cancel", _meta: { hide: { at_ms: 100, background_start: { kind: "command" } } } } };
+    const end: DeskTurnLine = { kind: "tool", at: bytes(opening), call: { sessionUpdate: "tool_call", toolCallId: "bg:cancel", title: "", _meta: { hide: { at_ms: 105, background_end: { result: "stopped" } } } } };
+    const live: DeskTurnSource = { key: "live", text: body, lines: [end], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
+    const working = { ...closed, working: true };
+    expect(shape(deskRows([], live, working).rows)).toEqual([`text:${body}`, "foot:"]);
+    expect(shape(deskRows([], { ...live, text: done }, working).rows)).toEqual([`text:${done}`, "foot:"]);
+    const earlier = reply(1, "명령을 시작했어요.", [start]);
+    expect(shape(deskRows([earlier], live, working).rows)).toEqual(["text:명령을 시작했어요.", `text:${body}`, "background", "foot:"]);
+    expect(shape(deskRows([earlier], { ...live, text: done }, working).rows)).toEqual(["text:명령을 시작했어요.", `text:${code}`, "background", "text:다음 확인.", "foot:"]);
+    const saved = reply(2, done, [end]);
+    expect(shape(deskRows([saved], null, closed).rows)).toEqual([`text:${done}`]);
+    expect(shape(deskRows([earlier, saved], null, closed).rows)).toEqual(["text:명령을 시작했어요.", `text:${code}`, "background", "text:다음 확인."]);
+  });
+
   // Mission-124 compaction-line: the core keeps where the agent compacted beside the reply's lines, with the place
   // among them it decided (`before`), so a call or a card at the same place in the words keeps its side of the line.
   it("draws where the bot's agent compacted as a line between the answer's lines, before the one the core placed it before", () => {

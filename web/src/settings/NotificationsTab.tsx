@@ -27,7 +27,8 @@ function DesktopGroup({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const control = useNotificationControl(actions, "settings", usePermission());
   if (!control) return null;
-  const sends = control.enabled && control.state !== "no_service";
+  // What is sent, said whether the switch is on or not: only 내 차례 (mission-126).
+  const sends = control.state !== "no_service";
   return (
     <Group title={ownMachineName(null, t)} note={sends ? t("firstRun.settings.sentWhen") : undefined} data-settings-group="notifications">
       <NotificationRows control={control} />

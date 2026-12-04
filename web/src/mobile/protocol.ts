@@ -597,10 +597,21 @@ export type PhoneMessage =
 
 export type AgentKey = { device_id: string; pane_id: string };
 
-/** The notices a phone opens beyond an agent's, as its registration says (`push_subscription`). */
-export type NoticeOpens = ["own"];
+/**
+ * The notices a phone opens beyond an agent's, as its registration says (`push_subscription`): a line of 내 차례 that is
+ * no agent's (`own`), and several lines at once (`list`), which opens 내 차례. A computer sends a phone that does not say
+ * `list` a batch's first line in its place.
+ */
+export type NoticeOpens = ("own" | "list")[];
 
-export const NOTICE_OPENS: NoticeOpens = ["own"];
+/** What this page's worker words and opens (`public/m/sw.js`). */
+export const NOTICE_OPENS: NoticeOpens = ["own", "list"];
+
+/**
+ * What the app's own notification code words (`mobile/`): no batch yet, so its computer sends it each batch's first
+ * line, which the app words as it always has.
+ */
+export const APP_NOTICE_OPENS: NoticeOpens = ["own"];
 
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
@@ -622,7 +633,7 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> & {
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> & {
   bot: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
@@ -1217,6 +1228,8 @@ export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]
     const key = openKey(tag);
     const target = key ? ownTarget(key) : null;
     if (!target) return true;
+    // Several lines at once stand until the computer closes them, which it does when none of them stands.
+    if (target.kind === "list") return false;
     // A line that is no agent's is stale once its own frame no longer lists it; before that frame came, it stands.
     const listed = own[target.kind];
     return listed !== null && !listed.includes(target.id);
@@ -1225,9 +1238,10 @@ export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]
 
 /**
  * A notice of a line of 내 차례 that is no agent's names what it opens as its `device|pane` pair: its kind as the device
- * and its id as the pane (`hided/src/mobile/push.rs`, `OwnLines`). No device id has a `:`, so none is read as an agent.
+ * and its id as the pane (`hide_core::agent_state::push`); several lines at once are `hide:list`, which opens 내 차례. No
+ * device id has a `:`, so none is read as an agent.
  */
-const OWN_KINDS = { "hide:bot": "bot", "hide:mission": "mission", "hide:automation": "automation" } as const;
+const OWN_KINDS = { "hide:bot": "bot", "hide:mission": "mission", "hide:automation": "automation", "hide:list": "list" } as const;
 export type OwnTarget = { kind: (typeof OWN_KINDS)[keyof typeof OWN_KINDS]; id: string };
 
 /** The tag a Hide Bot question's notice and link carry (`hostLink`'s `open`): its ask's id under `hide:bot`. */
@@ -1241,7 +1255,7 @@ export function ownTarget(key: AgentKey): OwnTarget | null {
 }
 
 /** The ids each kind's frame lists in 내 차례 now (a bot line by its ask's id); null before that frame came. */
-export type OwnListed = Record<OwnTarget["kind"], readonly string[] | null>;
+export type OwnListed = Record<Exclude<OwnTarget["kind"], "list">, readonly string[] | null>;
 const NO_OWN: OwnListed = { bot: null, mission: null, automation: null };
 
 /** The thread a Hide Bot ask's id names (`desk:<thread>:<item>`), or null for an id of another shape. */

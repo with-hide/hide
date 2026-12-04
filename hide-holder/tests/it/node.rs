@@ -1388,6 +1388,11 @@ fn a_node_works_a_holder_of_the_oldest_version_it_supports() {
     let before = redraws();
     node.service.redraw("f1");
     wait_until("the redraw", || redraws() > before);
+    assert!(matches!(
+        node.holders().read_with_screen("f1", 10, HANG_LIMIT),
+        Err(hide_holder_protocol::OpenError::Refused(closed))
+            if closed.reason == hide_holder_protocol::CloseReason::HelloInvalid
+    ));
     match node.holders().read("f1", 10).unwrap() {
         Answer::Text { text, .. } => assert_eq!(text, fixture_v1::READ_TEXT),
         other => panic!("a read answered {other:?}"),

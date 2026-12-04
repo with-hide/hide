@@ -3,7 +3,7 @@
 //! start outcome without holding the topology lock.
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{EngineError, refused};
 
@@ -31,12 +31,14 @@ impl Starting {
     }
 
     pub(super) fn wait(&self) -> Result<(), EngineError> {
+        self.wait_within(hide_kit::panes::START_LIMIT)
+    }
+
+    pub(super) fn wait_within(&self, wait: Duration) -> Result<(), EngineError> {
         let result = self.result.lock().unwrap_or_else(PoisonError::into_inner);
         let (result, _) = self
             .settled
-            .wait_timeout_while(result, hide_kit::panes::START_LIMIT, |result| {
-                result.is_none()
-            })
+            .wait_timeout_while(result, wait, |result| result.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         result.clone().unwrap_or_else(|| {
             Err(refused(

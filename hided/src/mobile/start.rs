@@ -672,7 +672,7 @@ mod tests {
     async fn only_a_first_successful_start_receipt_takes_phone_routing() {
         let desktop = Arc::new(crate::desktop_notices::DesktopNotices::default());
         let t = std::time::Instant::now();
-        desktop.set_waiting(1, true);
+        desktop.set(1, true);
         desktop.activity_at(1, true, t);
         let desk = Desk::new({
             let desktop = Arc::clone(&desktop);
