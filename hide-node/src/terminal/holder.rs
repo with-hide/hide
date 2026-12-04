@@ -1276,6 +1276,23 @@ impl Holders {
         self.ask(pane, Ask::Read { lines })
     }
 
+    /// One read of the plain body and its styled screen. The caller can
+    /// fall back to plain text alone if its holder predates this ask.
+    pub fn read_with_screen(
+        &self,
+        pane: &str,
+        lines: u16,
+        within: Duration,
+    ) -> Result<Answer, OpenError> {
+        self.ask_by(
+            pane,
+            Ask::ReadWithScreen {
+                lines: lines.min(hide_holder_protocol::MAX_READ_LINES),
+            },
+            Instant::now() + within.min(ASK_LIMIT),
+        )
+    }
+
     /// The rows the pane's screen shows now, or its last `lines` rows, with
     /// their styling as escape sequences, as [`Holders::read`] asks.
     pub fn read_styled(&self, pane: &str, rows: Option<u16>) -> Result<Answer, OpenError> {

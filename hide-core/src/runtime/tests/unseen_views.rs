@@ -520,7 +520,7 @@ fn a_view_to_look_at_rings_no_needs_you_notice_and_a_block_keeps_its_own() {
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
     let rows = |runtime: &Runtime| json!({"navigator": {"agents": serde_json::to_value(&runtime.snapshot.navigator.agents).unwrap()}});
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     let mut judge = |runtime: &Runtime| {
         transitions.observe(&crate::agent_state::phone::project(
             &rows(runtime),

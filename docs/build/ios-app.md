@@ -59,7 +59,7 @@ The simulator is asked once, in English, to allow notifications (the UI test `al
 The raw captures come back to this Mac and `mobile/scripts/store-shots.mjs compose` frames each in a device frame with its headline and writes `<language>/<file>.png` at 1206x2622, 8-bit RGB with no alpha, which is the required iPhone size.
 The headline's lines are the ones `shots.json` writes (a list of one or two lines, the accent inside one of them), so the face's width never splits an accent. The frame is the only thing the script draws: colors are `design/tokens.json` (`--swatch-hide`, `--accent-choice-lime`, the Hide light theme's foreground) and type is the Inter and Pretendard files the app ships.
 The app's screen is the capture as taken, with its demo bar, and carries no other company's name or logo because the sample data names none ([Phone demo mode](../UI_BEHAVIOR.md#phone-demo-mode)).
-The PNGs are run artifacts under `agents/runs/ios-mission/store-assets/` (`HIDE_STORE_SHOTS_OUT` changes it) and are never committed ([AGENTS.md](../../AGENTS.md#evidence-belongs-outside-the-repository)).
+The PNGs are run artifacts under `agents/runs/ios-mission/store-assets/` (`HIDE_STORE_SHOTS_OUT` changes it) and are never committed ([Evidence](../contributing/pull-requests.md#evidence)).
 
 ### The release build
 

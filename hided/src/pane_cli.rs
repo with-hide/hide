@@ -229,6 +229,8 @@ pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
         cli.command,
         PaneCommand::Read { .. } | PaneCommand::ReadScreen { .. } | PaneCommand::AgentRead { .. }
     ) && !cli.json;
+    // The styled screen stays the screen as drawn, for a program to parse.
+    let screen = matches!(cli.command, PaneCommand::ReadScreen { .. });
     let answer = crate::workspace_cli::Credential::acquire(env).and_then(|mut credential| {
         crate::workspace_cli::request_pane(&mut credential, &cli.command)
     });
@@ -240,6 +242,9 @@ pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
                 print!("{text}");
                 if !text.ends_with('\n') {
                     println!();
+                }
+                if let Some(line) = input_line(&value["input"]).filter(|_| !screen) {
+                    println!("{line}");
                 }
             } else {
                 crate::cli_answer::print(&json!({"ok":true,"value":value}));
@@ -265,9 +270,56 @@ pub fn run(env: &Env, mut cli: PaneCli) -> Result<(), String> {
     }
 }
 
+/// The last line of a plain read: who put the text the agent's input box
+/// shows there (`input`), so a reader of the pane's text never takes the
+/// agent's suggestion for someone's unsent words; none for an empty box or
+/// a pane with no agent.
+fn input_line(input: &serde_json::Value) -> Option<String> {
+    let text = input["text"]
+        .as_str()
+        .map(|text| text.lines().collect::<Vec<_>>().join(" / "));
+    let said = match (input["author"].as_str()?, text) {
+        ("suggestion", Some(text)) => {
+            format!("the agent's own suggestion, which nobody typed: {text}")
+        }
+        ("typed", Some(text)) => format!("typed and not sent: {text}"),
+        ("unknown", Some(text)) => format!("Hide cannot tell who wrote it: {text}"),
+        ("unknown", None) => {
+            "not read; text after the agent's prompt may be its own suggestion".to_owned()
+        }
+        _ => return None,
+    };
+    Some(format!("[hide: input box: {said}]"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plain read ends by saying whose the input box's text is, in the
+    /// words of its answer's `input` (thread 10: a Claude Code suggestion was
+    /// told to the operator as their unsent words).
+    #[test]
+    fn a_plain_read_ends_with_whose_the_input_box_text_is() {
+        let line = |input: serde_json::Value| input_line(&input);
+        assert_eq!(
+            line(json!({"author":"suggestion","text":"3-3은 A안으로 가고"})).as_deref(),
+            Some(
+                "[hide: input box: the agent's own suggestion, which nobody typed: 3-3은 A안으로 가고]"
+            )
+        );
+        assert_eq!(
+            line(json!({"author":"typed","text":"one\ntwo"})).as_deref(),
+            Some("[hide: input box: typed and not sent: one / two]")
+        );
+        assert_eq!(
+            line(json!({"author":"unknown","text":"next"})).as_deref(),
+            Some("[hide: input box: Hide cannot tell who wrote it: next]")
+        );
+        assert!(line(json!({"author":"unknown","text":null})).is_some());
+        assert_eq!(line(json!({"author":"empty","text":null})), None);
+        assert_eq!(line(serde_json::Value::Null), None, "a pane with no agent");
+    }
 
     fn words(line: &[&str]) -> Vec<String> {
         line.iter().map(|word| (*word).to_owned()).collect()

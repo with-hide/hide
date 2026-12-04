@@ -8,10 +8,19 @@ import { appPlatform } from "./appHost";
 import { nativeCode, scanQr } from "./appBridge";
 
 /**
- * Why a scan gave no pairing, each a `mobile.relay.*` line: the camera could not be used or was busy, or the code it read is
- * not a Hide QR, an older Hide's QR (the Tailscale `/m/` page, which this app cannot open) or a Hide link that does not decode.
+ * Why a scan gave no pairing, each a `mobile.relay.*` line: the camera could not be used or was busy, Android's scanner
+ * did not open (`ScannerFailure`), or the code it read is not a Hide QR, an older Hide's QR (the Tailscale `/m/` page,
+ * which this app cannot open) or a Hide link that does not decode.
  */
-export type ScanError = "cameraError" | "cameraBusy" | ScanRefusal;
+export type ScanError = "cameraError" | "cameraBusy" | ScannerFailure | ScanRefusal;
+/**
+ * Android's scanner (Google's, in Play services) did not open: its module is still being fetched, Play services is
+ * missing or too old, or anything else. The app asks for no camera permission, so none of these names one; each points at
+ * the phone's own camera, whose App Link opens the app, and a screen with the paste row adds it.
+ */
+export type ScannerFailure = "scannerDownloading" | "scannerNoPlayServices" | "scannerFailed";
+const SCANNER_FAILURES: ReadonlySet<string> = new Set<ScannerFailure>(["scannerDownloading", "scannerNoPlayServices", "scannerFailed"]);
+export function isScannerFailure(error: string | null): error is ScannerFailure { return error !== null && SCANNER_FAILURES.has(error); }
 /** A code was read and refused: the page offers 다시 스캔. */
 export type ScanRefusal = "qrError" | "notHideQr" | "oldHideQr";
 const REFUSALS: ReadonlySet<string> = new Set<ScanRefusal>(["qrError", "notHideQr", "oldHideQr"]);
@@ -28,6 +37,20 @@ export function readScanned(text: string): PairingQr | ScanRefusal {
   return new TextEncoder().encode(text).length <= 1024 && OLD_HIDE_QR.test(text) ? "oldHideQr" : "notHideQr";
 }
 
+/** What each app scanner's answer says, the one place both apps' codes are worded; `cancelled` says nothing. */
+const NATIVE_ANSWERS: ReadonlyMap<string, ScanError> = new Map<string, ScanError>([
+  ["busy", "cameraBusy"], ["not_hide_qr", "notHideQr"], ["old_hide_qr", "oldHideQr"],
+  ["scanner_downloading", "scannerDownloading"], ["play_services_missing", "scannerNoPlayServices"], ["scanner_failed", "scannerFailed"],
+]);
+
+/**
+ * The words for a scanner's answer. Any other answer is the app's scanner failing: on Android that is never a camera
+ * permission (an older Android app answered every failure `unavailable`), and on iOS it keeps the camera wording.
+ */
+export function scanErrorOf(code: string): ScanError {
+  return NATIVE_ANSWERS.get(code) ?? (appPlatform() === "android" ? "scannerFailed" : "cameraError");
+}
+
 /** The app's own camera view: it asks for the camera when the person taps, reads one code and closes, and gives a Hide link's text to the same decoder; any other code comes back only as why it is not one. */
 export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void, fail: (error: ScanError) => void): Promise<void> {
   let text: string;
@@ -39,7 +62,7 @@ export async function scanInApp(t: TFunction, onPair: (pair: PairingQr) => void,
   } catch (error) {
     const code = nativeCode(error);
     if (code === "cancelled") return;
-    fail(code === "busy" ? "cameraBusy" : code === "not_hide_qr" ? "notHideQr" : code === "old_hide_qr" ? "oldHideQr" : "cameraError");
+    fail(scanErrorOf(code));
     return;
   }
   try { await relayReady(); onPair(decodeQr(text)); }

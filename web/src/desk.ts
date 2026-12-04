@@ -11,7 +11,7 @@
 import { sentenceIn } from "./markdownPlain";
 import type { AgentRow, DeskAgent, DeskAgentState, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
 
-export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine } from "./snapshot";
+export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
 export type DeskSelection = DeskSection["selection"];
 
@@ -398,6 +398,8 @@ export type AcpMeta = {
     answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
     background_end?: BackgroundEnd;
     background_start?: BackgroundStart;
+    /** Where the agent compacted its conversation (`Thread::compacted`), on a `tool_call_update` of its own. */
+    compaction?: true;
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
   };
@@ -536,7 +538,12 @@ export type ThreadLine =
    * time, else from the starting call's time to the end's, when the thread holds that call. `output` is what a
    * subagent handed back.
    */
-  | { kind: "background"; id: string; at: string; end: BackgroundEnd & { kind: BackgroundKind }; command: string | null; durationMs: number | null; output: string | null; cut: boolean };
+  | { kind: "background"; id: string; at: string; end: BackgroundEnd & { kind: BackgroundKind }; command: string | null; durationMs: number | null; output: string | null; cut: boolean }
+  /**
+   * Where the agent compacted its conversation, at the place its record says: a divider between messages, the messages
+   * before it kept as they were. `atMs` is when its record was written, when the record says.
+   */
+  | { kind: "compaction"; id: string; at: string; atMs: number | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -719,6 +726,11 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         return;
       }
       case "tool_call_update": {
+        // A compaction is an update of no call: a screen that does not know the mark finds no call for it and draws nothing.
+        if (update._meta?.hide?.compaction) {
+          lines.push({ kind: "compaction", id: update.toolCallId, at: id, atMs: update._meta.hide.at_ms ?? null });
+          return;
+        }
         const start = update._meta?.hide?.background_start;
         if (start) {
           starts.set(update.toolCallId, { start, atMs: update._meta?.hide?.at_ms ?? null });
