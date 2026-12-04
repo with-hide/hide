@@ -517,16 +517,61 @@ pub enum Asking {
     Approval,
 }
 
-/// The choice of `ask` whose keys, by the agent's key table, are exactly
-/// `pressed` (each key by its name), whether or not a screen that is not its
-/// terminal may type it; `None` when no choice's are, or the agent has no
-/// table for that ask. It reads what a send picked, never what to type.
-pub fn chosen(agent_kind: &str, ask: Ask, pressed: &[&str]) -> Option<String> {
+/// The choice of `ask` that keys `pressed` in one write pick, read from
+/// `visible`, the agent's screen right before they went: the first key that
+/// answers (Enter, Esc, Ctrl-C) takes the row the highlight stands on there
+/// after the downs and ups before it, and is that choice where the agent's key
+/// table reads the same keys from the first row; an Esc is the table's Esc
+/// choice wherever the highlight stands. `None` when the screen shows no row
+/// of the ask highlighted, another key moves the highlight first, nothing
+/// answers, or no choice is that row: the choice is then not proven, and
+/// what the keys did is said in general words. `labels` are a question's
+/// choices, which a table may name its rows by.
+pub fn picked(
+    agent_kind: &str,
+    ask: Ask,
+    labels: &[String],
+    visible: &str,
+    pressed: &[&str],
+) -> Option<String> {
     let answer = answer_table(agent_kind)?;
-    offered(answer, ask).into_iter().find(|choice| {
-        keys_of(answer, ask, choice)
-            .is_some_and(|keys| keys.iter().map(String::as_str).eq(pressed.iter().copied()))
-    })
+    let at = pressed
+        .iter()
+        .position(|key| matches!(*key, "enter" | "esc" | "ctrl-c"))?;
+    let commit = pressed[at];
+    let lands = |keys: &[String], place: Option<usize>| match keys.split_last() {
+        Some((last, moves)) if last == commit => match place {
+            Some(place) => moves.len() == place && moves.iter().all(|key| key == "down"),
+            None => moves.is_empty(),
+        },
+        _ => false,
+    };
+    let place = if counts_from_highlight(commit) {
+        let rows = Rows {
+            marker: answer.marker.clone()?,
+            row: row_of(answer, ask)?.to_owned(),
+            labels: labels.to_vec(),
+        };
+        let places = if rows.row.contains(hide_agent_adapter::definition::ROW_LABEL) {
+            labels.len()
+        } else {
+            ROW_PLACES
+        };
+        let mut place = (0..places).find(|place| rows.highlighted(visible, *place, None))?;
+        for key in &pressed[..at] {
+            place = match *key {
+                "down" => place + 1,
+                "up" => place.checked_sub(1)?,
+                _ => return None,
+            };
+        }
+        Some(place)
+    } else {
+        None
+    };
+    offered(answer, ask)
+        .into_iter()
+        .find(|choice| keys_of(answer, ask, choice).is_some_and(|keys| lands(&keys, place)))
 }
 
 /// The choices the agent's key table lets a screen that is not its terminal
@@ -1853,5 +1898,71 @@ mod tests {
         );
         assert!(!Unwritten::Uncertain.certain());
         assert!(Unwritten::Unready("stale").certain());
+    }
+
+    /// Operator 2026-12-04 and review round 2: what a Hide Bot's keys
+    /// picked is read from the screen right before they went, the highlight
+    /// where it stood then, never assumed on the first row.
+    #[test]
+    fn a_send_picks_the_row_the_screen_highlighted_before_its_keys() {
+        let labels = [
+            "예".to_owned(),
+            "예, 이번만".to_owned(),
+            "아니요".to_owned(),
+        ];
+        let question = |highlight: usize| {
+            let rows: Vec<String> = labels
+                .iter()
+                .enumerate()
+                .map(|(at, label)| {
+                    let marker = if at == highlight { "❯" } else { " " };
+                    format!(" {marker} {}. {label}", at + 1)
+                })
+                .collect();
+            format!("● 계속할까요?\n{}\n", rows.join("\n"))
+        };
+        let picked =
+            |ask, visible: &str, keys: &[&str]| picked("claude", ask, &labels, visible, keys);
+        let ask = Ask::Question(3);
+        // On the first row, Enter picks it and a down before it the second.
+        assert_eq!(picked(ask, &question(0), &["enter"]).as_deref(), Some("1"));
+        assert_eq!(
+            picked(ask, &question(0), &["down", "enter"]).as_deref(),
+            Some("2")
+        );
+        // Where an earlier send or the operator moved the highlight, Enter
+        // picks that row, and the keys count from it.
+        assert_eq!(picked(ask, &question(1), &["enter"]).as_deref(), Some("2"));
+        assert_eq!(
+            picked(ask, &question(1), &["down", "enter"]).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            picked(ask, &question(2), &["up", "up", "enter"]).as_deref(),
+            Some("1")
+        );
+        // The first key that answers decides; keys after it answer nothing.
+        assert_eq!(
+            picked(ask, &question(1), &["enter", "down"]).as_deref(),
+            Some("2")
+        );
+        // Unproven: no row highlighted, another key moving first, a row the
+        // ask does not list, nothing that answers.
+        assert_eq!(picked(ask, "● 계속할까요?\n", &["enter"]), None);
+        assert_eq!(picked(ask, &question(0), &["tab", "enter"]), None);
+        assert_eq!(picked(ask, &question(2), &["down", "enter"]), None);
+        assert_eq!(picked(ask, &question(0), &["down"]), None);
+        // An Esc is the table's Esc choice wherever the highlight stands.
+        let plan = " ❯ 1. Yes, and use auto mode\n   2. Yes, manually approve edits\n   3. No, keep planning\n";
+        assert_eq!(
+            picked(Ask::PlanApproval, plan, &["esc"]).as_deref(),
+            Some("keep_planning")
+        );
+        assert_eq!(
+            picked(Ask::PlanApproval, plan, &["down", "enter"]).as_deref(),
+            Some("approve")
+        );
+        // The first row of the plan is no choice of the table: not proven.
+        assert_eq!(picked(Ask::PlanApproval, plan, &["enter"]), None);
     }
 }

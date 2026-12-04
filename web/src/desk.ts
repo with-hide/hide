@@ -46,24 +46,29 @@ export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: s
  */
 export type SessionEnd = { session: DeskSessionRef; stopped: boolean; reason: string | null; atMs: number | null };
 
-/** The keys a line kept before 2026-12-04 named after its text, by `PaneKey`'s names, and those that only move a prompt's highlight. */
-const OLD_KEYS = /^(.*?)((?:\s*\[(?:esc|enter|tab|shift-tab|up|down|left|right|backspace|ctrl-c)\])+)$/s;
+/**
+ * The keys a line kept before 2026-12-04 named after its text, by `PaneKey`'s names, the last perhaps cut short by the
+ * line's cap (`[en…`), and those that only move a prompt's highlight.
+ */
+const OLD_KEYS = /^(.*?)((?:\s*\[(?:esc|enter|tab|shift-tab|up|down|left|right|backspace|ctrl-c)\])*)(\s*\[[a-z-]*…)?$/s;
 const MOVING_KEYS = new Set(["up", "down", "left", "right", "tab", "shift-tab", "backspace"]);
 
 /**
  * What a bot's answered line says after `Hide Bot이 답함 ·` (B17, operator 2026-12-04: what was chosen, never a key's
- * name): the words typed or chosen, else what the keys did, for the reader to word. A line kept before 2026-12-04 has
- * no `answer` and ends in its keys as `[name]`: its text when it has any, else refused for Esc or Ctrl-C last, picked
- * for any other key that answers, and nothing (`null`, no line) for keys that only moved the highlight.
+ * name): its words, the text typed or the choice its keys were proven to pick, else what the send did, for the reader
+ * to word. A line kept before 2026-12-04 has only `sent`, its text and then its keys as `[name]`: its text when it has
+ * any, else what its first answering key did (Esc or Ctrl-C refused, Enter picked), and nothing (`null`, no line) for
+ * keys that only moved the highlight.
  */
-export function answeredLine(item: { sent: string; answer?: DeskAnswered }): { words: string } | { answer: DeskAnswered } | null {
-  if (item.answer) return item.sent ? { words: item.sent } : { answer: item.answer };
+export function answeredLine(item: { sent: string; answer?: DeskAnswered; words?: string }): { words: string } | { answer: DeskAnswered } | null {
+  if (item.answer) return item.words ? { words: item.words } : { answer: item.answer };
   const old = OLD_KEYS.exec(item.sent);
-  if (!old) return { words: item.sent };
-  if (old[1]!.trim()) return { words: old[1]!.trim() };
-  const keys = Array.from(old[2]!.matchAll(/\[([a-z-]+)\]/g), (key) => key[1]!);
-  if (keys.every((key) => MOVING_KEYS.has(key))) return null;
-  return { answer: keys.at(-1) === "esc" || keys.at(-1) === "ctrl-c" ? "refused" : "chose" };
+  if (!old || (!old[2] && !old[3])) return { words: item.sent };
+  const text = old[1]!.trim();
+  if (text) return { words: text };
+  const answering = Array.from(old[2]!.matchAll(/\[([a-z-]+)\]/g), (key) => key[1]!).find((key) => !MOVING_KEYS.has(key));
+  if (answering === undefined) return old[3] ? { answer: "chose" } : null;
+  return { answer: answering === "esc" || answering === "ctrl-c" ? "refused" : "chose" };
 }
 
 /** How a session's turn ended, as the core names it (`contracts/snapshot-wire-enums.json`: `session_end`). */

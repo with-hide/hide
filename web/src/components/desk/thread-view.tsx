@@ -1,7 +1,7 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
-import { askPlace, letterFromHide, letterThread } from "../../desk";
+import { askPlace, letterFromHide, letterThread, markedMention, mentionParts, textMentions, unquotedMentions } from "../../desk";
 import { HIDE_FACE } from "../../deskBots";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -20,7 +20,7 @@ import { sentWords, type ComposerTray } from "../../deskComposer";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
 import { SessionChip } from "./session-chip";
-import { MarkedText, useMentionChips, type MentionPress } from "./desk-chat";
+import { DeskMentionChip, MarkedText, useMentionChips, type MentionPress } from "./desk-chat";
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
@@ -151,14 +151,31 @@ function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { ki
 
 const NO_MENTIONS: readonly DeskMention[] = [];
 
-/** `words` with the stretch `mark` covers lit, as a find lights the words it found (`foundMark`). */
-function LitWords({ words, mark }: { words: string; mark: MarkdownMark | null }) {
-  if (!mark || mark.to > words.length) return <>{words}</>;
+/**
+ * `words` with each session or project they mark drawn as its chip (`MarkedText`), and the stretch `mark` covers lit
+ * where it falls outside a chip, as a find lights the words it found (`foundMark`); `words` are already unquoted.
+ */
+function LitWords({ words, mark, pressOf }: { words: string; mark: MarkdownMark | null; pressOf?: MentionPress }) {
+  let at = 0;
   return (
     <>
-      {words.slice(0, mark.from)}
-      <mark className="rounded-xs bg-open-ask/20 text-inherit" data-markdown-lit="true">{words.slice(mark.from, mark.to)}</mark>
-      {words.slice(mark.to)}
+      {mentionParts(words, textMentions(words, NO_MENTIONS), markedMention).map((part, index) => {
+        if (typeof part !== "string") {
+          at += markedMention(part).length;
+          return <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />;
+        }
+        const from = at;
+        at += part.length;
+        if (!mark || mark.to <= from || mark.from >= at) return <Fragment key={index}>{part}</Fragment>;
+        const [start, end] = [Math.max(mark.from, from) - from, Math.min(mark.to, at) - from];
+        return (
+          <Fragment key={index}>
+            {part.slice(0, start)}
+            <mark className="rounded-xs bg-open-ask/20 text-inherit" data-markdown-lit="true">{part.slice(start, end)}</mark>
+            {part.slice(end)}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
@@ -177,11 +194,12 @@ export function foundMark(text: string, term: string): MarkdownMark | null {
  * words then the files and pictures they sent; whose message it is, the operator's or the bot's that handed the task,
  * is its writer's (`rowWriter`). `found` lights a find's term in them.
  */
-function UserLine({ line, found = null, device }: { line: Extract<ThreadLine, { kind: "user" }>; found?: string | null; device: string | null }) {
+function UserLine({ line, found = null, device, pressOf }: { line: Extract<ThreadLine, { kind: "user" }>; found?: string | null; device: string | null; pressOf?: MentionPress }) {
   const { t } = useInterfaceTranslation();
   // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41); a picture
   // this window holds no thumbnail of is read back from the pane's machine.
   const sent = useMemo(() => sentWords(line.text), [line.text]);
+  const shown = useMemo(() => unquotedMentions(sent.words), [sent.words]);
   const files = useSentPictures(sent.files, device);
   // Its pictures open large over the window, one after another, held by the conversation rather than this row.
   const pictures = useMemo(() => messagePictures(files, line.images, t("desk.thread.image")), [files, line.images, t]);
@@ -191,8 +209,8 @@ function UserLine({ line, found = null, device }: { line: Extract<ThreadLine, { 
   if (line.origin === "interrupted") return <p className="text-micro text-muted-foreground" data-desk-thread-line="interrupted">{t("desk.thread.interrupted")}</p>;
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
-      {sent.words ? (
-        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><LitWords words={sent.words} mark={found === null ? null : foundMark(sent.words, found)} /></p>
+      {shown ? (
+        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><LitWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
       <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
@@ -212,7 +230,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
 function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle, foot }: { row: ConversationRow; writer: SessionWriter | null; link: RailLink; words: Words; lit: Lit | null; found: Found | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode }) {
   switch (row.kind) {
     case "user":
-      return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} />;
+      return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} />;
     case "letter": {
       const peer = row.letter.peer;
       // A received letter's message is its sender's (`letterWriter`), whose head already names it: the node says its
@@ -227,7 +245,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       // message's head is that session's chip.
       return <RailEnd end={row.end} link={link} name={writer?.sender.kind === "session" ? false : <SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(row.line.text, found.term) : null} live={row.live} />;
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={row.live} />;
     case "run":
       return <RailRun run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} link={link} />;
     case "work":

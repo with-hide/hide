@@ -528,7 +528,7 @@ function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
  * changes no state, the session's chip, which opens it beside the thread, and the words typed or chosen, else what its
  * keys did, never a key's name (operator 2026-12-04), so what the bot approved stays in the thread.
  */
-function DeskAnswered({ item, onOpen, link }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void; link: RailLink }) {
+function DeskAnswered({ item, onOpen, link, words: drawn }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void; link: RailLink; words: (text: string) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const session: DeskSessionRef = { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id };
   const line = answeredLine(item);
@@ -540,7 +540,7 @@ function DeskAnswered({ item, onOpen, link }: { item: Extract<DeskItem, { kind: 
         <span className="min-w-0 max-w-2/5 shrink-0 truncate font-semibold text-subtle-foreground"><SessionChip session={session} look="plain" onPress={() => onOpen(item.pane_id)} /></span>
         <span className="shrink-0">{t("desk.botAnswered")}</span>
         <span aria-hidden="true">·</span>
-        <span className="min-w-0 truncate" title={words} data-desk-answered={"answer" in line ? line.answer : "words"}>{words}</span>
+        <span className="min-w-0 truncate" title={words} data-desk-answered={"answer" in line ? line.answer : "words"}>{"words" in line ? drawn(words) : words}</span>
       </p>
     </RailItem>
   );
@@ -847,7 +847,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         );
       }
       case "answered":
-        return <DeskAnswered item={item} onOpen={actions.onHanded} link={link} />;
+        return <DeskAnswered item={item} onOpen={actions.onHanded} link={link} words={markedWords(actions.onMention)} />;
       case "ask":
         return <DeskBotAskCard item={item} who={posts?.bot || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
       case "job":

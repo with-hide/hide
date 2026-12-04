@@ -38,7 +38,6 @@ use crate::coordination::started::BotWork;
 use crate::delivery::Actor;
 use crate::delivery::mailbox::Command;
 use crate::desk::thread_store::{ThreadLine, UNREAD_ENDS};
-use crate::engine::keys::PaneKey;
 use crate::model::{DeskItem, SidebarAgentSnapshot};
 
 /// Letters a turn reads at most, past which the rest wait for the next
@@ -70,89 +69,6 @@ pub(super) struct Parent {
     /// How many times the asks were read, for the test of that rule.
     #[cfg(test)]
     pub(in crate::runtime) asks_reads: u32,
-    /// The keys a thread's agent pressed in a session's prompt that only
-    /// moved its highlight, by pane and the prompt (its row's state change)
-    /// they were pressed in, so the key that answers reads which choice they
-    /// led to ([`Parent::answer_keys`]); at most [`MOVES`] panes and keys.
-    moves: Vec<(String, Option<u64>, Vec<PaneKey>)>,
-}
-
-/// How many prompts' highlight moves, and how many keys of each, are kept.
-const MOVES: usize = 16;
-
-impl Parent {
-    /// The keys that answered `pane`'s prompt `prompt` with this send's
-    /// `pressed` last, the moves kept for that prompt before them; `None`
-    /// while the send only moves the highlight (every key but Enter, Esc and
-    /// Ctrl-C), whose keys are kept for the one that answers. The oldest pane
-    /// goes past [`MOVES`], and a prompt's oldest keys past as many.
-    fn answer_keys(
-        &mut self,
-        pane: &str,
-        prompt: Option<u64>,
-        pressed: &[PaneKey],
-    ) -> Option<Vec<PaneKey>> {
-        let mut keys = match self.moves.iter().position(|(held, _, _)| held == pane) {
-            Some(at) => match self.moves.remove(at) {
-                (_, held, keys) if held == prompt => keys,
-                _ => Vec::new(),
-            },
-            None => Vec::new(),
-        };
-        keys.extend_from_slice(pressed);
-        let answers = |key: &PaneKey| matches!(key, PaneKey::Enter | PaneKey::Esc | PaneKey::CtrlC);
-        if pressed.last().is_some_and(answers) {
-            return Some(keys);
-        }
-        if keys.len() > MOVES {
-            keys.drain(..keys.len() - MOVES);
-        }
-        if self.moves.len() == MOVES {
-            self.moves.remove(0);
-        }
-        self.moves.push((pane.to_owned(), prompt, keys));
-        None
-    }
-
-    /// Forgets `pane`'s kept moves, once something else answered its prompt.
-    fn forget_moves(&mut self, pane: &str) {
-        self.moves.retain(|(held, _, _)| held != pane);
-    }
-}
-
-/// What keys that answered a session's prompt did, and the words of the
-/// choice they picked where the session's record lists them: the choice the
-/// agent's key table reads them as (`operator_input::chosen`) on the ask the
-/// prompt showed when the send was admitted, else picked, or refused by Esc
-/// or Ctrl-C (operator 2026-12-04: a line says what was chosen, never a key).
-fn answered_as(
-    offered: &crate::pane_command::Offered,
-    keys: &[PaneKey],
-) -> (crate::model::DeskAnswered, String) {
-    use crate::model::DeskAnswered;
-    use crate::operator_input::Ask;
-    let names: Vec<&str> = keys.iter().map(|key| key.name()).collect();
-    let read = offered.ask.and_then(|ask| {
-        let choice = crate::operator_input::chosen(&offered.agent_kind, ask, &names)?;
-        Some(match ask {
-            Ask::Question(_) => {
-                let words = choice.parse::<usize>().ok().and_then(|place| {
-                    Some(format!(
-                        "{place}. {}",
-                        offered.choices.get(place.checked_sub(1)?)?
-                    ))
-                });
-                (DeskAnswered::Chose, words.unwrap_or_default())
-            }
-            Ask::PlanApproval if choice == "approve" => (DeskAnswered::Approved, String::new()),
-            Ask::Permission if choice != "deny" => (DeskAnswered::Approved, String::new()),
-            Ask::PlanApproval | Ask::Permission => (DeskAnswered::Refused, String::new()),
-        })
-    });
-    read.unwrap_or_else(|| match keys.last() {
-        Some(PaneKey::Esc | PaneKey::CtrlC) => (DeskAnswered::Refused, String::new()),
-        _ => (DeskAnswered::Chose, String::new()),
-    })
 }
 
 /// One letter a thread is owed, as the ledger names it.
@@ -431,15 +347,14 @@ impl Runtime {
     }
 
     /// A send the thread's agent typed into one of its sessions' panes
-    /// (D-34) in the prompt `answer` was admitted for: one line of
-    /// what it typed, or of what the keys it pressed chose, stays in the
-    /// thread (B17); keys that only move the prompt's highlight leave none
-    /// until the key that answers ([`answered_as`]).
+    /// (D-34) in the prompt `answer` was admitted for: its one line, what it
+    /// typed or what its keys did ([`crate::pane_command::Offered::line`]),
+    /// stays in the thread (B17).
     pub(crate) fn desk_answered_line(
         &mut self,
         answer: &crate::pane_command::ThreadAnswer,
         pane: &str,
-        sent: (Option<&str>, &[PaneKey]),
+        line: crate::pane_command::AnsweredLine,
     ) -> bool {
         let thread = answer.thread;
         let agent_id = answer.agent_id.as_deref();
@@ -447,23 +362,6 @@ impl Runtime {
             .agent_rows()
             .find(|row| row.pane_id == pane)
             .map_or_else(|| pane.to_owned(), |row| row.identity_label.clone());
-        let (sent, answered) = match sent {
-            (Some(text), _) if !text.is_empty() => (text.to_owned(), None),
-            (_, pressed) => {
-                let Some(keys) = self
-                    .desk
-                    .parent
-                    .answer_keys(pane, answer.state_change, pressed)
-                else {
-                    return false;
-                };
-                let (answered, words) = answered_as(&answer.offered, &keys);
-                (words, Some(answered))
-            }
-        };
-        if answered.is_none() {
-            self.desk.parent.forget_moves(pane);
-        }
         let Some(body) = self.desk.threads.body_mut(thread) else {
             return false;
         };
@@ -473,8 +371,11 @@ impl Runtime {
             agent_id: agent_id.map(str::to_owned),
             pane_id: pane.to_owned(),
             name,
-            sent: crate::desk::cut_text(&sent, crate::desk::MAX_ANSWERED_BYTES),
-            answer: answered,
+            sent: crate::desk::cut_text(&line.sent, crate::desk::MAX_ANSWERED_BYTES),
+            answer: Some(line.answer),
+            words: line
+                .words
+                .map(|words| crate::desk::cut_text(&words, crate::desk::MAX_ANSWERED_BYTES)),
             at_ms: crate::links::now_ms(),
         });
         self.desk_mark_item(thread, id);
@@ -3532,63 +3433,38 @@ pub(super) mod tests {
         assert_eq!(told(&bot), 0);
     }
 
-    /// Operator 2026-12-04: a bot's answered line says what was chosen, the
-    /// choice's words where the record lists them, else what the keys did,
-    /// never a key's name; keys that only move the highlight write nothing
-    /// until the key that answers reads them with it.
+    /// A bot's answered line keeps what the send left (B17): the keys an
+    /// older reader draws, what it did and its words, each cut at the cap.
     #[test]
-    fn an_answered_line_says_what_the_keys_chose_and_never_names_a_key() {
-        use crate::model::DeskAnswered::{Approved, Chose, Refused};
-        use crate::operator_input::Ask;
-        use crate::pane_command::{Offered, ThreadAnswer};
+    fn an_answered_line_keeps_the_keys_what_they_did_and_the_words() {
+        use crate::model::DeskAnswered;
+        use crate::pane_command::{AnsweredLine, Offered, ThreadAnswer};
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let offered = |ask: Option<Ask>, choices: &[&str]| Offered {
-            agent_kind: "claude".to_owned(),
-            ask,
-            choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+        let answer = ThreadAnswer {
+            thread: 1,
+            agent_id: None,
+            pane: CHILD_PANE.to_owned(),
+            session: None,
+            state_change: Some(1),
+            changed_at_ms: None,
+            asked: None,
+            offered: Offered::default(),
         };
-        let question = offered(Some(Ask::Question(2)), &["예", "예, 이번만"]);
-        let plan = offered(Some(Ask::PlanApproval), &[]);
-        let permission = offered(Some(Ask::Permission), &[]);
-        let unknown = offered(None, &[]);
-        let mut answer = |prompt: u64, offered: &Offered, sent: (Option<&str>, &[PaneKey])| {
-            let answer = ThreadAnswer {
-                thread: 1,
-                agent_id: None,
-                pane: CHILD_PANE.to_owned(),
-                session: None,
-                state_change: Some(prompt),
-                changed_at_ms: None,
-                asked: None,
-                offered: offered.clone(),
+        let long = "말".repeat(crate::desk::MAX_ANSWERED_BYTES);
+        for (sent, answered, words) in [
+            ("[down] [enter]", DeskAnswered::Chose, Some("2. 예, 이번만")),
+            ("[esc]", DeskAnswered::Refused, None),
+            (long.as_str(), DeskAnswered::Typed, Some(long.as_str())),
+        ] {
+            let line = AnsweredLine {
+                sent: sent.to_owned(),
+                answer: answered,
+                words: words.map(str::to_owned),
             };
-            bot.runtime.desk_answered_line(&answer, CHILD_PANE, sent)
-        };
-        // A move alone writes no line; the Enter after it reads both keys.
-        assert!(!answer(1, &question, (None, &[PaneKey::Down])));
-        assert!(answer(1, &question, (None, &[PaneKey::Enter])));
-        assert!(answer(2, &plan, (None, &[PaneKey::Down, PaneKey::Enter])));
-        assert!(answer(3, &plan, (None, &[PaneKey::Esc])));
-        assert!(answer(
-            4,
-            &permission,
-            (None, &[PaneKey::Down, PaneKey::Enter])
-        ));
-        assert!(answer(5, &permission, (None, &[PaneKey::Esc])));
-        // A move in a prompt that moved on counts for nothing in the next.
-        assert!(!answer(6, &question, (None, &[PaneKey::Down])));
-        assert!(answer(7, &question, (None, &[PaneKey::Enter])));
-        // Keys the ask does not read are still an answer, and typed words
-        // stay as typed.
-        assert!(answer(8, &unknown, (None, &[PaneKey::Enter])));
-        assert!(answer(9, &unknown, (None, &[PaneKey::CtrlC])));
-        assert!(answer(
-            10,
-            &unknown,
-            (Some("다시 해 줘"), &[PaneKey::Enter])
-        ));
-        let lines: Vec<(String, Option<crate::model::DeskAnswered>)> = bot
+            assert!(bot.runtime.desk_answered_line(&answer, CHILD_PANE, line));
+        }
+        let kept: Vec<_> = bot
             .runtime
             .desk
             .threads
@@ -3598,49 +3474,28 @@ pub(super) mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                DeskItem::Answered { sent, answer, .. } => Some((sent.clone(), *answer)),
+                DeskItem::Answered {
+                    sent,
+                    answer,
+                    words,
+                    ..
+                } => Some((sent.clone(), *answer, words.clone())),
                 _ => None,
             })
             .collect();
-        let line = |sent: &str, answer| (sent.to_owned(), answer);
+        let cut = crate::desk::cut_text(&long, crate::desk::MAX_ANSWERED_BYTES);
+        assert!(cut.len() < long.len());
         assert_eq!(
-            lines,
+            kept,
             [
-                line("2. 예, 이번만", Some(Chose)),
-                line("", Some(Approved)),
-                line("", Some(Refused)),
-                line("", Some(Approved)),
-                line("", Some(Refused)),
-                line("1. 예", Some(Chose)),
-                line("", Some(Chose)),
-                line("", Some(Refused)),
-                line("다시 해 줘", None),
+                (
+                    "[down] [enter]".to_owned(),
+                    Some(DeskAnswered::Chose),
+                    Some("2. 예, 이번만".to_owned())
+                ),
+                ("[esc]".to_owned(), Some(DeskAnswered::Refused), None),
+                (cut.clone(), Some(DeskAnswered::Typed), Some(cut)),
             ]
         );
-    }
-
-    /// The highlight moves a thread keeps are capped: past [`MOVES`] panes
-    /// the oldest goes, and past as many keys a prompt's oldest go.
-    #[test]
-    fn the_highlight_moves_kept_are_capped_oldest_first() {
-        let mut parent = Parent::default();
-        for pane in 0..=MOVES {
-            assert_eq!(
-                parent.answer_keys(&format!("w1:p{pane}"), Some(1), &[PaneKey::Down]),
-                None
-            );
-        }
-        assert_eq!(parent.moves.len(), MOVES);
-        assert!(parent.moves.iter().all(|(pane, _, _)| pane != "w1:p0"));
-        let pane = "w1:p1";
-        for _ in 0..MOVES {
-            parent.answer_keys(pane, Some(1), &[PaneKey::Up]);
-        }
-        let keys = parent
-            .answer_keys(pane, Some(1), &[PaneKey::Enter])
-            .unwrap();
-        assert_eq!(keys.len(), MOVES + 1);
-        assert!(keys[..MOVES].iter().all(|key| *key == PaneKey::Up));
-        assert!(parent.moves.iter().all(|(held, _, _)| held != pane));
     }
 }

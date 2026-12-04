@@ -12548,6 +12548,7 @@ mod wire_enum_tests {
             &contract,
             "desk_answered",
             &[
+                DeskAnswered::Typed,
                 DeskAnswered::Chose,
                 DeskAnswered::Approved,
                 DeskAnswered::Refused,

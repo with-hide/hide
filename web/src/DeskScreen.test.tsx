@@ -629,9 +629,9 @@ describe("Hide Bot's room", () => {
       // What the bot answered in the session's prompts: the choice's words, what its keys did, and lines kept before
       // 2026-12-04 by their keys' names, of which keys that only moved the highlight are no line.
       { kind: "answered", id: 7, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down]", at_ms: 2 * minute },
-      { kind: "answered", id: 8, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "2. 예, 이번만", answer: "chose", at_ms: 2 * minute },
+      { kind: "answered", id: 8, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down] [enter]", answer: "chose", words: "2. 예, 이번만", at_ms: 2 * minute },
       { kind: "answered", id: 9, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[down] [enter]", at_ms: 2 * minute },
-      { kind: "answered", id: 10, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "", answer: "approved", at_ms: 2 * minute },
+      { kind: "answered", id: 10, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", sent: "[enter]", answer: "approved", at_ms: 2 * minute },
       { kind: "session_end", id: 5, agent_id: "agent-11", pane_id: "w1:p5", name: "release-check", end: "done", turn: 1, at_ms: 3 * minute },
       { kind: "reply", id: 6, agent: "claude", text: "서명이 깨져 있었어요", at_ms: 4 * minute, state: "done", thought_ms: null, mentions: [], missions: [] },
     ]));

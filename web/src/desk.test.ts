@@ -306,15 +306,23 @@ describe("glanceSessions", () => {
 
 describe("answeredLine", () => {
   // Operator 2026-12-04: what a bot answered in a session's prompt is said in words, never by a key's name.
-  it("says the words typed or chosen, else what the keys did, and reads a line kept by its keys' names the same way", () => {
-    expect(answeredLine({ sent: "2. 예, 이번만", answer: "chose" })).toEqual({ words: "2. 예, 이번만" });
-    expect(answeredLine({ sent: "", answer: "approved" })).toEqual({ answer: "approved" });
+  it("says the line's words, else what the send did, and keeps typed words whole whatever they hold", () => {
+    expect(answeredLine({ sent: "[down] [enter]", answer: "chose", words: "2. 예, 이번만" })).toEqual({ words: "2. 예, 이번만" });
+    expect(answeredLine({ sent: "[enter]", answer: "approved" })).toEqual({ answer: "approved" });
+    expect(answeredLine({ sent: "[down] [enter]", answer: "typed", words: "[down]" })).toEqual({ words: "[down]" });
+    expect(answeredLine({ sent: "Select [enter] [enter]", answer: "typed", words: "Select [enter]" })).toEqual({ words: "Select [enter]" });
+  });
+
+  // A line kept before 2026-12-04 has only `sent`: its text, then its keys by name, perhaps cut at the line's cap.
+  it("reads a line kept before 2026-12-04 by its text, else by its first answering key, and its cut key too", () => {
     expect(answeredLine({ sent: "다시 해 줘" })).toEqual({ words: "다시 해 줘" });
-    expect(answeredLine({ sent: "[enter] 키를 눌러 [x]" })).toEqual({ words: "[enter] 키를 눌러 [x]" });
     expect(answeredLine({ sent: "다시 해 줘 [enter]" })).toEqual({ words: "다시 해 줘" });
+    expect(answeredLine({ sent: "[enter] 키를 눌러 [x]" })).toEqual({ words: "[enter] 키를 눌러 [x]" });
+    expect(answeredLine({ sent: `${"x".repeat(508)} [en…` })).toEqual({ words: "x".repeat(508) });
     expect(answeredLine({ sent: "[down] [enter]" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[enter] [down]" })).toEqual({ answer: "chose" });
     expect(answeredLine({ sent: "[esc]" })).toEqual({ answer: "refused" });
-    expect(answeredLine({ sent: "[ctrl-c]" })).toEqual({ answer: "refused" });
+    expect(answeredLine({ sent: "[down] [ctrl-c]" })).toEqual({ answer: "refused" });
     expect(answeredLine({ sent: "[down] [up]" })).toBeNull();
   });
 });
