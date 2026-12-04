@@ -53,6 +53,13 @@ export function messageGroups<R, W extends MessageWriter = MessageWriter>(rows: 
   return groups;
 }
 
+/**
+ * The room above a row that joins its writer's message from a post or a turn of its own (a second post of mine within
+ * the group's minutes, a second letter from one session): one value in the bot's thread, its queue and a session's
+ * conversation (Doop ThreadMsg, 8). The rows inside one message keep their own gaps (a turn's parts, a run's rail).
+ */
+export const JOINED_ROOM = "pt-sm";
+
 /** The grid every message and every aside of a conversation stands in, so their columns line up. */
 const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[calc(var(--spacing-sm)+var(--spacing-xxs))] px-lg";
 

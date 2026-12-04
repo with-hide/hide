@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, filterChoices, roomRows } from "./deskBots";
+import { botDraft, botEditOf, filterChoices, handingCard, roomRows } from "./deskBots";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
-import type { DeskBot, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskJob, DeskThreadRow } from "./snapshot";
 
 const row = (number: number, bot: string | undefined, projects: { id: string; label: string }[] = []) => ({ number, bot, projects }) as unknown as DeskThreadRow;
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
@@ -62,5 +62,19 @@ describe("a bot's settings as a save sends them", () => {
     expect(botEditOf(BOT, { ...draft, name: "배포" }, null)).toEqual({ name: "배포" });
     expect(botEditOf(BOT, { ...draft, look: { animal: "cat", color: "teal" }, photo: { kind: "none" } }, null)).toEqual({ look: { animal: "cat", color: "teal" } });
     expect(botEditOf(BOT, { ...draft, look: null, photo: { kind: "none" } }, null)).toEqual({ look: null });
+  });
+});
+
+describe("the bot that handed a session its task", () => {
+  const card = (pane: string, bot: string | null) => ({ id: `job-${pane}`, pane_id: pane, bot }) as unknown as DeskJob;
+  it("is named by the session's card, the snapshot's before its thread page's, else by its thread's row, and by nothing else", () => {
+    const thread = { cards: [card("p1", "b2"), card("p2", "b3")], row: row(9, "b4") };
+    expect(handingCard("p1", [card("p1", "b1")], thread)?.bot).toBe("b1");
+    // Past the snapshot's newest cards, the thread page still carries it; an ended session's tab reads its thread's row.
+    expect(handingCard("p2", [], thread)?.bot).toBe("b3");
+    expect(handingCard("p3", [], thread)?.bot).toBe("b4");
+    // Outside any thread, a session no card names was handed by no bot this window can name.
+    expect(handingCard("p3", [card("p1", "b1")], null)).toBeNull();
+    expect(handingCard(null, [card("p1", "b1")], thread)).toBeNull();
   });
 });

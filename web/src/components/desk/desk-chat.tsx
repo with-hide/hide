@@ -33,7 +33,7 @@ import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
-import { messageGroups, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
+import { JOINED_ROOM, messageGroups, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
 import { LetterBand } from "../conversation/letter-band";
 import { SessionEndLine } from "../conversation/session-end-line";
 import { NewSessionLine } from "../conversation/new-session-line";
@@ -803,7 +803,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
         return (
           // A grouped message of mine or a card stands a step under the one before; a reply's rows carry their own gaps.
-          <li key={row.key} className={cn("flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found", grouped && row.kind === "item" && "pt-sm")} data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
+          <li key={row.key} className={cn("flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found", grouped && row.kind === "item" && JOINED_ROOM)} data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
             {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
           </li>
         );

@@ -10,7 +10,7 @@ import { keepSent, letGoTrays } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
 import type { DeskJob } from "../../desk";
-import type { AgentRow, AgentSleep, DeskMentions, DeskSection, SessionThreadSection, SleepingSession, SnapshotRest, ThreadPage } from "../../snapshot";
+import type { AgentRow, AgentSleep, DeskMentions, DeskSection, DeskThreadRow, DeskThreadsSection, SessionThreadSection, SleepingSession, SnapshotRest, ThreadPage } from "../../snapshot";
 import { SCENE_BOTS } from "../../gallery/botFixtures";
 import { useShellStore } from "../../store";
 import { receiveThreadInputResult } from "../../sessionDraftSends";
@@ -94,7 +94,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount(card: DeskJob | null = job, foot: ReactNode = null, { startedByDesk = false, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { startedByDesk?: boolean; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
+async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
   const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
@@ -104,7 +104,7 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { start
   const answered = vi.fn();
   const draw = (asked: boolean, shownCard: DeskJob | null = card) => root.render(
     <TooltipProvider>
-      <ThreadPanel job={shownCard} paneId={pane} startedByDesk={startedByDesk} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={onCopy} />
+      <ThreadPanel job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={onCopy} />
     </TooltipProvider>,
   );
   await act(async () => draw(answer));
@@ -147,7 +147,7 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
     letter("hide:thread:9", "이 스레드는 이 창이 몰라요"), said("네"),
     typed("다크도 찍어줘"), said("찍을게요"),
   ];
-  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { startedByDesk: true });
+  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { handedBy: { bot: "b2" } });
   const parts = { sent: { kind: "letter" as const, to: "리뷰어", body: "지금 볼게요", letter_kind: "reply", reply_to: "letter-7" } };
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
   const heads = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
@@ -166,6 +166,33 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   expect(container.textContent).not.toContain("hide:thread:2");
   expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
   expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter]')?.textContent).toContain("지금 볼게요");
+});
+
+// Review of mission-124 polish: a writer is told apart by who it is, and a held window is read for what it holds.
+it("keeps two bots of one name apart, joins one writer's next letter with a grouped post's room, and reads a window past the record's start as typed", async () => {
+  const twin = { ...SCENE_BOTS[2]!, id: "b7", look: { animal: "otter" as const, color: "coral" as const } };
+  useShellStore.setState({ desk: { bots: [...SCENE_BOTS, twin] } as DeskSection, deskThreads: { rows: [{ number: 5, bot: "b7" } as DeskThreadRow], live_rows: [] } as unknown as DeskThreadsSection });
+  const letter = (from: string, text: string, messageId: string) => ({ sessionUpdate: "user_message_chunk", messageId, content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind: "request" } } });
+  const typed = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  const updates = [
+    typed("README 첫 줄을 읽고 편지로 알려 줘"), said("네"),
+    letter("리뷰어", "테스트도 봐 줘", "m1"), letter("리뷰어", "다크도 봐 줘", "m2"), said("볼게요"),
+    letter("hide:thread:2", "고마워", "m3"), letter("hide:thread:5", "나도 고마워", "m4"), said("끝낼게요"),
+  ];
+  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { handedBy: { bot: "b2" } });
+  const shown = (extra: Partial<SessionThreadSection>, start: number) => act(async () => useShellStore.setState({ sessionThread: section({ ...extra, tail: { record: "r1", start, updates, parts: {}, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const heads = () => Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
+    .map((message) => [message.dataset.deskMessage, message.querySelector("[data-desk-message-head] b")?.textContent]);
+  await shown({}, 0);
+  // Two bots named alike each head what they wrote, each by its own face.
+  expect(heads()).toEqual([["bot", "배포 점검"], ["agent", "Claude Code"], ["session", "리뷰어"], ["agent", "Claude Code"], ["bot", "배포 점검"], ["bot", "배포 점검"], ["agent", "Claude Code"]]);
+  // A second letter from one session joins its message with the room a second post of mine takes in a bot's thread.
+  const joined = container.querySelector('[data-desk-message="session"][data-desk-message-grouped="true"]')!.closest("li")!;
+  expect(joined.classList.contains("pt-sm")).toBe(true);
+  expect(joined.classList.contains("pt-lg")).toBe(false);
+  // The record's newest page, or one a find opened, begins after the handed task: its first typed words are mine.
+  await shown({ has_older: true }, 40);
+  expect(heads()[0]).toEqual(["me", "Me"]);
 });
 
 it("keeps an ended session's record above the foot that stands in its box's place", async () => {

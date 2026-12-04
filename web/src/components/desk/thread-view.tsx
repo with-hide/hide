@@ -24,7 +24,7 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
-import { messageGroups, MessageAside, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
+import { JOINED_ROOM, messageGroups, MessageAside, ThreadMessage, type MessageWriter } from "../conversation/thread-message";
 import { PostTools, type PostAction } from "./post-menu";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
@@ -256,15 +256,19 @@ function RowBody({ row, writer, words, lit, found, actions, open, onToggle, foot
 
 /**
  * The bots a session's input can come from (operator 2026-12-04): `handed`, the bot whose thread handed the session its
- * task, null for a session no bot started; `ofThread`, the bot of the thread a letter came from, null for a thread this
+ * task, null for a session no card names a bot for and while the window holds a later part of the record than its
+ * start, whose first message is no handed task; `ofThread`, the bot of the thread a letter came from, null for a thread this
  * window cannot place.
  */
-export type SessionBots = { handed: DeskBotFaceOf | null; ofThread: (thread: number) => DeskBotFaceOf | null };
+export type SessionBots = { handed: SessionBot | null; ofThread: (thread: number) => SessionBot | null };
+
+/** A bot as a session draws it: its face, and its id, which tells two bots of one name apart. */
+export type SessionBot = DeskBotFaceOf & { id: string };
 
 const NO_BOTS: SessionBots = { handed: null, ofThread: () => null };
 
 /** Whose message a row is: the operator's, the session's agent's, a bot's, or another session's. */
-type Sender = { kind: "me" } | { kind: "agent" } | { kind: "bot"; bot: DeskBotFaceOf } | { kind: "session"; session: DeskSessionRef };
+type Sender = { kind: "me" } | { kind: "agent" } | { kind: "bot"; bot: SessionBot } | { kind: "session"; session: DeskSessionRef };
 type SessionWriter = MessageWriter & { sender: Sender };
 
 const ME: Sender = { kind: "me" };
@@ -308,8 +312,9 @@ function letterWriter(peer: DeskSessionRef | null, at: number | null, bots: Sess
   return bot ? botWriter(bot, at) : null;
 }
 
-function botWriter(bot: DeskBotFaceOf, at: number | null): SessionWriter {
-  return { key: `bot:${bot.name}`, at, sender: { kind: "bot", bot } };
+/** A bot's writer, one message per bot: two bots may share a name, so its id keys it and its name only heads it. */
+function botWriter(bot: SessionBot, at: number | null): SessionWriter {
+  return { key: `bot:${bot.id}`, at, sender: { kind: "bot", bot } };
 }
 
 /** The face a writer's message stands beside: `나`, the session's agent's logo (`agent`), the bot's face, or the other session's agent's logo. */
@@ -878,13 +883,13 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
               const row = rows[item.index]!;
               const { writer, grouped, ends, at } = groups[item.index]!;
               // A line of an opened run keeps its room inside the rail, so the rail runs on unbroken; a message's first
-              // row takes the message's own room.
+              // row takes the message's own room, and a row that joins it from a turn of its own the joined room.
               const inRail = row.kind === "work" && row.gap === "member";
               const empty = drawsNothing(row);
               const body = <RowBody row={row} writer={writer} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />;
               const copy = copiedWords(row);
               return (
-                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", grouped && !inRail && GAP[row.gap])} style={{ top: item.start }}>
+                <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", grouped && !inRail && (row.gap === "turn" ? JOINED_ROOM : GAP[row.gap]))} style={{ top: item.start }}>
                   {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}

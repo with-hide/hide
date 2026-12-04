@@ -7,7 +7,7 @@
 
 import { DEFAULT_BOT } from "./deskRoom";
 import type { DeskBotEdit } from "./deskThreadCall";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -33,6 +33,18 @@ export function rowBot(row: { bot?: string | null }): string {
 /** A thread's bot as its box's `@` menu, its rows and the sessions it handed work wear it: its own bot, else Hide's. */
 export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection, "bots"> | null | undefined): DeskBot | typeof HIDE_FACE {
   return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
+}
+
+/**
+ * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
+ * conversation opens: its card, the snapshot's (`desk_jobs`, the newest cards) or its thread page's, else, in a
+ * thread's session tab, that thread's row. None when nothing names one, so a session past the cards and outside its
+ * thread reads its first message as typed rather than as a bot no card named; a record's card the app draws for an
+ * ended session carries no bot and is never asked.
+ */
+export function handingCard(paneId: string | null, jobs: readonly DeskJob[] | undefined, thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null): Pick<DeskJob, "bot"> | null {
+  if (paneId === null) return null;
+  return jobs?.find((one) => one.pane_id === paneId) ?? thread?.cards.find((one) => one.pane_id === paneId) ?? thread?.row ?? null;
 }
 
 /**
