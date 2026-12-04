@@ -51,7 +51,7 @@ import { AnswerFolders } from "./components/desk/file-path-chip";
 import { leaveDesk } from "./keyboard";
 import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
-import { refusalText, stageDeskFiles } from "./attachments";
+import { refusalText, sendRefusal, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { MyFace } from "./components/bot-mark";
@@ -199,22 +199,6 @@ function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollK
     };
   }, [scroller, scrollKey, drawn]);
   return stick;
-}
-
-/** What the box says when the core refused a post or a reply (PRD hide-bot-threads B22, B23, B32): words and files stay. */
-function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
-  switch (code) {
-    case "desk_posts_full":
-    case "desk_queued_full":
-    case "desk_thread_blocked":
-    case "desk_threads_unreadable":
-    case "desk_ask_not_waiting":
-      return t(`desk.send.${code}`);
-    case "desk_command_left_out":
-      return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
-    default:
-      return refusalText(code, t) ?? t("desk.send.failed");
-  }
 }
 
 /**

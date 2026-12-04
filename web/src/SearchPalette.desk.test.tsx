@@ -7,23 +7,21 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { configureDeskThreadCalls, receiveDeskThreadResult } from "./deskThreadCall";
+import { observePaletteVisit, resetRecent } from "./recent";
 import { clientI18n } from "./i18n/translator";
 import { Palette } from "./Palette";
-import type { DeskSection, SnapshotRest } from "./snapshot";
+import type { DeskSection, DeskThreadRow, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
-
-// Expected answers are PRD desk-2-ui D-24, B39: on Desk ⌘K lists sessions, PRs
-// and missions; ↵ opens a session beside Desk and ⌘↵ goes to its tab; a PR or a
-// mission opens on Desk's desk and opens no session.
 
 Element.prototype.scrollIntoView = () => {};
 
 const rest = {
   navigator: {
     focused_device_id: "local", focused_checkout_id: "c1", focused_workspace_id: "w1",
-    devices: [{ id: "local", kind: "local" }],
+    devices: [{ id: "local", kind: "local", agent_scope: { ...emptyScope(), desk_asks: [3] } }],
     agents: [legacyAgentRow({ id: "a1", pane_id: "p1", identity_label: "Login fix", agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: null, emphasized: false, unread: false })],
     workspaces: [{
       agent_scope: emptyScope(), id: "w1", label: "fixture", path: "/tmp/fixture", device_id: "local", registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] },
@@ -35,12 +33,30 @@ const rest = {
   ui_state: {},
 } as unknown as SnapshotRest;
 
+const desk = {
+  settings: { enabled: true },
+  selection: { agent: null },
+  bots: [{ id: "b-deploy", name: "Deploy" }, { id: "hide", name: "Hide", default: true }],
+} as unknown as DeskSection;
+
+const thread: DeskThreadRow = {
+  number: 3, bot: "b-deploy", opener: { kind: "operator" }, at_unix_ms: 5, last_at_unix_ms: 25,
+  agent: null, title: "Sign the build", text: "Sign the build\nCheck the signing key.", text_cut: false, files: 0,
+  attachments: [], preview: { kind: "text", text: "The signature is ready." }, summary: null, replies: 2, sessions: 1,
+  state: "working", wait: null, unread: true, mark: "going", mark_read: false, blocked: null, rev: 2,
+};
+
 describe("⌘K on Desk", () => {
   let container: HTMLDivElement;
   let root: Root;
   let saved: ReturnType<typeof useShellStore.getState>;
   let savedUi: ReturnType<typeof useUiStore.getState>;
   let sent: Parameters<DispatchFn>[0][];
+  let previousCalls: DispatchFn | null;
+  const send: DispatchFn = (event) => { sent.push(event); return true; };
+  const posts = () => sent.filter((event) => event.kind === "desk_thread_call").map((event) => event.payload as {
+    request_id: string; call: { send: { text: string; bot: string; intent: string } };
+  });
   /** The cards Desk's desk was asked to open, in order. */
   const cards = () => sent.filter((event) => event.kind === "desk_view_open").map((event) => (event.payload as { card: unknown }).card);
 
@@ -50,11 +66,12 @@ describe("⌘K on Desk", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     sent = [];
+    previousCalls = configureDeskThreadCalls(send);
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
     await act(async () => { await clientI18n.changeLanguage("en"); });
-    useShellStore.setState({ rest, desk: { settings: { enabled: true } } as unknown as DeskSection, agents: [] });
+    useShellStore.setState({ rest, desk, deskThreads: null, agents: [] });
     useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED, overlay: "search" });
   });
   afterEach(async () => {
@@ -62,11 +79,13 @@ describe("⌘K on Desk", () => {
     container.remove();
     useShellStore.setState(saved, true);
     useUiStore.setState(savedUi, true);
+    configureDeskThreadCalls(previousCalls);
+    resetRecent();
     vi.unstubAllGlobals();
   });
 
   const open = async (query: string) => {
-    const actions = createActions((event) => { sent.push(event); return true; });
+    const actions = createActions(send);
     await act(async () => root.render(<TooltipProvider><Palette actions={actions} /></TooltipProvider>));
     const input = document.querySelector<HTMLInputElement>("[data-palette-input]")!;
     await act(async () => {
@@ -79,7 +98,7 @@ describe("⌘K on Desk", () => {
   });
   const groups = () => [...document.querySelectorAll("[data-palette-group]")].map((group) => group.getAttribute("data-palette-group"));
 
-  const system = (platform: "MacIntel" | "Win32") => Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
+  const system = (platform: "MacIntel" | "Win32" | "Linux x86_64") => Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
   /** Moves the highlight with the arrow keys onto the row of `group`, the row Enter then acts on. */
   const highlight = async (group: string) => {
     for (let step = 0; step < 12; step += 1) {
@@ -89,17 +108,22 @@ describe("⌘K on Desk", () => {
     throw new Error(`no row of ${group} could be highlighted`);
   };
 
-  it("lists the sessions, PRs and missions before anything is typed, and no Recent checkouts", async () => {
+  it("opens with recent visits, bot chips and commands in one list", async () => {
+    observePaletteVisit(rest, { kind: "desk" }, { session: "p1", thread: null });
     await open("");
-    expect(groups()).toEqual(["agents", "pull-requests", "missions"]);
+    expect(groups()).toEqual(["recent", "bots", "commands"]);
+    expect(document.querySelector('[data-palette-row="agent:p1"]')).not.toBeNull();
+    await highlight("bots");
+    await press({});
+    expect(useUiStore.getState().deskRoom.bot).toBe("b-deploy");
+    expect(useUiStore.getState().deskRoom.thread).toBeNull();
   });
 
   // Letter 55650, review round 1 (C6): a bot's ask leads ⌘K as the sidebar's 내 차례 line does, and ↵ opens its
   // thread with the keyboard in its reply box.
   it("leads with a bot's ask, which opens its thread with the keyboard in its reply box", async () => {
     useShellStore.setState({
-      desk: { settings: { enabled: true }, bots: [{ id: "b-deploy", name: "Deploy" }] } as unknown as DeskSection,
-      deskThreads: { asks: [{ id: "desk:3:9", thread: 3, bot: "b-deploy", title: "Sign the build", since_unix_ms: 0, ask: { kind: "question", line: "Make a new key?" } }] } as never,
+      deskThreads: { rows: [thread], live_rows: [], asks: [{ id: "desk:3:9", thread: 3, bot: "b-deploy", title: "Sign the build", since_unix_ms: 0, ask: { kind: "question", line: "Make a new key?" } }] } as never,
     });
     await open("");
     expect(groups()[0]).toBe("needs-you");
@@ -110,43 +134,68 @@ describe("⌘K on Desk", () => {
     expect(useUiStore.getState().deskRoom.reply, "the keyboard goes to its reply box").toBe(3);
   });
 
-  it("opens a session beside Desk on ↵ and goes to its tab on ⌘↵", async () => {
-    system("MacIntel");
+  it("opens a matching session beside Desk on Enter", async () => {
     await open("login");
     expect(groups()).toEqual(expect.arrayContaining(["agents", "pull-requests", "missions"]));
     await highlight("agents");
     await press({});
     expect(useUiStore.getState().deskRoom.session).toBe("p1");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-
-    useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED });
-    await open("login");
-    await highlight("agents");
-    await press({ metaKey: true });
-    expect(useUiStore.getState().deskReturn).toBe("p1");
-    // The session's tab is asked of the core, which moves the screen, and Desk takes no session beside it.
-    expect(sent.some((event) => JSON.stringify(event.payload).includes('"p1"'))).toBe(true);
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
+    expect(posts()).toHaveLength(0);
   });
 
-  it("goes to a session's tab on the system's own command key: ⌘ on macOS, Ctrl elsewhere", async () => {
-    for (const [platform, held, other] of [["MacIntel", { metaKey: true }, { ctrlKey: true }], ["Win32", { ctrlKey: true }, { metaKey: true }]] as const) {
+  it("opens a matching thread with Enter without posting", async () => {
+    useShellStore.setState({ deskThreads: { rows: [thread], live_rows: [], asks: [] } as never });
+    await open("signing key");
+    expect(groups()).toEqual(["threads", "ask-hide"]);
+    await press({});
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", reply: null });
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("finds a bot by name and opens its room with Enter", async () => {
+    await open("Deploy");
+    expect(groups()).toEqual(["bots", "ask-hide"]);
+    await press({});
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b-deploy", thread: null, session: null });
+    expect(posts()).toHaveLength(0);
+  });
+
+  it.each([["MacIntel", { metaKey: true }], ["Win32", { ctrlKey: true }], ["Linux x86_64", { ctrlKey: true }]] as const)(
+    "asks the default bot from a selected session on %s and opens the posted thread", async (platform, held) => {
       system(platform);
-      for (const [init, tab] of [[held, true], [other, false]] as const) {
-        useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED, screen: { kind: "desk" }, deskReturn: null });
-        await open("login");
-        await highlight("agents");
-        await press(init);
-        // A plain ↵ opens the session beside Desk; the command key goes to its tab.
-        expect(useUiStore.getState().deskReturn === "p1").toBe(tab);
-        expect(useUiStore.getState().deskRoom.session === "p1").toBe(!tab);
-        await act(async () => root.unmount());
-        root = createRoot(container);
-      }
-    }
+      await open("login");
+      await highlight("agents");
+      expect(posts()).toHaveLength(0);
+      expect(groups().at(-1)).toBe("ask-hide");
+      await press({ ...held, isComposing: true });
+      expect(posts()).toHaveLength(0);
+      await press(held);
+      await press(held);
+      expect(posts()).toHaveLength(1);
+      const { request_id, call } = posts()[0]!;
+      expect(call.send).toMatchObject({ text: "login", bot: "hide", intent: expect.any(String) });
+      await act(async () => receiveDeskThreadResult({ request_id, ok: true, value: { thread: 81 } }));
+      expect(useUiStore.getState().overlay).toBe("none");
+      expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 81, session: null });
+    },
+  );
+
+  it("keeps the words after a refused ask and reuses the same intent", async () => {
+    await open("an unrelated query");
+    expect(groups().at(-1)).toBe("ask-hide");
+    await highlight("ask-hide");
+    await press({});
+    expect(posts()).toHaveLength(1);
+    await act(async () => receiveDeskThreadResult({ request_id: posts()[0]!.request_id, ok: false, code: "desk_posts_full" }));
+    expect(document.querySelector<HTMLInputElement>("[data-palette-input]")?.value).toBe("an unrelated query");
+    expect(document.querySelector('[data-palette="Search"] [role="status"]')?.textContent).toBeTruthy();
+    await press({});
+    expect(posts()[1]!.call.send).toEqual(posts()[0]!.call.send);
+    await act(async () => receiveDeskThreadResult({ request_id: posts()[1]!.request_id, ok: true, value: { thread: 82 } }));
   });
 
-  it("opens a PR and a mission as cards on Desk's desk, opens no session for them, and keeps ⌘↵ the same as ↵ on them", async () => {
+  it("opens a PR and a mission as cards on Desk's desk without opening a session", async () => {
     system("MacIntel");
     await open("login mission");
     const mission = document.querySelector<HTMLElement>('[data-palette-row="mission:mission-a"]')!;
@@ -158,7 +207,7 @@ describe("⌘K on Desk", () => {
 
     useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED });
     await open("12345");
-    await press({ metaKey: true });
+    await press({});
     room = useUiStore.getState().deskRoom;
     expect(room.session).toBeNull();
     expect(cards().at(-1)).toMatchObject({ kind: "pull_request", number: 12345 });

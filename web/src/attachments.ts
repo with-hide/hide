@@ -190,6 +190,26 @@ export function refusalText(reason: string, t: TFunction<"translation">): string
   }
 }
 
+/** A refused Desk post or reply leaves the text and its files in the box. */
+export function sendRefusal(code: string, agent: string | null, t: TFunction<"translation">): string {
+  switch (code) {
+    case "desk_posts_full":
+    case "desk_queued_full":
+    case "desk_thread_blocked":
+    case "desk_threads_unreadable":
+    case "desk_ask_not_waiting":
+      return t(`desk.send.${code}`);
+    case "desk_command_left_out":
+      return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
+    case "agent_not_ready":
+    case "no_agent":
+    case "socket_closed":
+      return t("desk.send.failed");
+    default:
+      return refusalText(code, t);
+  }
+}
+
 export function receiveAttachmentRefusal(payload: { request_id: string; reason: string }): void {
   const thread = [...composerRequests].find((id) => payload.request_id === id || payload.request_id.startsWith(`${id}-`));
   if (thread) {

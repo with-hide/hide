@@ -88,9 +88,30 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
         action: t("search.goToAgent"),
       };
     }
-    case "thread":
-      // A bot's ask (letter 55650): what it asks, and ↵ answers it in the thread's reply box.
-      return { ...base, kind: t("desk.panel.title"), title: entry.title, facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("desk.job.answer") };
+    case "bot":
+      return { ...base, title: entry.title, kind: t("search.group.bots"), facts: [], action: t("common.open") };
+    case "automation":
+      return { ...base, title: entry.title, kind: t("automationScreen.title"), facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("common.open") };
+    case "thread": {
+      const row = entry.thread?.row;
+      const preview = row?.preview;
+      const last = preview?.kind === "text" ? preview.text : preview?.kind === "handed" ? preview.line : row?.summary;
+      return {
+        ...base,
+        kind: t("search.group.threads"),
+        title: entry.title,
+        tags: row ? [
+          entry.subtitle,
+          t("desk.list.replies", { count: row.replies }),
+          t("desk.list.sessions", { count: row.sessions }),
+        ] : [],
+        facts: row ? present([
+          [t("search.fact.firstPost"), row.text_cut ? `${row.text}…` : row.text],
+          [t("search.fact.lastWords"), last],
+        ]) : present([[t("work.group.needs_you"), entry.subtitle]]),
+        action: entry.thread?.reply ? t("desk.job.answer") : t("common.open"),
+      };
+    }
     case "mission": {
       const mission = rest?.missions?.items.find((one) => one.id === entry.missionId);
       const counts = mission ? missionCounts(mission) : null;
@@ -164,7 +185,9 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
       return { ...base, kind: t("common.project"), title: entry.title, tags: device ? [device] : [], facts: present([[t("search.fact.path"), entry.workspace?.path]]), action: t("search.openProject") };
     case "device":
       return { ...base, kind: t("search.kind.device"), title: entry.title, facts: present([[t("search.fact.type"), entry.subtitle]]), action: t("search.goToDevice") };
-    case "command":
-      return { ...base, kind: t("search.kind.command"), title: entry.title, facts: [], action: entry.dimmed ? "" : entry.command === "open_url" ? t("search.openUrl") : t("search.openStartPanel") };
+    case "command": {
+      const action = { open_url: t("search.openUrl"), start_agent: t("search.openStartPanel"), ask_hide: t("search.ask"), more_project: entry.title };
+      return { ...base, kind: t("search.kind.command"), title: entry.title, facts: [], action: entry.dimmed || !entry.command ? "" : action[entry.command] };
+    }
   }
 }

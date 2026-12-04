@@ -1,6 +1,6 @@
-import { CircleDotIcon, FlagIcon, MessageSquareReplyIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
+import { CircleDotIcon, FlagIcon, PlusIcon, SparklesIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
 import { agentProductName } from "./agentAdapters";
 import { markTone, markWords } from "./agentRow";
@@ -9,37 +9,41 @@ import { PrMark } from "./components/pr-mark";
 import { DeviceChip } from "./components/device-chip";
 import { Command, CommandDialog, CommandGroup, CommandInput, CommandItem, CommandList } from "./components/ui/command";
 import { Kbd } from "./components/ui/kbd";
-import { deskSections, deskTabOf } from "./deskPalette";
+import { deskTabOf } from "./deskPalette";
 import { fieldLabel } from "./shortcutLabels";
 import { composingKey } from "./keys";
-import { frontTarget, relationRows, relationsOf, type Relations } from "./relations";
-import { filterEntries, githubEntries, groupEntries, openUrlEntry, recentEntries, GITHUB_GROUP, RECENT_GROUP, RELATED_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, threadAskEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
+import { type Relations } from "./relations";
+import { askHideEntry, botEntries, filterEntries, githubEntries, groupEntries, openUrlEntry, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, threadEntries, type SearchEntry, type SearchSection, type Tone } from "./search";
 import { summariesEnabled } from "./hideAi";
 import { workKey, recordTitle } from "./sessionWork";
 import { Button } from "./components/ui/button";
-import type { DeskBot, DeskThreadAsk, LinkSummaries, WorkSession } from "./snapshot";
-import { askBotLine } from "./ownAsks";
+import type { LinkSummaries, WorkSession } from "./snapshot";
+
 import { detailOf, type Detail } from "./searchDetail";
 import { githubRow, hasGithubProject, ownAnswer, projectRead, projectToRead, startsSearch, type GithubRow, type ProjectRead } from "./searchGithub";
 import { browserBridge, holdsCommandKey } from "./host";
-import { frontCheckout } from "./snapshot";
+import { checkoutOfPane, frontCheckout } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { remoteRequestId } from "./remote";
-import { keyboardOwner } from "./viewFocus";
+
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
 import { ToolMark } from "./components/tool-mark";
 import { markOf } from "./guestWork";
 import { usePeerRows } from "./GuestWorkRows";
 
-// ⌘K (PRD cmdk-navigation): a palette that goes to things. A query finds an
-// agent, project, checkout, device, issue or pull request by name or #number;
-// an empty one lists what is connected to the thing in front, drawn as a
-// Project's Overview groups it; the highlighted row's detail is the right
-// half. Nothing here runs a command but `Start an agent…`. GitHub is read only
-// by the one project read ⌘K asks for when it opens and by the explicit
-// `Search GitHub for "…"` row; typing never calls it.
+import { BotDot, BotFace } from "./components/bot-mark";
+import { deskOn } from "./desk";
+import { DEFAULT_BOT } from "./deskRoom";
+import { callDeskThreads } from "./deskThreadCall";
+import { sendRefusal } from "./attachments";
+import { frontDeviceId } from "./devices";
+import { relativeActivity } from "./projects";
+import { recentPaletteVisits } from "./recent";
+import { resendKey } from "./resendKey";
+import { emptySearchSections, paletteNeedsYou } from "./searchStart";
+import { useSidebarAsks } from "./useSidebarAsks";
 
 /** The window is too narrow for a list and a detail below this width; the detail is not drawn then (B26). */
 const DETAIL_MIN_WIDTH = 800;
@@ -67,9 +71,6 @@ const TONE_CLASS: Record<Tone, string> = {
   muted: "text-muted-foreground",
 };
 
-const NO_ASKS: readonly DeskThreadAsk[] = [];
-const NO_BOTS: readonly DeskBot[] = [];
-
 export function SearchPalette({ actions }: { actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
@@ -77,30 +78,44 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   // Another computer's agents, as its rows in the lists show them, on this computer's own window only (D-50).
   const peerNeedsYou = usePeerRows("needs_you");
   const peerDone = usePeerRows("done");
-  const asks = useShellStore((s) => s.deskThreads?.asks ?? NO_ASKS);
-  const bots = useShellStore((s) => s.desk?.bots ?? NO_BOTS);
+  const threads = useShellStore((s) => s.deskThreads);
+  const desk = useShellStore((s) => s.desk);
+  const jobs = useShellStore((s) => s.deskJobs?.jobs);
+  const askEnabled = deskOn(desk);
+  const agents = useShellStore((s) => s.agents);
+  const asks = useSidebarAsks(frontDeviceId(rest));
   const linkSummaries = useShellStore((s) => s.linkSummaries);
   const workSearch = useShellStore((s) => s.sessionWorkSearch);
   const summaries = summariesEnabled(rest?.status?.background_ai);
   const close = useUiStore((s) => s.closeOverlay);
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState("");
+  const [projectExpanded, setProjectExpanded] = useState(false);
+  const [postKey] = useState(resendKey);
+  const [post, setPost] = useState<{ words: string; failure?: string } | null>(null);
+  const pendingPost = useRef(false);
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   const [asked, setAsked] = useState<{ requestId: string; query: string } | null>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
-  // What was in front when ⌘K opened, read once: the page's own screen, whether the keyboard was in an agent, and the front checkout.
+  // A pick lands relative to the screen that was in front when the palette opened.
   const [front] = useState(() => {
     const ui = useUiStore.getState();
-    const state = useShellStore.getState();
-    const owner = keyboardOwner().kind;
-    const checkout = frontCheckout(state.rest);
+    const { rest } = useShellStore.getState();
+    const checkout = ui.screen?.kind === "workspace" && ui.searchOver !== "settings" ? frontCheckout(rest) : null;
+    const session = ui.screen?.kind === "desk" && ui.deskRoom.session ? checkoutOfPane(rest, ui.deskRoom.session) : null;
+    const projectId = ui.searchOver === "settings" ? null : ui.screen?.kind === "main" ? ui.overview.projectId : session?.workspace ?? checkout?.workspace_id;
     return {
-      target: frontTarget(state.rest, ui.screen?.kind ?? null, ui.searchOver === "settings", state.focusedPaneId, owner === "pane" || owner === "agent", checkout?.id ?? null),
-      checkout: ui.screen?.kind === "workspace" && ui.searchOver !== "settings" ? checkout : null,
-      // On Desk a pick opens beside Desk or on its desk, and missions are listed (PRD desk-2-ui B39).
+      checkout,
+      project: projectId ? { id: projectId, device: session?.device ?? frontDeviceId(rest) } : null,
       desk: ui.screen?.kind === "desk",
     };
   });
+  const [visits] = useState(recentPaletteVisits);
 
   // The one read of the project in front, when nothing has read it (B8, B10).
   useEffect(() => {
@@ -120,13 +135,12 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     return () => observer.disconnect();
   }, [box]);
 
-  const entries = useMemo(() => {
-    if (!rest) return [];
-    // Desk's ⌘K opens a session beside Desk, which another computer's agent cannot be, so it lists none (docs/INSTALL.md, What each system supports).
-    const peers = front.desk ? [] : [...peerNeedsYou, ...peerDone];
-    return [...threadAskEntries(asks, (ask) => askBotLine(ask, bots.find((bot) => bot.id === ask.bot) ?? null, t)), ...searchEntries(rest, t, peers), ...(front.desk ? missionEntries(rest) : [])];
-  }, [rest, peerNeedsYou, peerDone, t, front.desk, asks, bots]);
-  const related = useMemo<Relations | null>(() => (front.target ? relationsOf(rest, front.target, t, true) : null), [rest, front, t]);
+  const entries = useMemo(() => [
+    ...searchEntries(rest, t),
+    ...(askEnabled && desk ? [...threadEntries(threads, desk), ...botEntries(desk, threads)] : []),
+    ...(front.desk ? missionEntries(rest) : []),
+  ], [rest, t, front.desk, askEnabled, threads, desk]);
+  const needsYou = useMemo(() => paletteNeedsYou(rest, agents, asks, [...entries, ...peerNeedsYou.map((peer) => peerAgentEntry(peer, t))], desk, threads, t), [rest, agents, asks, entries, peerNeedsYou, desk, threads, t]);
   const trimmed = query.trim();
   useEffect(() => { actions.searchSessionWork(trimmed); }, [actions, trimmed, summaries]);
   useEffect(() => () => { actions.searchSessionWork(""); }, [actions]);
@@ -135,49 +149,70 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const showGithub = trimmed.length > 0 && hasGithubProject(rest);
 
   const sections: SearchSection[] = useMemo(() => {
-    if (!trimmed) return front.desk ? deskSections(entries) : [];
+    if (!trimmed) return emptySearchSections({ rest, entries, visits, needsYou, project: front.project, expanded: projectExpanded, ask: askEnabled, jobs, t });
+    const searchable = front.desk ? entries : [...entries, ...[...peerNeedsYou, ...peerDone].map((peer) => peerAgentEntry(peer, t))];
     // A page opens in the desktop app's View area, so a browser tab or a screen without a Workspace in front lists the row with the reason.
     const unavailable = !browserBridge() ? t("search.openUrlDesktopOnly") : !front.checkout ? t("search.openUrlNoWorkspace") : null;
     const link = openUrlEntry(trimmed, unavailable, t);
-    const found = [...(link ? [{ group: link.group, entries: [link] }] : []), ...groupEntries(filterEntries(entries, trimmed))];
+    const found = [...(link ? [{ group: link.group, entries: [link] }] : []), ...groupEntries(filterEntries(searchable, trimmed))];
     const records = sessionEntries(workSearch, trimmed);
     const pending = workSearch?.query === trimmed && (workSearch.loading || workSearch.failure);
     const sessionGroups = records.length > 0 || pending ? [{ group: SESSIONS_GROUP, entries: records }] : [];
     const searched = answer?.phase === "ready" ? githubEntries(answer.results, entries, t) : [];
     return [...found, ...sessionGroups, ...(searched.length > 0 ? [{ group: GITHUB_GROUP, entries: searched }] : [])];
-  }, [entries, trimmed, answer, workSearch, front, t]);
+  }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, projectExpanded, askEnabled, jobs, peerNeedsYou, peerDone]);
 
-  const relatedRows = useMemo(() => (trimmed || !related ? [] : relationRows(related)), [trimmed, related]);
-  // Recent follows Related on the empty query and leaves out the checkouts already on screen: the one in front and every one Related lists (PRD cmdk-recent B4).
-  const recentRows = useMemo(() => {
-    if (trimmed) return [];
-    const shown = new Set(relatedRows.flatMap((entry) => (entry.kind === "checkout" && entry.checkoutId ? [entry.checkoutId] : [])));
-    if (front.checkout) shown.add(front.checkout.id);
-    return recentEntries(rest, shown);
-  }, [trimmed, rest, relatedRows, front]);
-  const listed: SearchEntry[] = trimmed || front.desk ? sections.flatMap((section) => section.entries) : [...relatedRows, ...recentRows];
-  const ids = [...listed.map((entry) => entry.id), ...(showGithub ? [GITHUB_ROW_ID] : [])];
+  const ask = trimmed && askEnabled ? askHideEntry(trimmed, t) : null;
+  const listed = sections.flatMap((section) => section.entries);
+  const ids = [...listed.map((entry) => entry.id), ...(showGithub ? [GITHUB_ROW_ID] : []), ...(ask ? [ask.id] : [])];
   // A surviving highlight stays; a retired one moves to the first row (B25).
   const selected = ids.includes(highlighted) ? highlighted : (ids[0] ?? "");
-  const selectedEntry = listed.find((entry) => entry.id === selected) ?? null;
+  const selectedEntry = listed.find((entry) => entry.id === selected) ?? (ask?.id === selected ? ask : null);
 
-  const collapsed = !trimmed && listed.length === 0;
-  const detailVisible = !collapsed && showsDetail(width);
+  const detailVisible = showsDetail(width);
   const now = Date.now();
 
+  const askHide = async () => {
+    if (!desk || !askEnabled || pendingPost.current) return;
+    const bot = desk.bots?.find((one) => one.default);
+    if (!trimmed) {
+      close();
+      actions.openDeskBot(bot?.id ?? DEFAULT_BOT);
+      return;
+    }
+    pendingPost.current = true;
+    setPost({ words: trimmed });
+    const call = { text: trimmed, mentions: [] };
+    const answer = await callDeskThreads({ send: bot ? { ...call, bot: bot.id, intent: postKey.of(JSON.stringify([bot.id, trimmed])) } : call });
+    pendingPost.current = false;
+    if (!answer.ok) {
+      if (alive.current) setPost({ words: trimmed, failure: sendRefusal(answer.code, bot?.agent ?? desk.selection.agent, t) });
+      return;
+    }
+    postKey.taken();
+    if (!alive.current) return;
+    close();
+    actions.openDeskThread(answer.value.thread, bot?.id ?? DEFAULT_BOT);
+  };
+
   const activate = (entry: SearchEntry, tab = false) => {
-    // The agent in front is where the operator already is; the detail says so (B21).
-    if (entry.tag === "here") return;
-    // A Recent row of a device that is not connected is dimmed and does nothing, and says nothing (PRD cmdk-recent B9).
     if (entry.dimmed) return;
+    if (entry.command === "more_project") return setProjectExpanded((expanded) => !expanded);
+    if (entry.command === "ask_hide") return void askHide();
     close();
     if (front.desk) {
-      // A session opens beside Desk, or goes to its tab with ⌘↵; a PR or a mission opens on Desk's desk and opens no session (D-24).
+      // A session opens beside Desk, while PRs and missions open as Desk cards.
       if (entry.kind === "agent" && entry.paneId) return tab ? actions.openDeskSessionTab(entry.paneId) : actions.openDeskSession(entry.paneId);
       const deskTab = deskTabOf(entry);
       if (deskTab) return actions.deskOpen(deskTab);
     }
     switch (entry.kind) {
+      case "bot":
+        return entry.bot ? actions.openDeskBot(entry.bot.id) : undefined;
+      case "mission":
+        return entry.missionId ? actions.openMission(entry.missionId) : undefined;
+      case "automation":
+        return entry.automationId ? actions.openAutomation(entry.automationId) : undefined;
       case "session":
         return entry.session ? actions.openSessionRecord(entry.session) : undefined;
       case "command":
@@ -194,7 +229,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
         return entry.deviceId && entry.workspaceId && entry.checkoutId ? actions.openWorkspace(entry.deviceId, entry.workspaceId, entry.checkoutId) : undefined;
       case "thread":
         // A bot's ask opens its thread with the keyboard in its reply box, as its 내 차례 line does (letter 55650).
-        return entry.thread ? actions.openDeskThread(entry.thread.number, entry.thread.bot ?? undefined, { reply: true }) : undefined;
+        return entry.thread ? actions.openDeskThread(entry.thread.number, entry.thread.bot, { reply: entry.thread.reply }) : undefined;
       case "issue":
       case "pr":
         if (entry.external && entry.url) return actions.openLink(entry.url, true);
@@ -215,6 +250,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 
   const onSelect = (id: string, tab = false) => {
     if (id === GITHUB_ROW_ID) return search();
+    if (ask?.id === id) return void askHide();
     const entry = listed.find((candidate) => candidate.id === id);
     if (entry) activate(entry, tab);
   };
@@ -222,7 +258,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const reads = (entry: SearchEntry): ProjectRead => (entry.kind === "checkout" && entry.workspace ? projectRead(entry.workspace, askedProjects, now, t, language) : null);
 
   const detailOfRow = selectedEntry ? detailOf(rest, selectedEntry, now, t, language, linkSummaries) : null;
-  const sessionOnDesk = front.desk && selectedEntry?.kind === "agent";
+  const sessionOnDesk = front.desk && selectedEntry?.kind === "agent" && !selectedEntry.peer;
   const detail: Detail | null = detailOfRow && sessionOnDesk ? { ...detailOfRow, action: t("search.openBesideDesk") } : detailOfRow;
 
   return (
@@ -235,20 +271,22 @@ export function SearchPalette({ actions }: { actions: Actions }) {
         if (!open) close();
       }}
     >
-      <div ref={setBox} className="flex min-w-0 flex-col" data-cmdk={collapsed ? "collapsed" : "open"}>
+      <div ref={setBox} className="flex min-w-0 flex-col" data-cmdk="open">
         <Command
           shouldFilter={false}
           label={t("commands.search")}
           data-palette="Search"
           value={selected}
           onValueChange={setHighlighted}
-          onKeyDown={front.desk ? (event) => {
-            // ⌘↵ (Ctrl+Enter off macOS) on a session goes to its tab; on any other row it is ↵.
-            if (event.key !== "Enter" || !holdsCommandKey(event) || composingKey(event) || !selectedEntry) return;
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !holdsCommandKey(event) || composingKey(event)) return;
+            if (!askEnabled && !front.desk) return;
             event.preventDefault();
             event.stopPropagation();
-            onSelect(selectedEntry.id, true);
-          } : undefined}
+            if (event.repeat) return;
+            if (ask || (!trimmed && askEnabled)) void askHide();
+            else if (selectedEntry) onSelect(selectedEntry.id, true);
+          }}
         >
           <CommandInput
             value={query}
@@ -256,60 +294,39 @@ export function SearchPalette({ actions }: { actions: Actions }) {
             maxLength={SEARCH_QUERY_LIMIT}
             data-palette-input="true"
             onValueChange={(value) => setQuery(value)}
-            wrapperClassName={collapsed ? "border-b-0" : undefined}
             trailing={<Kbd data-palette-esc="true">Esc</Kbd>}
           />
-          {collapsed ? null : (
-            <div className={`flex min-h-0 ${detailVisible ? "h-(--size-search-sheet-h)" : ""}`}>
-              <CommandList className={`${detailVisible ? "max-h-[none] w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1"}`} data-palette-list="true">
-                {trimmed || front.desk ? (
-                  <>
-                    {sections.length === 0 ? (
-                      <div className="px-md py-sm text-caption text-muted-foreground" data-palette-state="no-match">
-                        {t("search.noMatch")}
-                      </div>
-                    ) : null}
-                    {sections.map((section) => (
-                      <CommandGroup key={section.group.id} heading={t(section.group.label)} data-palette-group={section.group.id}>
-                        {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.loading ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("common.loading")}</p> : null}
-                        {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.failure ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("sessionWork.failed")}</p> : null}
-                        {section.entries.map((entry) => (
-                          <SearchRow key={entry.id} entry={entry} read={reads(entry)} onSelect={() => onSelect(entry.id)} />
-                        ))}
-                      </CommandGroup>
+          <div className={`flex min-h-0 ${detailVisible ? "h-(--size-search-sheet-h)" : ""}`}>
+            <CommandList className={detailVisible ? "max-h-[none] w-[calc(var(--size-search-sheet-w)-var(--spacing-xxs))] shrink-0 border-r border-border" : "min-w-0 flex-1"} data-palette-list="true">
+              {sections.length === 0 ? <div className="px-md py-sm text-caption text-muted-foreground" data-palette-state="no-match">{t("search.noMatch")}</div> : null}
+              {sections.map((section) => {
+                const chips = !trimmed && section.group.id === "bots";
+                return (
+                  <CommandGroup key={section.group.id} heading={section.heading ?? t(section.group.label)} data-palette-group={section.group.id}
+                    className={`${!trimmed ? "[&_[cmdk-group-heading]]:py-xxs" : ""} ${chips ? "[&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-wrap [&_[cmdk-group-items]]:gap-xs [&_[cmdk-group-items]]:px-sm" : ""}`}>
+                    {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.loading ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("common.loading")}</p> : null}
+                    {section.group.id === "sessions" && workSearch?.query === trimmed && workSearch.failure ? <p className="px-sm py-xs text-caption text-muted-foreground" role="status">{t("sessionWork.failed")}</p> : null}
+                    {section.entries.map((entry) => (
+                      <SearchRow key={entry.id} entry={entry} read={reads(entry)} now={now} compact={!trimmed || entry.kind === "thread"} chip={chips} onSelect={() => onSelect(entry.id)} />
                     ))}
-                    {showGithub ? <GithubSearchRow row={row} onSelect={() => onSelect(GITHUB_ROW_ID)} /> : null}
-                  </>
-                ) : (
-                  <>
-                    {relatedRows.length > 0 ? (
-                      <CommandGroup heading={t(RELATED_GROUP.label)} data-palette-group={RELATED_GROUP.id}>
-                        {relatedRows.map((entry) => (
-                          <SearchRow key={entry.id} entry={entry} read={reads(entry)} onSelect={() => onSelect(entry.id)} />
-                        ))}
-                      </CommandGroup>
-                    ) : null}
-                    {recentRows.length > 0 ? (
-                      <CommandGroup heading={t(RECENT_GROUP.label)} data-palette-group={RECENT_GROUP.id}>
-                        {recentRows.map((entry) => (
-                          <SearchRow key={entry.id} entry={entry} read={reads(entry)} onSelect={() => onSelect(entry.id)} />
-                        ))}
-                      </CommandGroup>
-                    ) : null}
-                  </>
-                )}
-              </CommandList>
-              {detailVisible ? <DetailPane detail={detail} entry={selectedEntry} githubRow={selected === GITHUB_ROW_ID ? row : null} query={trimmed} links={linkSummaries} summaries={summaries} onRecord={(session) => { close(); actions.openSessionRecord(session); }} /> : null}
-            </div>
-          )}
-          {collapsed ? null : (
+                  </CommandGroup>
+                );
+              })}
+              {showGithub ? <GithubSearchRow row={row} onSelect={() => onSelect(GITHUB_ROW_ID)} /> : null}
+              {ask ? <CommandGroup data-palette-group="ask-hide" className="mt-xs border-t border-border pt-xs">
+                <SearchRow entry={ask} read={null} now={now} compact onSelect={() => onSelect(ask.id)} />
+              </CommandGroup> : null}
+            </CommandList>
+            {detailVisible ? <DetailPane detail={detail} entry={selectedEntry} githubRow={selected === GITHUB_ROW_ID ? row : null} query={trimmed} links={linkSummaries} summaries={summaries} onRecord={(session) => { close(); actions.openSessionRecord(session); }} /> : null}
+          </div>
+          {post?.words === trimmed ? <p role="status" className={`border-t border-border px-md py-xs text-caption ${post.failure ? "text-warning" : "text-muted-foreground"}`}>{post.failure ?? t("common.loading")}</p> : null}
             <div className="flex items-center gap-md border-t border-border px-md py-xxs text-caption text-muted-foreground" data-palette-footer="true">
               <span className="flex items-center gap-xxs"><Kbd>↑</Kbd><Kbd>↓</Kbd> {t("search.navigate")}</span>
               <span className="flex items-center gap-xxs"><Kbd>↵</Kbd> {sessionOnDesk ? t("search.openBesideDesk") : t("common.open")}</span>
-              {sessionOnDesk ? <span className="flex items-center gap-xxs" data-palette-hint="tab"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.openSessionTab")}</span> : null}
+              {sessionOnDesk && !askEnabled ? <span className="flex items-center gap-xxs" data-palette-hint="tab"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.openSessionTab")}</span> : null}
+              {askEnabled ? <span className="flex items-center gap-xxs"><Kbd>{fieldLabel("Enter")}</Kbd> {t("search.ask")}</span> : null}
               <span className="flex items-center gap-xxs"><Kbd>Esc</Kbd> {t("common.close")}</span>
             </div>
-          )}
         </Command>
       </div>
     </CommandDialog>
@@ -317,6 +334,14 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 }
 
 function EntryIcon({ entry }: { entry: SearchEntry }) {
+  if (entry.bot) {
+    return (
+      <span className="relative flex shrink-0">
+        <BotFace bot={entry.bot} size="line" />
+        {entry.botDot ? <BotDot dot={entry.botDot} className="absolute -top-xxs -right-xxs ring-popover" /> : null}
+      </span>
+    );
+  }
   // An agent draws its status mark in the slot, a conversation an empty slot of the same width, so every title starts on one column (PRD agent-mark-quiet D-09).
   if (entry.kind === "agent" || entry.kind === "session") {
     return (
@@ -333,7 +358,7 @@ function EntryIcon({ entry }: { entry: SearchEntry }) {
     );
   }
   const Icon =
-    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.kind === "thread" ? MessageSquareReplyIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
+    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.command === "ask_hide" ? SparklesIcon : entry.command === "start_agent" ? PlusIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
   const tone = entry.kind === "issue" ? TONE_CLASS[entry.status?.tone ?? "muted"] : "";
   return (
     <span className={`flex w-(--size-agent-badge-compact) shrink-0 justify-center ${tone}`} aria-hidden="true">
@@ -347,12 +372,13 @@ function StatusText({ status }: { status: { tone: Tone; label: string } }) {
 }
 
 /** One result or relation row: its mark, the title and the line under it, and the state at its end. */
-function SearchRow({ entry, read, onSelect }: { entry: SearchEntry; read: ProjectRead; onSelect: () => void }) {
+function SearchRow({ entry, read, now, compact, chip, onSelect }: { entry: SearchEntry; read: ProjectRead; now: number; compact?: boolean; chip?: boolean; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();
   const depth = entry.depth ?? 0;
+  const time = relativeActivity(entry.visitedAt ?? entry.thread?.row?.last_at_unix_ms, now, t);
   return (
-    <CommandItem asChild value={entry.id} onSelect={onSelect}>
-      <button type="button" data-palette-row={entry.id} data-palette-depth={depth} data-palette-dim={entry.dimmed ? "true" : undefined} title={[entry.agentKind ? agentProductName(entry.agentKind) : null, entry.agent ? markWords(t, entry.agent) : null].filter(Boolean).join("\n") || undefined} className={`group/palette-row w-full text-left ${entry.dimmed ? "opacity-(--opacity-dimmed)" : ""}`} style={depth > 0 ? { paddingLeft: `calc(var(--spacing-sm) + ${depth} * var(--spacing-lg))` } : undefined}>
+    <CommandItem asChild value={entry.id} onSelect={onSelect} className={compact ? "py-xxs" : undefined}>
+      <button type="button" data-palette-row={entry.id} data-palette-depth={depth} data-palette-dim={entry.dimmed ? "true" : undefined} title={[entry.agentKind ? agentProductName(entry.agentKind) : null, entry.agent ? markWords(t, entry.agent) : null].filter(Boolean).join("\n") || undefined} className={`group/palette-row text-left ${chip ? "max-w-full rounded-full border border-border" : "w-full"} ${entry.dimmed ? "opacity-(--opacity-dimmed)" : ""}`} style={depth > 0 ? { paddingLeft: `calc(var(--spacing-sm) + ${depth} * var(--spacing-lg))` } : undefined}>
         <EntryIcon entry={entry} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-xs">
@@ -360,16 +386,13 @@ function SearchRow({ entry, read, onSelect }: { entry: SearchEntry; read: Projec
             <span className="min-w-0 truncate font-medium">{entry.title}</span>
             {entry.agentKind ? <span className="sr-only">, {agentProductName(entry.agentKind)}</span> : null}
             {entry.agent ? <span className="sr-only">, {markWords(t, entry.agent)}</span> : null}
+            {entry.foldedChildren ? <span className="shrink-0 text-caption text-muted-foreground" aria-label={t("desk.list.sessions", { count: entry.foldedChildren })}>↳ {entry.foldedChildren}</span> : null}
+            {compact && entry.subtitle ? <span data-palette-detail="true" className="min-w-0 max-w-2/5 truncate text-caption text-muted-foreground">{entry.subtitle}</span> : null}
             {entry.chip ? <DeviceChip label={entry.chip.label} local={entry.chip.local} className="max-w-2/5" /> : null}
             <ToolMark tool={entry.agent?.tool} className="max-w-2/5" />
           </span>
-          {entry.subtitle ? <span data-palette-detail="true" className="truncate text-caption text-muted-foreground">{entry.subtitle}</span> : null}
+          {!compact && entry.subtitle ? <span data-palette-detail="true" className="truncate text-caption text-muted-foreground">{entry.subtitle}</span> : null}
         </span>
-        {entry.tag === "here" ? (
-          <span className="shrink-0 rounded-full border border-border px-xs text-caption text-subtle-foreground" data-palette-here="true">
-            {t("search.here")}
-          </span>
-        ) : null}
         {read?.state === "reading" ? <LoaderCircleIcon aria-label={read.label} className="size-(--size-icon-sm) shrink-0 animate-spin text-muted-foreground" data-palette-read="reading" /> : null}
         {read?.state === "failed" ? (
           <span title={read.tooltip} aria-label={read.tooltip} className="shrink-0 text-warning" data-palette-read="failed">
@@ -377,7 +400,9 @@ function SearchRow({ entry, read, onSelect }: { entry: SearchEntry; read: Projec
           </span>
         ) : null}
         {entry.status ? <StatusText status={entry.status} /> : null}
-        {entry.dimmed ? null : (
+        {time ? <span className="shrink-0 whitespace-nowrap text-caption text-muted-foreground">{time}</span> : null}
+        {entry.command === "ask_hide" ? <Kbd className="shrink-0">{fieldLabel("Enter")}</Kbd> : null}
+        {entry.dimmed || chip || entry.command === "ask_hide" ? null : (
           <span aria-hidden="true" data-palette-enter="true" className="invisible shrink-0 text-caption text-muted-foreground group-data-[selected=true]/palette-row:visible">
             ↵
           </span>
@@ -387,7 +412,7 @@ function SearchRow({ entry, read, onSelect }: { entry: SearchEntry; read: Projec
   );
 }
 
-/** The last row of a search: the explicit GitHub search, never run while typing (B16-B19). */
+/** The explicit GitHub search, never run while typing (B16-B19). */
 function GithubSearchRow({ row, onSelect }: { row: GithubRow; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
@@ -444,7 +469,6 @@ function DetailPane({ detail, entry, githubRow: row, query, links, summaries, on
     );
   }
   if (!detail || !entry) return <aside className="min-w-0 flex-1" data-palette-detail-pane="empty" />;
-  const here = entry.tag === "here";
   return (
     <aside className="flex min-w-0 flex-1 flex-col" data-palette-detail-pane={entry.kind}>
       <div className="min-h-0 flex-1 overflow-y-auto p-md">
@@ -473,7 +497,7 @@ function DetailPane({ detail, entry, githubRow: row, query, links, summaries, on
         {detail.relations ? <RelationBlock relations={detail.relations} on={entry.id} /> : null}
         {entry.kind === "pr" || entry.kind === "issue" ? <Creators entry={entry} links={links} summaries={summaries} onRecord={onRecord} /> : null}
       </div>
-      {detail.action ? <ActionLine text={here ? t("search.currentAgent") : detail.action} key_={!here} /> : null}
+      {detail.action ? <ActionLine text={detail.action} key_ /> : null}
     </aside>
   );
 }

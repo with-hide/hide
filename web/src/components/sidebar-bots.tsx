@@ -2,6 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
+import { botDot } from "../deskBots";
 import { BotDot, BotFace } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
@@ -59,7 +60,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
         {tiles.map((tile) => {
           const { bot } = tile;
-          const dot = tile.turn ? "turn" : tile.unread ? "unread" : null;
+          const dot = botDot(tile);
           const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : bot.name;
           return (
             <EntryContextMenu key={bot.id} asChild label={bot.name} items={() => menu(bot)} onSelect={(action) => onAction(bot.id, action)} disabled={reason !== null}>

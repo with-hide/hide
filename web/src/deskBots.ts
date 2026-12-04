@@ -70,6 +70,15 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
   return section?.bots?.find((one) => one.bot === bot) ?? null;
 }
 
+/** A bot's tile, chip and thread share the same dot, with the operator's turn first. */
+export function botThreadDot(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): "turn" | "unread" | null {
+  return botDot(botThreads(section, bot));
+}
+
+export function botDot(state: Pick<DeskBotThreads, "turn" | "unread"> | null): "turn" | "unread" | null {
+  return state?.turn ? "turn" : state?.unread ? "unread" : null;
+}
+
 /** Whether a row passes a room's project filter (B11): it went to that project, or to none. */
 export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskBotFilter | null): boolean {
   if (filter === null) return true;

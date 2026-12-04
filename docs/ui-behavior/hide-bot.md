@@ -32,7 +32,10 @@ The thread's agent's own question (`hide thread ask`, its question card in the r
 A session the thread started never has a line of its own: when it asks and the thread cannot take it up (stopped or signed out), rests with the question still open, or waits on a sign-in or a permission, the thread's line is `<session> · <what it asks>`, and it leaves once the session no longer asks or the thread's turn takes it up (B17, B19, B45).
 The core names the lines (`agent_scope.desk_asks`) and holds their words (`desk_threads.asks`); the 내 차례 count and the app icon count each line once, and the phone shows none.
 Pressing a line, from any screen or the overview's map, opens Hide Bot with that thread's replies tab at the right, a thread older than the newest fifty too, and puts the keyboard in its reply box once the box stands, a waiting card staying above it (`deskRoom.reply`, `takeReply` in `web/src/deskRoom.ts`, operator 2026-12-03).
-⌘K lists the same lines first, under `내 차례`, the title and `<bot> · <what it asks>`, on Desk before anything is typed and anywhere once the words match, and ↵ opens the thread as the line does, keyboard in the reply box (`threadAskEntries` in `web/src/search.ts`, letter 55650).
+An empty ⌘K includes these lines in its first three sidebar `내 차례` rows on every desktop screen, with the bot's face, title and what it asks.
+Return on such a line opens the thread with the reply box focused.
+A typed ⌘K finds the loaded threads and bots, opens the chosen thread or room, and can start a new thread in the default bot with ⌘↵ (Ctrl+Enter off macOS).
+[Search keyboard navigation](navigation.md#search-keyboard-navigation) owns the complete list and shortcuts.
 A line that appears is one desktop notice under the Needs You switch, its first post as the title and `Hide Bot · <what it asks>` as the body; a line that goes takes its notice back, and a click opens the thread as the line does, keyboard in the reply box.
 
 ## The room

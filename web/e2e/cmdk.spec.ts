@@ -1,20 +1,6 @@
-// ⌘K as a navigation palette (PRD cmdk-navigation) on an isolated engine
-// and hided. Three flows:
-//
-// - a Workspace with no GitHub project: an empty ⌘K lists what is connected
-//   to the agent in front, a name finds an agent and Enter goes there, `Start an
-//   agent…` is the one command left and opens the start panel, and nothing is
-//   asked of GitHub (B2, B4, B20-B22, B16, B27);
-// - a project a fake `gh` answers for: the issue, checkout, pull request and
-//   agent connected to the agent in front, `#273` finding the issue and the
-//   pull request numbered so, and the explicit GitHub search row with its
-//   working, failed and empty answers, never run while typing (B2, B12, B16-B20);
-// - ⌘P: ⌘↵ opens the highlighted file beside the area in use (B23);
-// - Open URL in Browser: a typed address opens a browser display in the
-//   active View area in the desktop app, and stays listed unavailable in a
-//   browser tab (issue 157);
-// - Recent (PRD cmdk-recent): the checkouts last brought to the front, under
-//   Related, kept across a daemon restart and shown alone on Settings.
+// ⌘K on an isolated hided and its own pane holders: empty groups and
+// navigation, GitHub search only on explicit activation, and saved visits.
+// Also covers the file palette and the address shortcut.
 
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -42,13 +28,13 @@ async function openSearch(page: Page): Promise<void> {
   await expect(input(page)).toBeFocused();
 }
 
-/** Gives the keyboard to one agent pane, which is what ⌘K then relates to. */
+/** Gives the keyboard to one agent pane before opening ⌘K. */
 async function focusAgent(page: Page, pane: string): Promise<void> {
   await page.locator(`[data-pane-view="${pane}"] .xterm-helper-textarea`).focus();
   await expect(page.locator(`[data-pane-view="${pane}"]`)).toHaveAttribute("data-focused", "true");
 }
 
-test("⌘K lists what is connected to the agent in front, goes to an agent by name, keeps only Start an agent…, and asks GitHub nothing", async ({ page }) => {
+test("⌘K shows Continue and New session, finds an agent by name, and asks GitHub nothing", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const engine = await startFixture();
   let daemon: Daemon | null = null;
@@ -61,27 +47,12 @@ test("⌘K lists what is connected to the agent in front, goes to an agent by na
     await enterWorkspace(page, "fixture");
     await expect(page.locator("[data-pane-view]")).toHaveCount(2);
 
-    // B2, B4: empty, the Related list is the checkout and the agent in front,
-    // marked `Here`; the other agent of the checkout is not in its lineage, so
-    // it is not listed. There is no command row.
     await focusAgent(page, two);
     await openSearch(page);
-    await expect(page.locator('[data-palette-group="related"]')).toBeVisible();
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Related"]);
-    await expect.poll(() => rowIds(page)).toEqual([expect.stringMatching(/^checkout:/), `agent:${two}`]);
-    const here = page.locator(`[data-palette-row="agent:${two}"]`);
-    await expect(here.locator("[data-palette-here]")).toHaveText("Here");
-    await expect(page.locator(`[data-palette-row="agent:${one}"]`)).toHaveCount(0);
-    await expect(page.locator('[data-palette-row^="command:"]')).toHaveCount(0);
-
-    // B21: Enter on `Here` goes nowhere; the detail says so and the palette stays.
-    const focuses = sent.get("focus_pane") ?? 0;
-    await here.hover();
-    await expect(here).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("Enter");
-    await expect(page.locator("[data-palette-detail-pane]")).toContainText("The agent you are viewing");
-    await expect(input(page)).toBeVisible();
-    expect(sent.get("focus_pane") ?? 0).toBe(focuses);
+    const continued = page.locator('[data-palette-group="recent"]');
+    await expect(continued.locator('[data-palette-row]').first()).toHaveAttribute("data-palette-row", `agent:${two}`);
+    await expect(page.locator('[data-palette-group="commands"]')).toContainText("New session");
+    await expect(page.locator('[data-palette-group="related"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(input(page)).toHaveCount(0);
 
@@ -208,7 +179,7 @@ async function titledAgents(fixture: Awaited<ReturnType<typeof startEngine>>, da
   });
 }
 
-test("⌘K relates the agent in front to its issue and pull request, finds them by #number, and searches GitHub only from its own row", async ({ page, context }) => {
+test("⌘K groups the project and recent visits, finds PRs and issues by #number, and searches GitHub only from its own row", async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const engine = await startEngine();
   let daemon: Daemon | null = null;
@@ -235,24 +206,15 @@ test("⌘K relates the agent in front to its issue and pull request, finds them 
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await focusAgent(page, agent);
 
-    // B2: the issue the pull request closes on top, the checkout's group head,
-    // its pull request, then the agent in front. ⌘K read the project once if
-    // nothing had, so the issue and the pull request arrive after the open.
     await openSearch(page);
-    // Recent follows Related with the other checkout of the project, which was in front before (PRD cmdk-recent B1, B4).
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Related", "Recent"]);
-    await expect
-      .poll(() => rowIds(page), { timeout: 30_000 })
-      .toEqual([expect.stringMatching(/^issue:/), expect.stringMatching(/^checkout:/), expect.stringMatching(/^pr:.*:180$/), `agent:${agent}`, expect.stringMatching(/^checkout:/)]);
-    await expect(page.locator('[data-palette-group="recent"] [data-palette-row]')).toHaveCount(1);
-    // The checkout in front is Related's row, so Recent's row is a different checkout, never the same one twice (B4).
-    const [related, recent] = [await page.locator('[data-palette-row^="checkout:"]').nth(0).getAttribute("data-palette-row"), await page.locator('[data-palette-group="recent"] [data-palette-row]').getAttribute("data-palette-row")];
-    expect(recent).not.toBe(related);
-    await expect(rows(page).first()).toContainText("팔레트 이동 이슈");
-    await expect(page.locator('[data-palette-row^="pr:"]')).toContainText("⌘K를 이동 팔레트로");
-    // The row leads with the PR mark in the core's state and names that state (checks running, so pending).
-    await expect(page.locator('[data-palette-row^="pr:"] [data-pr-mark]')).toHaveAttribute("data-pr-mark", "pending");
-    await expect(page.locator(`[data-palette-row="agent:${agent}"] [data-palette-here]`)).toBeVisible();
+    const recent = page.locator('[data-palette-group="recent"]');
+    const project = page.locator('[data-palette-group="front-project"]');
+    await expect(recent.locator(`[data-palette-row="agent:${agent}"]`)).toBeVisible();
+    await expect(project.locator('[cmdk-group-heading]')).toHaveText("repo");
+    const pull = project.locator('[data-palette-row$=":180"]');
+    await expect(pull).toContainText("⌘K를 이동 팔레트로", { timeout: 30_000 });
+    await expect(pull.locator("[data-pr-mark]")).toHaveAttribute("data-pr-mark", "pending");
+    await expect(rows(page).filter({ hasText: "팔레트 이동 이슈" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     // Opening ⌘K again, and typing in it, reads no project again (B10, B27).
     const reads = sent.get("github_request") ?? 0;
@@ -387,11 +349,14 @@ test("⌘P then ⌘↵ opens the highlighted file beside the area in use, and �
   }
 });
 
-test("⌘K lists the checkouts last brought to the front under Recent, keeps them across a restart, shows them alone on Settings, and goes back to one", async ({ page }) => {
+test("⌘K keeps branch visits under Continue across restart and opens a saved branch from Settings", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const engine = await startFixture();
+  const engine = await startFixture({ agents: false });
   let daemon: Daemon | null = null;
   try {
+    const projects = path.join(engine.root, "fixture");
+    git(projects, ["init"]);
+    git(projects, ["commit", "--allow-empty", "-m", "initial"]);
     daemon = await startHided(engine, "cmdk-recent");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
@@ -400,31 +365,33 @@ test("⌘K lists the checkouts last brought to the front under Recent, keeps the
     const fixture = await fixtureLocator.getAttribute("data-checkout");
 
     // B6: a second project's checkout brought to the front goes to the top of the list.
-    await registerFolder(page, daemon, `${daemon.home}/projects/alpha`);
+    const alphaPath = path.join(daemon.home, "projects", "alpha");
+    fs.mkdirSync(alphaPath, { recursive: true });
+    git(alphaPath, ["init"]);
+    git(alphaPath, ["commit", "--allow-empty", "-m", "initial"]);
+    await registerFolder(page, daemon, alphaPath);
     await expect(page.locator("[data-project]")).toHaveCount(2, { timeout: 20_000 });
     const alpha = page.locator("[data-project]", { hasText: "alpha" }).locator("[data-checkout]").first();
     await alpha.click();
     // ⌘K reads the front checkout once, when it opens: the click has to be in front first.
     await expect(alpha).toHaveAttribute("aria-current", "true");
 
-    // B1, B4: Recent follows Related and holds the checkout left behind, not the one in front.
     await openSearch(page);
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Related", "Recent"]);
-    const recent = page.locator('[data-palette-group="recent"] [data-palette-row]');
-    await expect(recent).toHaveCount(1);
-    await expect(recent).toHaveAttribute("data-palette-row", `checkout:${fixture}`);
-    await expect(recent.locator("[data-palette-enter]")).toBeAttached();
-    await screenshot(page, "cmdk-recent-related");
+    const recent = page.locator('[data-palette-group="recent"]');
+    const previous = recent.locator(`[data-palette-row="checkout:${fixture}"]`);
+    await expect(previous).toContainText("main");
+    await expect(previous.locator("[data-palette-enter]")).toBeAttached();
+    await screenshot(page, "cmdk-continue");
 
     // B11: a typed query hides Recent, and clearing it brings it back.
     await page.keyboard.type("alp");
     await expect(page.locator('[data-palette-group="recent"]')).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+KeyA");
     await page.keyboard.press("Backspace");
-    await expect(recent).toHaveCount(1);
+    await expect(previous).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // B7: the list is on disk, so the first ⌘K after a restart still has it; B5: on Settings it stands alone.
+    // B7: the branch list is on disk. Settings has no front project.
     // B9: a record of a device that cannot be reached stays, dimmed; the test registers one whose address does not resolve.
     daemon = await daemon.restart((stateDir) => {
       const file = path.join(stateDir, "core-state.json");
@@ -440,8 +407,8 @@ test("⌘K lists the checkouts last brought to the front under Recent, keeps the
     await expect(page.locator("[data-settings]")).toBeVisible();
     await page.keyboard.press(chord("search"));
     await expect(input(page)).toBeFocused();
-    await expect(page.locator('[data-palette="Search"] [cmdk-group-heading]')).toHaveText(["Recent"]);
-    await expect(page.locator('[data-palette-group="recent"] [data-palette-row]')).toHaveCount(3);
+    await expect(recent.locator("[cmdk-group-heading]")).toHaveText("Continue");
+    await expect(page.locator('[data-palette-group="front-project"]')).toHaveCount(0);
     const ghost = page.locator('[data-palette-row="checkout:remote:ghost:checkout:abc"]');
     await expect(ghost).toHaveAttribute("data-palette-dim", "true");
     await expect(ghost).toContainText("release");
@@ -449,15 +416,8 @@ test("⌘K lists the checkouts last brought to the front under Recent, keeps the
     await expect(ghost.locator("[data-palette-enter]")).toHaveCount(0);
     await screenshot(page, "cmdk-recent-settings");
 
-    // B12: the first highlight is the first row, and the arrows, Home and End stop on the dimmed row too.
-    const first = page.locator('[data-palette-group="recent"] [data-palette-row]').first();
-    await expect(first).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await expect(ghost).toHaveAttribute("aria-selected", "true");
-    await page.keyboard.press("ArrowUp");
-    await expect(ghost).toHaveAttribute("aria-selected", "false");
-    await page.keyboard.press("End");
+    // A disconnected branch can still be highlighted, but Enter has no action.
+    await ghost.hover();
     await expect(ghost).toHaveAttribute("aria-selected", "true");
     // B9: Enter on the dimmed row changes nothing, closes nothing and says nothing.
     await expect(page.locator("[data-palette-action]")).toHaveCount(0);
