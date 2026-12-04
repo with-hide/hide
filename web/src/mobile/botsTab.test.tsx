@@ -132,8 +132,8 @@ it("refreshes a thread outside the bots frame and updates its older room row aft
   }
 });
 
-it("refreshes a cached room row when the read arrives after going back", async () => {
-  const { q, serve, click, calls, answer, unmount } = await connect();
+it.each([0, 1, 2])("refreshes a cached room row when the read arrives after going back (%s busy replies)", async (failures) => {
+  const { q, serve, click, calls, answer, unmount } = await connect(failures > 0);
   try {
     const frame = (rev: number, asks: PhoneBotAsk[]): ServerFrame => ({
       type: "bots",
@@ -157,9 +157,22 @@ it("refreshes a cached room row when the read arrives after going back", async (
     await click('[data-phone-back="bot"]');
     expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
     await serve(frame(5, []));
-    expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 13, since: 3 } });
+    const refresh = { list: { bot: "deploy", before: 13, since: 3 } };
+    expect(calls().at(-1)!.call).toEqual(refresh);
+    for (let rejected = 0; rejected < failures; rejected++) {
+      const callCount = calls().length;
+      await answer({ ok: false, code: "busy" });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      if (rejected === 1) {
+        expect(calls()).toHaveLength(callCount);
+        await click("[data-phone-bot-room-retry]");
+      }
+      expect(calls()).toHaveLength(callCount + 1);
+      expect(calls().at(-1)!.call).toEqual(refresh);
+    }
     await answer({ ok: true, value: { rows: [read], more: false } });
     expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    expect(q("[data-phone-bot-room-retry]")).toBeNull();
     await click('[data-phone-back="bots"]');
     await click('[data-phone-tab="agents"]');
     expect(q("[data-phone-bot-ask]")).toBeNull();
@@ -168,10 +181,10 @@ it("refreshes a cached room row when the read arrives after going back", async (
   }
 });
 
-async function connect() {
+async function connect(fakeTimers = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
-  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.useFakeTimers({ toFake: fakeTimers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"], now: NOW });
   FakeSocket.instances = [];
   pairingPage();
   vi.resetModules();

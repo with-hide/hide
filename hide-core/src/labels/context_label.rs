@@ -1160,6 +1160,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_long_bot_reply_preserves_questions_outside_the_summary_tail() {
+        use super::super::{DeskReplyQuestion, desk_reply_jobs};
+
+        let question = "May the release team reuse the existing signing key?";
+        let answer = format!(
+            "{question}\nContact: synthetic@example.test\n{}All checks are complete.",
+            "The last build completed successfully.\n".repeat(256),
+        );
+        let key = ("release-pane".into(), 3);
+        let (send, reads) = std::sync::mpsc::channel();
+        let mut jobs = desk_reply_jobs(
+            OutputLanguage::English,
+            4,
+            7,
+            "What is still needed?",
+            &answer,
+            &[DeskReplyQuestion {
+                key: key.clone(),
+                name: "Release".into(),
+                text: "Which credentials should we use for signing?".into(),
+            }],
+            move |read| send.send(read.unwrap()).unwrap(),
+        );
+        let job = jobs.pop().unwrap();
+        let input = &job.request.input;
+        assert!(input.contains(question));
+        assert!(input.contains("All checks are complete."));
+        assert!(!input.contains("synthetic@example.test"));
+        let work = json!({
+            "missed": [line("ask", question, Some("child-0"), Some("decision"), Some("operator"))],
+            "resolved": [],
+        });
+        let analysis = parse(
+            AnalysisPhase::TurnEnd,
+            OutputLanguage::English,
+            end_answer(work, "done"),
+        )
+        .unwrap();
+        (job.done)(Ok((hide_ai::ProviderId::CODEX, analysis)));
+        assert_eq!(reads.try_recv().unwrap().relayed, [key]);
+    }
+
     /// What a stopped turn's end reads as, decided in one place and in one
     /// order: a new ask quoted from the turn's own answer, to the parent or
     /// the operator alike, keeps the question; else a repeated ask decides,

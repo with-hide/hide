@@ -110,7 +110,7 @@ export function readOlderRows(bot: string): boolean {
   const state = usePhone.getState();
   const older = state.botRoomOlder;
   const rowsRev = state.bots?.bots.find((one) => one.id === bot)?.rows_rev ?? null;
-  const kept: BotRoomOlder = older?.bot === bot ? older : { bot, rows: [], more: true, cursor: null, reading: false, failed: false, rowsRev };
+  const kept: BotRoomOlder = older?.bot === bot ? older : { bot, rows: [], more: true, cursor: null, reading: false, failed: false, rowsRev, refreshFailed: false };
   const sent = call(requestId(), { list: { bot, before: kept.cursor ?? NEWEST } }, { kind: "list", bot, rowsRev });
   patch({ botRoomOlder: { ...kept, reading: sent, failed: !sent } });
   return sent;
@@ -129,7 +129,8 @@ export function refreshRoomRows(bot: string, rev: number): void {
   const before = older.rows.reduce((newest, row) => Math.max(newest, row.number + 1), 0);
   // When the core's revisions start over, read the whole visible range once.
   const since = older.rowsRev !== null && older.rowsRev < rev ? older.rowsRev : null;
-  readRoomChanges({ kind: "refresh", bot, since, rev }, before);
+  const refreshFailed = !readRoomChanges({ kind: "refresh", bot, since, rev }, before);
+  if (refreshFailed !== older.refreshFailed) patch({ botRoomOlder: { ...older, refreshFailed } });
 }
 
 /** The message a send makes; `fits` says whether it is one phone message hided reads. */
@@ -203,17 +204,19 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
     }
     case "refresh": {
       const older = state.botRoomOlder;
-      if (older?.bot !== pending.bot || !frame.ok) return;
+      if (older?.bot !== pending.bot) return;
+      if (!frame.ok) return patch({ botRoomOlder: { ...older, refreshFailed: true } });
       const value = frame.value as { rows: PhoneThreadRow[]; more: boolean };
       const changed = new Map(value.rows.map((row) => [row.number, row]));
       const before = value.rows[0]?.number;
       const more = value.more && before !== undefined && older.cursor !== null && before > older.cursor;
+      const refreshFailed = more && !readRoomChanges(pending, before);
       patch({ botRoomOlder: {
         ...older,
         rows: older.rows.map((row) => changed.get(row.number) ?? row),
         rowsRev: more ? older.rowsRev : pending.rev,
+        refreshFailed,
       } });
-      if (more) readRoomChanges(pending, before);
       return;
     }
     case "list": {
@@ -269,7 +272,7 @@ export function refuseWaitingBotCalls(): void {
     botSending: null,
     botRefusal: state.botSending ? { box: state.botSending.box, code: "offline" } : state.botRefusal,
     botPage: page?.olderReading ? { ...page, olderReading: false } : page,
-    botRoomOlder: state.botRoomOlder ? { ...state.botRoomOlder, reading: false, rowsRev: null } : null,
+    botRoomOlder: state.botRoomOlder ? { ...state.botRoomOlder, reading: false, rowsRev: null, refreshFailed: false } : null,
   });
 }
 

@@ -62,6 +62,7 @@ export type BotRoomOlder = {
   reading: boolean;
   failed: boolean;
   rowsRev: number | null;
+  refreshFailed: boolean;
 };
 
 /** Whether a confirmation still names what the page shows, on the host the pull request's project reads. */

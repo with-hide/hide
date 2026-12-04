@@ -407,6 +407,7 @@ fn desk_reply_job(
             0
         )
     );
+    let answer = analysis::turn_answer(&events);
     let mut question_keys = Vec::with_capacity(questions.len());
     if !questions.is_empty() {
         let open: Vec<_> = questions
@@ -421,8 +422,13 @@ fn desk_reply_job(
             "\n<open-missed>{}</open-missed>",
             serde_json::Value::Array(open)
         )));
+        // The summary needs the end of the reply. A relayed question can be
+        // anywhere in it. Use the same masked reply we check the quotes against,
+        // bounded by the Desk reply limit before it reaches the analyzer.
+        context.push_str("\n<complete-reply>");
+        context.push_str(&answer);
+        context.push_str("</complete-reply>");
     }
-    let answer = analysis::turn_answer(&events);
     let mut request = context_label::request(
         analysis::AnalysisPhase::TurnEnd,
         language,
@@ -431,7 +437,7 @@ fn desk_reply_job(
         &context,
     );
     if !question_keys.is_empty() {
-        request.system.push_str(" The open questions are from child sessions. For each whose decision or question the assistant actually put to the operator in the last answer, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.");
+        request.system.push_str(" The open questions are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.");
     }
     analyzer::AnalysisJob {
         phase: analysis::AnalysisPhase::TurnEnd,

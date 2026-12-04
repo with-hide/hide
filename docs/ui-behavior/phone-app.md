@@ -280,6 +280,7 @@ Each box keeps its unanswered send's id and intent whatever another box sends me
 A bot's question is one line of 내 차례 too, above the automations, with the bot's face, the thread's title and the question, counted only there and in the 에이전트 tab; it opens the thread at the card, and goes when the core takes the ask away.
 Reading the reply that carries a question Hide AI read removes it from 내 차례 and dims the turn mark in the room and the thread header, including threads opened from an older page.
 The room updates its older rows even if the operator goes back before the read reaches the Mac.
+If the room cannot update its older rows, it tries the same refresh once more and offers `다시 시도` if it still fails.
 A native question or approval stays until answered; the phone makes the same decision from the core's state as the desktop.
 The phone's agent list has no bot-thread 쉬는 중 group or thread row menu; the read thread stays available in its bot room.
 In 모두 the questions of this computer and of every other one whose frames came stand there with their computer's mark and count in 내 차례's number; another computer's opens that computer at the card. The 에이전트 tab's number stays the open computer's, as it is for every other line.
