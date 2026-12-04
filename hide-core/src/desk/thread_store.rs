@@ -526,8 +526,9 @@ impl ThreadLine {
     }
 
     /// Takes the projects an older Hide kept on the line's sessions into
-    /// the line's record, in the order its sessions started, every one: at
-    /// most [`MAX_SPAWNED`] sessions held them, so they fit the cap; a start
+    /// the line's record through [`Self::record_project`], in the order its
+    /// sessions started: at most [`MAX_SPAWNED`] sessions held them, so they
+    /// fit the cap, and nothing is known gone while the index loads; a start
     /// reads it again until the next index write leaves them out.
     fn fold_projects(&mut self) {
         let older: Vec<ThreadProject> = self
@@ -536,9 +537,7 @@ impl ThreadLine {
             .filter_map(|spawned| spawned.project.take())
             .collect();
         for project in older {
-            if !self.holds_project(&project.id) {
-                self.projects.push(project);
-            }
+            self.record_project(project, |_| false);
         }
     }
 

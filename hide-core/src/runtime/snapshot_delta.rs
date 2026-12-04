@@ -240,6 +240,11 @@ impl Runtime {
             self.delta.revision = rest.revision();
             self.delta.rest_revision = self.delta.revision;
             self.delta.last_rest = Some(Arc::new(rest));
+            // A project removed, renamed or registered again rides `rest`
+            // too: a thread row's and a bot's projects say it (`gone`).
+            if self.desk_projects_moved() {
+                self.compose_desk();
+            }
             // Desk's cards read the rows, which ride `rest`: they are
             // followed only when it moved.
             self.refresh_desk_jobs();

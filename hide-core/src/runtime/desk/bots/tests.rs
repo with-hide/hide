@@ -1817,7 +1817,12 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         id: "ws-gone".into(),
         label: "gone".into(),
     };
-    assert!(runtime.desk.threads.record_project(thread, gone, |_| false));
+    assert!(
+        runtime
+            .desk
+            .threads
+            .record_project(thread, gone, &runtime.desk.projects)
+    );
     let removed = json!({"kind": "project", "id": "ws-gone"});
     assert!(!event(
         &mut runtime,
@@ -2102,7 +2107,7 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
         .unwrap();
     assert_eq!(
         row["projects"],
-        json!([{"id": "ws-creator", "label": "creator"}])
+        json!([{"id": "ws-creator", "label": "creator", "gone": false}])
     );
 
     // `creator` is the working project again, then removed from Hide: the

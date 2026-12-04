@@ -494,6 +494,7 @@ mod tests {
                     active: 2,
                 },
                 more: true,
+                ..DeskBotThreads::default()
             }],
             ..DeskThreadsSection::default()
         };

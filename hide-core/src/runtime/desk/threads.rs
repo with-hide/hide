@@ -37,16 +37,55 @@ pub(super) const TITLE_CHARS: usize = 120;
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
 
-/// The catalog's project ids at one record, read by [`GoneProjects::holds`].
+/// What Hide lists of the projects threads record, as the catalog said at
+/// its last move ([`Runtime::desk_projects_moved`]): the one judge of
+/// whether a recorded project is gone, which a record at its cap, a thread
+/// row, 개요 and a bot's start folder all read, and of the name a screen
+/// gives it (review round 1, O1; round 3, 3 and 4).
+#[derive(Default)]
 pub(super) struct GoneProjects {
-    listed: HashSet<String>,
+    /// The catalog's projects, this machine's and each connected device's,
+    /// by id with the name it lists each under.
+    listed: HashMap<String, String>,
 }
 
 impl GoneProjects {
     /// Whether project `id` is one of this machine's the catalog no longer
-    /// lists; a device's never is.
+    /// lists; a device's (`remote:<device>:project:…`, see
+    /// `node_migration`) never is, since its list is away while the device is.
     pub(super) fn holds(&self, id: &str) -> bool {
-        !crate::address::is_device_scoped(id) && !self.listed.contains(id)
+        !crate::address::is_device_scoped(id) && !self.listed.contains_key(id)
+    }
+
+    /// A project recorded under `recorded` as a screen names it: the
+    /// catalog's name while Hide lists it, and whether it is gone.
+    pub(super) fn named(&self, id: &str, recorded: &str) -> DeskThreadProject {
+        DeskThreadProject {
+            id: id.to_owned(),
+            label: self
+                .listed
+                .get(id)
+                .map_or(recorded, String::as_str)
+                .to_owned(),
+            gone: self.holds(id),
+        }
+    }
+
+    /// Whether `catalog` lists the same projects under the same names; read
+    /// before anything is built, so a publish that moved no project builds
+    /// nothing.
+    fn lists<'a>(
+        &self,
+        catalog: impl Iterator<Item = &'a crate::model::WorkspaceSnapshot>,
+    ) -> bool {
+        let mut count = 0;
+        for workspace in catalog {
+            if self.listed.get(&workspace.id) != Some(&workspace.label) {
+                return false;
+            }
+            count += 1;
+        }
+        count == self.listed.len()
     }
 }
 
@@ -395,7 +434,7 @@ impl Threads {
         &mut self,
         seen: Vec<(u64, String, NamedSession)>,
         placed: Vec<(u64, ThreadProject)>,
-        gone: impl Fn(&str) -> bool,
+        gone: &GoneProjects,
     ) -> bool {
         let mut moved = false;
         for (number, intent, session) in seen {
@@ -411,7 +450,7 @@ impl Threads {
         // projects moved moves its `rev` (B10).
         let mut placed_any = false;
         for (number, project) in placed {
-            if self.record_project_unsaved(number, project, &gone) {
+            if self.record_project_unsaved(number, project, gone) {
                 placed_any = true;
             }
         }
@@ -427,7 +466,7 @@ impl Threads {
         &mut self,
         number: u64,
         project: ThreadProject,
-        gone: impl Fn(&str) -> bool,
+        gone: &GoneProjects,
     ) -> bool {
         let moved = self.record_project_unsaved(number, project, gone);
         if moved {
@@ -444,13 +483,13 @@ impl Threads {
         &mut self,
         number: u64,
         project: ThreadProject,
-        gone: impl Fn(&str) -> bool,
+        gone: &GoneProjects,
     ) -> bool {
         let Some(line) = self.lines.get_mut(&number) else {
             return false;
         };
         let id = project.id.clone();
-        let recorded = line.record_project(project, gone);
+        let recorded = line.record_project(project, |id| gone.holds(id));
         match &recorded {
             Recorded::Replaced { dropped } => crate::diagnostic!(json!({
                 "component": "desk", "kind": "desk.thread_project_dropped",
@@ -1006,15 +1045,13 @@ impl Runtime {
     /// saved, and when what a thread's sessions do moved, its row moves and
     /// the section is composed again.
     pub(super) fn desk_take_thread_sessions(&mut self, read: ThreadSessionsRead) {
-        // Read only when a session brings a project a line lacks, which is
-        // rare; a pass with none reads nothing more.
-        let gone = (!read.placed.is_empty()).then(|| self.desk_gone_projects());
+        // The catalog is not read here: what is gone was taken when the
+        // catalog last moved, so a full line's left-out project costs a pass
+        // only its line's scan.
         let placed = self
             .desk
             .threads
-            .sessions_seen(read.seen, read.placed, |id| {
-                gone.as_ref().is_some_and(|gone| gone.holds(id))
-            });
+            .sessions_seen(read.seen, read.placed, &self.desk.projects);
         if self.desk.threads.read_spawned(read.facts) || placed {
             self.compose_desk_threads();
         }
@@ -1053,6 +1090,14 @@ impl Runtime {
     /// `workspace_id` (a file its bot opened there), once; its row moves
     /// when that is new.
     pub(super) fn desk_thread_worked_in(&mut self, thread: u64, workspace_id: &str) {
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_none_or(|line| line.holds_project(workspace_id))
+        {
+            return;
+        }
         let Some(workspace) = self
             .catalog_workspaces()
             .find(|workspace| workspace.id == workspace_id)
@@ -1063,28 +1108,33 @@ impl Runtime {
             id: workspace.id.clone(),
             label: workspace.label.clone(),
         };
-        let gone = self.desk_gone_projects();
         if self
             .desk
             .threads
-            .record_project(thread, project, |id| gone.holds(id))
+            .record_project(thread, project, &self.desk.projects)
         {
             self.compose_desk_threads();
         }
     }
 
-    /// Which projects Hide knows are gone (review round 1, O1), read once
-    /// for a record: one of this machine's that its catalog, built from the
-    /// registrations it reads at launch, no longer lists. A device's
-    /// (`remote:<device>:project:…`, see `node_migration`) never is, since
-    /// its list is away while the device is.
-    pub(super) fn desk_gone_projects(&self) -> GoneProjects {
-        GoneProjects {
-            listed: self
-                .catalog_workspaces()
-                .map(|workspace| workspace.id.clone())
-                .collect(),
+    /// Takes what the catalog lists of projects now into the one judge of
+    /// what is gone ([`GoneProjects`]); whether it moved, which a removed or
+    /// renamed project, one registered again or a device that came or went
+    /// does. Its cost when nothing moved is one look-up per catalog project
+    /// and no allocation, on every publish whose `rest` moved.
+    pub(in crate::runtime) fn desk_projects_moved(&mut self) -> bool {
+        if self.desk.projects.lists(self.catalog_workspaces()) {
+            return false;
         }
+        let listed: HashMap<String, String> = self
+            .catalog_workspaces()
+            .map(|workspace| (workspace.id.clone(), workspace.label.clone()))
+            .collect();
+        if listed == self.desk.projects.listed {
+            return false;
+        }
+        self.desk.projects.listed = listed;
+        true
     }
 
     /// The facts of thread `thread` alone.
@@ -1126,10 +1176,7 @@ impl Runtime {
             projects: line
                 .projects
                 .iter()
-                .map(|project| DeskThreadProject {
-                    id: project.id.clone(),
-                    label: project.label.clone(),
-                })
+                .map(|project| self.desk.projects.named(&project.id, &project.label))
                 .collect(),
             projects_cut: line.projects_cut,
             sessions: u32::try_from(line.spawned.len())
@@ -1808,7 +1855,10 @@ mod tests {
     #[test]
     fn only_this_machine_s_project_the_catalog_no_longer_lists_is_gone() {
         let gone = GoneProjects {
-            listed: HashSet::from(["ws-app".to_owned(), "remote:mini:project:p".to_owned()]),
+            listed: HashMap::from([
+                ("ws-app".to_owned(), "app".to_owned()),
+                ("remote:mini:project:p".to_owned(), "p".to_owned()),
+            ]),
         };
         assert!(gone.holds("ws-removed"));
         assert!(!gone.holds("ws-app"));
@@ -1817,6 +1867,92 @@ mod tests {
             !gone.holds("remote:away:project:q"),
             "a device not connected lists nothing"
         );
+        // A screen names a project by the catalog while it lists it, else by
+        // the name it was recorded under, dimmed only when it is gone.
+        assert_eq!(
+            gone.named("ws-app", "old-name"),
+            DeskThreadProject {
+                id: "ws-app".into(),
+                label: "app".into(),
+                gone: false
+            }
+        );
+        assert_eq!(
+            gone.named("ws-removed", "removed"),
+            DeskThreadProject {
+                id: "ws-removed".into(),
+                label: "removed".into(),
+                gone: true
+            }
+        );
+        assert_eq!(
+            gone.named("remote:away:project:q", "q"),
+            DeskThreadProject {
+                id: "remote:away:project:q".into(),
+                label: "q".into(),
+                gone: false
+            }
+        );
+    }
+
+    /// #3553 review round 3, 11: a thread's record at its cap on the
+    /// runtime's path, a file its bot opened: the new project takes the
+    /// place of the oldest gone one, a device's is never taken, and the row
+    /// says the record was cut; with no gone one left the next is not
+    /// recorded and the record stays as it was.
+    #[test]
+    fn a_record_at_its_cap_makes_room_only_for_a_gone_project_and_its_row_says_it_was_cut() {
+        use crate::runtime::tests::{checkout, workspace};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        let listed = |id: &str| {
+            let path = format!("/work/{id}");
+            workspace(id, id, &path, vec![checkout(id, id, &path, None)])
+        };
+        runtime.snapshot.navigator.workspaces = vec![listed("ws-app"), listed("ws-new")];
+        runtime.compose_desk_sections();
+        let device = |at: usize| ThreadProject {
+            id: format!("remote:mini:project:{at}"),
+            label: format!("p{at}"),
+        };
+        let mut full = line(0);
+        full.projects = (0..MAX_THREAD_PROJECTS).map(device).collect();
+        full.projects[1] = ThreadProject {
+            id: "ws-gone".into(),
+            label: "gone".into(),
+        };
+        let body = ThreadBody::lost(&mut full);
+        let number = runtime.desk.threads.create(full, body);
+        let row = |runtime: &Runtime| {
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            let row = section
+                .rows
+                .iter()
+                .find(|row| row.number == number)
+                .unwrap();
+            let ids: Vec<String> = row
+                .projects
+                .iter()
+                .map(|project| project.id.clone())
+                .collect();
+            (ids, row.projects_cut)
+        };
+
+        runtime.desk_thread_worked_in(number, "ws-app");
+        let (ids, cut) = row(&runtime);
+        assert_eq!(ids.len(), MAX_THREAD_PROJECTS);
+        assert_eq!(ids[0], "remote:mini:project:0", "a device's stays");
+        assert!(
+            !ids.contains(&"ws-gone".to_owned()),
+            "the gone one made room"
+        );
+        assert_eq!(ids.last().map(String::as_str), Some("ws-app"));
+        assert!(cut, "the row says the record is no longer whole");
+
+        runtime.desk_thread_worked_in(number, "ws-new");
+        let (after, cut) = row(&runtime);
+        assert_eq!(after, ids, "nothing gone is left to make room");
+        assert!(cut);
     }
 
     fn line(number: u64) -> ThreadLine {
