@@ -793,10 +793,7 @@ impl Runtime {
     /// never an open mission's Conductor, which waits through its waiting
     /// nodes, as a report never marks one.
     fn mark_wait_sleep(&mut self, agent: &str, id: &str) {
-        let conducts = self.missions.book.missions.iter().any(|mission| {
-            mission.status.open() && mission.conductor.agent_id.as_deref() == Some(agent)
-        });
-        if conducts {
+        if self.missions.book.conducts_open(agent) {
             return;
         }
         let origin = super::agent_sleep::missions::Origin::Wait {

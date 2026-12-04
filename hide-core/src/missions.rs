@@ -2728,6 +2728,14 @@ pub(crate) fn mission_number(id: &str) -> u64 {
 }
 
 impl MissionBook {
+    /// Whether the registration `agent` conducts a mission still open: the
+    /// one question every sleep asks of a Conductor (`agent_sleep::Awake`).
+    pub(crate) fn conducts_open(&self, agent: &str) -> bool {
+        self.missions.iter().any(|mission| {
+            mission.status.open() && mission.conductor.agent_id.as_deref() == Some(agent)
+        })
+    }
+
     /// The worker registered as `worker` sent its `report` letter `body`
     /// to `recipient`: a node it works whose mission `recipient` conducts
     /// keeps the letter's first line that says anything, at most

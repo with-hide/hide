@@ -14,19 +14,24 @@ import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { openSession, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
-import type { DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "../snapshot";
+import type { AgentRow, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
-import { AGENTS, CLAUDE_OPTIONS, storyJobs } from "./deskSceneData";
+import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
+import { missionFixture } from "./MissionScene";
+import { agent } from "./sceneData";
+import { galleryAgentState } from "./agentStates";
 
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
   { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
-  { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, a Conductor's tab wears the mission mark, and the replies tab gathers their chips (PRD Hide Bot 2 B39, B47, B48)" },
+  { state: "compaction", label: "A bot reply split by the compaction divider, with its own message head on each side" },
+  { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, its ✕ at the strip's end, a Conductor's tab wears the mission mark, and the replies tab gathers their 뷰, missions and PRs in one row (PRD Hide Bot 2 B39, B47, B48; Doop ⑦ 12-04)" },
+  { state: "conductor", label: "③ A Conductor's tab: one row of the pane head's own parts, 뷰 · mission · PR, then its children and tools (Doop page 봇 스레드 위쪽 정리, frame ⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
@@ -41,8 +46,9 @@ const MINUTE = 60_000;
 const noop = () => undefined;
 
 function row(number: number, now: number, text: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
+  const at = now - (60 - number) * MINUTE;
   return {
-    number, opener: { kind: "operator" }, at_unix_ms: now - (60 - number) * MINUTE, last_at_unix_ms: now - (60 - number) * MINUTE, agent: "claude",
+    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: extra.preview ? at : undefined, agent: "claude",
     title: text.split("\n")[0]!, text, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1,
     ...extra,
   };
@@ -83,11 +89,14 @@ const DESK: DeskSection = {
 /** The thread open at the right, as the core's `read` answers it: its first post is the head, never an item (letter-54547). */
 function page(now: number, state: SceneState, opened: DeskThreadRow, cards: DeskJob[]): DeskThreadPage {
   const at = (minutes: number) => now - minutes * MINUTE;
+  const first = "테스트는 mention 세션에 이어서 맡겼어요. ";
   const items: DeskItem[] = [
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", thought_ms: null },
     ...cards.map((card, index): DeskItem => ({ kind: "job", id: 3 + index, job_id: card.id })),
     { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), mentions: [] },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: first + "끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null,
+      ...(state === "compaction" ? { compactions: [{ at: new TextEncoder().encode(first).length, before: 0, at_ms: at(5) }] } : {}),
+    },
     ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/herdr-ide/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
   return {
@@ -100,7 +109,43 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
   };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, tabs: 42, asking: 43, waiting: 46, blocked: 45 };
+/** The projects a thread's sessions went to, as the catalog lists them: each at its own folder. */
+const PROJECTS = [{ id: "ws-creator", label: "creator", path: "/Users/me/creator" }, { id: "ws-hide", label: "hide", path: "/Users/me/projects/hide" }];
+function projectRow(project: (typeof PROJECTS)[number]) {
+  const checkout = { id: `${project.id}:main`, workspace_id: project.id, label: project.label, path: project.path, branch: "main", purpose: null, is_worktree: false, is_primary: true, exists: true, has_panes: false, pull_request: null, tabs: [], active_tab_id: null, strip: [], next_tab_label: "Tab 1" };
+  return { id: project.id, label: project.label, path: project.path, device_id: "local", registered: true, temporary: false, checkouts: [checkout] };
+}
+
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, compaction: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+
+/** A thread's pull request, as a session's row lists it. */
+function pull(number: number, state: SessionPull["state"], title: string): SessionPull {
+  return { url: `https://github.com/with-hide/hide/pull/${number}`, number, title, state, own: true, holders: [], stale: false, last_read_at_unix_ms: null };
+}
+
+/**
+ * What the core publishes for the thread's sessions beside their cards: the Conductor's row with its pull request and
+ * its two workers under it, the mention session's row with its own, and the mission the Conductor leads, so the session
+ * tab and the replies tab draw them with the pane head's own parts.
+ */
+function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; mission: Mission } {
+  // A working row's state, borrowed from the gallery's fixed wire values (`agentStates.json`), which name no Desk pane.
+  const state = galleryAgentState("a1", null, now - 3 * MINUTE);
+  const sessionRow = (card: DeskJob, extra: Partial<AgentRow>) => agent({ pane_id: card.pane_id!, group: "working", mark: "going", status_code: "working", elapsed: "3m", state, identity_label: card.title, agent_kind: card.agent_kind, ...extra });
+  const conductor = cards.find((card) => card.id === "conductor")!;
+  const workers = cards.filter((card) => card.id === "1a" || card.id === "1b");
+  const mention = cards.find((card) => card.id === "mention")!;
+  const mission = { ...missionFixture("running", now).mission, id: conductor.mission!.id, title: conductor.mission!.title, device_id: "local" };
+  mission.conductor = { ...mission.conductor, pane_id: conductor.pane_id!, session: null, present: true };
+  return {
+    mission,
+    agents: [
+      sessionRow(conductor, { pulls: { pulls: [pull(3520, "mergeable", "봇 스레드 위쪽을 패인 머리 한 줄로")] }, lineage_child_pane_ids: workers.map((one) => one.pane_id!), direct_child_counts: { working: 1, done: 1, error: 0, approval: 0, question: 0 } } as Partial<AgentRow>),
+      ...workers.map((one) => sessionRow(one, { lineage_parent_pane_id: conductor.pane_id, mark: one.activity === "done" ? "quiet" : "going" } as Partial<AgentRow>)),
+      sessionRow(mention, { pulls: { pulls: [pull(1903, "pending", "mention 버튼 정리")] } } as Partial<AgentRow>),
+    ],
+  };
+}
 
 export function HideBotScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
@@ -122,8 +167,10 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     const thread = OPEN[state] ?? null;
-    const extra = state === "tabs" ? ["conductor", "gallery", "release", "record", "1b"] : [];
-    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread }));
+    const many = state === "tabs" || state === "conductor";
+    const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : [];
+    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
+    const sessions = many ? sessionRows(now, cards) : null;
     const opened = list.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
       const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
@@ -131,14 +178,17 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       else queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: false, code: "thread_not_found" }));
       return true;
     });
-    const deskThreads = section(list, asks);
+    // The thread worked in two projects, so its replies tab's 파일 asks which (Doop 12-04 ⑨, 3).
+    const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : list, asks);
     const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } }, deskLive: null,
-      rest: { ui_state: { interface_language: "ko" }, navigator: { devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }] } },
+      agents: sessions?.agents ?? [],
+      rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
     } as never);
-    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: thread === null ? DESK_ROOM_CLOSED : openThread(DESK_ROOM_CLOSED, thread) } as never);
+    const room = thread === null ? DESK_ROOM_CLOSED : state === "conductor" ? openSession(DESK_ROOM_CLOSED, jobs.conductor!.pane_id!, { thread }) : openThread(DESK_ROOM_CLOSED, thread);
+    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room } as never);
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     return () => {

@@ -2905,6 +2905,64 @@ fn a_running_programs_path_and_account_are_kernel_facts_on_every_system() {
     }
 }
 
+/// A caller's walk to the account boundary goes through root processes it
+/// cannot inspect: the setuid root `login` macOS's Terminal starts every
+/// shell under, whose parent is the Terminal. Unix names any process's
+/// parent, as `ps` lists it, and so does `parent_of`; macOS's libproc
+/// refuses a root process's details to this account (#3562).
+#[cfg(unix)]
+#[test]
+fn another_accounts_process_names_its_parent_as_ps_lists_it() {
+    // SAFETY: getuid has no arguments and cannot fail.
+    if unsafe { libc::getuid() } == 0 {
+        return;
+    }
+    let listing = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,uid="])
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{listing:?}");
+    let rows: Vec<[u32; 3]> = String::from_utf8(listing.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|row| {
+            let fields: Vec<u32> = row
+                .split_whitespace()
+                .map(|field| field.parse().ok())
+                .collect::<Option<_>>()?;
+            fields.try_into().ok()
+        })
+        .collect();
+    // A root process started by another one, launchd's or init's children,
+    // and the root of the tree itself.
+    let (pid, parent) = rows
+        .iter()
+        .find(|[pid, parent, uid]| *uid == 0 && *pid > 1 && *parent >= 1 && is_alive(*pid))
+        .map(|[pid, parent, _]| (*pid, *parent))
+        .expect("a root process under another");
+    let (root, root_parent) = rows
+        .iter()
+        .find(|[pid, ..]| *pid == 1)
+        .map(|[pid, parent, _]| (*pid, *parent))
+        .expect("the root of the tree");
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        name_of(pid).unwrap_err().kind(),
+        ErrorKind::PermissionDenied,
+        "libproc refuses root process {pid} to this account"
+    );
+    for (pid, parent) in [(pid, parent), (root, root_parent)] {
+        // A process that ends between the two reads names no parent.
+        match parent_of(pid) {
+            Ok(read) => assert_eq!(read, parent, "the parent of root process {pid}"),
+            Err(error) => {
+                assert_eq!(error.kind(), ErrorKind::NotFound, "process {pid}: {error}");
+                assert!(!is_alive(pid));
+            }
+        }
+    }
+}
+
 /// Sets the access list of `pid`, a process this test started, to the one
 /// `sddl` writes.
 #[cfg(windows)]

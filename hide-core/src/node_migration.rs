@@ -2697,6 +2697,7 @@ mod tests {
         "agent_logo_mode",
         "pane_turn_row_mode",
         "color_theme",
+        "link_open",
         "interface_language",
         "product_analytics_enabled",
         "rail_counts_shown",

@@ -5,13 +5,30 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { markdownLive } from "./markdownLivePlugin";
+import { markdownLive, type LiveFiles } from "./markdownLivePlugin";
 
 const views: EditorView[] = [];
-afterEach(() => views.splice(0).forEach((view) => view.destroy()));
+afterEach(() => {
+  views.splice(0).forEach((view) => view.destroy());
+  vi.restoreAllMocks();
+});
 
-function open(doc: string, options: Parameters<typeof markdownLive>[0] = {}, more: Extension = []): EditorView {
-  const state = EditorState.create({ doc, extensions: [markdown({ extensions: [GFM] }), markdownLive(options), more] });
+/** A text with nowhere to open a link: the drawing tests press none. */
+const NOWHERE: LiveFiles = { base: () => null, openUrl: () => {}, openPath: () => {} };
+
+/** A text whose opened links are recorded, `system:` before one the modifier sent to the operating system. */
+function recorded(): { files: LiveFiles; opened: string[] } {
+  const opened: string[] = [];
+  return { opened, files: { base: () => null, openUrl: (url, external) => opened.push(external ? `system:${url}` : url), openPath: () => {} } };
+}
+
+/** The shell as it runs on `platform`: ⌘ is the link modifier on macOS, Ctrl elsewhere (`holdsCommandKey`). */
+function on(platform: "MacIntel" | "Win32" | "Linux x86_64") {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+}
+
+function open(doc: string, options: Partial<Parameters<typeof markdownLive>[0]> = {}, more: Extension = []): EditorView {
+  const state = EditorState.create({ doc, extensions: [markdown({ extensions: [GFM] }), markdownLive({ files: NOWHERE, ...options }), more] });
   ensureSyntaxTree(state, doc.length, 5000);
   const view = new EditorView({ state, parent: document.body });
   views.push(view);
@@ -72,8 +89,7 @@ describe("markdown live links", () => {
 
   /** A text as a conversation draws it (`MarkdownText`): read-only, never revealing; or an editor's. */
   const text = (doc: string, readOnly: boolean) => {
-    const opened: string[] = [];
-    const files = { base: () => null, openUrl: (url: string) => opened.push(url), openPath: () => {} };
+    const { opened, files } = recorded();
     const view = readOnly ? open(doc, { reveal: false, files }, [EditorState.readOnly.of(true), EditorView.editable.of(false)]) : open(doc, { files });
     // jsdom lays nothing out: every press lands on the address's letters.
     vi.spyOn(view, "posAtCoords").mockReturnValue(doc.indexOf("mail.naver") + 2);
@@ -101,6 +117,19 @@ describe("markdown live links", () => {
       expect(opened).toEqual([address]);
       expect(view.contentDOM.querySelector(".cm-md-link")?.textContent).toBe(address);
     }
+  });
+
+  it("reads a read-only text's link as a link named by its words, which a screen reader's activation opens, the editor's as words", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = text(doc, true);
+      const link = view.contentDOM.querySelector(".cm-md-link")!;
+      expect([link.getAttribute("role"), link.textContent]).toEqual(["link", address]);
+      // An assistive activation is a click with no press before it.
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 0 }));
+      expect(opened).toEqual([address]);
+    }
+    const editor = text(forms.words, false).view.contentDOM.querySelector(".cm-md-link");
+    expect(editor?.getAttribute("role") ?? null).toBeNull();
   });
 
   it("opens the link's own target when its words hold another address, emphasized or between brackets", () => {
@@ -164,20 +193,39 @@ describe("markdown live links", () => {
     expect(opened).toEqual([address]);
   });
 
-  it("opens a link once on a modifier-click: on the press, not again on the click", () => {
+  it("hands a link to the operating system once on ⌘-click on macOS: on the press, not again on the click", () => {
+    on("MacIntel");
     const { view, opened } = text(forms.words, true);
     press(view, "mousedown", { metaKey: true });
     click(view, { metaKey: true });
-    expect(opened).toEqual([address]);
+    expect(opened).toEqual([`system:${address}`]);
   });
 
-  it("keeps the editor's rule: a plain click opens nothing, a modifier-press opens every form, a bare address too", () => {
+  it("takes Ctrl, not the Windows key, as the modifier off macOS, and Ctrl-click on macOS opens nothing", () => {
+    for (const platform of ["Win32", "Linux x86_64"] as const) {
+      on(platform);
+      const { view, opened } = text(forms.words, true);
+      press(view, "mousedown", { metaKey: true });
+      expect(opened).toEqual([]);
+      press(view, "mousedown", { ctrlKey: true });
+      click(view, { ctrlKey: true });
+      expect(opened).toEqual([`system:${address}`]);
+    }
+    on("MacIntel");
+    const { view, opened } = text(forms.words, true);
+    press(view, "mousedown", { ctrlKey: true });
+    click(view, { ctrlKey: true });
+    expect(opened).toEqual([]);
+  });
+
+  it("keeps the editor's rule: a plain click opens nothing, a modifier-press hands every form to the system, a bare address too", () => {
+    on("Win32");
     for (const doc of Object.values(forms)) {
       const { view, opened } = text(doc, false);
       click(view);
       expect(opened).toEqual([]);
       press(view, "mousedown", { ctrlKey: true });
-      expect(opened).toEqual([address]);
+      expect(opened).toEqual([`system:${address}`]);
     }
   });
 
@@ -222,21 +270,22 @@ describe("markdown live tables", () => {
   });
 
   it("opens a link in a cell on modifier-click only, leaving the caret where it was", async () => {
-    const opened: string[] = [];
-    const view = open(doc, { files: { base: () => null, openUrl: (url) => opened.push(url), openPath: () => {} } });
+    on("MacIntel");
+    const { opened, files } = recorded();
+    const view = open(doc, { files });
     const link = (await drawn(view)).querySelector("a")!;
     link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
-    expect(opened).toEqual(["https://example.com/now"]);
+    expect(opened).toEqual(["system:https://example.com/now"]);
     expect(view.state.selection.main.head).toBe(0);
     const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });
     link.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
-    expect(opened).toEqual(["https://example.com/now"]);
+    expect(opened).toEqual(["system:https://example.com/now"]);
   });
 
   it("opens a link in a read-only text's cell on a plain click, never navigating the page", async () => {
-    const opened: string[] = [];
-    const view = open(doc, { reveal: false, files: { base: () => null, openUrl: (url) => opened.push(url), openPath: () => {} } });
+    const { opened, files } = recorded();
+    const view = open(doc, { reveal: false, files });
     const link = (await drawn(view)).querySelector("a")!;
     link.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
     const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });

@@ -27,14 +27,14 @@
 // muted line saying why.
 
 import type { SyntaxNode } from "@lezer/common";
-import { GFM, parser } from "@lezer/markdown";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
 import { bareAddress, enclosingLink, fenceLanguage, linkAddress } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { LinkOpenContext } from "../linkOpen";
 import { drawMermaid, isMermaidInfo, showMermaidSvg, watchPalette, type MermaidDrawing } from "../markdownMermaid";
+import { markdownSyntax } from "../markdownSyntax";
 import { appHost } from "./appHost";
-const markdown = parser.configure(GFM);
 
 /** The syntax the drawing stands in for: `**`, `#`, `-`, `>`, backticks, brackets, pipes, a fence's language. */
 const MARKS = new Set(["EmphasisMark", "CodeMark", "HeaderMark", "ListMark", "QuoteMark", "LinkMark", "StrikethroughMark", "TableDelimiter", "CodeInfo"]);
@@ -63,7 +63,7 @@ type Source = { text: string; html: boolean; link: LinkRule; parts: readonly Inl
  * own rule, which keeps a relative file for its modifier-click to open.
  */
 export function renderMarkdown(text: string, options: { html?: boolean; link?: LinkRule; parts?: readonly InlinePart[] } = {}): ReactNode {
-  return blocks(markdown.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
+  return blocks(markdownSyntax.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
 }
 
 /** A run of plain words, each part's token in it drawn as the part; `at` is where the run starts in the text, which keys each part. */
@@ -594,10 +594,15 @@ function element(tag: Tag, children: ReactNode[], key: number): ReactNode {
   }
 }
 
-/** A link that leaves for the operator's browser: the desktop host and the browser both open a new window's address outside the shell. */
-/** A web link, drawn as the desktop's Live link is (`--file-blue`, underlined): a phone has no hover to reveal it. */
+/**
+ * A web link, drawn as the desktop's Live link is (`--file-blue`, underlined): a phone has no hover to reveal it.
+ * Where the app draws this text (a pull request's body, a turn's answer), a click opens it by the one link rule
+ * (`LinkOpenContext`, docs/ui-behavior/terminal.md, Terminal links); the phone has none, and it leaves for its browser.
+ */
 function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
-  return <a href={href} title={title} target="_blank" rel="noopener noreferrer" className="text-file-blue underline underline-offset-2" data-markdown-html="a">{children}</a>;
+  const opener = useContext(LinkOpenContext);
+  const open = opener ? (event: MouseEvent<HTMLAnchorElement>) => { event.preventDefault(); opener.open(href, opener.modifier(event)); } : undefined;
+  return <a href={href} title={title} target="_blank" rel="noopener noreferrer" onClick={open} className="text-file-blue underline underline-offset-2" data-markdown-html="a">{children}</a>;
 }
 
 /** A picture, which reads its description where it cannot be read (B19). */

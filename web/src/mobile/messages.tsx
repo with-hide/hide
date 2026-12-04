@@ -8,7 +8,9 @@ import { hidePart } from "../threadView";
 import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
 import { SessionEndLine } from "../components/conversation/session-end-line";
+import { CompactionLine } from "../components/conversation/compaction-line";
 import { QuestionLineView } from "../components/conversation/question-line";
+import { RAIL_ALONE, RailProgress } from "../components/conversation/rail";
 import { BackgroundEndLine, ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
 import type { ConversationRow, RowGap, UserLine } from "../components/conversation/rows";
@@ -125,8 +127,9 @@ function userMessage(line: UserLine, at: number): ConversationMessage {
 }
 
 /** The agent's words, led by ●, in the phone's Markdown at its reading size; the time closes a turn's last words. */
-const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string; at: number | null }) {
+const PhoneAgentText = memo(function PhoneAgentText({ text, at, progress = false }: { text: string; at: number | null; progress?: boolean }) {
   const body = useMemo(() => renderMarkdown(text), [text]);
+  if (progress) return <RailProgress link={RAIL_ALONE}><div className="space-y-sm">{body}</div></RailProgress>;
   return (
     <div data-phone-message="agent">
       <AgentText className="text-body leading-normal">
@@ -140,7 +143,7 @@ const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string
 /**
  * One row of the phone's conversation, drawn with the desktop's parts: the operator's bubble with its files (`files`), a
  * letter's band that opens in place and whose name opens that session's detail, the agent's words, a run's gray line (it does
- * not open: what ran stays on the computer), background work that failed, the agent's own question line, or the foot
+ * not open: what ran stays on the computer), background work that failed, where the agent compacted, the agent's own question line, or the foot
  * (`foot`). A new session, a mission and
  * an opened View are drawn on the head and on 볼 것, not here.
  */
@@ -164,7 +167,7 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       case "letter": {
         const name = row.letter.peer?.name ?? null;
         const press = name ? onSession(name) : null;
-        return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <Button variant="text" size="inline" className="pointer-events-auto min-w-0 truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</Button> : undefined} />;
+        return <LetterBand className="-mx-md" letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <Button variant="text" size="inline" className="pointer-events-auto min-w-0 truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</Button> : undefined} />;
       }
       case "end": {
         const press = onSession(row.end.session.name);
@@ -172,6 +175,8 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       }
       case "text":
         return <PhoneAgentText text={row.line.text} at={timed ? row.line.atMs : null} />;
+      case "progress":
+        return <PhoneAgentText text={row.line.text} at={null} progress />;
       case "run":
         return <ToolRunLine run={row.run} open={false} />;
       case "question":
@@ -179,6 +184,8 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       // A background failure, by its kind and result alone: the Mac sends no other end, and nothing of what ran.
       case "background":
         return <BackgroundEndLine line={row.line} open={false} />;
+      case "compaction":
+        return <CompactionLine />;
       case "foot":
         return foot;
       default:

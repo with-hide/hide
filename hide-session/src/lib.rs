@@ -1755,8 +1755,14 @@ fn image_blocks(content: Option<&Value>, kind: &str) -> u32 {
     })
 }
 
+/// Whether a Codex rollout record is its compaction boundary (`compacted`),
+/// one per compaction. The label reader and the thread converter both ask.
+pub(crate) fn codex_compacted(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("compacted")
+}
+
 fn parse_codex_line(item: &Value) -> LineResult {
-    if item.get("type").and_then(Value::as_str) == Some("compacted") {
+    if codex_compacted(item) {
         // A native boundary proves a replacement context, not which Memory
         // bodies survived in retained_context. Never ingest that payload.
         return match timestamp_ms(item.get("timestamp")) {
@@ -2064,8 +2070,16 @@ pub(crate) fn claude_record_injected(item: &Value) -> bool {
         Some("hook" | "system")
     ) || flag("isMeta")
         || item.get("promptSource").and_then(Value::as_str) == Some("system")
-        || flag("isCompactSummary")
+        || claude_compact_summary(item)
         || flag("isVisibleInTranscriptOnly")
+}
+
+/// Whether a Claude Code record is the summary it writes when it compacts its
+/// conversation (`isCompactSummary`), one per compaction, which its own
+/// `compact_boundary` record stands right before. The label reader and the
+/// thread converter both ask.
+pub(crate) fn claude_compact_summary(item: &Value) -> bool {
+    item.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
 }
 
 /// A Grok user chunk's own flag in `_meta` (`hostTurn`, `hideFromScrollback`,

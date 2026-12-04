@@ -23,6 +23,10 @@ pub(super) const LINES: Lines = Lines {
 fn record(record: &Value, thread: &mut Thread) {
     let role = match record["type"].as_str() {
         Some(role @ ("user" | "assistant")) => role,
+        Some("system") if record["subtype"] == "informational" => {
+            thread.skip("program_notice");
+            return;
+        }
         // What Claude Code hands the agent between two calls while it works:
         // a background task's end among them. A subagent's records are its
         // own thread's.
@@ -42,15 +46,21 @@ fn record(record: &Value, thread: &mut Thread) {
         thread.skip("sidechain");
         return;
     }
+    // The summary Claude Code writes when it compacts is where it compacted;
+    // its words are the agent's own and stay out.
+    if crate::claude_compact_summary(record) {
+        thread.compacted();
+        return;
+    }
     let message = &record["message"];
-    // Each reply names the model that wrote it and the effort it ran at; a
-    // reply Claude Code writes itself (an error, a cancel) names
-    // `<synthetic>`, which is no model.
+    // Each reply names the model that wrote it and the effort it ran at.
+    // A synthetic assistant record was written by the program itself.
     if role == "assistant" {
-        if let Some(model) = message["model"]
-            .as_str()
-            .filter(|model| *model != "<synthetic>")
-        {
+        if message["model"] == "<synthetic>" {
+            thread.skip("program_notice");
+            return;
+        }
+        if let Some(model) = message["model"].as_str() {
             thread.named_model(model);
         }
         if let Some(effort) = record["effort"].as_str() {

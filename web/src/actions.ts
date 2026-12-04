@@ -1,5 +1,5 @@
 import { checkoutAtRoot } from "./snapshot";
-import { projectCheckout } from "./projects";
+import { projectCheckout, projectPlace } from "./projects";
 import type { PhoneAsk } from "./mobile/protocol";
 import { deviceConnected, readsHere } from "./devices";
 import { samePull } from "./codeHost";
@@ -11,7 +11,7 @@ import { findArea as findAgentArea, activeDisplay as activeAgentDisplay, adjacen
 // the same code against the same snapshot. Each action is one core event
 // (dispatch is fire-and-forget; a sequence would arrive as several frames).
 
-import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
+import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, HtmlForm, LinkOpenSetPayload, ViewShowAsPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
 import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import type { InterfaceLanguage } from "./i18n/locale";
@@ -90,10 +90,10 @@ import {
   type SignInReply,
   type QueueAction,
 } from "./snapshot";
-import { isHtmlFile } from "./address";
-import { fileUrl, focusBrowserDisplay } from "./browserViews";
+import { focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
+import { clickAsksSystem, isMailAddress, linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
 import { externalBridge, externalLineKey, notePendingGrant, useExternalStore } from "./externalFiles";
 import type { AiItemRef } from "./hideAi";
 import { automationOpening, homeOpening } from "./hideAiOrigin";
@@ -103,8 +103,8 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
-import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, stepBack as stepDeskBack, openBot as openDeskBot, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleThreadFiles } from "./deskRoom";
+import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -970,7 +970,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * `beside` asks for a pinned display in the area next to the active one,
    * or a new area to its right (S7 B4); the core places it.
    */
-  const openInFront = (path: string, preview: boolean, what: string, beside = false) => {
+  /** `source` asks for an HTML file's text; any other open of one is its page, which the core decides (`view_layout::page_of_file`). */
+  const openInFront = (path: string, preview: boolean, what: string, beside = false, source = false) => {
     const here = explorerHere();
     if (!here) return diagnostic(`${what}: no focused checkout`);
     revealAncestors(path);
@@ -984,6 +985,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         checkout_id: here.checkout.id,
         preview: beside ? false : preview,
         ...(beside ? { beside: true } : {}),
+        ...(source ? { source: true } : {}),
         ...deviceField(here.device, localDeviceId(rest())),
       },
     });
@@ -1010,22 +1012,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     return requestId;
   };
 
-  /**
-   * An HTML file of a checkout as a page View (docs/ARCHITECTURE.md, A
-   * clicked path is one event): one `browser_open` of its `file:` address,
-   * in `here`, a Workspace in front that is not the file's own, else in its
-   * own checkout (`own`), brought forward. The one place an HTML file opens
-   * as a page: a terminal's link, a file a session named and the
-   * Explorer's Open in browser all come here.
-   */
-  const openHtmlPage = (path: string, own: ViewWorkspace, here: ViewWorkspace | null, opener: { opener_pane?: string }) => {
-    const request_id = followBrowserOpen(here ?? own);
-    dispatch({
-      schema_version: 2,
-      kind: "browser_open",
-      payload: here ? { url: fileUrl(path), workspace: here, request_id, ...opener } : { url: fileUrl(path), workspace: own, reveal: true, request_id, ...opener },
-    });
-  };
 
   /**
    * The View areas the operator acted on (contract 4.1): the frame the page
@@ -1042,11 +1028,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
   /** The Workspace in front, whose View areas an open lands in; in Desk's room, Desk's own desk (PRD desk-own-desk D-03). */
   const frontViewWorkspace = (): ViewWorkspace | null => {
-    const desk = deskWorkspaceOf(rest());
+    const desk = deskWorkspaceOf(rest(), deskThread(ui().deskRoom));
     if (ui().screen?.kind === "desk" && desk) return desk;
     const view = workspaceViewOf(rest());
     return view ? { device_id: view.device_id, path: view.path } : null;
   };
+
+  /** Where a link is pressed now: the screen and its Views. */
+  const linkPlace = (): LinkPlace => {
+    const view = workspaceViewOf(rest());
+    const front = view ? { device_id: view.device_id, path: view.path } : null;
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThread(ui().deskRoom)) };
+  };
+
+  /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
+  const linkHere = (pressed: LinkPressed, external: boolean): LinkWhere => linkWhere(pressed, external, linkPlace());
 
   /** The frame an action acts on, or null with a diagnostic naming the action. */
   const frameFor = (action: string): ViewFrame | null => {
@@ -1584,6 +1580,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     setTheme(theme: ThemeChoice) {
       dispatch({ schema_version: 2, kind: "theme_set", payload: { theme } });
     },
+    /** One typed event; the core owns where a plain click on a web link opens and stores it (Settings > General > Opening). */
+    setLinkOpen(link_open: LinkOpenSetPayload["link_open"]) {
+      const payload = { link_open } satisfies LinkOpenSetPayload;
+      dispatch({ schema_version: 2, kind: "link_open_set", payload });
+    },
     /** One typed event; the core owns the color theme and stores it (hide-color-theme D-08). */
     setColorTheme(color_theme: ColorThemeSetPayload["color_theme"]) {
       const payload = { color_theme } satisfies ColorThemeSetPayload;
@@ -1788,6 +1789,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     noteWindowFocus(screen: "workspace" | "desk" | null) {
       dispatch({ schema_version: 2, kind: "window_focus", payload: screen ? { focused: true, screen } : { focused: false } });
+    },
+    /** The thread whose desk this window's room shows, null for the room's own: the core's desk in front (`desk_front`). */
+    noteDeskFront(thread: number | null) {
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { thread } });
     },
     /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */
     noteWindowScreen() {
@@ -3062,7 +3067,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * B37-B39): one `desk_view_open`, which puts the file, the output or the
      * card in front of Desk's own desk, and the desk shows; the keyboard
      * follows a file or a card there once the core shows it (`ViewAreas.tsx`).
-     * A pull request no project lists opens its page outside Hide.
+     * A pull request no project lists opens its page as a link pressed here
+     * opens (`openLink`).
      */
     deskOpen(open: DeskOpen, options: DeskOpenOptions = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
@@ -3072,11 +3078,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
       const sent = deskOpenSend(rest(), open, listed, options);
       if ("refused" in sent) return diagnostic(sent.refused);
-      if ("link" in sent) return this.openLink(sent.link, true);
+      if ("link" in sent) return this.openLink(sent.link, false);
       if (ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom(showDesk);
-      const desk = deskWorkspaceOf(rest());
-      let payload = sent.send;
+      // It opens on the desk of the thread the room shows, which the core brings in front with it (operator decision
+      // 2026-12-04).
+      const thread = deskThread(ui().deskRoom);
+      const desk = deskWorkspaceOf(rest(), thread);
+      let payload: Record<string, unknown> = { ...sent.send, thread };
       if ("card" in sent.focus) ui().setViewFocusRequest(sent.focus);
       else if (desk && "receipt" in sent.focus) payload = { ...payload, request_id: followBrowserOpen(desk) };
       else if (desk && "opened" in sent.focus) ui().setViewFocusRequest({ workspace: workspaceKey(desk), opened: sent.focus.opened });
@@ -3108,10 +3117,24 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskToggleExplorer() {
       const room = ui().deskRoom;
+      // On a thread's replies tab it is that tab's `파일`, which knows the thread's projects (Doop 12-04 ⑨, 3).
+      if (ui().screen?.kind === "desk" && !room.session && room.thread !== null) return ui().requestDeskFiles();
       if (ui().screen?.kind !== "desk" || !room.session) return diagnostic("desk explorer: no session open beside Desk");
       if (!room.explorer && !checkoutOfPane(rest(), room.session)) return diagnostic("desk explorer: the session's checkout is not listed");
-      const tabs = deskTabCount(deskViewOf(rest()));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
       ui().setDeskRoom((now) => toggleDeskExplorer(now, tabs));
+    },
+
+    /**
+     * The replies tab's `파일` (Doop 12-04 ⑨, 3): the Explorer of `project`'s own folder, one the thread's sessions went
+     * to, in the desk's tool column, or that column closed. A project the catalog no longer lists opens nothing.
+     */
+    deskToggleThreadFiles(project: string) {
+      const room = ui().deskRoom;
+      if (ui().screen?.kind !== "desk" || room.session || room.thread === null) return diagnostic("desk files: no thread's replies open beside Desk");
+      if (room.folder !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the thread's project is not listed");
+      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
+      ui().setDeskRoom((now) => toggleThreadFiles(now, project, tabs));
     },
 
     /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */
@@ -4374,7 +4397,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * and Escape close it. A desk with no tab has nothing to show, which only the log says.
      */
     deskToggleDesk() {
-      const view = deskViewOf(rest());
+      const view = deskViewOf(rest(), deskThread(ui().deskRoom));
       const tabs = deskTabCount(view);
       if (deskShown(ui().deskRoom, tabs)) return ui().setDeskRoom(hideDesk);
       if (!view || tabs === 0) return diagnostic("toggle_lane: Desk's desk holds no tab to show");
@@ -4479,20 +4502,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "file_index_all", payload: prefer ? { query, prefer } : { query } });
     },
 
-    /** A palette pick opens in the checkout's preview tab (B12) and closes the palette. */
+    /**
+     * A palette pick opens in the checkout's preview tab (B12) and closes the palette; finding a file to
+     * edit, it opens an HTML file's source, as Desk's palette does (docs/ui-behavior/files.md, An HTML file's one tab).
+     */
     openIndexEntry(path: string) {
       ui().closeOverlay();
       // The core's selected_path may already be this file from an earlier
       // open, so the row is highlighted from the pick itself (B3).
       ui().setExplorerSelection(path);
-      openInFront(path, true, "file_open");
+      openInFront(path, true, "file_open", false, true);
     },
 
-    /** A pick from "Open file to the side": a pinned display beside the active area (S7 B4). */
+    /** A pick from "Open file to the side": a pinned display beside the active area (S7 B4), an HTML file's source. */
     openIndexEntryBeside(path: string) {
       ui().closeOverlay();
       ui().setExplorerSelection(path);
-      openInFront(path, false, "file_open", true);
+      openInFront(path, false, "file_open", true, true);
     },
 
     /**
@@ -4566,32 +4592,83 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       return explorerOps(() => ({ root, ...deviceField(device, localDeviceId(rest())), desk: true }), () => device);
     },
 
-    /** A file named by a session, on the machine and checkout that own it; an HTML file as its page. */
-    openThreadFile(file: import("./answerPaths").FoundAnswerPath, paneId: string) {
+    /**
+     * A file chip a session's or Hide Bot's words drew, pressed: it opens as
+     * a terminal's link to that file does (`openTerminalPath`), where
+     * `linkWhere` says. On the modifier this computer's file goes to its
+     * default application; a device's file has no form here, so it opens as
+     * a plain press does. `paneId` is the pane whose conversation drew it.
+     */
+    openFileLink(file: import("./answerPaths").FoundAnswerPath, external: boolean, paneId?: string) {
+      const bridge = hostBridge();
       if (file.kind === "outside") {
-        const bridge = hostBridge();
-        if (!bridge) return diagnostic("thread file: no desktop host to reveal an outside path");
-        return bridge.revealPath(file.path);
+        if (!bridge) return diagnostic("file link: this host cannot open a path");
+        if (linkHere("outside", external).to === "system") return bridge.openPath(file.path);
+        // A path outside every project is a terminal's outside link, as this computer's host found it.
+        return this.openOutsideFile({ real: file.path, kind: file.folder ? "directory" : "file" }, null, null, "auto", paneId);
       }
-      const here = checkoutAtRoot(rest(), file.device, file.root);
-      if (!here) return diagnostic("thread file: checkout unavailable");
-      // An HTML file opens as the page a terminal's click on it opens.
-      if (isHtmlFile(file.path)) return openHtmlPage(file.path, { device_id: file.device, path: here.checkout.path }, null, { opener_pane: paneId });
-      followOpen(file.path, "file", null, { device_id: file.device, path: here.checkout.path });
-      dispatch({ schema_version: 2, kind: "file_open", payload: {
-        path: file.path, workspace_id: here.checkout.workspace_id, checkout_id: here.checkout.id,
-        preview: false, opener_pane: paneId, ...deviceField(file.device, localDeviceId(rest())),
-      } });
+      const ownsIt = bridge !== null && file.device === windowDeviceId(rest()?.navigator?.devices);
+      const where = linkHere("file", external && ownsIt);
+      if (where.to === "system") return bridge!.openPath(file.path);
+      const place = checkoutAtRoot(rest(), file.device, file.root);
+      if (!place) return diagnostic("file link: checkout unavailable");
+      this.openCheckoutPath({ checkout: place.checkout, path: file.path, deviceId: file.device }, "file", null, null, "auto", where, paneId, [file.path]);
     },
 
-    /** A single click opens the active area's preview slot; a double click pins it. */
-    openFile(path: string, preview: boolean) {
-      openInFront(path, preview, "file_open");
+    /**
+     * A path of a registered checkout a link names, opened where `where`
+     * says (docs/ARCHITECTURE.md, A clicked path is one event): on Hide Bot's
+     * desk a file opens there, an HTML file as its page unless `source`; in
+     * a Workspace, or with no Views in front, one event naming the checkout:
+     * `browser_open` for HTML, `file_open` or `reveal_path` for another file
+     * or Open source, `reveal_path` for a folder. A file of another checkout
+     * opens in the Workspace in front and moves no checkout; a file of the
+     * checkout in front, or a folder, is revealed with its checkout forward.
+     * `lineKeys` are the spellings the file view looks its line up by.
+     */
+    openCheckoutPath(owner: { checkout: Checkout; path: string; deviceId: string }, kind: "file" | "directory", line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane: string | undefined, lineKeys: string[]) {
+      const { path, deviceId } = owner;
+      // An HTML file opens as its page unless its source was asked for; the core decides, and its source opens at this line.
+      if (kind === "file" && line !== null) requestLine(lineKeys, line, column);
+      if (where.to === "desk" && kind === "file") return this.deskOpen({ kind: "file", device_id: deviceId, root: owner.checkout.path, path }, mode === "source" ? { source: true } : {});
+      // The pane's agent opens what lands in View (PRD view-opener-feedback D-02).
+      const opener = { ...(openerPane ? { opener_pane: openerPane } : {}), ...(mode === "source" ? { source: true } : {}) };
+      const front = where.to === "workspace" ? where.workspace : null;
+      const here = kind === "file" && front?.device_id === deviceId && front.path !== owner.checkout.path ? front : null;
+      if (kind === "file") followOpen(path, "file", null, here ?? { device_id: deviceId, path: owner.checkout.path });
+      // A node's own checkout is its machine's path: hided leaves it to that node's helper, not the core's roots.
+      const device = deviceField(deviceId, localDeviceId(rest()));
+      if (here) {
+        dispatch({
+          schema_version: 2,
+          kind: "file_open",
+          payload: { path, workspace_id: owner.checkout.workspace_id, checkout_id: owner.checkout.id, preview: false, view: here, ...device, ...opener },
+        });
+        return;
+      }
+      dispatch({
+        schema_version: 2,
+        kind: "reveal_path",
+        payload: { path, workspace_id: owner.checkout.workspace_id, checkout_id: owner.checkout.id, is_directory: kind === "directory", ...device, ...opener },
+      });
     },
 
-    /** "Open to the side" (S7 B4): a second, pinned display in the next area. */
+    /**
+     * A single click opens the active area's preview slot; a double click
+     * pins it. An HTML file opens as its page unless `source` asks for its text.
+     */
+    openFile(path: string, preview: boolean, source = false) {
+      openInFront(path, preview, "file_open", false, source);
+    },
+
+    /** "Open to the side" (S7 B4): a second, pinned display in the next area, an HTML file as its source. */
     openFileBeside(path: string) {
-      openInFront(path, false, "file_open", true);
+      openInFront(path, false, "file_open", true, true);
+    },
+
+    /** The View `displayId` of an HTML file turns into its page or its source in place (`view_show_as`). */
+    showViewAs(workspace: ViewWorkspace, displayId: string, form: HtmlForm) {
+      dispatch({ schema_version: 2, kind: "view_show_as", payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, form } satisfies ViewShowAsPayload });
     },
 
     /**
@@ -4630,7 +4707,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openPageFile(workspace: ViewWorkspace, pageId: string, root: string, path: string) {
       if (isDeskWorkspace(workspace)) {
-        const layout = deskViewOf(rest())?.layout;
+        const layout = deskViewAt(rest(), workspace)?.layout;
         const origin = layout ? locateDisplay(layout.root, pageId)?.display.origin : undefined;
         if (!origin) return diagnostic("page file link: the Desk page has no checkout");
         return this.deskOpen({ kind: "file", device_id: origin.device_id, root, path }, { beside: true });
@@ -4655,37 +4732,44 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A web address a pane or a card links to: a browser display in the
-     * Workspace in front, or the default browser when the operator asked for
-     * it with ⌘ (Ctrl off macOS) or when no Workspace is in front (All
-     * projects, an Overview). The default browser is reached the way a page's
-     * own link is: the desktop host routes `window.open` to the system, and a
-     * browser tab opens a tab.
+     * A web address a pane, a text or a card links to, opened where
+     * `linkWhere` says: a browser display in the Workspace in front or on
+     * Hide Bot's desk in a bot's room, and the default browser on ⌘ (Ctrl off
+     * macOS) or where no Views are in front (All projects, an Overview, a
+     * mission). The default browser is reached the way a page's own link is:
+     * the desktop host routes `window.open` to the system, and a browser tab
+     * opens a tab. `openerPane` is the pane whose terminal or conversation
+     * holds the link.
      */
     openLink(url: string, external: boolean, openerPane?: string) {
-      // The core keeps a Workspace in front while the page shows All projects
-      // or an Overview; a display opened there would land out of sight.
-      const inFront = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
       // A device's local-network link opens beside its pane, through the
       // device, just as a host's local link opens inside its paired screen.
       // A public modified click keeps the showing computer's browser.
       // Only a Workspace in front opens such a page as that machine's: a
-      // page of Desk's desk opened from here would be this machine's (its
-      // machine comes from a session's own View alone), so in Desk's room and
+      // page of Hide Bot's desk opened from here would be this machine's (its
+      // machine comes from a session's own View alone), so in a bot's room and
       // with no Workspace in front the link goes nowhere rather than to this
       // machine's browser or loopback.
       const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
-      const throughThatMachine = (isRemoteView() || onDevice) && localNetworkLink(url);
-      if (throughThatMachine) {
-        if (!inFront) return diagnostic("open link: another machine's local address with no Workspace in front");
-        this.openBrowser(url, inFront, undefined, undefined, openerPane);
+      if ((isRemoteView() || onDevice) && localNetworkLink(url)) {
+        const there = linkHere("page", false);
+        if (there.to !== "workspace") return diagnostic("open link: another machine's local address with no Workspace in front");
+        this.openBrowser(url, there.workspace, undefined, undefined, openerPane);
         return;
       }
-      if (external || !inFront) {
-        window.open(url, "_blank", "noopener,noreferrer");
-        return;
-      }
-      this.openBrowser(url, undefined, undefined, undefined, openerPane);
+      const where = linkHere(isMailAddress(url) ? "mail" : "page", external);
+      if (where.to === "workspace") return this.openBrowser(url, where.workspace, undefined, undefined, openerPane);
+      if (where.to === "desk") return this.openBrowser(url, where.workspace);
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+
+    /**
+     * A web address clicked in a terminal or a text, with or without the
+     * modifier: it opens as `openLink` opens it, the operator's choice of
+     * the default browser swapping the two (`clickAsksSystem`).
+     */
+    openClickedLink(url: string, modifier: boolean, openerPane?: string) {
+      this.openLink(url, clickAsksSystem("page", modifier, rest()?.ui_state?.link_open ?? "hide"), openerPane);
     },
 
     /** A checkout's pull request (PRD checkout-pr-glyph-card D-02, D-11): a link, and the default browser's for an SSH device's checkout. */
@@ -4699,52 +4783,24 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A path a terminal link names on this window's machine (docs/ARCHITECTURE.md, A
-     * clicked path is one event). Inside a registered checkout it is one
-     * event naming the checkout whose physical root holds it longest:
-     * `browser_open` for HTML, `file_open` or `reveal_path` for another file
-     * or Open source, `reveal_path` for a folder. A file of another checkout
-     * opens in the Workspace in front and moves no checkout; a file of the
-     * checkout in front, or a folder, is revealed with its checkout forward.
-     * A file outside every checkout opens read-only in the Workspace in
-     * front (`openOutsideFile`). On ⌘ (Ctrl off macOS) the desktop host
-     * hands any path to the operating system.
+     * A path a terminal link names on this window's machine: on ⌘ (Ctrl off
+     * macOS) the desktop host hands it to the operating system; a path inside
+     * a registered checkout opens where `linkWhere` says, under the checkout
+     * whose physical root holds it longest (`openCheckoutPath`); a file
+     * outside every checkout opens read-only in the Workspace in front
+     * (`openOutsideFile`).
      */
     openTerminalPath(found: FoundPath, line: number | null, column: number | null, external: boolean, mode: "auto" | "source" = "auto", openerPane?: string) {
       const bridge = hostBridge();
       if (!bridge) return diagnostic("terminal link: this host cannot open a path");
-      if (external) return bridge.openPath(found.real);
-      // The pane's agent opens what lands in View (PRD view-opener-feedback D-02).
-      const opener = openerPane ? { opener_pane: openerPane } : {};
+      // Where it goes is read at the press; the modifier, or a folder in a bot's room, needs no owner.
+      const where = linkHere(found.kind === "directory" ? "folder" : "file", external);
+      if (where.to === "system") return bridge.openPath(found.real);
       void terminalPathOwner(found).then((owner) => {
         if (owner === undefined) return;
-        if (!owner) {
-          this.openOutsideFile(found, line, column, mode, openerPane);
-          return;
-        }
-        const { path, deviceId } = owner;
-        // The core keeps a Workspace in front while the page shows All
-        // projects or an Overview; a file opened there would land out of sight.
-        const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
-        const here = found.kind === "file" && front?.device_id === deviceId && front.path !== owner.checkout.path ? front : null;
-        if (found.kind === "file" && isHtmlFile(path) && mode === "auto") return openHtmlPage(path, { device_id: deviceId, path: owner.checkout.path }, here, opener);
-        if (found.kind === "file" && line !== null) requestLine([path, found.real], line, column);
-        if (found.kind === "file") followOpen(path, "file", null, here ?? { device_id: deviceId, path: owner.checkout.path });
-        // A node's own checkout is its machine's path: hided leaves it to that node's helper, not the core's roots.
-        const device = deviceField(deviceId, localDeviceId(rest()));
-        if (here) {
-          dispatch({
-            schema_version: 2,
-            kind: "file_open",
-            payload: { path, workspace_id: owner.checkout.workspace_id, checkout_id: owner.checkout.id, preview: false, view: here, ...device, ...opener },
-          });
-          return;
-        }
-        dispatch({
-          schema_version: 2,
-          kind: "reveal_path",
-          payload: { path, workspace_id: owner.checkout.workspace_id, checkout_id: owner.checkout.id, is_directory: found.kind === "directory", ...device, ...opener },
-        });
+        if (owner) return this.openCheckoutPath(owner, found.kind, line, column, mode, where, openerPane, [owner.path, found.real]);
+        if (linkHere("outside", external).to === "system") return bridge.openPath(found.real);
+        this.openOutsideFile(found, line, column, mode, openerPane);
       });
     },
 
@@ -4803,13 +4859,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** Explorer "Open in Browser" on an HTML file of this machine's checkout. */
-    openInBrowser(path: string) {
-      const target = frontViewWorkspace();
-      if (!target) return diagnostic("browser_open: no Workspace in front");
-      const here = { device_id: target.device_id, path: target.path };
-      openHtmlPage(path, here, here, {});
-    },
-
     /**
      * One change to the operator's comments on a View (PRD
      * view-opener-feedback): add, edit, delete, undo or relocate. An image

@@ -274,7 +274,7 @@ impl Ledger {
     /// worded, so a letter queued in those seconds counts as named though the
     /// line did not count it; the hook still hands it with the rest.
     pub(crate) fn unannounced(&self) -> impl Iterator<Item = &Letter> {
-        // The recipient as `agent_sleep::LetterWaits` keys it: its pane and
+        // The recipient as `agent_sleep::PaneSessions` keys it: its pane and
         // the session the letter addresses.
         fn recipient(letter: &Letter) -> (&str, Option<&str>) {
             (

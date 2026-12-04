@@ -8,15 +8,16 @@
 // opening it reads its replies here and on the desktop.
 
 import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { SessionEndLine } from "../components/conversation/session-end-line";
+import { RailProgress } from "../components/conversation/rail";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
+import { answeredLine, DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -37,6 +38,26 @@ import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage, PhoneThreadRow
 import { closeThread, openMission, setBotDraft, usePhone } from "./store";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
+type BotReply = Extract<PhoneItem, { kind: "reply" }>;
+
+/** Keep an explanation next to the question or other item it preceded on the desktop. When
+ * that item is on an older page, show the words before the reply itself until it is loaded. */
+function progressBefore(items: readonly PhoneItem[]) {
+  const shown = new Set(items.map((item) => item.id));
+  const progress = new Map<number, { reply: BotReply; lines: string[] }[]>();
+  for (const item of items) {
+    if (item.kind !== "reply") continue;
+    for (const line of item.progress ?? []) {
+      const anchor: number = line.before !== undefined && shown.has(line.before) ? line.before : item.id;
+      const groups = progress.get(anchor) ?? [];
+      const last = groups.at(-1);
+      if (last?.reply === item) last.lines.push(line.text);
+      else groups.push({ reply: item, lines: [line.text] });
+      progress.set(anchor, groups);
+    }
+  }
+  return progress;
+}
 
 /** How near the end, in pixels, still counts as reading the newest line. */
 const AT_END_SLACK = 48;
@@ -143,6 +164,7 @@ function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stal
 function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, thread }: { bot: PhoneBot; page: PhoneThreadPage; items: PhoneItem[]; olderMore: boolean; olderReading: boolean; olderFailed: boolean; thread: number }) {
   const { t } = useInterfaceTranslation();
   const connected = usePhone((s) => s.connected);
+  const progress = useMemo(() => progressBefore(items), [items]);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
       <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} />
@@ -154,7 +176,12 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
           {olderFailed ? <p className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</p> : null}
         </div>
       ) : null}
-      {items.map((item) => <Item key={item.id} item={item} bot={bot} thread={thread} />)}
+      {items.map((item) => (
+        <Fragment key={item.id}>
+          {progress.get(item.id)?.map(({ reply, lines }) => <ReplyProgress key={reply.id} item={reply} lines={lines} />)}
+          <Item item={item} bot={bot} thread={thread} />
+        </Fragment>
+      ))}
       {page.queued.map((queued) => (
         <div key={`queued-${queued.id}`} className="flex flex-col items-end gap-xxs opacity-(--opacity-secondary)" data-phone-bot-queued={queued.id}>
           <p className={OPERATOR_BUBBLE}>{queued.text}</p>
@@ -231,16 +258,19 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
           <span className="min-w-0 truncate text-foreground">{item.line}</span>
         </p>
       );
-    case "answered":
+    case "answered": {
+      const line = answeredLine(item);
+      if (!line) return null;
       return (
         <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item="answered">
           <CornerDownRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
           <SessionName name={item.name} />
           <span className="shrink-0">{t("desk.botAnswered")}</span>
           <span aria-hidden="true">·</span>
-          <span className="min-w-0 truncate font-mono text-foreground">{item.sent}</span>
+          <span className="min-w-0 truncate text-foreground">{"words" in line ? line.words : t(`desk.answered.${line.answer}`)}</span>
         </p>
       );
+    }
     case "session_end":
       return (
         <div data-phone-bot-item="session_end">
@@ -279,18 +309,38 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
 /** The notices the phone words; another stays on the desktop. */
 const NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out"]);
 
-function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply" }>; language: string; t: T }) {
-  const parts = useMemo<InlinePart[]>(() => [
+function replyParts(item: BotReply): InlinePart[] {
+  return [
     ...item.sessions.map((session) => ({ token: `@session(${session.pane_id} ${session.name})`, node: <SessionName name={session.name} agent={session.agent_kind} mark={session.mark} /> })),
     ...item.missions.map((mission) => ({ token: markedMission(mission), node: <MissionName id={mission.id} title={mission.title} /> })),
-  ], [item.sessions, item.missions]);
+  ];
+}
+
+function ReplyProgress({ item, lines }: { item: BotReply; lines: readonly string[] }) {
+  const parts = replyParts(item);
+  return (
+    <div className="min-w-0" data-phone-bot-progress={item.id}>
+      {lines.map((text, index) => (
+        <RailProgress key={index} link={{ above: index > 0, below: index + 1 < lines.length }}>
+          <div className="min-w-0 space-y-sm break-keep wrap-anywhere">{renderMarkdown(text, { parts })}</div>
+        </RailProgress>
+      ))}
+    </div>
+  );
+}
+
+function Reply({ item, language, t }: { item: BotReply; language: string; t: T }) {
+  const truncated = item.truncated || item.progress_cut;
+  const commandFinished = item.command_finished ?? (item.state === "done" && !truncated && !item.progress?.length);
+  const stopped = item.state === "stopped";
+  if (!item.text && !commandFinished && !truncated && !stopped) return null;
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
-      {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
-      {item.truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
+      {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts: replyParts(item) })}</div> : commandFinished ? <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p> : null}
+      {truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}
-        {item.state === "stopped" ? ` · ${t("desk.reply.stopped")}` : null}
+        {stopped ? ` · ${t("desk.reply.stopped")}` : null}
       </span>
     </div>
   );

@@ -109,7 +109,10 @@ pub(super) fn open(runtime: &mut Runtime, caller: &str, path: &str) -> String {
             })
             .unwrap(),
     };
-    let action = Action::OpenFile { path: path.into() };
+    let action = Action::OpenFile {
+        path: path.into(),
+        source: false,
+    };
     runtime.stamp_control_opener(&key, caller, &action, &view);
     runtime.sync_workspace_view();
     view
@@ -1052,6 +1055,7 @@ fn a_row_for_a_file_in_two_tabs_names_the_tab_still_to_look_at() {
         .unwrap();
     let action = Action::OpenFile {
         path: "src/a.ts".into(),
+        source: false,
     };
     guard.stamp_control_opener(&key(), "recipient", &action, &again);
     guard.sync_workspace_view();
@@ -1672,6 +1676,7 @@ fn a_row_carries_the_stamp_its_place_in_the_list_comes_from() {
         .unwrap();
     let action = Action::OpenFile {
         path: "src/a.ts".into(),
+        source: false,
     };
     guard.stamp_control_opener(&key(), "recipient", &action, &again);
     guard

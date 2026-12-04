@@ -149,13 +149,26 @@ impl Runtime {
         // for the draft guard and for typed input waiting on someone to answer
         // the agent's screen (`delivery::typed`).
         let mut sent = None;
+        // The agent observed in the pane a command reads or types into, as
+        // this core names the pane.
+        let observed = |machine: &str, raw: &str| {
+            crate::address::pane_for_caller(crate::address::Reader::On(node), machine, raw)
+        };
+        let kind_in = |pane: &str| {
+            self.delivery_observations
+                .get(pane)
+                .map(|observation| observation.actor.kind.clone())
+        };
+        let mut agent_kind = None;
         let (machine, step) = match command {
             PaneCommand::ReadScreen { pane } => {
                 let (machine, raw, pane) = target(&pane);
+                agent_kind = kind_in(&observed(&machine, &raw));
                 (machine, Step::ReadScreen { pane, raw })
             }
             PaneCommand::Read { pane, lines } => {
                 let (machine, raw, pane) = target(&pane);
+                agent_kind = kind_in(&observed(&machine, &raw));
                 (machine, Step::Read { pane, raw, lines })
             }
             PaneCommand::Send {
@@ -166,14 +179,11 @@ impl Runtime {
                 paste,
             } => {
                 let (machine, raw, pane) = target(&pane);
-                let observed = crate::address::pane_for_caller(
-                    crate::address::Reader::On(node),
-                    &machine,
-                    &raw,
-                );
+                let observed = observed(&machine, &raw);
                 if paste && !self.takes_one_paste(&observed, &machine) {
                     return Err("paste_unsupported".into());
                 }
+                agent_kind = kind_in(&observed);
                 sent = Some(observed);
                 (
                     machine,
@@ -189,6 +199,7 @@ impl Runtime {
             }
             PaneCommand::AgentRead { agent, lines } => {
                 let observation = self.agent_read_target(device, &agent, own)?;
+                agent_kind = Some(observation.actor.kind.clone());
                 (
                     observation.actor.device_id.clone(),
                     // The answer names the agent's pane as `hide pane send`
@@ -237,10 +248,7 @@ impl Runtime {
             engine: Some(engine_of(&machine)?),
             step,
             gate: sent.as_ref().map(|_| self.input_gate()),
-            agent_kind: sent
-                .as_ref()
-                .and_then(|pane| self.delivery_observations.get(pane))
-                .map(|observation| observation.actor.kind.clone()),
+            agent_kind,
             noted: sent,
             caller: caller_pane.to_owned(),
             runtime: std::sync::Weak::new(),
@@ -532,10 +540,123 @@ pub(in crate::runtime) mod tests {
             .unwrap()
             .run()
             .unwrap();
+        // A cut screen may have lost the agent's input box, so who put any
+        // text there cannot be told.
         assert_eq!(
             result,
-            json!({"pane": "recipient", "text": screen, "truncated": true})
+            json!({"pane": "recipient", "text": screen, "truncated": true,
+                "input": {"author": "unknown", "text": null}})
         );
+    }
+
+    /// Thread 10, 2026-12-04: Hide Bot read a Claude Code pane and told the
+    /// operator the dim suggestion in its input box was their unsent words.
+    /// A read says whose the box's text is by the agent's composer
+    /// declaration: the suggestion as the agent's, typed text as typed, and
+    /// nothing for a pane that runs no agent Hide observes; `text` stays the
+    /// pane's text as before.
+    #[test]
+    fn a_read_says_the_input_box_shows_the_agents_suggestion_or_typed_text() {
+        // Tab takes the suggestion without changing a single character.
+        let suggested = include_str!(
+            "../../../hide-agent-adapter/tests/fixtures/composer/claude-2.1.332-suggest-0-suggested.ansi"
+        );
+        let taken = include_str!(
+            "../../../hide-agent-adapter/tests/fixtures/composer/claude-2.1.332-suggest-6-taken.ansi"
+        );
+        let mut screens = [suggested, suggested, taken].into_iter();
+        let text = "❯ CI 결과 알려줘";
+        let (mut runtime, context, _root, _fake) =
+            fixture_answering(false, move |method, args| match method {
+                "read_pane_with_screen" => crate::engine::fake::reply((
+                    crate::engine::PaneText {
+                        text: text.into(),
+                        truncated: false,
+                    },
+                    Some(screens.next().unwrap().to_owned()),
+                )),
+                "read_pane" if args["pane"] == "w1:p9" => {
+                    crate::engine::fake::reply(crate::engine::PaneText {
+                        text: "shell output".into(),
+                        truncated: false,
+                    })
+                }
+                other => panic!("a read reads, got {other}"),
+            });
+        runtime
+            .delivery_observations
+            .get_mut("recipient")
+            .unwrap()
+            .actor
+            .kind = "claude".into();
+        let run = |command: PaneCommand| {
+            runtime
+                .prepare_pane_command(NODE, "sender", &context, command)
+                .unwrap()
+                .run()
+                .unwrap()
+        };
+        let pane_read = || PaneCommand::Read {
+            pane: "recipient".into(),
+            lines: 10,
+        };
+        let read = run(pane_read());
+        assert_eq!(read["text"], text);
+        assert_eq!(
+            read["input"],
+            json!({"author": "suggestion", "text": "CI 결과 알려줘"})
+        );
+        assert_eq!(run(agent("reader"))["input"], read["input"]);
+        let taken = run(pane_read());
+        assert_eq!(taken["text"], read["text"]);
+        assert_eq!(
+            taken["input"],
+            json!({"author": "typed", "text": "CI 결과 알려줘"})
+        );
+        let shell = run(PaneCommand::Read {
+            pane: "w1:p9".into(),
+            lines: 10,
+        });
+        assert_eq!(shell.get("input"), None, "a pane with no agent");
+    }
+
+    #[test]
+    fn a_timed_out_or_legacy_combined_read_keeps_the_plain_body() {
+        let mut responses = [true, false].into_iter();
+        let body = |text: &str| crate::engine::PaneText {
+            text: text.into(),
+            truncated: true,
+        };
+        let (runtime, context, _root, _fake) =
+            fixture_answering(false, move |method, _| match method {
+                "read_pane_with_screen" if responses.next().unwrap() => {
+                    crate::engine::fake::unanswered(
+                        "the linked device did not answer by the deadline",
+                    )
+                }
+                "read_pane_with_screen" => crate::engine::fake::reply((
+                    body("old node's plain body"),
+                    Option::<String>::None,
+                )),
+                "read_pane" => {
+                    crate::engine::fake::reply(body("plain terminal body after timeout"))
+                }
+                other => panic!("unexpected call {other}"),
+            });
+        for text in ["plain terminal body after timeout", "old node's plain body"] {
+            let answer = runtime
+                .prepare_pane_command(NODE, "sender", &context, agent("reader"))
+                .unwrap()
+                .run()
+                .unwrap();
+            assert_eq!(
+                answer,
+                json!({
+                    "pane": "recipient", "text": text, "truncated": true,
+                    "input": {"author": "unknown", "text": null},
+                })
+            );
+        }
     }
 
     #[test]

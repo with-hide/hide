@@ -21,8 +21,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::delivery::composer;
 use crate::engine::keys::PaneKey;
-use crate::engine::{EngineError, SharedEngine, Wait};
+use crate::engine::{Engine, EngineError, PaneText, SharedEngine, Wait};
 
 /// How many of a pane's last lines a read prints when it names none.
 pub const DEFAULT_LINES: u32 = 120;
@@ -42,6 +43,9 @@ pub const COMMAND_LIMIT: usize = 1_000;
 
 /// How long one engine call of these commands waits.
 const CALL_WAIT: Duration = Duration::from_secs(5);
+/// How long the combined plain and styled read may wait. On expiry the
+/// command asks for plain text alone, with the rest of its normal exchange.
+const READ_WITH_SCREEN_WAIT: Duration = Duration::from_secs(1);
 /// How long another machine's core has to answer a read asked of it.
 const CORE_WAIT: Duration = Duration::from_secs(15);
 /// How long a pane `hide pane open` made gets for its shell to take the
@@ -286,6 +290,51 @@ pub struct PaneRead {
     pub text: String,
     /// Whether the engine cut the answer short.
     pub truncated: bool,
+    /// Who put what the agent's input box shows there, read from the pane's
+    /// visible screen by the agent's composer declaration; absent for a pane
+    /// that runs no agent Hide observes (`docs/delivery/pane-commands.md`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<PaneInput>,
+}
+
+/// What an agent's input box shows and who put it there. `text` keeps the
+/// same words wherever the box shows them; only this says whose they are.
+#[derive(Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PaneInput {
+    pub author: InputAuthor,
+    /// What the box shows, its lines joined by newlines; null for an empty
+    /// box and for one Hide did not find.
+    pub text: Option<String>,
+}
+
+/// Who put the input box's text there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InputAuthor {
+    /// Nothing, or only a hint the agent always draws there.
+    Empty,
+    /// The agent's own guess at the next prompt, drawn in the pen its
+    /// definition names for one: nobody typed it, and it is no one's words.
+    Suggestion,
+    /// Typed or pasted into the box and not sent, by whoever typed into the
+    /// pane: the operator, Hide or another agent.
+    Typed,
+    /// Hide cannot tell who put it there: the agent draws its guesses in a
+    /// pen typed text can take, or the box was not found or read.
+    Unknown,
+}
+
+impl From<hide_agent_adapter::composer::Input> for PaneInput {
+    fn from(input: hide_agent_adapter::composer::Input) -> Self {
+        use hide_agent_adapter::composer::Input;
+        let (author, text) = match input {
+            Input::Empty => (InputAuthor::Empty, None),
+            Input::Suggestion(text) => (InputAuthor::Suggestion, Some(text)),
+            Input::Typed(text) => (InputAuthor::Typed, Some(text)),
+            Input::Unknown(text) => (InputAuthor::Unknown, text),
+        };
+        Self { author, text }
+    }
 }
 
 /// `hide pane send`: the pane typed into and what reached it. Each field
@@ -397,8 +446,9 @@ pub struct Prepared {
     pub(crate) caller: String,
     /// Admits a send's write to its pane (`input_gate`).
     pub(crate) gate: Option<std::sync::Arc<crate::input_gate::PaneInputGate>>,
-    /// The kind of agent a send types into, whose composer is read for a
-    /// person's draft right before the write; none for a pane with no agent.
+    /// The kind of agent in the pane, whose composer a send reads for a
+    /// person's draft right before the write and a read judges for who put
+    /// its text there; none for a pane with no agent.
     pub(crate) agent_kind: Option<String>,
     pub(crate) runtime: std::sync::Weak<std::sync::Mutex<crate::runtime::Runtime>>,
     /// The prompt a Hide Bot thread's agent answers with this send: the
@@ -441,23 +491,51 @@ impl ThreadAnswer {
     }
 }
 
-/// What a send typed, as a Hide Bot thread's line keeps it: the text, then
-/// each key by its name.
-fn answered_words(
-    text: Option<&str>,
-    keys: &[crate::engine::keys::PaneKey],
-    enter: bool,
-) -> String {
-    let mut words: Vec<String> = text
-        .filter(|text| !text.is_empty())
-        .map(|text| text.to_owned())
-        .into_iter()
+/// A Hide Bot thread's line for a send that answered one of its sessions'
+/// prompts (PRD Hide Bot 2 B17): `sent`, the text and then each key by its
+/// name, as a reader older than `answer` draws it; what the send did; and the
+/// text it typed. Which choice keys picked is never named: nothing the core
+/// holds establishes the row they landed on (operator 2026-12-04).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnsweredLine {
+    pub sent: String,
+    pub answer: crate::model::DeskAnswered,
+    pub words: Option<String>,
+}
+
+/// The line a send of `text`, `keys` and then Enter when `enter` leaves:
+/// typed text as typed, else what its first key that answers did, refused
+/// for Esc or Ctrl-C and picked for Enter. `None` for keys that answer
+/// nothing, such as ones that only move the highlight.
+fn answered_line(text: Option<&str>, keys: &[PaneKey], enter: bool) -> Option<AnsweredLine> {
+    use crate::model::DeskAnswered;
+    let text = text.filter(|text| !text.is_empty());
+    let pressed: Vec<PaneKey> = keys
+        .iter()
+        .copied()
+        .chain(enter.then_some(PaneKey::Enter))
         .collect();
-    words.extend(keys.iter().map(|key| format!("[{}]", key.name())));
-    if enter {
-        words.push("[enter]".to_owned());
-    }
-    words.join(" ")
+    let sent = text
+        .map(str::to_owned)
+        .into_iter()
+        .chain(pressed.iter().map(|key| format!("[{}]", key.name())))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let answer = match text {
+        Some(_) => DeskAnswered::Typed,
+        None => match pressed
+            .iter()
+            .find(|key| matches!(key, PaneKey::Enter | PaneKey::Esc | PaneKey::CtrlC))?
+        {
+            PaneKey::Esc | PaneKey::CtrlC => DeskAnswered::Refused,
+            _ => DeskAnswered::Chose,
+        },
+    };
+    Some(AnsweredLine {
+        sent,
+        answer,
+        words: text.map(str::to_owned),
+    })
 }
 
 impl Prepared {
@@ -504,20 +582,30 @@ impl Prepared {
                 let read = engine
                     .read_screen(wait, &raw)
                     .map_err(|error| failed("read_screen", &raw, &error, "pane_unavailable"))?;
+                let input = agent_kind.as_deref().map(|kind| {
+                    let input = match composer::declaration(kind) {
+                        None => composer::unread(&raw, kind, "kind_undeclared"),
+                        Some(_) if read.truncated => composer::unread(&raw, kind, "read_truncated"),
+                        Some(declaration) => {
+                            composer::input_on(&declaration, &read.text, &raw, kind)
+                        }
+                    };
+                    input.into()
+                });
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
+                    input,
                 })
             }
             Step::Read { pane, raw, lines } => {
-                let read = engine
-                    .read_pane(wait, &raw, "recent_unwrapped", lines)
-                    .map_err(|error| failed("read", &raw, &error, "pane_unavailable"))?;
+                let (read, input) = read_recent(engine, wait, &raw, lines, agent_kind.as_deref())?;
                 serde_json::to_value(PaneRead {
                     pane,
                     text: read.text,
                     truncated: read.truncated,
+                    input,
                 })
             }
             Step::Send {
@@ -550,7 +638,7 @@ impl Prepared {
                     "outcome":outcome.as_ref().err().map_or("sent", |(code, _)| code.as_str()),
                     "text_landed":landed.text,"keys_landed":landed.keys})
                 );
-                let typed = answered_words(text.as_deref(), &keys, enter);
+                let line = answered_line(text.as_deref(), &keys, enter);
                 let sent = PaneSent {
                     pane,
                     text_sent: landed.text,
@@ -558,8 +646,8 @@ impl Prepared {
                     enter_sent: landed.keys && enter,
                 };
                 if outcome.is_ok()
-                    && let (Some(answer), Some(pane), Some(runtime)) =
-                        (thread_answer, noted.as_deref(), runtime.upgrade())
+                    && let (Some(answer), Some(line), Some(pane), Some(runtime)) =
+                        (thread_answer, line, noted.as_deref(), runtime.upgrade())
                 {
                     let mut runtime = runtime
                         .lock()
@@ -568,7 +656,7 @@ impl Prepared {
                         answer.thread,
                         answer.agent_id.as_deref(),
                         pane,
-                        &typed,
+                        line,
                     );
                 }
                 match outcome {
@@ -934,6 +1022,41 @@ impl Send<'_> {
     }
 }
 
+/// Prefer a single terminal capture. If it fails, discard the attempt
+/// altogether; the fallback's text supplies no evidence about styling.
+fn read_recent(
+    engine: &dyn Engine,
+    wait: Wait,
+    pane: &str,
+    lines: u32,
+    kind: Option<&str>,
+) -> Result<(PaneText, Option<PaneInput>), String> {
+    let input = if let Some(kind) = kind {
+        let reason = if let Some(declaration) = composer::declaration(kind) {
+            match engine.read_pane_with_screen(Instant::now() + READ_WITH_SCREEN_WAIT, pane, lines)
+            {
+                Ok((body, screen)) => {
+                    let input = match screen {
+                        Some(screen) => composer::input_on(&declaration, &screen, pane, kind),
+                        None => composer::unread(pane, kind, "screen_unavailable"),
+                    };
+                    return Ok((body, Some(input.into())));
+                }
+                Err(_) => "read_failed",
+            }
+        } else {
+            "kind_undeclared"
+        };
+        Some(composer::unread(pane, kind, reason).into())
+    } else {
+        None
+    };
+    engine
+        .read_pane(wait, pane, "recent_unwrapped", lines)
+        .map(|body| (body, input))
+        .map_err(|error| failed("read", pane, &error, "pane_unavailable"))
+}
+
 /// A failed engine call, logged with the pane or workspace it was about and
 /// never with text, answered by `code`.
 fn failed(step: &str, subject: &str, error: &EngineError, code: &str) -> String {
@@ -969,6 +1092,51 @@ fn wait_for_shell(engine: &dyn crate::engine::Engine, pane: &str) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Operator 2026-12-04: a Hide Bot's answered line says typed words as
+    /// typed and else only what its first answering key did, never a choice
+    /// and never a key's name; `sent` keeps the text and keys an older reader
+    /// draws, and keys that only move the highlight leave no line.
+    #[test]
+    fn an_answered_line_says_the_typed_words_or_what_the_first_answering_key_did() {
+        use crate::model::DeskAnswered::{Chose, Refused, Typed};
+        let line = |text: Option<&str>, keys: &[PaneKey], enter: bool| {
+            answered_line(text, keys, enter).map(|line| (line.sent, line.answer, line.words))
+        };
+        let words = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            line(None, &[PaneKey::Down], true),
+            Some(("[down] [enter]".to_owned(), Chose, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::Enter, PaneKey::Down], false),
+            Some(("[enter] [down]".to_owned(), Chose, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::Down, PaneKey::Esc], false),
+            Some(("[down] [esc]".to_owned(), Refused, None))
+        );
+        assert_eq!(
+            line(None, &[PaneKey::CtrlC], false),
+            Some(("[ctrl-c]".to_owned(), Refused, None))
+        );
+        // Typed words stay whole, brackets in them included.
+        assert_eq!(
+            line(Some("Select [enter]"), &[], true),
+            Some((
+                "Select [enter] [enter]".to_owned(),
+                Typed,
+                words("Select [enter]")
+            ))
+        );
+        assert_eq!(
+            line(Some("[down]"), &[], false),
+            Some(("[down]".to_owned(), Typed, words("[down]")))
+        );
+        // Keys that only move the highlight say nothing.
+        assert_eq!(line(None, &[PaneKey::Down, PaneKey::Up], false), None);
+        assert_eq!(line(Some(""), &[PaneKey::Tab], false), None);
+    }
 
     #[test]
     fn each_limit_refuses_one_past_it_and_takes_the_limit_itself() {

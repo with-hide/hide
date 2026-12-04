@@ -512,6 +512,7 @@ pub struct Config {
     /// whose tailnet name does not resolve (`HIDE_DIRECT_CHECK_LOOPBACK`).
     pub direct_check_loopback: bool,
     pub cli: CliSource,
+    /// The machine's name on the phone (`mac_name`), as other Hides name it.
     pub host_name: Option<String>,
     pub core: Arc<CoreHandle>,
     /// Asked at every write to a pane, so a reply never lands in the shell

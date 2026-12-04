@@ -106,9 +106,20 @@ pub(super) struct Desk {
     /// The files of Desk's desk read back since Desk was last switched on,
     /// so each is read once (`views.rs`); never stored.
     views_read: std::collections::HashSet<(super::workspace_view::WorkspaceKey, String)>,
-    /// How many files Desk's agent placed on Desk's desk (`opens.rs`), which
-    /// the window showing Desk follows; never stored.
+    /// How many files Desk's agent placed on Desk's desks (`opens.rs`), the
+    /// number each open answers by; never stored.
     views_opened: u64,
+    /// The number of the last open Desk's agent placed on each desk, which
+    /// the window showing that desk follows; never stored.
+    opened_on: BTreeMap<crate::desk::DeskSlot, u64>,
+    /// The desk in front: the one the window shows (`desk_front`) or the
+    /// operator last opened on, as the front Workspace is the core's
+    /// (`views.rs`); the room's at launch, never stored.
+    front: crate::desk::DeskSlot,
+    /// The open number (`views_opened`) when a window last named the desk
+    /// in front: an open numbered above it was made while that desk was in
+    /// front, so the window that just came to it shows it; never stored.
+    front_since: u64,
     /// The answers to Desk's agent's recent `hide file open` requests, so
     /// the same request asked again answers the same open (`opens.rs`).
     opens: opens::DeskOpens,
@@ -125,9 +136,10 @@ pub(super) struct Desk {
     /// Replies to ask Hide AI about, one per thread, handed to the label
     /// analyzer once the lock is let go (`take_desk_verdicts`).
     verdicts: Vec<VerdictAsk>,
-    /// Agents that refused Desk for their sign-in since their last session
-    /// opened: their word reads signed out whatever Hide AI's read of the
-    /// login says, since a login file can outlive its sign-in.
+    /// Agents that refused Desk for their sign-in since a message turn of
+    /// theirs was last answered or the operator restarted a thread of theirs
+    /// (`desk_signed_in`): their word reads signed out whatever Hide AI's read
+    /// of the login says, since a login file can outlive its sign-in.
     sign_in_refused: BTreeSet<AdapterId>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
@@ -290,9 +302,12 @@ pub(super) enum DeskEvent {
     /// A panel width the operator dragged and let go (PRD desk-2-ui B22):
     /// one event per drag.
     Lane(LanePayload),
-    /// A press in Desk's room opens something on Desk's desk (PRD
-    /// desk-own-desk B10, B11, B37-B39).
-    ViewOpen(views::OpenPayload),
+    /// A press in Desk's room opens something on the desk of the thread it
+    /// was pressed in (PRD desk-own-desk B10, B11, B37-B39).
+    ViewOpen(views::ViewOpen),
+    /// The window's room shows another thread's desk, or the room's own
+    /// (operator decision 2026-12-04).
+    Front(views::FrontPayload),
     /// ✕ on a message waiting for the turn before it: it never goes.
     QueuedRemove(QueuedPayload),
     /// `보내기` on a message of a stopped line, while no reply is being
@@ -461,7 +476,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 19] = [
+    pub(super) const KINDS: [&'static str; 20] = [
         "desk_stop",
         "desk_approval",
         "desk_restart",
@@ -474,6 +489,7 @@ impl DeskEvent {
         "desk_output_seen",
         "desk_lane",
         "desk_view_open",
+        "desk_front",
         "desk_queued_remove",
         "desk_queued_send",
         "desk_queued_resume",
@@ -507,6 +523,7 @@ impl DeskEvent {
             "desk_output_seen" => Self::OutputSeen(parse(payload)?),
             "desk_lane" => Self::Lane(parse(payload)?),
             "desk_view_open" => Self::ViewOpen(parse(payload)?),
+            "desk_front" => Self::Front(parse(payload)?),
             "desk_queued_remove" => Self::QueuedRemove(parse(payload)?),
             "desk_queued_send" => Self::QueuedSend(parse(payload)?),
             "desk_queued_resume" => Self::QueuedResume(thread(payload)?),
@@ -537,6 +554,23 @@ impl Runtime {
         self.desk
             .threads
             .install(desk.threads, desk.threads_restored);
+        // A desk of a thread that left while Hide was stopped goes with it;
+        // no document of it was read yet.
+        if !self.desk.threads.unreadable() {
+            let threads = &self.desk.threads;
+            let before = self.desk.stored.thread_views.len();
+            self.desk
+                .stored
+                .thread_views
+                .retain(|desk| threads.line(desk.thread).is_some());
+            if self.desk.stored.thread_views.len() < before {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk_views.thread_desks_left",
+                    "dropped": before - self.desk.stored.thread_views.len(),
+                }));
+                self.save_desk();
+            }
+        }
         let mut bots_changed = self.desk.bots.install(
             desk.folder,
             desk.folder_canonical,
@@ -640,18 +674,25 @@ impl Runtime {
                 | DeskEvent::JobRead(_)
                 | DeskEvent::OutputSeen(_)
                 | DeskEvent::ViewOpen(_)
+                | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
         );
         // A width moves only the `desk` section's lane; an open on Desk's
         // desk moves the desk, saved on its own, and an output it took as
-        // seen moves the cards.
-        let jobs = !matches!(event, DeskEvent::Lane(_) | DeskEvent::ThreadSeen(_));
+        // seen moves the cards; the desk in front moves only the desk.
+        let jobs = !matches!(
+            event,
+            DeskEvent::Lane(_) | DeskEvent::ThreadSeen(_) | DeskEvent::Front(_)
+        );
         // An output seen moves the View's seen state, which the core keeps
         // with the View, not in Desk's store.
         // A thread's `seen` is the thread folder's, saved on its own.
         let stored = !matches!(
             event,
-            DeskEvent::OutputSeen(_) | DeskEvent::ViewOpen(_) | DeskEvent::ThreadSeen(_)
+            DeskEvent::OutputSeen(_)
+                | DeskEvent::ViewOpen(_)
+                | DeskEvent::Front(_)
+                | DeskEvent::ThreadSeen(_)
         );
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
@@ -691,6 +732,7 @@ impl Runtime {
             }
             DeskEvent::Lane(payload) => self.desk_lane(payload),
             DeskEvent::ViewOpen(payload) => self.desk_view_open(payload),
+            DeskEvent::Front(payload) => self.desk_front(payload),
             DeskEvent::QueuedRemove(payload) => self
                 .desk_event_thread(payload.thread)
                 .is_some_and(|thread| self.desk_queued_remove(thread, payload.id)),
@@ -1093,6 +1135,7 @@ impl Runtime {
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
+        self.drop_left_thread_desks();
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
         self.desk_selection_reset(&bot);
@@ -1211,7 +1254,21 @@ impl Runtime {
             self.desk_session_told(seat);
         }
         match outcome {
-            TurnOutcome::Done => self.finish_turn(seat, DeskReplyState::Done),
+            TurnOutcome::Done => {
+                // A message the agent answered went through its sign-in; a
+                // command may be answered by the adapter alone.
+                let answered = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|seat| seat.turn.as_ref())
+                    .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
+                    .map(|turn| turn.agent);
+                self.finish_turn(seat, DeskReplyState::Done);
+                if let Some(agent) = answered {
+                    self.desk_signed_in(agent);
+                }
+            }
             TurnOutcome::Cancelled | TurnOutcome::Ended => {
                 self.finish_turn(seat, DeskReplyState::Stopped);
             }
@@ -1546,6 +1603,8 @@ impl Runtime {
             line.stopped = None;
         }
         let resume = line.session.clone();
+        let retell = resume.is_some()
+            && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str());
         let (model, effort) = (line.model.clone(), line.effort.clone());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
@@ -1584,6 +1643,7 @@ impl Runtime {
                 carried,
                 recent,
                 resume,
+                retell,
                 model,
                 effort,
                 kind,
@@ -1733,8 +1793,9 @@ impl Runtime {
     }
 
     /// `다시 시작` on thread `thread`: the agents are looked at again, the
-    /// process in its seat ends, its `멈췄어요` line leaves, and every thread
-    /// its process or its agent's sign-in held waits again (B35).
+    /// process in its seat ends, its `멈췄어요` line leaves, and the thread
+    /// waits again; the operator's restart says its agent is signed in, so
+    /// every thread that agent's sign-in held waits again too (B35).
     fn desk_restart(&mut self, thread: Option<u64>) -> bool {
         self.order(self.desk_check(true));
         let Some(thread) = thread else {
@@ -1744,15 +1805,32 @@ impl Runtime {
             self.end_desk_process(seat);
         }
         self.forget_stopped(thread);
-        let agent = self.desk.threads.line(thread).and_then(|line| line.agent);
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return true;
+        };
+        line.stopped = None;
+        let agent = line.agent;
+        self.desk.threads.changed(thread);
+        if let Some(agent) = agent {
+            self.desk_signed_in(agent);
+        }
+        true
+    }
+
+    /// Agent `agent` is signed in as far as Desk can tell: a message turn of
+    /// it was answered, or the operator restarted a thread of it (B35). The
+    /// one place a sign-in refusal ends: the agent no longer reads signed
+    /// out, and every thread its sign-in held waits again. A session that
+    /// opens proves nothing, since claude-agent-acp opens one signed out and
+    /// refuses only the prompt, so an open in one thread never frees another
+    /// (mission-130 login-loop).
+    fn desk_signed_in(&mut self, agent: AdapterId) {
+        self.desk.sign_in_refused.remove(&agent);
         let freed: Vec<u64> = self
             .desk
             .threads
             .lines()
-            .filter(|line| {
-                line.number == thread
-                    || (line.stopped == Some(ThreadStopped::SignIn) && line.agent == agent)
-            })
+            .filter(|line| line.stopped == Some(ThreadStopped::SignIn) && line.agent == Some(agent))
             .map(|line| line.number)
             .collect();
         for number in freed {
@@ -1761,7 +1839,6 @@ impl Runtime {
             }
             self.desk.threads.changed(number);
         }
-        true
     }
 
     /// `멈췄어요 · 다시 시작` is answered once the process is restarted or a
@@ -1809,10 +1886,24 @@ impl Runtime {
         if !held.host.open {
             return;
         }
-        if let Some((_, session)) = held.untold.take_if(|(untold, _)| *untold == agent)
-            && let Some(line) = self.desk.threads.line_mut(thread)
-        {
+        let untold = held.untold.take_if(|(untold, _)| *untold == agent);
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return;
+        };
+        let mut changed = false;
+        if let Some((_, session)) = untold {
             line.session = Some(session);
+            changed = true;
+        }
+        // An ordinary message's turn that ended done handed the session the
+        // current instructions, with it or before it, new or replacing older
+        // ones; only now does the thread keep that its session has them.
+        let guide = hide_desk::instructions_digest();
+        if line.guide.as_deref() != Some(guide.as_str()) {
+            line.guide = Some(guide);
+            changed = true;
+        }
+        if changed {
             self.desk.threads.line_changed(thread);
         }
     }
@@ -2201,7 +2292,7 @@ impl Runtime {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
-        let Some(turn) = held.turn.take() else {
+        let Some(mut turn) = held.turn.take() else {
             return;
         };
         held.quiet_since_ms = crate::links::now_ms();
@@ -2215,6 +2306,7 @@ impl Runtime {
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
         }
+        let closing = turn.lines.finish(turn.answer.text());
         self.desk.ended.push_back(Ended {
             tag: turn.tag,
             thread,
@@ -2225,7 +2317,9 @@ impl Runtime {
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
         // A turn that only ran calls keeps them too, so a failed one shows what it did;
-        // one that only came with items leaves them where they stand.
+        // one that only came with items leaves them where they stand. Where the agent
+        // compacted never makes a reply of its own: a turn that leaves none (no words,
+        // no command, no call) drops its compactions with it, as an older Hide drew it.
         if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
             let Some(body) = self.desk.threads.body_mut(thread) else {
                 return;
@@ -2235,7 +2329,7 @@ impl Runtime {
                 ended.reply = Some(id);
             }
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
-            let text = turn.answer.text().to_owned();
+            let text = closing.to_owned();
             // A reply with words, finished as the agent meant it, is read
             // for a question once the lock is let go.
             if state == DeskReplyState::Done
@@ -2277,6 +2371,7 @@ impl Runtime {
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
+                compactions: turn.lines.compactions,
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
@@ -2532,6 +2627,13 @@ impl Runtime {
                     held.host.state = Some(DeskHostState::Starting);
                 }
             }
+            SeatReport::Bound { grant, .. } => {
+                // The process's identity acts from its bind, so the hooks
+                // its session start runs are answered (D-06, ADR 0068).
+                if let Some(held) = self.desk.seats.get_mut(seat) {
+                    held.grant = Some(grant);
+                }
+            }
             SeatReport::Opened {
                 tag: _,
                 adapter,
@@ -2548,7 +2650,7 @@ impl Runtime {
                     detail: None,
                     open: true,
                 };
-                // The process's identity acts from now (D-06).
+                // The process's identity, which acts from its bind (D-06).
                 held.grant = Some(grant);
                 held.rss_bytes = None;
                 // A new session whose first message is a command is not told
@@ -2585,22 +2687,8 @@ impl Runtime {
                 // An open session has its list, empty until the agent sends
                 // one: the `/` menu no longer waits for it.
                 self.agent_commands.lists.entry(adapter).or_default();
-                // A session that opens frees every thread this agent's
-                // sign-in or a process that would not open held.
-                self.desk.sign_in_refused.remove(&adapter);
-                let freed: Vec<u64> = self
-                    .desk
-                    .threads
-                    .lines()
-                    .filter(|line| line.held() && line.agent == Some(adapter))
-                    .map(|line| line.number)
-                    .collect();
-                for number in freed {
-                    if let Some(line) = self.desk.threads.line_mut(number) {
-                        line.stopped = None;
-                    }
-                    self.desk.threads.changed(number);
-                }
+                // An open proves no sign-in and frees no held thread
+                // (`desk_signed_in`).
                 // The memory every seat holds is read again with a new
                 // process; this seat's runner measures itself (D-07).
                 self.desk_measure_seats(seat);
@@ -2620,6 +2708,13 @@ impl Runtime {
                     .and_then(|held| held.turn.as_ref())
                     .filter(|running| running.tag == turn)
                     .map(|running| running.thread);
+                // A process that never opened its session took its identity
+                // with it; one refused after its open still ends with it.
+                if let Some(held) = self.desk.seats.get_mut(seat)
+                    && !held.host.open
+                {
+                    held.grant = None;
+                }
                 self.desk_requeue_untaken(seat);
                 self.desk_close_turn(seat, TurnOutcome::Cancelled);
                 if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
@@ -3272,6 +3367,7 @@ fn live_turn(turn: &Turn) -> DeskLiveTurn {
         step: turn.now,
         lines: turn.lines.lines.clone(),
         lines_cut: turn.lines.cut,
+        compactions: turn.lines.compactions.clone(),
         mentions: session_chips(&turn.answer),
         missions: mission_mentions(&turn.answer),
     }
@@ -4554,7 +4650,7 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
         let end = |task: &str| {
-            crate::desk::kept_background(&json!({"sessionUpdate": "tool_call",
+            crate::desk::kept_mark(&json!({"sessionUpdate": "tool_call",
                 "toolCallId": format!("bg:{task}"), "title": "", "status": "completed",
                 "_meta": {"hide": {"at_ms": crate::links::now_ms(),
                     "background_end": {"result": "ended", "kind": "command"}}}}))
@@ -4586,6 +4682,62 @@ mod tests {
             })
             .collect();
         assert_eq!(replies, [vec![(7, "bg:b1".to_owned())], vec![]]);
+    }
+
+    /// Where Desk's agent compacted lands beside its reply's lines, never
+    /// among them, whether the record is read while the turn runs or after
+    /// it closed, and once however often it is read; a turn that leaves no
+    /// reply (no words, no command, no call) keeps none (mission-124
+    /// compaction-line).
+    #[test]
+    fn a_compaction_lands_beside_the_reply_s_lines_and_a_turn_without_a_reply_keeps_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, one) = talking(root.path());
+        let mark = |at_ms: u64| {
+            crate::desk::kept_mark(&json!({"sessionUpdate": "tool_call_update",
+                "toolCallId": format!("compaction:{at_ms}"),
+                "_meta": {"hide": {"at_ms": at_ms, "compaction": true}}}))
+            .unwrap()
+        };
+        let now = crate::links::now_ms();
+        said(&mut runtime, one, "Working.");
+        runtime.test_seat_report(SeatReport::Background {
+            tag: one,
+            line: mark(now),
+        });
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: one,
+            outcome: TurnOutcome::Done,
+        });
+        for at_ms in [now, now + 1] {
+            runtime.test_seat_report(SeatReport::Background {
+                tag: one,
+                line: mark(at_ms),
+            });
+        }
+        say(&mut runtime, json!({"text": "and now?"}));
+        let two = sent(&received).tag;
+        runtime.test_seat_report(SeatReport::Background {
+            tag: two,
+            line: mark(now + 2),
+        });
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: two,
+            outcome: TurnOutcome::Done,
+        });
+        let replies: Vec<(usize, Vec<Option<u64>>)> = items(&runtime)
+            .iter()
+            .filter_map(|item| match item {
+                DeskItem::Reply {
+                    lines, compactions, ..
+                } => Some((
+                    lines.len(),
+                    compactions.iter().map(|mark| mark.at_ms).collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, [(0, vec![Some(now), Some(now + 1)])]);
     }
 
     #[test]
@@ -4639,6 +4791,109 @@ mod tests {
             "desk_select",
             json!({"agent": "claude"})
         ));
+    }
+
+    /// A thread whose session was told older instructions than Hide Bot's
+    /// current ones (one kept by an earlier build) has them told again with
+    /// the turn that loads it; a session told the current ones is not, and
+    /// the thread keeps which instructions its session was told.
+    #[test]
+    fn a_session_told_older_instructions_is_told_the_current_ones_when_it_loads() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "one"})));
+        let one = sent(&received);
+        assert_eq!((one.resume.as_deref(), one.retell), (None, false));
+        opened(&mut runtime, AdapterId::CLAUDE);
+        let guide = |runtime: &Runtime| {
+            runtime
+                .desk
+                .threads
+                .line(1)
+                .and_then(|line| line.guide.clone())
+        };
+        // Kept only once the turn that handed them over ended done.
+        assert_eq!(guide(&runtime), None);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: one.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(guide(&runtime), Some(hide_desk::instructions_digest()));
+
+        assert!(say(&mut runtime, json!({"text": "two"})));
+        let two = sent(&received);
+        assert_eq!(
+            (two.resume.as_deref(), two.retell),
+            (Some("claude-session"), false)
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: two.tag,
+            outcome: TurnOutcome::Done,
+        });
+
+        runtime.desk.threads.line_mut(1).unwrap().guide = None;
+        assert!(say(&mut runtime, json!({"text": "three"})));
+        let three = sent(&received);
+        assert_eq!(
+            (three.resume.as_deref(), three.retell),
+            (Some("claude-session"), true)
+        );
+        // A turn that failed handed nothing over: the next one tells again.
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: three.tag,
+            outcome: TurnOutcome::Failed(None),
+        });
+        assert_eq!(guide(&runtime), None);
+        assert!(say(&mut runtime, json!({"text": "four"})));
+        let four = sent(&received);
+        assert!(four.retell);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: four.tag,
+            outcome: TurnOutcome::Done,
+        });
+        // Told: kept, with the same session, whose conversation goes on.
+        assert_eq!(guide(&runtime), Some(hide_desk::instructions_digest()));
+        assert_eq!(
+            runtime
+                .desk
+                .threads
+                .line(1)
+                .and_then(|line| line.session.clone()),
+            Some("claude-session".into())
+        );
+    }
+
+    /// ADR 0068: the seat's process acts as its grant from its bind, so the
+    /// hooks its session start runs before the session opens are answered;
+    /// a process that never opened its session takes the grant with it.
+    #[test]
+    fn a_seat_s_grant_acts_while_its_session_opens_and_not_after_it_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "what runs now?"})));
+        let send = sent(&received);
+        assert!(runtime.test_seat_report(SeatReport::Starting { tag: send.tag }));
+        assert!(runtime.test_seat_report(SeatReport::Bound {
+            tag: send.tag,
+            grant: 41,
+        }));
+        assert!(runtime.desk_authority("test-node", 41).is_ok());
+        assert_eq!(
+            runtime.desk_authority("test-node", 42),
+            Err("desk_not_running".into())
+        );
+
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Failed("the session did not open".into()),
+            turn: send.tag,
+        });
+        assert_eq!(
+            runtime.desk_authority("test-node", 41),
+            Err("desk_not_running".into())
+        );
     }
 
     #[test]
@@ -4795,6 +5050,27 @@ mod tests {
             tag: send.tag,
             text: "it".into(),
         }));
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: send.tag,
+            text: "\n\nThe session id was `agent-56611`; send to it by name.".into(),
+        }));
+        let second = crate::desk::kept_call(
+            &json!({"toolCallId": "t2", "title": "Bash", "kind": "execute", "status": "completed",
+                "rawInput": {"command": "hide letter send agent-56611 --body hi"}}),
+            2,
+        );
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: send.tag,
+            call: second.clone(),
+        }));
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: send.tag,
+            text: "\n\n편지를 보냈어요.".into(),
+        }));
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: send.tag,
+            call: call("failed"),
+        }));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
@@ -4816,10 +5092,7 @@ mod tests {
         else {
             panic!("no reply");
         };
-        assert_eq!(
-            text,
-            "two sessions in @mission(mission-63 결제 흐름 정리 (11-25))."
-        );
+        assert_eq!(text, "편지를 보냈어요.");
         assert_eq!(
             missions,
             &[crate::model::DeskMissionMention {
@@ -4828,19 +5101,41 @@ mod tests {
             }]
         );
         assert!(thought_ms.is_some());
-        let said = text.len();
+        use crate::model::DeskTurnLine;
+        let [
+            DeskTurnLine::Tool {
+                at: 0,
+                call: opened,
+            },
+            DeskTurnLine::Tool { at: 0, call: first },
+            DeskTurnLine::Thought {
+                at: 0,
+                text: thought,
+            },
+            DeskTurnLine::Tool {
+                at: 0,
+                call: interim,
+            },
+            DeskTurnLine::Tool { at: 0, call: last },
+        ] = lines.as_slice()
+        else {
+            panic!("wrong activity order: {lines:?}");
+        };
         assert_eq!(
-            lines,
-            &[
-                crate::model::DeskTurnLine::Tool {
-                    at: said,
-                    call: call("completed")
-                },
-                crate::model::DeskTurnLine::Thought {
-                    at: said,
-                    text: "check it".into()
-                },
-            ]
+            opened["content"]["text"],
+            "two sessions in @mission(mission-63 결제 흐름 정리 (11-25))."
+        );
+        assert_eq!(first, &call("failed"));
+        assert_eq!(thought, "check it");
+        assert_eq!(interim["sessionUpdate"], "agent_message_chunk");
+        assert_eq!(
+            interim["content"]["text"],
+            "The session id was `agent-56611`; send to it by name."
+        );
+        assert_eq!(last, &second);
+        assert_eq!(
+            runtime.desk.verdicts.last().unwrap().text,
+            "편지를 보냈어요."
         );
         assert!(live(&runtime).is_none(), "no turn is written once it ended");
     }
@@ -5720,9 +6015,10 @@ mod tests {
     /// letter-47232: a login file can outlive its sign-in, so Hide AI's
     /// read says signed in while the agent refuses Desk for its sign-in.
     /// Once it refused, the bar says what the refusal said, `로그인 필요`,
-    /// until a session of that agent opens again.
+    /// until a message turn of that agent is answered: a session that opens
+    /// proves nothing, since Claude's adapter opens one signed out.
     #[test]
-    fn an_agent_that_refused_for_its_sign_in_reads_signed_out_until_a_session_opens() {
+    fn an_agent_that_refused_for_its_sign_in_reads_signed_out_until_a_turn_is_answered() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         runtime.ingest_background_ai(read(&[("codex", "ready", true)]));
@@ -5748,8 +6044,13 @@ mod tests {
         });
         assert_eq!(word(&runtime), Some(false));
         say(&mut runtime, json!({"text": "after codex login"}));
-        sent(&received);
+        let second = sent(&received);
         opened(&mut runtime, AdapterId::CODEX);
+        assert_eq!(word(&runtime), Some(false));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: second.tag,
+            outcome: TurnOutcome::Done,
+        });
         assert_eq!(word(&runtime), Some(true));
     }
 

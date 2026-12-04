@@ -8,6 +8,8 @@ export type Presence = {
   needs?: number;
   working?: number;
   lastSeen: number | null;
+  /** The name its last hello gave it (`mac_name`), which the phone keeps in place of the one it saved. */
+  name?: string;
   protocolMismatch?: number;
   revoked?: boolean;
   /** Its last list's groups for the gathered view (`gather.ts`); absent until a list arrived and once the socket closed. */
@@ -39,6 +41,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
   let socket: RelaySocket | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastSeen = host.lastSeen;
+  let name: string | undefined;
   let attempt = 0;
   const clear = () => { if (timer) clearTimeout(timer); timer = null; };
   const open = () => {
@@ -56,7 +59,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let ownGroups: OwnGroups | undefined;
     let ownKnown: OwnKnown = {};
     let noticeStanding: NoticeStanding | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(botAsks ? { botAsks } : {}), ...(ownGroups ? { ownGroups } : {}), ownKnown, ...(noticeStanding ? { noticeStanding } : {}) });
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(botAsks ? { botAsks } : {}), ...(ownGroups ? { ownGroups } : {}), ownKnown, ...(noticeStanding ? { noticeStanding } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -64,7 +67,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
       heard = Date.now();
       try {
         const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.type === "hello") { attempt = 0; lastSeen = Date.now(); changed({ online: true, lastSeen }); }
+        if (frame.type === "hello") { attempt = 0; lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
         if (frame.type === "agents") {
           listed = {
             needs: frame.groups.find((g) => g.group === "needs_you")?.count ?? 0,
@@ -109,7 +112,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     timer = setTimeout(health, 10_000);
     ws.onclose = () => {
       clear(); socket = null;
-      changed({ online: false, lastSeen, protocolMismatch, ...(revoked ? { revoked } : {}) });
+      changed({ online: false, lastSeen, ...(name ? { name } : {}), protocolMismatch, ...(revoked ? { revoked } : {}) });
       if (!ended && !denied) timer = setTimeout(open, Math.min(10_000, 1000 * 2 ** Math.min(attempt++, 4)) * (0.75 + Math.random() * 0.5));
     };
   };

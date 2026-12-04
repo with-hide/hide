@@ -628,6 +628,18 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     let renderers = Arc::new(AtomicUsize::new(0));
     let start_demand = Arc::new(demand::ObservationDemand::default());
     let desktop_notices = Arc::new(desktop_notices::DesktopNotices::new());
+    // What this machine calls itself to the machines it pairs with and to
+    // its phones: a Mac's computer name, read through a program, so off
+    // the runtime.
+    let machine_name = tokio::task::spawn_blocking(|| {
+        hide_platform::host::computer_name()
+            .ok()
+            .as_deref()
+            .and_then(hide_peer::link::clean_name)
+    })
+    .await
+    .ok()
+    .flatten();
     seat.starting("core.mobile");
     let mobile = mobile::Mobile::start(mobile::Config {
         state_dir: env.state_dir.clone(),
@@ -641,7 +653,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
             &env.home,
             env.search_path.clone(),
         ),
-        host_name: host_name(),
+        host_name: machine_name.clone(),
         core: Arc::clone(&core),
         input_gate: core.input_gate()?,
         start_demand: Arc::clone(&start_demand),
@@ -659,17 +671,6 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         command_folder: env.host_cli_dir.clone(),
         hide: None,
     };
-    // What this machine calls itself to the machines it pairs with: a
-    // Mac's computer name, read through a program, so off the runtime.
-    let machine_name = tokio::task::spawn_blocking(|| {
-        hide_platform::host::computer_name()
-            .ok()
-            .as_deref()
-            .and_then(hide_peer::link::clean_name)
-    })
-    .await
-    .ok()
-    .flatten();
     let peers = peer_host::PeerHost::new(
         peer_host::Settings::of(
             &env,

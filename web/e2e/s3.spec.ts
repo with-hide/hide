@@ -186,14 +186,14 @@ function close(fixture: Fixture): void {
 
 test.describe.configure({ timeout: 90_000 });
 
-test("Explorer opens HTML as a browser page and keeps source editing explicit", async ({ page }) => {
+test("Explorer opens HTML as its page and Open source turns that one tab into its text", async ({ page }) => {
   const names = ["리포트 1.html", "report.HTM", "report.xhtml"];
   const fixture = await openCheckout(page, undefined, Object.fromEntries(names.map((name) => [
     name, '<!doctype html><meta charset="utf-8"><title>Report</title><h1>리포트</h1>',
   ])));
   const { repo, sent, lastSent } = fixture;
+  const pages = page.locator('[role="tab"][data-display][data-tab-kind="browser"]');
   try {
-    const filesBefore = sent.get("file_open") ?? 0;
     for (const [index, name] of names.entries()) {
       const row = page.locator(`[data-explorer-row="${repo}/${name}"]`);
       if (index === 0) await row.click();
@@ -205,15 +205,23 @@ test("Explorer opens HTML as a browser page and keeps source editing explicit", 
         await expect(page.locator('[data-explorer-tree] [aria-selected="true"]')).toHaveAttribute("data-explorer-row", `${repo}/${name}`);
         await page.locator("[data-explorer-tree]").press("Enter");
       }
-      await expect.poll(() => lastSent.get("browser_open")?.url).toBe(new URL(`file://${repo}/${name}`).href);
+      // Every open of a file is the one file_open; the core opens an HTML
+      // file as its page (`page_of_file`).
+      await expect.poll(() => lastSent.get("file_open")?.path).toBe(`${repo}/${name}`);
+      expect(lastSent.get("file_open")?.source).toBeUndefined();
+      await expect(pages).toHaveCount(index + 1);
       await expect(page.locator('[data-browser-display]').last()).toBeVisible();
-      expect(sent.get("file_open") ?? 0).toBe(filesBefore);
     }
+    expect(sent.get("browser_open") ?? 0).toBe(0);
     const html = page.locator(`[data-explorer-row="${repo}/${names[0]}"]`);
     await html.click({ button: "right" });
     await page.locator('[data-explorer-menu] [data-menu-item="open-source"]').click();
     await expect(page.locator('[data-editor-codemirror] .cm-content')).toContainText("<h1>리포트</h1>");
-    expect(lastSent.get("file_open")).toMatchObject({ path: `${repo}/${names[0]}`, preview: false });
+    expect(lastSent.get("file_open")).toMatchObject({ path: `${repo}/${names[0]}`, preview: false, source: true });
+    // One tab per file: its page turned into its source in place.
+    await expect(pages).toHaveCount(names.length - 1);
+    await expect(page.locator(`[role="tab"][data-display][data-tab-kind="file"][aria-label*="${names[0]}"]`)).toHaveCount(1);
+    await expect(page.locator(`[role="tab"][data-display][aria-label*="${names[0]}"]`)).toHaveCount(1);
     await screenshot(page, "explorer-html-source");
   } finally {
     close(fixture);
@@ -939,7 +947,7 @@ test("Markdown opens in Live and toggles to source", async ({ page }) => {
   try {
     await page.locator(`[data-explorer-row="${repo}/notes.md"]`).click();
     const content = page.locator('[data-editor-codemirror] .cm-content');
-    await expect(page.locator('[data-markdown-mode="live"]')).toBeVisible();
+    await expect(page.locator('[data-document-form="formatted"]')).toBeVisible();
     // The caret opens at the top; move it to the end so the first block is
     // not the touched one and its markup is hidden (B6).
     await content.click();
@@ -961,16 +969,16 @@ test("Markdown opens in Live and toggles to source", async ({ page }) => {
 
     // Live hides markup from the DOM, not from the document: Source mode
     // shows the source again, unchanged.
-    await page.locator('[data-markdown-mode="live"]').click();
+    await page.locator('[data-document-form="formatted"]').click();
     await expect.poll(() => sent.get("file_view")).toBe(1);
-    await expect(page.locator('[data-markdown-mode="source"]')).toBeVisible();
+    await expect(page.locator('[data-document-form="source"]')).toBeVisible();
     await expect(page.locator(".cm-md-heading-1")).toHaveCount(0);
     await expect(page.locator(".cm-md-bullet")).toHaveCount(0);
     await expect(content).toContainText("# Title");
     await expect(content).toContainText("[text](https://example.com)");
 
     // Back to Live is one more file_view.
-    await page.locator('[data-markdown-mode="source"]').click();
+    await page.locator('[data-document-form="source"]').click();
     await expect.poll(() => sent.get("file_view")).toBe(2);
     await expect(page.locator(".cm-md-heading-1")).toHaveCount(1);
   } finally {
@@ -983,7 +991,7 @@ test("Markdown Live draws frontmatter in its own scrolling pane", async ({ page 
   const { repo, lastSent } = fixture;
   try {
     await page.locator(`[data-explorer-row="${repo}/post.md"]`).click();
-    await expect(page.locator('[data-markdown-mode="live"]')).toBeVisible();
+    await expect(page.locator('[data-document-form="formatted"]')).toBeVisible();
     const pane = page.locator("[data-editor-frontmatter]");
     const body = page.locator("[data-editor-body] .cm-content");
     // The pane draws the block as properties: each key beside its value, the
@@ -1019,12 +1027,12 @@ test("Markdown Live draws frontmatter in its own scrolling pane", async ({ page 
     expect(draft).toContain("# Body");
 
     // Source mode is unchanged: one buffer, the block inline (D-11).
-    await page.locator('[data-markdown-mode="live"]').click();
+    await page.locator('[data-document-form="formatted"]').click();
     await expect(page.locator("[data-editor-frontmatter]")).toHaveCount(0);
     await expect(page.locator("[data-editor-codemirror] .cm-content")).toContainText("title: Post");
 
     // And Live brings the pane back.
-    await page.locator('[data-markdown-mode="source"]').click();
+    await page.locator('[data-document-form="source"]').click();
     await expect(page.locator("[data-editor-frontmatter]")).toBeVisible();
     await expect(page.locator("[data-editor-body] .cm-content")).not.toContainText("title: Post");
   } finally {

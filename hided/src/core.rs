@@ -2675,12 +2675,26 @@ fn owner_loop(
                 brief,
                 reply,
             } => {
+                // A Hide Bot seat's hooks are answered for its bot's working
+                // project, as a pane's are for its checkout (ADR 0068); a
+                // seat with none gets no Memory and no project sessions.
                 let give = asks.and_then(|(pane, session)| {
                     core.asks_give_scope(&context.device_id, &pane, &session)
                 });
-                let brief =
-                    brief.and_then(|(pane, session)| core.brief_scope(&context, &pane, &session));
-                let _ = reply.send((core.memory_scope(&context, &pane), give, brief));
+                let context = match hide_core::workspace_control::Caller::parse(&pane) {
+                    hide_core::workspace_control::Caller::Desk { grant } => {
+                        core.desk_seat_context(grant)
+                    }
+                    _ => Some(context),
+                };
+                let brief = context.as_ref().and_then(|context| {
+                    brief.and_then(|(pane, session)| core.brief_scope(context, &pane, &session))
+                });
+                let scope = match &context {
+                    Some(context) => core.memory_scope(context, &pane),
+                    None => Err("project_unresolved"),
+                };
+                let _ = reply.send((scope, give, brief));
             }
             Command::FoldAsk {
                 device_id,

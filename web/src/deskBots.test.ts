@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, filterChoices, roomRows } from "./deskBots";
+import { botDraft, botEditOf, botTiles, filterChoices, handingCard, roomRows } from "./deskBots";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
-import type { DeskBot, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskJob, DeskThreadRow } from "./snapshot";
 
 const row = (number: number, bot: string | undefined, projects: { id: string; label: string }[] = []) => ({ number, bot, projects }) as unknown as DeskThreadRow;
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
@@ -62,5 +62,43 @@ describe("a bot's settings as a save sends them", () => {
     expect(botEditOf(BOT, { ...draft, name: "배포" }, null)).toEqual({ name: "배포" });
     expect(botEditOf(BOT, { ...draft, look: { animal: "cat", color: "teal" }, photo: { kind: "none" } }, null)).toEqual({ look: { animal: "cat", color: "teal" } });
     expect(botEditOf(BOT, { ...draft, look: null, photo: { kind: "none" } }, null)).toEqual({ look: null });
+  });
+});
+
+describe("the bot that handed a session its task", () => {
+  const card = (pane: string, bot: string | null, thread: number | null = null) => ({ id: `job-${pane}`, pane_id: pane, bot, thread }) as unknown as DeskJob;
+  const jobs = (one: DeskJob[], named: DeskJob[] = []) => ({ jobs: one, named });
+  it("is named by the session's card, the snapshot's before its thread page's, else by its thread's row, and by nothing else", () => {
+    const thread = { cards: [card("p1", "b2"), card("p2", "b3")], row: row(9, "b4") };
+    expect(handingCard("p1", jobs([card("p1", "b1")]), thread)?.bot).toBe("b1");
+    // Past the snapshot's newest cards, the thread page still carries it; an ended session's tab reads its thread's row.
+    expect(handingCard("p2", jobs([]), thread)?.bot).toBe("b3");
+    expect(handingCard("p3", jobs([]), thread)?.bot).toBe("b4");
+    // Outside any thread, a session no card names was handed by no bot this window can name.
+    expect(handingCard("p3", jobs([card("p1", "b1")]), null)).toBeNull();
+    expect(handingCard(null, jobs([card("p1", "b1")]), thread)).toBeNull();
+  });
+
+  it("past every cap and outside its thread, is the open session's card when the core names the thread that started it, never an ordinary session's", () => {
+    // The core reads the thread from its line for the open conversation's session, past the cards and the thread rows.
+    expect(handingCard("p4", jobs([card("p1", "b1")], [card("p4", "b4", 9)]), null)?.bot).toBe("b4");
+    // A thread of Hide's own bot names no bot id: the default bot's.
+    expect(handingCard("p4", jobs([], [card("p4", null, 9)]), null)).toEqual(expect.objectContaining({ bot: null, thread: 9 }));
+    // An ordinary session's card names no thread: no bot, never Hide's by default.
+    expect(handingCard("p5", jobs([], [card("p5", null)]), null)).toBeNull();
+  });
+});
+
+// Operator 2026-12-04: a tile's working dot is a thread that thinks or has a session at work, never a wait for a
+// seat, which the bot's `counts.active` counts too.
+describe("a bot's tile", () => {
+  const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
+  const marked = (number: number, bot: string | undefined, mark: DeskThreadRow["mark"]) => ({ number, bot, mark }) as unknown as DeskThreadRow;
+  const entry = (bot: string) => ({ bot, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false });
+
+  it("works only while a thread of it wears the core's working mark, one older than the listed rows too", () => {
+    const section = { bots: bots.map((bot) => entry(bot.id)), rows: [marked(3, undefined, "going"), marked(4, "b1", "waiting"), marked(5, "b2", "quiet")], live_rows: [marked(1, "b2", "going")] };
+    expect(botTiles(bots, section).map((tile) => [tile.bot.id, tile.working])).toEqual([["hide", true], ["b1", false], ["b2", true]]);
+    expect(botTiles(bots, null).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
   });
 });
