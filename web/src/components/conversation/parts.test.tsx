@@ -93,10 +93,10 @@ it("draws a letter's band by its arrow, name, kind and first line, opens the who
   // A screen's own word stands at the band's end, before the chevron.
   const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
   expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
-  // A reply whose letter the record does not hold names no one.
+  // A reply whose addressee Hide cannot name says so, never leaving the slot empty (operator 2026-12-04).
   const nameless = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={toggle} />);
-  expect(nameless.querySelector("[data-letter-peer]")).toBeNull();
-  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→Reply1) 지웠어요");
+  expect(nameless.querySelector("[data-letter-peer]")?.textContent).toBe("someone");
+  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→someoneReply1) 지웠어요");
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {

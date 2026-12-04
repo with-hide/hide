@@ -21,8 +21,8 @@ export const LETTER_KIND_WORD = {
 
 /**
  * A letter's band: → when this session sent it, ← when it received it, then the other session's name (`name`, the
- * screen's own chip, or the name the record wrote; none for a reply whose letter the record does not hold, and none
- * when `name` is `false`, the screen's word that the message the band stands in is already its sender's, so the
+ * screen's own chip, else the name the record wrote, else `누군가` for a letter whose other side Hide cannot name, never
+ * an empty slot; none when `name` is `false`, the screen's word that the message the band stands in is already its sender's, so the
  * writer is not read twice; operator 2026-12-04), the kind's word (요청, 답장, 보고, 진행, 막힘; 편지 for one with no
  * kind), its first line while folded, and a chevron. Open, the band holds the whole letter under its head, words a
  * reader can select. The band spans the column it stands in: a message's body column on the desktop, from the words'
@@ -32,7 +32,7 @@ export const LETTER_KIND_WORD = {
 export function LetterBand({ letter, open, onToggle, name, trail, className }: { letter: Letter; open: boolean; onToggle: () => void; name?: ReactNode | false; trail?: ReactNode; className?: string }) {
   const { t } = useInterfaceTranslation();
   const peer = letter.peer?.name ?? t("conversation.letter.someone");
-  const shown = name === false ? null : name ?? letter.peer?.name ?? null;
+  const shown = name === false ? null : (name ?? peer);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
     <div className={cn("relative bg-terminal-letter-band px-md py-xs text-body text-terminal-letter-text", className)} data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>

@@ -161,7 +161,8 @@ function conductorPage(now: number, mission: string): ThreadPage {
  * a request sent and its reply received as bands, the session's own reply to a letter it was sent, and the agent's
  * question with the operator's answer under it, then Hide's line for a delegated session that ended without a word. A
  * delivered letter is its body alone, as the reader sends it with the envelope's header taken off; the reply's
- * addressee is the one its answer named, as the core hands it in `to`.
+ * addressee is the one its answer named, or the letter it sent while the ledger keeps it, as the core hands it in `to`;
+ * one it cannot name reads as someone.
  */
 function rowsPage(): ThreadPage {
   const letter = (text: string, from: string, kind: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind } } });
@@ -178,6 +179,7 @@ function rowsPage(): ThreadPage {
       letter("1) 이후로 지우기 코드가 든 테스트는 HOME=$(mktemp -d)로만 돌렸어요.\n2) 실행 부분 맨 앞에도 같은 확인을 넣었어요.", "1a-desk-room", "reply"),
       said("작업자의 기록을 받았고, 제가 코드를 직접 확인했어요."),
       shell("r1", "hide letter reply letter-41 --intent plan:thanks --body '확인했어요. 고마워요.'", "completed"),
+      shell("r2", "hide letter reply letter-12 --intent plan:old --body '지난주 건도 반영했어요.' | head -c 20", "completed"),
       { sessionUpdate: "tool_call", toolCallId: "q1", kind: "other", title: "AskUserQuestion", status: "completed", _meta: { hide: { question: [{ text: "계획 문서를 어디에 둘까요?", choices: ["presentation/", "프로젝트 맨 위"] }] } } },
       { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["presentation/"] } } },
       said("presentation/ 에 두었어요."),
@@ -187,6 +189,8 @@ function rowsPage(): ThreadPage {
     parts: {
       l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
       r1: { kind: "letter", to: "agent-1a", body: "확인했어요. 고마워요.", letter_kind: "reply", reply_to: "letter-41" },
+      // A reply whose answer was cut and whose letter the ledger no longer keeps: Hide cannot name its addressee.
+      r2: { kind: "letter", to: null, body: "지난주 건도 반영했어요.", letter_kind: "reply", reply_to: "letter-12" },
     },
     sessions: { "agent-1a": { pane_id: "w1:1a", machine: "mac" }, "1a-desk-room": { pane_id: "w1:1a", machine: "mac" } },
   };
