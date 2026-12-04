@@ -1056,6 +1056,27 @@
       "additionalProperties": false,
       "properties": { "link_open": { "$ref": "#/$defs/linkOpen" } }
     },
+    "htmlForm": {
+      "description": "What a View of an HTML file shows: its page or its source text.",
+      "type": "string",
+      "enum": ["page", "source"]
+    },
+    "viewShowAsPayload": {
+      "description": "Payload of view_show_as. The View display_id of workspace, which shows a checkout's HTML file as its page or its source, turns into the other form in place: the same tab, where it stands. A source with unsaved work does not turn into its page.",
+      "type": "object",
+      "required": ["workspace", "display_id", "form"],
+      "additionalProperties": false,
+      "properties": {
+        "workspace": {
+          "type": "object",
+          "required": ["device_id", "path"],
+          "additionalProperties": false,
+          "properties": { "device_id": { "type": "string" }, "path": { "type": "string" } }
+        },
+        "display_id": { "type": "string" },
+        "form": { "$ref": "#/$defs/htmlForm" }
+      }
+    },
     "accessMode": {
       "description": "What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.",
       "oneOf": [

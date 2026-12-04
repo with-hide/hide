@@ -480,6 +480,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("view_comment", Window),
     ("view_feedback_send", Window),
     ("view_layout", Screen),
+    ("view_show_as", Screen),
     ("wake_sleeping_session", Screen),
     // Whether a window holds the keyboard, and what it draws: a window of
     // this machine's for this machine's windows, another machine's view for

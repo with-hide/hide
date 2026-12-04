@@ -11,7 +11,7 @@ import { findArea as findAgentArea, activeDisplay as activeAgentDisplay, adjacen
 // the same code against the same snapshot. Each action is one core event
 // (dispatch is fire-and-forget; a sequence would arrive as several frames).
 
-import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, LinkOpenSetPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
+import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, HtmlForm, LinkOpenSetPayload, ViewShowAsPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
 import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import type { InterfaceLanguage } from "./i18n/locale";
@@ -90,8 +90,7 @@ import {
   type SignInReply,
   type QueueAction,
 } from "./snapshot";
-import { isHtmlFile } from "./address";
-import { fileUrl, focusBrowserDisplay } from "./browserViews";
+import { focusBrowserDisplay } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
 import { paneContext, terminalPathOwner, type FoundPath } from "./terminalLinkProvider";
 import { clickAsksSystem, linkWhere, type LinkPlace, type LinkPressed, type LinkWhere } from "./linkOpen";
@@ -971,7 +970,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * `beside` asks for a pinned display in the area next to the active one,
    * or a new area to its right (S7 B4); the core places it.
    */
-  const openInFront = (path: string, preview: boolean, what: string, beside = false) => {
+  /** `source` asks for an HTML file's text; any other open of one is its page, which the core decides (`view_layout::page_of_file`). */
+  const openInFront = (path: string, preview: boolean, what: string, beside = false, source = false) => {
     const here = explorerHere();
     if (!here) return diagnostic(`${what}: no focused checkout`);
     revealAncestors(path);
@@ -985,6 +985,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         checkout_id: here.checkout.id,
         preview: beside ? false : preview,
         ...(beside ? { beside: true } : {}),
+        ...(source ? { source: true } : {}),
         ...deviceField(here.device, localDeviceId(rest())),
       },
     });
@@ -1011,22 +1012,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     return requestId;
   };
 
-  /**
-   * An HTML file of a checkout as a page View (docs/ARCHITECTURE.md, A
-   * clicked path is one event): one `browser_open` of its `file:` address,
-   * in `here`, a Workspace in front that is not the file's own, else in its
-   * own checkout (`own`), brought forward. The one place an HTML file opens
-   * as a page: a terminal's link, a file a session named and the
-   * Explorer's Open in browser all come here.
-   */
-  const openHtmlPage = (path: string, own: ViewWorkspace, here: ViewWorkspace | null, opener: { opener_pane?: string }) => {
-    const request_id = followBrowserOpen(here ?? own);
-    dispatch({
-      schema_version: 2,
-      kind: "browser_open",
-      payload: here ? { url: fileUrl(path), workspace: here, request_id, ...opener } : { url: fileUrl(path), workspace: own, reveal: true, request_id, ...opener },
-    });
-  };
 
   /**
    * The View areas the operator acted on (contract 4.1): the frame the page
@@ -4618,14 +4603,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openCheckoutPath(owner: { checkout: Checkout; path: string; deviceId: string }, kind: "file" | "directory", line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane: string | undefined, lineKeys: string[]) {
       const { path, deviceId } = owner;
-      const page = kind === "file" && isHtmlFile(path) && mode === "auto";
-      if (kind === "file" && line !== null && !page) requestLine(lineKeys, line, column);
+      // An HTML file opens as its page unless its source was asked for; the core decides, and its source opens at this line.
+      if (kind === "file" && line !== null) requestLine(lineKeys, line, column);
       if (where.to === "desk" && kind === "file") return this.deskOpen({ kind: "file", device_id: deviceId, root: owner.checkout.path, path }, mode === "source" ? { source: true } : {});
       // The pane's agent opens what lands in View (PRD view-opener-feedback D-02).
-      const opener = openerPane ? { opener_pane: openerPane } : {};
+      const opener = { ...(openerPane ? { opener_pane: openerPane } : {}), ...(mode === "source" ? { source: true } : {}) };
       const front = where.to === "workspace" ? where.workspace : null;
       const here = kind === "file" && front?.device_id === deviceId && front.path !== owner.checkout.path ? front : null;
-      if (page) return openHtmlPage(path, { device_id: deviceId, path: owner.checkout.path }, here, opener);
       if (kind === "file") followOpen(path, "file", null, here ?? { device_id: deviceId, path: owner.checkout.path });
       // A node's own checkout is its machine's path: hided leaves it to that node's helper, not the core's roots.
       const device = deviceField(deviceId, localDeviceId(rest()));
@@ -4644,14 +4628,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
 
-    /** A single click opens the active area's preview slot; a double click pins it. */
-    openFile(path: string, preview: boolean) {
-      openInFront(path, preview, "file_open");
+    /**
+     * A single click opens the active area's preview slot; a double click
+     * pins it. An HTML file opens as its page unless `source` asks for its text.
+     */
+    openFile(path: string, preview: boolean, source = false) {
+      openInFront(path, preview, "file_open", false, source);
     },
 
-    /** "Open to the side" (S7 B4): a second, pinned display in the next area. */
+    /** "Open to the side" (S7 B4): a second, pinned display in the next area, an HTML file as its source. */
     openFileBeside(path: string) {
-      openInFront(path, false, "file_open", true);
+      openInFront(path, false, "file_open", true, true);
+    },
+
+    /** The View `displayId` of an HTML file turns into its page or its source in place (`view_show_as`). */
+    showViewAs(workspace: ViewWorkspace, displayId: string, form: HtmlForm) {
+      dispatch({ schema_version: 2, kind: "view_show_as", payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, form } satisfies ViewShowAsPayload });
     },
 
     /**
@@ -4842,13 +4834,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** Explorer "Open in Browser" on an HTML file of this machine's checkout. */
-    openInBrowser(path: string) {
-      const target = frontViewWorkspace();
-      if (!target) return diagnostic("browser_open: no Workspace in front");
-      const here = { device_id: target.device_id, path: target.path };
-      openHtmlPage(path, here, here, {});
-    },
-
     /**
      * One change to the operator's comments on a View (PRD
      * view-opener-feedback): add, edit, delete, undo or relocate. An image

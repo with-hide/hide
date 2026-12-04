@@ -574,6 +574,7 @@ fn file_open_reads_outside_the_runtime_then_places_once_in_the_callers_workspace
     let before = runtime.snapshot.navigator.focused_workspace_id.clone();
     let action = Action::OpenFile {
         path: path.to_string_lossy().into_owned(),
+        source: false,
     };
     let id = action_id("file-open");
     let ActionPreparation::Read(source) = runtime
@@ -627,6 +628,7 @@ fn a_file_open_in_a_checkout_whose_folder_is_gone_says_the_folder_was_not_found(
         .context;
     let action = Action::OpenFile {
         path: "/checkouts/b/README.md".to_owned(),
+        source: false,
     };
     let refused = runtime
         .workspace_control_prepare_action(
@@ -1530,6 +1532,7 @@ fn an_open_of_another_checkouts_file_reads_there_and_lands_with_the_caller() {
         "file",
         Action::OpenFile {
             path: report_wire.clone(),
+            source: false,
         },
     )
     .unwrap();

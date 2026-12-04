@@ -315,6 +315,8 @@ impl Runtime {
         if let Caller::Desk { grant } = Caller::parse(pane_id) {
             return self.desk_prepare_open(device_id, grant, expected, request_id, action);
         }
+        let opened = action.clone().opened();
+        let action = &opened;
         let preparation =
             self.prepare_view_action(device_id, pane_id, expected, request_id, action)?;
         if keeps_receipt(action)
@@ -467,6 +469,7 @@ impl Runtime {
             return self
                 .desk_commit_open(device_id, grant, expected, request_id, &action, material);
         }
+        let action = action.opened();
         let (context, cached) =
             self.check_action_request(device_id, pane_id, expected, request_id, &action)?;
         if let Some(cached) = cached {

@@ -151,8 +151,9 @@ fn a_file_desk_opens_is_on_desks_desk_in_front_and_in_no_workspace_view() {
 }
 
 // An HTML file Desk opens is its page, as a terminal's click on it opens one
-// (operator decision 2026-12-02, mission-123 conv-marks): a page of Desk's
-// desk at the file's `file:` address, loading from the file's checkout.
+// (operator decisions 2026-12-02, mission-123 conv-marks, and 2026-12-04, an
+// HTML file opens as its page everywhere): a page of Desk's desk at the
+// file's `file:` address, loading from the file's checkout.
 #[test]
 fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout() {
     use crate::view_layout::DisplayKind;
@@ -166,7 +167,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "workspace:other",
         &other_checkout,
         &file,
-        serde_json::json!({"kind": "page", "request_id": "page-1"}),
+        serde_json::json!({"kind": "file"}),
     );
 
     assert_eq!(runtime.snapshot.status.last_error, None);
@@ -194,9 +195,6 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "it loads from the file's checkout"
     );
     assert_eq!(desk_front(&runtime), *id);
-    let receipt = open_receipt(&runtime, "page-1").expect("its receipt");
-    assert!(receipt.ok);
-    assert_eq!(receipt.display_id.as_deref(), Some(id.as_str()));
     assert!(
         open_tab(&runtime, &file).is_none(),
         "no document is read for it"
@@ -208,7 +206,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "workspace:other",
         &other_checkout,
         &file,
-        serde_json::json!({"kind": "page"}),
+        serde_json::json!({"kind": "file"}),
     );
     let count = runtime
         .desk_views()
@@ -224,20 +222,18 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "workspace:other",
         "checkout:gone",
         &file,
-        serde_json::json!({"kind": "page", "request_id": "page-2"}),
+        serde_json::json!({"kind": "file"}),
     );
     assert_eq!(
         error_kind(&runtime).as_deref(),
         Some("file.invalid_context")
     );
-    assert!(!open_receipt(&runtime, "page-2").expect("its receipt").ok);
 
     // hided checked the path only for an event naming this machine: one that
     // names another machine for a checkout of this one, or a path that is not
     // absolute, opens no page.
     let other_file = other.join("다른 목업.html");
-    let spoofed =
-        serde_json::json!({"kind": "page", "device_id": "another-machine", "request_id": "page-3"});
+    let spoofed = serde_json::json!({"kind": "file", "device_id": "another-machine"});
     open_on_desk_as(
         &mut runtime,
         "workspace:other",
@@ -245,8 +241,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         &other_file,
         spoofed,
     );
-    let relative =
-        serde_json::json!({"kind": "page", "path": "목업 1.html", "request_id": "page-4"});
+    let relative = serde_json::json!({"kind": "file", "path": "목업 1.html"});
     open_on_desk_as(
         &mut runtime,
         "workspace:other",
@@ -254,12 +249,6 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         &file,
         relative,
     );
-    for request in ["page-3", "page-4"] {
-        assert!(
-            !open_receipt(&runtime, request).expect("its receipt").ok,
-            "{request}"
-        );
-    }
     let urls: Vec<_> = runtime
         .desk_views()
         .unwrap()
@@ -269,7 +258,8 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
     assert_eq!(urls, std::slice::from_ref(&url), "no page beside the first");
     // Naming this machine is the same as naming none.
     let node = runtime.node.as_str().to_owned();
-    let named = serde_json::json!({"kind": "page", "device_id": node, "request_id": "page-5"});
+    let named = serde_json::json!({"kind": "file", "device_id": node});
+    std::fs::write(&other_file, "<title>다른</title>\n").expect("fixture");
     open_on_desk_as(
         &mut runtime,
         "workspace:other",
@@ -277,7 +267,13 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         &other_file,
         named,
     );
-    assert!(open_receipt(&runtime, "page-5").expect("its receipt").ok);
+    let pages = runtime
+        .desk_views()
+        .unwrap()
+        .displays()
+        .filter(|display| display.kind == DisplayKind::Browser)
+        .count();
+    assert_eq!(pages, 2, "a page of the second file");
 }
 
 #[test]
@@ -579,6 +575,7 @@ pub(super) fn agent_open(
         id,
         Action::OpenFile {
             path: path.to_string_lossy().into_owned(),
+            source: false,
         },
     )
 }

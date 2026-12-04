@@ -156,6 +156,7 @@ pub(crate) use status_cells::{
     StatusRing, child_subject as status_subject_child, letter_subject as status_subject_letter,
     recipient_key as status_recipient, render as status_text, with_status,
 };
+mod html_views;
 mod unreadable_letters;
 mod unseen_views;
 pub(crate) mod usage_ledger;

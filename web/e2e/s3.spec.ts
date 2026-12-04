@@ -939,7 +939,7 @@ test("Markdown opens in Live and toggles to source", async ({ page }) => {
   try {
     await page.locator(`[data-explorer-row="${repo}/notes.md"]`).click();
     const content = page.locator('[data-editor-codemirror] .cm-content');
-    await expect(page.locator('[data-markdown-mode="live"]')).toBeVisible();
+    await expect(page.locator('[data-document-form="formatted"]')).toBeVisible();
     // The caret opens at the top; move it to the end so the first block is
     // not the touched one and its markup is hidden (B6).
     await content.click();
@@ -961,16 +961,16 @@ test("Markdown opens in Live and toggles to source", async ({ page }) => {
 
     // Live hides markup from the DOM, not from the document: Source mode
     // shows the source again, unchanged.
-    await page.locator('[data-markdown-mode="live"]').click();
+    await page.locator('[data-document-form="formatted"]').click();
     await expect.poll(() => sent.get("file_view")).toBe(1);
-    await expect(page.locator('[data-markdown-mode="source"]')).toBeVisible();
+    await expect(page.locator('[data-document-form="source"]')).toBeVisible();
     await expect(page.locator(".cm-md-heading-1")).toHaveCount(0);
     await expect(page.locator(".cm-md-bullet")).toHaveCount(0);
     await expect(content).toContainText("# Title");
     await expect(content).toContainText("[text](https://example.com)");
 
     // Back to Live is one more file_view.
-    await page.locator('[data-markdown-mode="source"]').click();
+    await page.locator('[data-document-form="source"]').click();
     await expect.poll(() => sent.get("file_view")).toBe(2);
     await expect(page.locator(".cm-md-heading-1")).toHaveCount(1);
   } finally {
@@ -983,7 +983,7 @@ test("Markdown Live draws frontmatter in its own scrolling pane", async ({ page 
   const { repo, lastSent } = fixture;
   try {
     await page.locator(`[data-explorer-row="${repo}/post.md"]`).click();
-    await expect(page.locator('[data-markdown-mode="live"]')).toBeVisible();
+    await expect(page.locator('[data-document-form="formatted"]')).toBeVisible();
     const pane = page.locator("[data-editor-frontmatter]");
     const body = page.locator("[data-editor-body] .cm-content");
     // The pane draws the block as properties: each key beside its value, the
@@ -1019,12 +1019,12 @@ test("Markdown Live draws frontmatter in its own scrolling pane", async ({ page 
     expect(draft).toContain("# Body");
 
     // Source mode is unchanged: one buffer, the block inline (D-11).
-    await page.locator('[data-markdown-mode="live"]').click();
+    await page.locator('[data-document-form="formatted"]').click();
     await expect(page.locator("[data-editor-frontmatter]")).toHaveCount(0);
     await expect(page.locator("[data-editor-codemirror] .cm-content")).toContainText("title: Post");
 
     // And Live brings the pane back.
-    await page.locator('[data-markdown-mode="source"]').click();
+    await page.locator('[data-document-form="source"]').click();
     await expect(page.locator("[data-editor-frontmatter]")).toBeVisible();
     await expect(page.locator("[data-editor-body] .cm-content")).not.toContainText("title: Post");
   } finally {

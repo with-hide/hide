@@ -687,11 +687,9 @@ function useDeskPartActions(actions: Actions, room: RoomActions, scope: Explorer
       openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => openPullRequest(actions, pull.url, `#${pull.number}`),
       followRelation: (_source: string, target: string) => actions.openDeskSession(target),
       openAgent: (pane: string) => actions.openDeskSession(pane),
-      // The Explorer chooses an HTML file's page or its source as the Workspace's does: a row or Open in browser is
-      // the page, Open source or a file it just made the source.
-      openFile: (path: string, preview: boolean) => openExplorerFile(actions, scope, path, { preview, source: true }),
+      // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
+      openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
       openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
-      openInBrowser: (path: string) => openExplorerFile(actions, scope, path, {}),
     };
     return desk;
   }, [actions, room, scope]);

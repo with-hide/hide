@@ -54,7 +54,7 @@ const CHECKOUT_UNAVAILABLE: Refusal = Refusal {
 /// The file `action` opens, or the refusal for any other Workspace action.
 fn file_of(action: &Action) -> Result<&str, Refusal> {
     match action {
-        Action::OpenFile { path } => Ok(path),
+        Action::OpenFile { path, .. } => Ok(path),
         Action::OpenDiff { .. } => Err(DIFF_UNSUPPORTED),
         _ => Err(DESK_REFUSAL),
     }
@@ -187,9 +187,26 @@ impl Runtime {
         }
         // A refusal is the agent's to read, and neither counts as an open nor
         // stands for this request, so asking again once there is room opens.
-        let Some(view) =
+        // An HTML file opens as its page, as the operator's open of it does.
+        let page = matches!(action, Action::OpenFile { source, .. } if crate::view_layout::page_of_file(path, *source).is_some());
+        let view = if page {
+            let origin = crate::view_layout::ViewOrigin {
+                device_id: target.device_id.clone(),
+                path: target.root.clone(),
+            };
+            self.open_file_page(
+                self.desk_key(),
+                path,
+                false,
+                crate::view_feedback::OpenedBy::Operator,
+                Some(origin),
+            )
+            .ok()
+            .map(|(_, view)| view)
+        } else {
             self.desk_open_read_file(&target.workspace_id, &target.checkout_id, material)
-        else {
+        };
+        let Some(view) = view else {
             return Err(Refusal {
                 reason: "desk_open_refused",
                 next_action: "Desk's desk could not take the file (no room, or it could not be read); ask the operator to close a tab, then open it again",
