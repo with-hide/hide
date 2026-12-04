@@ -1,7 +1,7 @@
 // The ⌘K palette as a navigation palette (PRD cmdk-navigation) on an
 // isolated engine and hided: the sidebar's Search icon and ⌘K open the
-// same overlay; on a screen with nothing in front it is the input alone, and a
-// query lists its results under one group per kind with the highlighted row's
+// same overlay; an empty query shows recent visits and commands, and a query
+// lists its results under one group per kind with the highlighted row's
 // detail beside them; an agent row is its mark, its title and its state line
 // under it; ↵ follows the selection across groups; Enter opens the agent;
 // Escape closes and hands focus back; a query with no match says so and, with
@@ -53,22 +53,21 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     // A tree row is one line (agent-hierarchy-screens B14): the label's title says it landed.
     await expect(page.locator(`nav[data-sidebar] [data-pane="${one}"] [data-agent-title]`)).toHaveText("Agent one", { timeout: 20_000 });
 
-    // The sidebar's Search row opens the palette with the query focused. The
-    // page shows Main, which has nothing to relate to, so the palette holds
-    // Recent alone: the checkout the daemon had in front (PRD cmdk-recent B5).
+    // On Main, the sidebar opens Search with a recent checkout and New session.
     const field = page.locator("[data-sidebar-search]");
     await expect(field).toHaveAccessibleName(/^Search\b/);
     await field.click();
     const input = page.locator('[data-palette="Search"] [data-palette-input]');
     await expect(input).toBeFocused();
-    await expect(input).toHaveAttribute("placeholder", "Enter a name or #number");
+    await expect(input).toHaveAttribute("placeholder", "Sessions, bots, threads, branches, #number…");
     await expect(page.locator("[data-palette-esc]")).toHaveText("Esc");
     await expect(page.locator("[data-cmdk]")).toHaveAttribute("data-cmdk", "open");
-    await expect(headings(page)).toHaveText(["Recent"]);
-    await expect(page.locator("[data-palette-row]")).toHaveCount(1);
+    await expect(headings(page)).toHaveText([/^Continue\s*Newest first$/, "Commands"]);
+    const recent = page.locator('[data-palette-group="recent"]');
+    await expect(page.locator('[data-palette-row="command:start-agent"]')).toHaveText(/New session/);
     await screenshot(page, "palette-dark-recent");
 
-    // Typing opens the results: agents first for an agent's name, and the one command ⌘K keeps is not among them.
+    // Typing an agent's name brings the Agents group to the top.
     await page.keyboard.type("Agent");
     await expect(page.locator("[data-cmdk]")).toHaveAttribute("data-cmdk", "open");
     await expect(headings(page).first()).toHaveText("Agents");
@@ -120,10 +119,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await expect.poll(() => sent.get("focus_pane") ?? 0).toBeGreaterThan(focuses);
     expect(last.get("focus_pane")?.pane_id).toBe(two);
 
-    // No match is one line, with no group; this Mac has no GitHub project, so
-    // there is no GitHub search to offer either, and nothing is sent to GitHub.
-    // Opening the agent moved the page to its Workspace, and the palette can
-    // open after that screen does; typing before it holds focus loses keys.
+    // The fixture has no GitHub project, so a query with no match offers no GitHub search.
     await page.keyboard.press(chord("search"));
     await expect(input).toBeFocused();
     await page.keyboard.type("zzzz-no-such-agent");
@@ -135,7 +131,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     expect(sent.get("github_search") ?? 0).toBe(0);
 
     // Light: the same palette on the Light tokens. Opening the agent put its
-    // Workspace on screen, so an empty ⌘K lists what is connected to it.
+    // Workspace on screen, so the session is the newest visit in Continue.
     await page.keyboard.press(chord("settings"));
     await page.locator('[data-settings-tab="general"]').click();
     await page.locator('[data-theme-option="light"]').click();
@@ -143,7 +139,7 @@ test("⌘K lists results by kind with a detail beside them, and the sidebar Sear
     await page.keyboard.press("Escape");
     await field.click();
     await expect(input).toBeFocused();
-    await expect(headings(page)).toHaveText(["Related"]);
+    await expect(recent.locator('[data-palette-row]').first()).toHaveAttribute("data-palette-row", `agent:${two}`);
     await screenshot(page, "palette-light-default");
     // A query the agents match best brings their group first.
     await page.keyboard.type("Agent");
