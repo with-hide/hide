@@ -43,7 +43,7 @@ const room = (page: Page) => page.locator("[data-desk-room]");
 test("개요 lists the session the bot's thread started and the file it opened with its session and time, whose row opens it on the desk and turns it seen, and leaves out a session the operator opened beside it @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { engine, daemon, agent } = await startRooms(page, "desk-glance-list", 1);
+  const { engine, daemon, agent } = await startRooms(page, "desk-glance-list", true);
   try {
     const [other, live] = engine.panes;
     await page.locator('[data-sidebar-bot="hide"]').click();
@@ -114,7 +114,7 @@ test("▯| folds 개요 so Desk's chat takes the room, the core keeps it folded 
 test("an ended session waits behind the 끝남 count and opens in place, a session at work is listed at once @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { engine, daemon } = await startRooms(page, "desk-glance-ended", 1);
+  const { engine, daemon } = await startRooms(page, "desk-glance-ended", true);
   try {
     const [, live] = engine.panes;
     await setAgentState(daemon, live!, "idle");

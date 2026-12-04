@@ -74,10 +74,10 @@ function threadOf(number: number, text: string, reply: string, mentions: unknown
 }
 
 /**
- * Thread 1: the operator's post, and a reply naming `other`, a session the thread did not start; with `threads` 2, a
- * second thread that started nothing.
+ * Thread 1: the operator's post, and a reply naming `other`, a session the thread did not start; with `second`, a
+ * thread 2 that started nothing.
  */
-function threadFiles(other: string, threads: 1 | 2): { index: string; bodies: string[] } {
+function threadFiles(other: string, second: boolean): { index: string; bodies: string[] } {
   const first = threadOf(
     1,
     "1.3.1 릴리스 준비됐어?",
@@ -85,7 +85,7 @@ function threadFiles(other: string, threads: 1 | 2): { index: string; bodies: st
     [{ pane_id: other, name: "Agent one", agent_kind: "claude", mark: null }],
     Array.from({ length: SPAWNS }, (_, at) => ({ intent: intent(at), at_ms: POSTED + at })),
   );
-  const made = threads === 2 ? [first, threadOf(2, "릴리스 노트 초안 봐 줘", "초안은 아직 없어요.", [], [])] : [first];
+  const made = second ? [first, threadOf(2, "릴리스 노트 초안 봐 줘", "초안은 아직 없어요.", [], [])] : [first];
   const index = { schema_version: 1, next_number: made.length + 1, lines: made.map((thread) => thread.line) };
   return { index: JSON.stringify(index), bodies: made.map((thread) => JSON.stringify(thread.body)) };
 }
@@ -94,25 +94,26 @@ export type AgentRunner = Awaited<ReturnType<typeof agentPane>>;
 export type Stack = { page: Page; engine: AgentFixture; daemon: Daemon; agent: AgentRunner | null };
 
 /**
- * Hide Bot on, and with `threads` its thread 1 and spawns, and thread 2 when asked: both shell panes run the stand-in
- * agent, the second thread 1's live session on the session it reported, whose `hide` runs come back as `agent`.
+ * Hide Bot on, and with `thread` its thread 1 and spawns, and with `second` a thread 2 beside it: both shell panes run
+ * the stand-in agent, the second thread 1's live session on the session it reported, whose `hide` runs come back as
+ * `agent`.
  */
-export async function startRooms(page: Page, name: string, threads: 0 | 1 | 2): Promise<Stack> {
+export async function startRooms(page: Page, name: string, thread: boolean, second = false): Promise<Stack> {
   const engine = await startFixture({ agents: false });
   const repo = path.join(engine.root, "fixture");
   const first = await startHided(engine, name);
   const [other, live] = engine.panes;
   let agent: AgentRunner | null = null;
-  if (threads > 0) {
+  if (thread) {
     await agentPane(engine, first.stateDir, other);
     agent = await agentPane(engine, first.stateDir, live);
   }
   const daemon = await first.restart((stateDir) => {
     fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
-    if (threads === 0) return;
+    if (!thread) return;
     seedLedger(stateDir, ledger(first.node, live, repo, fs.readFileSync(reportedMarker(engine.root, live), "utf8")));
-    const { index, bodies } = threadFiles(other, threads);
+    const { index, bodies } = threadFiles(other, second);
     fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), index);
     bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));
   });
