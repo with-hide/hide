@@ -210,7 +210,9 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
   const card = tab.card;
   return (
     <>
-      {/* A Workspace tab's mark (`TabMark`): its status first, then the mission mark or the agent's (operator 2026-12-04). */}
+      {/* The unread dot first, as a thread row's at its left edge; then a Workspace tab's mark (`TabMark`), its status and the
+          mission mark or the agent's, then the title, with nothing after it (operator 2026-12-04). */}
+      {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
       {card ? (
         <TabMark
           status={card.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
@@ -219,7 +221,6 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
         />
       ) : null}
       <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
-      {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
     </>
   );
 }

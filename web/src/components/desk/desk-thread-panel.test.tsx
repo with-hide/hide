@@ -41,7 +41,7 @@ async function strip(tabs: ThreadSessionTab[], onClose: () => void = () => undef
 
 it("keeps 답글 n outside the sliding row, lists every session tab in it, and marks a Conductor's tab with its mission (B39, B48)", async () => {
   const tabs: ThreadSessionTab[] = Array.from({ length: 9 }, (_, at) => ({ job: `j${at}`, pane: `p${at}`, card: card(`p${at}`, `세션 ${at}`) }));
-  tabs[0] = { job: "conductor", pane: "c1", card: card("c1", "Conductor", { mission: MISSION, mark: "turn" }) };
+  tabs[0] = { job: "conductor", pane: "c1", card: card("c1", "Conductor", { mission: MISSION, mark: "turn", read: false }) };
   await strip(tabs);
 
   const slide = document.querySelector<HTMLElement>("[data-desk-thread-slide]")!;
@@ -51,9 +51,10 @@ it("keeps 답글 n outside the sliding row, lists every session tab in it, and m
   expect(conductor.querySelector("[data-desk-thread-tab-mission]")?.getAttribute("data-desk-thread-tab-mission")).toBe("mission-126");
   expect(conductor.querySelector("[data-agent-mark]")).toBeNull();
   expect(conductor.querySelector("[data-mark]")).not.toBeNull();
-  // A Workspace tab's order (operator 2026-12-04): the status mark, then the mission mark, then the title.
-  const order = (tab: HTMLElement) => [...tab.querySelectorAll<HTMLElement>("[data-mark], [data-desk-thread-tab-mission], [data-agent-mark], .truncate")].map((part) => (part.matches("[data-mark]") ? "status" : part.matches("[data-desk-thread-tab-mission]") ? "mission" : part.matches("[data-agent-mark]") ? "agent" : "title"));
-  expect(order(conductor)).toEqual(["status", "mission", "title"]);
+  // Operator 2026-12-04: the unread dot first, as a thread row's, then a Workspace tab's order, the status mark, the
+  // mission mark and the title, with nothing after it.
+  const order = (tab: HTMLElement) => [...tab.querySelectorAll<HTMLElement>("[data-desk-thread-tab-new], [data-mark], [data-desk-thread-tab-mission], [data-agent-mark], .truncate")].map((part) => (part.matches("[data-desk-thread-tab-new]") ? "unread" : part.matches("[data-mark]") ? "status" : part.matches("[data-desk-thread-tab-mission]") ? "mission" : part.matches("[data-agent-mark]") ? "agent" : "title"));
+  expect(order(conductor)).toEqual(["unread", "status", "mission", "title"]);
   const other = slide.querySelector<HTMLElement>("[data-desk-thread-tab='j1']")!;
   expect(other.querySelector("[data-desk-thread-tab-mission]")).toBeNull();
   expect(other.querySelector("[data-agent-mark]")).not.toBeNull();
