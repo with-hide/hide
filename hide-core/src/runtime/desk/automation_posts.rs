@@ -469,19 +469,25 @@ fn a_run_waits_for_hide_bot_s_worker_and_a_run_with_no_post_is_left_to_open() {
     );
 }
 
-/// B12, B19: a time that comes before this machine's agents are read (a
-/// core that just started, catching up a missed time) places its post,
-/// which waits in the seat line for the read, and stops nothing for a
-/// person; an agent the read has switched off still stops it.
+/// B12, B19: a time that comes before this machine's agents are first
+/// checked (a core that just started, catching up a missed time) places its
+/// post, which waits in the seat line for the check, and stops nothing for
+/// a person; an agent the check has switched off still stops it.
 #[test]
-fn a_time_before_the_agents_are_read_posts_and_waits_for_the_read() {
+fn a_time_before_the_agents_are_first_checked_posts_and_waits_for_the_check() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = core(root.path());
     let (id, due) = add_bot(&mut runtime, json!({"id": "hide"}));
     let node = runtime.node.as_str().to_owned();
+    // A launch marks this machine's kit busy before its first check: an
+    // entry with no agent rows yet.
+    let launch = crate::model::KitSnapshot {
+        busy: true,
+        ..Default::default()
+    };
     let kit = runtime
         .kit_states
-        .remove(&node)
+        .insert(node.clone(), launch)
         .expect("the agents were read");
 
     assert!(runtime.tick_automations(due + 5 * MINUTE_MS));

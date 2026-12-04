@@ -3386,12 +3386,16 @@ impl Runtime {
     }
 
     /// Whether Desk can talk to `agent` now: `checking` until this
-    /// machine's agents are read (a launch, when a missed automation post is
-    /// placed before the read lands, and waits for it in the seat line),
-    /// `off` when the read has it switched off or not at all, else what the
-    /// worker last found.
+    /// machine's agents are first checked (a launch marks the kit busy with
+    /// no agent rows before its first check; a missed automation post placed
+    /// then waits for the check in the seat line), `off` when the check has
+    /// it switched off or not at all, else what the worker last found.
     fn desk_agent_state(&self, agent: AdapterId) -> DeskAgentState {
-        let Some(kit) = self.kit_states.get(self.node.as_str()) else {
+        let Some(kit) = self
+            .kit_states
+            .get(self.node.as_str())
+            .filter(|kit| !kit.agents.is_empty())
+        else {
             return DeskAgentState::Checking;
         };
         let enabled = kit
