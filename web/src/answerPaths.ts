@@ -28,7 +28,7 @@ import { windowDeviceId } from "./screenMachine";
 import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
-import { absolutePathRoot, longestRoot, normalize, parseToken } from "./terminalLinks";
+import { absolutePathRoot, longestRoot, normalize, parseToken, underFolder } from "./terminalLinks";
 
 /** Paths one answer looks up; the rest stay words. */
 export const MAX_PATHS = 32;
@@ -49,8 +49,16 @@ export type FoundAnswerPath =
   | { kind: "project"; path: string; device: string; root: string }
   | { kind: "outside"; path: string };
 
-/** Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project). */
-export type AnswerPlace = { device: string; cwd: string | null };
+/** A project's folder on its machine, under which a relative path of a Hide Bot thread's own words is read. */
+export type AnswerFolder = { device: string; cwd: string };
+
+/**
+ * Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project).
+ * `folders`, a Hide Bot thread's projects at their home checkouts (`DeskThreadRow.projects`, operator 2026-12-04): a
+ * relative path is read under each after `cwd`, in their order, the first that holds the file winning; an absolute or
+ * `~/` path is read on `device` alone, as before.
+ */
+export type AnswerPlace = { device: string; cwd: string | null; folders?: readonly AnswerFolder[] };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
@@ -193,11 +201,16 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
   await Promise.all(spellings.map(async (spelling) => {
     // A `~/` path names the home of the machine that reads it; only this computer's host can say which file that is.
     const lookups = spelling.startsWith("~/") ? [spelling] : pathLookups(spelling, place.cwd, null);
-    for (const path of lookups) {
+    const relative = !spelling.startsWith("~/") && !absolutePathRoot(spelling);
+    const tries = [
+      ...lookups.map((path) => ({ device: place.device, path })),
+      ...(relative ? (place.folders ?? []).map((folder) => ({ device: folder.device, path: underFolder(folder.cwd, spelling) })) : []),
+    ];
+    for (const { device, path } of tries) {
       if (!absolutePathRoot(path)) continue;
-      const root = lexicalOwner(rest, place.device, normalize(path));
-      if (root && await projectFileExists(path, place.device, root, here, now)) {
-        found.set(spelling, { kind: "project", path, device: place.device, root });
+      const root = lexicalOwner(rest, device, normalize(path));
+      if (root && await projectFileExists(path, device, root, here, now)) {
+        found.set(spelling, { kind: "project", path, device, root });
         return;
       }
     }

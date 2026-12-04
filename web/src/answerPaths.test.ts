@@ -67,6 +67,17 @@ describe("findAnswerPaths", () => {
     expect(vi.mocked(requestFileBytesWithTotal).mock.calls[0]).toEqual(["/work/hide/web/src/App.tsx", { length: 1 }, null]);
   });
 
+  // Operator decision 2026-12-04: a Hide Bot thread's own words have no folder, so a relative path is read under the
+  // projects its sessions went to, in their order, the first that holds the file winning; none holds it, it stays words.
+  it("reads a bot thread's relative path under its projects in order, on each project's machine, and leaves one none holds", async () => {
+    const folders = [{ device: "deepbox", cwd: "/home/me/repo" }, { device: "core", cwd: "/work/hide/web" }];
+    const found = await findAnswerPaths(["src/App.tsx", "notes.md", "gone.md", "/home/me/repo/notes.md"], { device: "core", cwd: null, folders }, rest, "core");
+    expect(Object.fromEntries(found)).toEqual({
+      "src/App.tsx": { kind: "project", path: "/work/hide/web/src/App.tsx", device: "core", root: "/work/hide" },
+      "notes.md": { kind: "project", path: "/home/me/repo/notes.md", device: "deepbox", root: "/home/me/repo" },
+    });
+  });
+
   it("makes a file of this computer outside every project an outside chip, and one a symlink leads into a project that project's file", async () => {
     const found = await findAnswerPaths(["/Users/me/Downloads/crash.log", "/tmp/link.md", "/nowhere/x.log"], { device: "core", cwd: null }, rest, "core");
     expect(Object.fromEntries(found)).toEqual({

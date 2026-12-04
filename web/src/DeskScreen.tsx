@@ -12,7 +12,7 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
+import { answerPlace, type AnswerFolder, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
@@ -47,6 +47,7 @@ import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
 import { projectPlace } from "./projects";
+import { AnswerFolders } from "./components/desk/file-path-chip";
 import { leaveDesk } from "./keyboard";
 import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
@@ -803,9 +804,16 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     // A swept thread takes no more replies, so its unsent words go with it.
     useUiStore.getState().setDeskThreadDraft(thread, EMPTY_DRAFT);
   }, [gone, actions, thread]);
+  // The bot's own words read a relative path under the projects its sessions went to, the folders `파일` lists (operator 2026-12-04).
+  const snapshot = useShellStore((s) => s.rest);
+  const answerFolders = useMemo<AnswerFolder[]>(() => (row?.projects ?? NO_PROJECTS).flatMap((project) => {
+    const place = projectPlace(snapshot, project.id);
+    return place ? [{ device: place.device, cwd: place.checkout.path }] : [];
+  }), [row?.projects, snapshot]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   return (
+    <AnswerFolders.Provider value={answerFolders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} />
@@ -819,6 +827,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
       )}
     </div>
     </GoneThreads.Provider>
+    </AnswerFolders.Provider>
   );
 }
 

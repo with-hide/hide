@@ -20,7 +20,7 @@ import { MissionChipOf } from "../mission-chip";
 import { useShellStore } from "../../store";
 import { localDeviceId } from "../../snapshot";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
-import { useFilePathChips } from "./file-path-chip";
+import { AnswerFolders, useFilePathChips } from "./file-path-chip";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -211,9 +211,11 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
   const { t } = useInterfaceTranslation();
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
-  // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths name nothing to chip.
+  // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths are read under
+  // the projects its thread's sessions went to, where it has any (`AnswerFolders`), and name nothing to chip elsewhere.
   const here = useShellStore((s) => localDeviceId(s.rest));
-  const place = useMemo<AnswerPlace | null>(() => (onFile ? { device: here, cwd: null } : null), [onFile, here]);
+  const folders = useContext(AnswerFolders);
+  const place = useMemo<AnswerPlace | null>(() => (onFile ? { device: here, cwd: null, folders } : null), [onFile, here, folders]);
   const files = useFilePathChips(text, place, live, onFile ?? noFile);
   // A mission the app does not hold keeps the answer's title with no chip. The selector returns the ids of this answer's held
   // missions as one string, so a mission changing, or one this answer does not name, never redraws the answer (its text selection stays).
