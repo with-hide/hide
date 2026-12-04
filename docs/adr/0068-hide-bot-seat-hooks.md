@@ -37,7 +37,7 @@ Its seat's agent still runs in the bot's own folder, Desk's working folder for t
 Every reader of an agent's sessions finds them by the folder the agent kept them under, on this machine and on a device (Sessions, Memory, labels), so a seat started in a project's folder would be read as that project's session, learned into that project's Memory and not into the bot's.
 In its own folder a seat's conversations are learned into the bot's own Memory wherever it works, and every thread loads its session where it was made.
 The hooks answer the seat for its bot's default project, as a pane of that project (the project's Memory cards and sessions), and the bot's own Memory comes in its brief at a session start ([ADR 0066](0066-hide-bot-threads.md)).
-The default project's own agent files (its `CLAUDE.md` or `AGENTS.md`, its agent settings and project hooks) do not load into the seat, as they would for an agent started in that folder; Hide's project guardrails still hold, since they judge a call by its path.
+The default project's own agent files (its `CLAUDE.md` or `AGENTS.md`, its agent settings and project hooks) do not load for a bot, as for any agent working outside its own folder; big work in a project goes to a session there by the pane rule, which loads them, and Hide's project guardrails still hold, since they judge a call by its path.
 
 ### Every agent
 
