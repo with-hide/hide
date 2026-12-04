@@ -58,9 +58,11 @@ test("Settings lists its pages in two groups with About apart", async ({ page })
     await expect(sheet.locator("[data-kind-help]")).toHaveCount(0);
     await sheet.locator('[data-settings-tab="general"]').click();
 
-    // General keeps Appearance; the usage switch has its own Privacy page.
+    // General keeps Appearance, then Opening; the usage switch has its own Privacy page.
     const appearance = sheet.locator('[data-settings-group="appearance"]');
-    await expect(sheet.locator("[data-settings-page] [data-settings-group]")).toHaveCount(1);
+    expect(await sheet.locator("[data-settings-page] [data-settings-group]").evaluateAll((groups) => groups.map((group) => group.getAttribute("data-settings-group")))).toEqual(["appearance", "opening"]);
+    // A store that never chose opens a clicked link in Hide.
+    await expect(sheet.locator('[data-settings-group="opening"] [data-link-open-choice]')).toHaveAttribute("data-link-open-choice", "hide");
     await expect(sheet.locator("[data-product-analytics]")).toHaveCount(0);
     await expect(appearance.locator("[data-interface-language]")).toBeVisible();
     await expect(appearance.locator("[data-theme-choice]")).toBeVisible();
