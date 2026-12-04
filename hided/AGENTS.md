@@ -1,7 +1,7 @@
 # Command line conventions
 
 This file covers the `hide` command under `hided/src/`: its words, shape, options and help (`cli.rs`, the `*_cli.rs` modules, `cli_contract.rs`, `guide.rs`), and the retired-words table every reader of a `hide` command shares (`hide-shell/src/retired.rs`).
-Read the repository `AGENTS.md` for architecture and [docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks) for the contract a calling tool checks.
+Read [hide-core/AGENTS.md](../hide-core/AGENTS.md), Runtime Architecture, for architecture and [docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks) for the contract a calling tool checks.
 Do not copy those contracts here.
 
 ## One name per thing

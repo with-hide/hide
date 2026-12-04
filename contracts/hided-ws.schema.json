@@ -881,7 +881,7 @@
       }
     },
     "agentNotice": {
-      "description": "Payload of an agent_notice frame (PRD first-run-onboarding D-09): the daemon judged the agents' latest change the way the phone's push does. Each notice is a root agent that newly needs the operator or has finished; clear lists the tags of notifications to withdraw because the operator has seen that agent. Whether a notification shows, and its words, is the window's and the host's to decide. A notice goes to one place (PRD device-connect-iroh D-60): the frame carries this machine's own only while someone uses this computer, and one a machine this computer may open handed over because no one is at that machine, which carries `peer` and a tag of the form `peer:<connection id>|<that machine's tag>`; opening it shows that agent's pane on that machine's screen, or selects that machine's tile where the window draws no screen of it. `phones` says a phone was paired with a machine this computer may open (PRD device-connect-iroh D-70): the window shows it whichever notification switch is on and whoever is at this computer, named by that machine and the phone.",
+      "description": "Payload of an agent_notice frame (PRD first-run-onboarding D-09, mission-126): the daemon's one notifier rings each line that enters 내 차례 once, and nothing else. Each notice is one line, a root agent or a line no agent row carries (`kind`), or several lines that entered together as one (`kind` `list`, `count` lines, worded by its first); clear lists the tags of notifications to withdraw because their lines left 내 차례. Whether a notification shows, and its words, is the window's and the host's to decide. A notice goes to one place (PRD device-connect-iroh D-60): the frame carries this machine's own only while someone uses this computer, and one a machine this computer may open handed over because no one is at that machine, which carries `peer` and a tag of the form `peer:<connection id>|<that machine's tag>`; opening it shows that agent's pane on that machine's screen, or selects that machine's tile where the window draws no screen of it. `phones` says a phone was paired with a machine this computer may open (PRD device-connect-iroh D-70): the window shows it whichever notification switch is on and whoever is at this computer, named by that machine and the phone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["notices", "clear"],
@@ -898,7 +898,9 @@
               "device_id": { "type": "string" },
               "pane_id": { "type": "string" },
               "title": { "type": "string" },
-              "state": { "type": "string", "enum": ["needs_you", "done"] },
+              "state": { "description": "`needs_you`; `done` only on a notice an older machine handed over, which the window does not show.", "type": "string", "enum": ["needs_you", "done"] },
+              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "list"] },
+              "count": { "description": "How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.", "type": "integer", "minimum": 1 },
               "place": { "type": "string" },
               "status_code": { "description": "The root row's status word code, or `look` for a View the operator has not looked at, worded as the eye mark (`To look at`, `볼 것`) with the View's name as detail. Optional for older frames.", "type": ["string", "null"], "enum": ["error", "question", "approval", "working", "done", "idle", "unknown", "starting", "waiting", "unfinished", "stopped", "attached", "sleeping", "waking", "sleep_failed", "look", null] },
               "detail": { "description": "The core's chosen row detail, untranslated; absent or null means the original state-and-project body.", "type": ["string", "null"], "maxLength": 80 },
@@ -907,6 +909,16 @@
           }
         },
         "clear": { "type": "array", "items": { "type": "string" } },
+        "peer_notice_state": {
+          "description": "A complete set of turn notification tags that stand for one connected computer. The desktop host closes only that computer's other turn notifications.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["peer", "kept"],
+          "properties": {
+            "peer": { "type": "string" },
+            "kept": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "phones": {
           "description": "Phones newly paired with a machine this computer may open, each told once: `peer` is that machine's connection id (`navigator.peers[].key`), `phone` the name it gave the phone (at most 64 characters), and `tag` the notification's tag, of the form `peer:<connection id>|phone|<name>`. Absent when there are none.",
           "type": "array",
@@ -970,11 +982,11 @@
       "additionalProperties": false
     },
     "desktopNoticesPayload": {
-      "description": "Payload of the `desktop_notices` client event, accepted only from a desktop window and never sent to the core: wanted says whether this window shows agent notifications. The daemon judges agent changes while any window wants them, and a window's closing withdraws its wish; turning on announces nothing that was already waiting.",
+      "description": "Payload of the `desktop_notices` client event, accepted only from a desktop window and never sent to the core: wanted says whether this window shows the notices of 내 차례. The daemon rings this computer while any window wants them, and a window's closing withdraws its wish; turning on announces nothing that was already waiting.",
       "type": "object",
       "additionalProperties": false,
       "required": ["wanted"],
-      "properties": { "wanted": { "type": "boolean" }, "needs_you": { "type": "boolean", "description": "Needs You enabled in this window; absent on older clients means wanted." } }
+      "properties": { "wanted": { "type": "boolean" }, "needs_you": { "type": "boolean", "description": "Sent by a window from before the Done notice was removed, whose Needs You switch it was; the window wants notices only when both are true. Absent means wanted." } }
     },
     "clientEvent": {
       "type": "object",

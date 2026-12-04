@@ -4,15 +4,18 @@ This file routes and keeps the rules that hold everywhere; the reasons and the p
 Read [docs/README.md](docs/README.md) before choosing supporting documents: it says which are current contracts, who owns them in code and tests, and which are historical.
 Do not apply superseded architecture decisions, old milestone reports, or old PRD implementation paths to current code.
 Update the owning guide and its active references in the same change as the behavior; keep run evidence outside `docs/`.
-Edit the sentence that is wrong in place rather than appending a paragraph, and keep every Markdown file within 60 KB: a file over it is split in the same change, as [docs/README.md, Splitting a document](docs/README.md#splitting-a-document) describes, and `scripts/hooks/docs-size-cap.sh`, a `PreToolUse` hook registered like the design-guide hook below, refuses an edit that would grow one past it.
+Edit the sentence that is wrong in place rather than appending a paragraph, and keep every Markdown file within 60 KB: a file over it is split in the same change, as [docs/README.md, Splitting a document](docs/README.md#splitting-a-document) describes.
+[docs/contributing/ci-gates.md, Agent hooks](docs/contributing/ci-gates.md#agent-hooks) lists the `PreToolUse` hooks that can refuse an agent's tool call here, what each refuses and where it is registered.
 Before changing browser displays, read the table in `docs/BROWSER_DISPLAYS.md`, then the pieces under `docs/browser-displays/` whose Code paths cover what you change, for who owns a page, the `file:` address boundary, and native display verification.
 Before calling a change verified, read the table in `docs/VERIFICATION.md`, then the pieces under `docs/verifying/` whose Code paths cover what you verify, for which check proves the claim, the traps that made a check prove nothing, and the native QA tools that can address a candidate app without reaching the operator's.
-Before reviewing a change, yours before you open its pull request or anyone else's, read `docs/CODE_REVIEW.md` for the perspectives every review covers (correctness, fragmentation, simplicity, module boundaries, ownership and limits, tests, every agent, system and host, the command line), how a finding is graded, and which grades block a merge.
+Before reviewing a change, yours before you open its pull request or anyone else's, read `docs/CODE_REVIEW.md` for the perspectives every review covers, how a finding is graded, and which grades block a merge.
 Before adding or changing a `hide` command or option, read `hided/AGENTS.md` for the one name each thing has, the verb registry, and how a rename keeps its old spelling and its contract entry.
 Before changing code under `hide-core/`, `web/` or `desktop/`, read that folder's `AGENTS.md` for its working conventions.
+Agent registration, spawning and lineage are owned by the core, in `hide-core/src/coordination/`; read the table in `docs/delivery.md` and in `docs/status-model.md`, then the pieces under `docs/delivery/` and `docs/status-model/` whose Code paths cover what you change.
+Agent labels are made by the core, in `hide-core/src/labels/`; see `docs/task-identity.md` in with-hide/hide-private.
 Before writing or changing a test, read the table in `docs/TESTING.md`, then the pieces under `docs/testing/` whose Code paths cover the test you write, for which layer to test at, how to build its fixture, the writing rules that keep it deterministic, the flaky policy, and, for the kind of test you write, its [Playwright e2e](docs/TESTING.md#writing-a-playwright-e2e-test) or [Rust](docs/TESTING.md#writing-a-rust-test) section.
 Before changing any surface a user looks at, read the table in [docs/UI_BEHAVIOR.md](docs/UI_BEHAVIOR.md), then the pieces under `docs/ui-behavior/` whose Code paths cover what you change; together they own what the UI does.
-Read [docs/DESIGN_GUIDE.md](docs/DESIGN_GUIDE.md) before changing a screen or a token, for which part to build from and the rules that keep screens alike; a `PreToolUse` hook (`scripts/hooks/design-guide-first.sh`, registered for Claude Code in `.claude/settings.json` and for Codex in `~/.codex/hooks.json`) refuses the first such edit of a session until it has been read.
+Read [docs/DESIGN_GUIDE.md](docs/DESIGN_GUIDE.md) before changing a screen or a token, for which part to build from and the rules that keep screens alike; a `PreToolUse` hook (`scripts/hooks/design-guide-first.sh`) refuses the first such edit of a session until it has been read.
 Read [docs/DESIGN_WORKFLOW.md](docs/DESIGN_WORKFLOW.md) before making a design change, for how it moves from proposal to a shipped pull request, how it is visually reviewed, the token and code authorities, and `node scripts/check-design-contract.mjs`, run before delivery.
 The core design of missions and of the main services is owned by documents in with-hide/hide-private's `docs/` folder, listed in [docs/README.md](docs/README.md), Current sources of truth; a public pull request that changes behavior one of them owns comes with a paired with-hide/hide-private pull request, and a public file may name a private path and section, never restate its content.
 Every issue about Hide's code lives in the public with-hide/hide; [docs/contributing/pull-requests.md](docs/contributing/pull-requests.md#how-to-help), How to help, owns the issue forms and their labels, and an agent opens one with the Development issue form and the `development` label.
@@ -38,9 +41,7 @@ Each entry says what a folder is and where its detail lives; the detail belongs 
 - `hide-relay-protocol/` - the shared mobile relay routing, device admission, Noise NK sessions and QR v2 contract, linked by native Rust and compiled to WASM for the phone; `docs/RELAY_PROTOCOL.md`.
 - `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/` - what two machines that each run Hide say to each other (`contracts/peer-link.json` is written from it, and a test holds the two equal), that connection above any transport, and the only crate that links iroh and noq (`scripts/check-iroh-stays-behind-the-seam.py`); `docs/ARCHITECTURE.md`, The peer connection.
 - `hide-session/` - reads every supported agent's local session files, incrementally and backwards, as conversations and as ACP session updates (`thread`), with `tests/it/adapters.rs` and `tests/it/thread.rs` as its readers' contracts; its `src/lib.rs`, and `docs/adr/0021-agent-labels.md`.
-
-Agent registration, spawning and lineage are owned by the core, in `hide-core/src/coordination/`; read the table in `docs/delivery.md` and in `docs/status-model.md`, then the pieces under `docs/delivery/` and `docs/status-model/` whose Code paths cover what you change.
-Agent labels are made by the core, in `hide-core/src/labels/`; see `docs/task-identity.md` in with-hide/hide-private.
+- `hide-agent-adapter/`, `hide-desk/`, `hide-host/`, `hide-memory/`, `hide-node/`, `hide-node-link/`, `hide-project/`, `hide-relay/` - the other crates; find the guide that owns one by its path in [docs/README.md](docs/README.md) or in the table in `docs/ARCHITECTURE.md`.
 
 ## Every Agent And Feature On Every System
 
@@ -75,37 +76,11 @@ A pull request whose diff touches a screen (`web/src`, `site/`, `design/`) shows
 
 ## Runtime Architecture
 
-Before changing anything under `hide-core/`, `hided/` or `desktop/`, read the table in `docs/ARCHITECTURE.md` and then the records under `docs/adr/` whose Code paths cover the files you change (in a split record, its table and then the pieces whose Code paths cover them); together they own the reasons behind these boundaries, and `docs/adr/0001-record-architecture-decisions.md` says how a record is written and replaced.
-A change to behavior a record covers edits that record in place in the same pull request; a change that reverses its decision adds a new record and marks the old one `Superseded by NNNN`, as 0001 says.
-`scripts/check-shell-structure.py` fails when this section or the Performance Guide below stops saying the phrases it holds.
+Before changing anything under `hide-core/`, `hided/` or `desktop/`, read `hide-core/AGENTS.md`, Runtime Architecture, and before diagnosing, changing, reviewing, or verifying terminal responsiveness, rendering, scrolling, selection, resize, tab switching, CPU, memory, snapshots, or attach behavior, its Performance Guide; these rules hold everywhere:
 
 - The core owns all state behind one `Mutex<Runtime>`; the shell dispatches typed events in and pulls one snapshot out when the notifier announces, and holds no authority of its own.
-- The engine (the core's own, `hide-core/src/engine/own/`, over each pane's holder) owns pane existence, split geometry, zoom, cwd, agent lifecycle and the PTY; the core owns each checkout's visible tab, the keyboard focus pane, panel visibility and text scale, and changes those on the event that asked for it, telling the engine afterwards.
-  While that notification is pending, the engine's move is read as confirmation; a refusal or a timeout keeps the core's value and records a diagnostic.
-  The core is the one owner of the keyboard pane: a pane focus the engine makes on its own (a split's, a close's or a zoom's side effect, a pane whose program ended, a frame from before the core's last move) is never followed while the core's pane is still in that tab; the core keeps its pane and tells the engine again (`pane.focus.corrected`), and takes the engine's pane only where its own has left the tab (operator decision 2026-12-01).
-  A zoom, split, resize, pane close or new tab Hide asked for is drawn before the engine's layout confirms it, and the engine's layout replaces the drawing; each terminal's grid follows the rectangle drawn for it at once, because the PTY size is the controller client's and never the engine layout's (`docs/ARCHITECTURE.md`, Drawn ahead of the engine).
-  Each tab runs one geometry operation at a time with at most eight waiting, and a refusal drops the line behind it; keys typed before a new pane exists are held by the node that holds the pane up to 64 KiB per holder and 3 s per key; fork input waits until the fork ends for up to 30 s and reported cap failures.
-- The notifier announces once per burst, and `Core::snapshot_delta_payload` (`hide-core/src/handle.rs`) clears its latch **before** it takes the lock; clearing it after the read would swallow a change that landed during the read.
-  Launch creates the core once, after the runtime resolution has finished, and never replaces it.
 - A user action is one event, not a sequence: dispatch is fire-and-forget, so four events would arrive as four frames and a refusal partway would leave the screen half moved.
 - A path outside every registered checkout never reaches the core; the shell hands it to macOS and reveals rather than opens anything executable.
-- A delegated child pane is moved to its own tab, never split into the operator's pane; an agent spawned beside its caller (`hide agent spawn --beside`, `docs/delivery.md`) is the operator's root, never a delegated child, and an ordinary delegated row can only be Working or Seen, with the six core-owned escalation causes in `docs/task-identity.md` in with-hide/hide-private as the explicit exception; a descendant's demand or completion turns its ancestors unread and nothing else on the parent moves; `docs/status-model.md` owns the ownership axis, the descendant badge and that rule.
-- An attach lives only while its tab is among the last five shown (`ATTACHED_TAB_LIMIT`); a released pane keeps its projection entry as `released`, because a missing entry reads as a failure.
-- Design principle #13 governs what reaches the screen: a failure the operator cannot act on goes to the diagnostic log, and an alert, a banner, or a sheet is a PRD decision, not a default.
-
-## Performance Guide
-
-Before diagnosing, changing, reviewing, or verifying terminal responsiveness, rendering, scrolling, selection, resize, tab switching, CPU, memory, snapshots, or attach behavior, read the table in [docs/PERFORMANCE_TESTING.md](docs/PERFORMANCE_TESTING.md), then the pieces under `docs/performance/` whose Code paths cover what you change, and [docs/performance/procedure.md](docs/performance/procedure.md) in full before any measurement.
-Together they own the reproduction procedure, the isolation checklist, the measurement boundaries, the invariants a fix has to preserve, and the regression ownership table; historical run measurements are not acceptance thresholds.
-
-- Explain the added work per input, the notification fan-out, and the pending-work bound before adding anything to a high-frequency path; publish only actual state transitions, and never drop input to do so.
-- The session-sync thread that applies the engine's events never blocks: a socket read that opens its own connection, a subprocess, an HTTP request or an fsync runs on a worker or a save thread, and a publish whose catalog inputs did not move repeats no catalog build, purpose sync or path resolution.
-- No subprocesses, blocking I/O, or large serialization under `Mutex<Runtime>`: `snapshot_delta_payload` takes owned data under the lock and `serialize_snapshot_delta` serializes outside it, and `ChangeNotifier` announces once per burst.
-  No per-tick or per-tab git forks: the catalog reads repository facts from what the core's own node answers about its paths (`Call::PathFacts`, read from the repository's own files there, never from a `git` process), asked off the lock.
-- Report idle and driven measurements separately, with the load and workload recorded for each.
-- Native verification targets one precisely identified candidate PID/window and an isolated state folder (`HIDE_STATE_DIR`); the operator app may remain running.
-  Never quit, restart, focus, or manipulate the operator's app, panes, or server for QA without explicit coordination.
-  Prefer background exact-window capture; see `docs/performance/procedure.md` for isolation and foreground-interaction boundaries.
 
 <!-- harness:agents-namespace:start -->
 ## Harness Namespace (`agents/`)

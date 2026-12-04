@@ -157,7 +157,18 @@ pub enum CoreMessage {
     /// One notification of the sending core's work, for the receiving
     /// computer to show because someone is at it (D-60). `id` names the
     /// answer.
-    Notice { id: u64, notice: Notice },
+    Notice {
+        id: u64,
+        notice: Notice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice_state: Option<NoticeState>,
+    },
+    /// The standing notices of the sender on this computer, on connect and
+    /// whenever the set changes. An incomplete set never withdraws a notice.
+    NoticeState {
+        #[serde(flatten)]
+        state: NoticeState,
+    },
     /// Whether the receiving computer showed notice `id`. One that no one
     /// uses any more did not, and the sender goes on to its next place, as
     /// it does when no answer comes (B71).
@@ -309,7 +320,7 @@ pub struct Notice {
     pub device_id: String,
     pub pane_id: String,
     pub title: String,
-    /// `needs_you` or `done`.
+    /// `needs_you`; a build before the one notifier also sent `done`.
     pub state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_code: Option<String>,
@@ -319,7 +330,41 @@ pub struct Notice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<Value>,
     pub place: String,
+    /// What the line of 내 차례 is ([`NOTICE_KINDS`]): sent only to a
+    /// machine whose hello named [`crate::hello::NOTICE_LINES`]; absent, it
+    /// is an agent's, whose `device_id` and `pane_id` name its pane. A line
+    /// no agent row carries is named by its kind's word and its own id
+    /// there (`hide:mission`, the mission's id), and a batch (`list`) opens
+    /// 내 차례.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// How many lines a batch stands for; absent for one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
 }
+
+/// Notice tags from one sender, for one authenticated recipient.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeState {
+    pub tags: Vec<String>,
+    pub complete: bool,
+}
+
+impl NoticeState {
+    pub fn valid(&self) -> bool {
+        self.tags.len() <= MAX_NOTICE_STATE_TAGS && self.tags.iter().all(|tag| valid_tag(tag))
+    }
+}
+
+/// A state contains at most the notifier's 4,096 standing notices. The
+/// sender marks a state that exceeds the transport's byte budget incomplete.
+pub const MAX_NOTICE_STATE_TAGS: usize = 4096;
+/// Bytes the state can occupy inside a core frame, with space left for one
+/// notice. Oversized sets are sent as incomplete.
+pub const MAX_NOTICE_STATE_BYTES: usize = crate::frame::MAX_MESSAGE / 2;
+
+/// The kinds a [`Notice`] names.
+pub const NOTICE_KINDS: [&str; 5] = ["agent", "mission", "bot", "automation", "list"];
 
 /// The most tags one [`CoreMessage::NoticeClear`] names.
 pub const MAX_CLEAR_TAGS: usize = 64;
@@ -372,6 +417,11 @@ impl Notice {
                 serde_json::to_vec(subject).is_ok_and(|bytes| bytes.len() <= MAX_SUBJECT_BYTES)
             })
             && short(&self.place, MAX_TITLE_CHARS)
+            && self
+                .kind
+                .as_deref()
+                .is_none_or(|kind| NOTICE_KINDS.contains(&kind))
+            && self.count.is_none_or(|count| count >= 2)
     }
 }
 
@@ -390,7 +440,7 @@ pub fn valid_phone_name(phone: &str) -> bool {
 }
 
 impl CoreMessage {
-    pub const TYPES: [&'static str; 12] = [
+    pub const TYPES: [&'static str; 13] = [
         "letter",
         "letter_taken",
         "letter_refused",
@@ -401,6 +451,7 @@ impl CoreMessage {
         "notice",
         "notice_answer",
         "notice_clear",
+        "notice_state",
         "phone_paired",
         "work_names",
     ];
@@ -770,8 +821,32 @@ mod tests {
             detail: Some("Which branch?".into()),
             subject: None,
             place: "shop-api".into(),
+            kind: None,
+            count: None,
         };
         assert!(notice.valid());
+        // A notice of this build names its line's kind and a batch's size;
+        // an older build's has neither and reads the same.
+        let batch = Notice {
+            kind: Some("list".into()),
+            count: Some(3),
+            ..notice.clone()
+        };
+        assert!(batch.valid());
+        let older: Notice = serde_json::from_value(serde_json::json!({
+            "device_id": "mac", "pane_id": "w1:p1", "title": "Fix login", "state": "needs_you",
+            "place": "shop-api",
+        }))
+        .unwrap();
+        assert!(older.valid() && older.kind.is_none());
+        assert!(
+            !serde_json::to_value(&notice)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("kind"),
+            "an older build reads no new field"
+        );
         assert_eq!(notice.tag(), "mac|w1:p1");
         let wrong = |change: fn(&mut Notice)| {
             let mut notice = notice.clone();
@@ -784,6 +859,8 @@ mod tests {
             wrong(|notice| notice.state = "working".into()),
             wrong(|notice| notice.title = "x".repeat(MAX_TITLE_CHARS + 1)),
             wrong(|notice| notice.detail = Some("x".repeat(MAX_DETAIL_CHARS + 1))),
+            wrong(|notice| notice.kind = Some("done".into())),
+            wrong(|notice| notice.count = Some(1)),
         ] {
             assert!(!wrong.valid(), "{wrong:?}");
         }

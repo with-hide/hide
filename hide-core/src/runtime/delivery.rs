@@ -2569,8 +2569,7 @@ impl Runtime {
     pub(crate) fn prepare_delivery_human(&mut self) -> Result<PreparedHuman, String> {
         self.delivery_state()?;
         let client = self.delivery_client.clone().ok_or("delivery_unavailable")?;
-        let missions = self.claim_mission_notices();
-        Ok(PreparedHuman::new(client, missions))
+        Ok(PreparedHuman::new(client))
     }
 
     /// Restores the panes the last run held as a draft and keeps the store
