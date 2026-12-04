@@ -136,11 +136,13 @@ fn local_tab_creation_acknowledgement_preserves_the_created_pane_focus() {
 
 // A refused `pane.move` used to drop its request stamp, so the next
 // session update re-sent it: one refusal per tick for as long as the
-// tab stayed zoomed (2026-09-10 audit, ~2 refusals per second).
+// tab stayed zoomed (2026-09-10 audit, ~2 refusals per second). The stamp
+// stays, restarted at the refusal (`relocation_refused`), so the next try
+// waits out the retry interval from the refusal, however old the ask was.
 #[test]
-fn a_refused_relocation_keeps_its_stamp() {
+fn a_refused_relocation_stays_in_flight_from_its_refusal() {
     let mut runtime = runtime();
-    let asked_at = unix_milliseconds();
+    let asked_at = unix_milliseconds() - 10_000;
     runtime.pane_relocations_in_flight.insert(
         "w1:p2".to_owned(),
         Relocation {
@@ -149,6 +151,7 @@ fn a_refused_relocation_keeps_its_stamp() {
         },
     );
 
+    let refused_from = unix_milliseconds();
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
             pane_id: "w1:p2".to_owned(),
@@ -158,13 +161,15 @@ fn a_refused_relocation_keeps_its_stamp() {
         Err("Herdr declined the move: ZoomedTab".to_owned()),
         3,
     );
-    assert_eq!(
-        runtime
-            .pane_relocations_in_flight
-            .get("w1:p2")
-            .map(|relocation| relocation.asked_at),
-        Some(asked_at),
-        "a refusal waits out the retry interval"
+    let refused_by = unix_milliseconds();
+    let stamp = runtime
+        .pane_relocations_in_flight
+        .get("w1:p2")
+        .map(|relocation| relocation.asked_at)
+        .expect("a refusal keeps the move in flight");
+    assert!(
+        (refused_from..=refused_by).contains(&stamp),
+        "a refusal restarts the retry interval at the refusal: {stamp} is not in {refused_from}..={refused_by}"
     );
 }
 
