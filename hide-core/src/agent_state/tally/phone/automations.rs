@@ -154,12 +154,10 @@ impl PhoneAutomations {
         asks: &[String],
         looks: &[String],
     ) -> Self {
+        // No section, no automations: an ask the scope still names is of none
+        // the core runs, so the frame counts none either.
         let Some(section) = section else {
-            return Self {
-                asks_omitted: asks.len(),
-                looks_omitted: looks.len(),
-                ..Self::default()
-            };
+            return Self::default();
         };
         let mut omitted = section.items.len().saturating_sub(MAX_AUTOMATIONS);
         let mut items: Vec<PhoneAutomation> = section
