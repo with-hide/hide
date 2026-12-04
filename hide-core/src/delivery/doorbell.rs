@@ -4797,8 +4797,9 @@ mod tests {
             "🦉 hide:access:Cursor 요청: 첫 줄을 한 번 더 알려 줘 · hide inbox"
         );
         // The line reads back as that sender, which a session's conversation names.
+        let thread = from(crate::delivery::Actor::desk_thread(15, node));
         assert_eq!(
-            hide_session::bell_line::bell_sender(&from(crate::delivery::Actor::desk_thread(15, node))),
+            hide_session::bell_line::bell_sender(&thread),
             Some("hide:thread:15")
         );
     }
