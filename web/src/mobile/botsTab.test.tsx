@@ -167,7 +167,13 @@ it("shows a green unread dot alongside an open question and keeps the question's
     const status = () => face().querySelector("[data-phone-thread-state]");
     expect(left()?.className).toContain("bg-success");
     expect(face().querySelector("[data-bot-face]")).not.toBeNull();
+    expect(face().querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
     expect(status()?.getAttribute("data-mark")).toBe("turn");
+    const replies = thread().querySelector('[data-phone-thread-replies="1"]');
+    expect(replies?.textContent).toBe("1 reply");
+    const clock = thread().querySelector("[data-phone-thread-line] time");
+    expect(clock?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
+    expect(clock?.nextElementSibling?.textContent).toBe("Make a new signing key?");
 
     await serve(BOTS);
     expect(left()).toBeNull();

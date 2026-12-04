@@ -234,16 +234,19 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
-  it("shows the answering agent after the reply time and omits both while waiting for a seat", async () => {
+  it("badges the bot face with the answering agent and puts the reply time before the preview", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const bar = () => row().querySelector("[data-desk-thread-bar]")!;
     await render(desk(), undefined, thread([answered], { state: "thinking", row: { preview: { kind: "text", text: "done" } } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
-    const logo = bar().querySelector("[data-agent-mark='claude']");
-    expect(logo?.previousElementSibling?.tagName).toBe("TIME");
-    expect(logo?.closest("[data-bot-face]")).toBeNull();
+    const face = bar().querySelector('[data-bot-face-with-dot="reply"]')!;
+    expect(face.querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
+    expect(bar().querySelector("time")?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
     expect(bar().textContent).toContain("Claude Code");
+    await show(desk(), thread([answered], { row: { agent: null } }));
+    expect(bar().querySelector("[data-bot-reply-agent]")).toBeNull();
+    expect(bar().querySelector("time")).not.toBeNull();
     await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2 } }));
     expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
     expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");

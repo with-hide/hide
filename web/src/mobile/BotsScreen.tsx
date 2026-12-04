@@ -11,6 +11,7 @@ import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
 import { BotDot, BotFaceWithDot, MyFace } from "../components/bot-mark";
+import { ThreadClock } from "../components/desk/thread-clock";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
@@ -164,20 +165,15 @@ function DayCaption({ at }: { at: number }) {
   );
 }
 
-/** A row's counts after its state: `답글 n · 세션 n`, a zero count left out. */
-function countsText(row: Pick<PhoneThreadRow, "replies" | "sessions">, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
-  const counts = [row.replies > 0 ? t("desk.list.replies", { count: row.replies }) : null, row.sessions > 0 ? t("desk.list.sessions", { count: row.sessions }) : null].filter(Boolean);
-  return counts.length ? counts.join(" · ") : null;
-}
-
 /**
  * One thread (Doop P2), as the desktop's center list draws it: who wrote it and when, its first post (bold while a reply is
- * unread), the core's mark for its state, the agent and the last reply's line, or the state's word while none came; then
- * `답글 n · 세션 n`. The left dot stays green while a reply is unread. An open question keeps its own status mark.
+ * unread), the bot's face with its status and agent badges, the reply count and time, and its preview or the state's word.
+ * The left dot stays green while a reply is unread. An open question keeps its own status mark.
  */
 function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
-  const counts = countsText(row, t);
+  const hasReplies = row.replies > 0;
+  const showReplyTime = hasReplies && row.state !== "waiting";
   const stopped = row.state === "stopped";
   const line = row.line
     ? row.line.kind === "text" ? row.line.text : t("desk.list.handed", { name: row.line.name, line: row.line.line })
@@ -194,17 +190,19 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
         </div>
         <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-body text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
         {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
-        {line ? (
+        {line || hasReplies ? (
           <p className="mt-xs flex min-w-0 items-center gap-sm text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
-            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" badge={{ mark: row.mark, read: row.mark_read, "data-phone-thread-state": row.state }} />
-            {row.agent ? <AgentMark kind={row.agent} className="size-(--size-tree-mark)" /> : null}
-            <span className="min-w-0 truncate">{line}</span>
+            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyTime ? row.agent : null}
+              badge={{ mark: row.mark, read: row.mark_read, "data-phone-thread-state": row.state }} />
+            {hasReplies ? <span className="shrink-0 font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
+            {showReplyTime ? <><span aria-hidden="true">·</span><ThreadClock at={row.last_at_unix_ms} /></> : null}
+            {line ? <span className="min-w-0 truncate">{line}</span> : null}
           </p>
         ) : null}
-        {stopped || counts ? (
+        {stopped || row.sessions > 0 ? (
           <div className="mt-sm flex min-w-0 items-center gap-md text-micro text-muted-foreground">
             {stopped ? <span className={cn("font-medium", THREAD_STATE.stopped.tone)}>{threadStateWord("stopped", null, t)}</span> : null}
-            {counts ? <span data-phone-thread-replies={row.replies} data-phone-thread-sessions={row.sessions}>{counts}</span> : null}
+            {row.sessions > 0 ? <span data-phone-thread-sessions={row.sessions}>{t("desk.list.sessions", { count: row.sessions })}</span> : null}
           </div>
         ) : null}
       </div>
