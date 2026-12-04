@@ -3285,7 +3285,7 @@ impl Runtime {
             return Err("automation_bot_off");
         }
         let id = self
-            .desk_bot_live(&bot.id)
+            .desk_bot_named(&bot.id)
             .ok_or("automation_bot_unknown")?;
         let agent = match &bot.agent {
             None => None,
@@ -3362,7 +3362,7 @@ impl Runtime {
         // A bot automation whose bot is gone waits for another bot or an
         // agent (PRD bot-automation B17).
         if let Some(bot) = self.automations.book.automations[index].bot()
-            && self.desk_bot_live(&bot.id).is_none()
+            && !self.desk_bot_live(&bot.id)
         {
             return Err("automation_bot_unknown");
         }

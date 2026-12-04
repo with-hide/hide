@@ -528,7 +528,7 @@ impl Runtime {
 
     /// The id of the live bot of this machine that `key` names, by its id
     /// or its exact name when one bot has it (PRD bot-automation B7).
-    pub(in crate::runtime) fn desk_bot_live(&self, key: &str) -> Option<String> {
+    pub(in crate::runtime) fn desk_bot_named(&self, key: &str) -> Option<String> {
         let live = || self.desk.bots.list.live();
         live()
             .find(|bot| bot.id == key)
