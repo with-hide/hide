@@ -212,6 +212,15 @@ enum Command {
         actor: Option<String>,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    AgentWake {
+        device_id: String,
+        pane_id: String,
+        expected: Context,
+        id: String,
+        actor: Option<String>,
+        profile: Option<String>,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Device {
         device_id: String,
         command: hide_core::device_command::DeviceCommand,
@@ -1005,6 +1014,31 @@ impl CoreHandle {
                 expected: expected.clone(),
                 id,
                 actor,
+                reply,
+            })
+            .map_err(|_| "agent_unavailable".to_owned())?;
+        result.recv().map_err(|_| "agent_unavailable".to_owned())?
+    }
+
+    /// `hide agent wake`, run on the owner thread.
+    pub fn agent_wake(
+        &self,
+        device: &str,
+        pane: &str,
+        expected: &Context,
+        id: String,
+        actor: Option<String>,
+        profile: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::AgentWake {
+                device_id: device.to_owned(),
+                pane_id: pane.to_owned(),
+                expected: expected.clone(),
+                id,
+                actor,
+                profile,
                 reply,
             })
             .map_err(|_| "agent_unavailable".to_owned())?;
@@ -2413,6 +2447,25 @@ fn owner_loop(
                     &expected,
                     &id,
                     actor.as_deref(),
+                ));
+            }
+
+            Command::AgentWake {
+                device_id,
+                pane_id,
+                expected,
+                id,
+                actor,
+                profile,
+                reply,
+            } => {
+                let _ = reply.send(core.agent_wake(
+                    &device_id,
+                    &pane_id,
+                    &expected,
+                    &id,
+                    actor.as_deref(),
+                    profile.as_deref(),
                 ));
             }
 

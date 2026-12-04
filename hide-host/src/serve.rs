@@ -988,6 +988,9 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
         hide_session::ReadRefusal::Refused(reason) => match reason.as_str() {
             "session_file_missing" => ErrorCode::NotFound,
             hide_session::account::ACCOUNT_UNREGISTERED => ErrorCode::OutsideRoot,
+            hide_session::session_carry::MISSING => ErrorCode::NotFound,
+            hide_session::session_carry::UNSUPPORTED => ErrorCode::Unsupported,
+            hide_session::session_carry::TOO_LARGE => ErrorCode::TooLarge,
             "session_kind_unsupported" | "thread_unsupported" => ErrorCode::Unsupported,
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
@@ -1991,6 +1994,12 @@ pub fn handle_with_progress(
             let account = hide_session::session_account::read(&accounts, &request)
                 .map_err(session_refusal)?;
             to_value(account)
+        }
+        Call::SessionCarry { request } => {
+            let accounts = accounts(env, "session_carry_home_unavailable")?;
+            let carried =
+                hide_session::session_carry::carry(&accounts, &request).map_err(session_refusal)?;
+            to_value(carried)
         }
         Call::SessionThread { request } => {
             let accounts = accounts(env, "session_thread_home_unavailable")?;

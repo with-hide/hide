@@ -1192,6 +1192,28 @@ pub fn request_agent_action(
     })
 }
 
+/// `hide agent wake`'s request: the registration, the caller's own when it
+/// names one, and the profile to wake it on.
+pub fn request_agent_wake(
+    credential: &mut Credential,
+    id: &str,
+    actor: Option<&str>,
+    profile: Option<&str>,
+) -> Result<Value, String> {
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange(
+            path,
+            &reference,
+            json!({"type":"agent_wake","request_id":request_id,"id":id,"actor":actor,"profile":profile}),
+            &request_id,
+            false,
+            after,
+        )
+    })
+}
+
 /// Losing the final capability claim cannot turn durable success into retry.
 pub fn request_delivery(
     credential: &mut Credential,

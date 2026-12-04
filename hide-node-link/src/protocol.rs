@@ -503,7 +503,12 @@ use crate::error::HostError;
 /// session, reader or report names `opencode`; a node on 111 could still
 /// report an OpenCode session the core no longer reads, so it is refused at
 /// Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 112;
+/// 113: a node carries a sleeping agent's conversation from one of its
+/// accounts to another of the same agent (`SessionCarry`,
+/// with-hide/hide#3359), so the agent wakes on another profile with its
+/// history; a node on 112 does not know the call, so it is refused at Hello
+/// and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 113;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1339,6 +1344,13 @@ pub enum Call {
     SessionAccount {
         request: hide_session::session_account::SessionAccountRequest,
     },
+    /// Copies a session's conversation from one account the node registered
+    /// to another of the same agent, so the agent resumes it there by id
+    /// (`hide_session::session_carry::carry`); nothing but the conversation
+    /// crosses accounts.
+    SessionCarry {
+        request: hide_session::session_carry::SessionCarryRequest,
+    },
     /// The device's session files changed since a time and, for a later
     /// page, up to one, newest first and capped
     /// (`hide_session::links::candidates`).
@@ -1644,6 +1656,7 @@ impl Call {
             | Self::SessionWorkTurn { .. }
             | Self::SessionActivity { .. }
             | Self::SessionAccount { .. }
+            | Self::SessionCarry { .. }
             | Self::LinkFiles { .. }
             | Self::LinkRead { .. }
             | Self::UsageFiles { .. }

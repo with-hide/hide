@@ -404,6 +404,13 @@ pub struct SleepRecord {
     /// hours, a finish, a report or a person asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<SleepCause>,
+    /// The account its conversation is in while a wake on another profile
+    /// (`profile`, already that profile) has not carried it over yet
+    /// (with-hide/hide#3359): the wake copies the conversation from here to
+    /// the profile's account before it resumes it. None once a wake started
+    /// after carrying it, and for a wake on the profile it slept with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carry_from: Option<hide_agent_adapter::AccountKey>,
 }
 
 impl SleepRecord {
@@ -421,6 +428,7 @@ impl SleepRecord {
             hide_session::label_reference_token(&agent.agent_kind, "id", session_id)
         });
         Some(Self {
+            carry_from: None,
             phase: SleepPhase::Ending,
             kind: agent.agent_kind.clone(),
             session_id,

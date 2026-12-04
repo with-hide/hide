@@ -90,6 +90,10 @@
     "line": "Puts a child of yours (or yourself) to sleep, its process ending and its conversation kept, so a request or block letter wakes it again; it is refused while the agent works, waits for the operator or is on the operator's screen.",
     "example": "hide agent sleep agent-7"
   },
+  "agent wake": {
+    "line": "Wakes a sleeping child of yours in its pane with its conversation; with --profile it wakes on another profile of its agent, its conversation copied to that account first, so an agent whose account reached its usage limit goes on with its history.",
+    "example": "hide agent wake agent-7 --profile work"
+  },
   "agent archive": {
     "line": "Saves an agent's conversation and closes its panes, so the operator can resume it later from the archive; a session that is working is refused, and only the operator confirms that, on Hide's screen.",
     "example": "hide agent archive agent-7"

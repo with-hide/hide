@@ -42,6 +42,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a wake waits for its pane's holder to be renewed: the earlier
 /// holder's end, then the new one's start, as the node bounds them.
 const RENEW_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a wake on another profile waits for its machine to copy the
+/// conversation to that profile's account: a long session's file is tens of
+/// megabytes.
+const CARRY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an ended agent has to hand the terminal back to its shell before
 /// the sleep is given up and the agent is left awake (B8).
 const END_TIMEOUT: Duration = Duration::from_secs(10);
@@ -391,6 +395,10 @@ pub(crate) struct WakeRequest {
     /// The profile the agent ran with, which it wakes with again; `None` for
     /// the built-in default.
     pub(crate) profile: Option<crate::launch::LaunchProfile>,
+    /// The account the conversation is in when the wake runs on another
+    /// profile than the agent slept with: the wake copies it from there to
+    /// the account of `profile` before it resumes it (with-hide/hide#3359).
+    pub(crate) carry_from: Option<hide_agent_adapter::AccountKey>,
 }
 
 /// Why a wake failed, as the codes the screen words (`web/src/startReason.ts`);
@@ -450,9 +458,69 @@ pub(crate) fn start_agent(
     request: &WakeRequest,
 ) -> WakeOutcome {
     match wake_launch(node, request) {
-        Ok(launch) => start_launched(engine, node, request, launch),
+        Ok(launch) => match carry_conversation(node, request, &launch) {
+            Ok(()) => start_launched(engine, node, request, launch),
+            Err(failed) => failed,
+        },
         Err(failed) => failed,
     }
+}
+
+/// A resume on another profile than the agent slept with carries its
+/// conversation from the account it is in (`carry_from`) to the account the
+/// machine answered for the profile, before anything is typed
+/// (with-hide/hide#3359): the agent's own resume then finds it there. Only
+/// the conversation moves (`hide_session::session_carry`); a carry the
+/// machine refuses wakes nothing, so the conversation is never started
+/// empty in its place.
+pub(crate) fn carry_conversation(
+    node: &dyn NodeLink,
+    request: &WakeRequest,
+    launch: &crate::launch::Launch,
+) -> Result<(), WakeOutcome> {
+    let (Some(from), Some(session), WakeMode::Resume) =
+        (&request.carry_from, &request.session_id, request.mode)
+    else {
+        return Ok(());
+    };
+    let to = crate::launch::LaunchProfile::account_of(launch.record().as_ref());
+    if *from == to {
+        return Ok(());
+    }
+    let failed = |detail: String| WakeOutcome::Failed {
+        reason: WAKE_NOT_RESUMED.to_owned(),
+        detail,
+        passing: false,
+    };
+    let agent = hide_session::Agent::from_kind(&request.kind)
+        .ok_or_else(|| failed(format!("{} keeps no session Hide carries", request.kind)))?;
+    crate::node_access::call_as::<hide_session::session_carry::SessionCarried>(
+        node,
+        hide_node_link::protocol::Call::SessionCarry {
+            request: hide_session::session_carry::SessionCarryRequest {
+                agent,
+                session_id: session.clone(),
+                cwd: request.cwd.clone(),
+                from: from.clone(),
+                to,
+            },
+        },
+        CARRY_TIMEOUT,
+    )
+    .map(|carried| {
+        crate::diagnostic!(serde_json::json!({
+            "component": "agent_sleep",
+            "kind": "agent_sleep.conversation_carried",
+            "pane_id": request.pane_id,
+            "provider": request.kind,
+            "written": carried.written,
+        }));
+    })
+    .map_err(|error| {
+        failed(format!(
+            "the conversation was not carried to the profile's account: {error}"
+        ))
+    })
 }
 
 /// The start a wake of `request` makes, with the profile the agent ran with
@@ -783,6 +851,7 @@ mod tests {
                     fake.engine().as_ref(),
                     &hide_node::Local::of_process(),
                     &WakeRequest {
+                        carry_from: None,
                         pane_id: "w1:p1".into(),
                         name: "wake".into(),
                         kind: kind.into(),
@@ -1264,6 +1333,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &WakeRequest {
+                carry_from: None,
                 codex_daemon: crate::codex_launch::CodexDaemon::Unknown,
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1299,6 +1369,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &WakeRequest {
+                carry_from: None,
                 codex_daemon: Default::default(),
                 profile: None,
                 pane_id: "w1:p1".into(),
@@ -1371,6 +1442,7 @@ mod tests {
                 fake.engine().as_ref(),
                 &hide_node::Local::of_process(),
                 &WakeRequest {
+                    carry_from: None,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1440,6 +1512,7 @@ mod tests {
                 fake.engine().as_ref(),
                 &Starts(form),
                 &WakeRequest {
+                    carry_from: None,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1455,6 +1528,130 @@ mod tests {
             let starts = fake.calls_of("start_agent");
             assert_eq!(starts.len(), 1);
             assert_eq!(starts[0]["program"], named);
+        }
+    }
+
+    /// with-hide/hide#3359: a wake on another profile than the agent slept
+    /// with has its machine carry the conversation from the account it is
+    /// in to the account the machine answered for the profile, before the
+    /// pane's holder is touched or anything is typed; a carry the machine
+    /// refuses wakes nothing, rather than starting the conversation empty
+    /// in the new account.
+    #[test]
+    fn a_wake_on_another_profile_carries_the_conversation_before_it_types_the_resume() {
+        struct Carries {
+            answer: Result<Value, hide_node_link::ErrorCode>,
+            carried: std::sync::Mutex<Vec<hide_session::session_carry::SessionCarryRequest>>,
+        }
+        impl NodeLink for Carries {
+            fn call(
+                &self,
+                call: Call,
+                _: Duration,
+            ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+                match call {
+                    Call::SessionCarry { request } => {
+                        self.carried.lock().unwrap().push(request);
+                        self.answer
+                            .clone()
+                            .map(crate::node_access::LinkAnswer::Parsed)
+                            .map_err(|code| {
+                                crate::node_access::LinkError::Refused(
+                                    hide_node_link::HostError::new(
+                                        code,
+                                        hide_session::session_carry::DIVERGED,
+                                    ),
+                                )
+                            })
+                    }
+                    other => PlainNode.call(other, Duration::ZERO),
+                }
+            }
+
+            fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+                static CURRENT: std::sync::OnceLock<hide_node_link::sessions::ReaderFeatures> =
+                    std::sync::OnceLock::new();
+                Some(CURRENT.get_or_init(hide_node_link::sessions::ReaderFeatures::implemented))
+            }
+        }
+        let limited = hide_agent_adapter::AccountKey::Folder("/accounts/limited".into());
+        let request = WakeRequest {
+            carry_from: Some(limited.clone()),
+            session_id: Some("abc".into()),
+            ..resume_in("/work/agent")
+        };
+
+        let node = Carries {
+            answer: Ok(json!({"written": 1})),
+            carried: Default::default(),
+        };
+        let fake = FakeEngine::start(|method, _| match method {
+            "renew_holder" => reply(HolderRenewal::Current),
+            "pane_processes" => process_info(42, 42),
+            "start_agent" => started(),
+            "report_agent_session" => reply(Value::Null),
+            other => panic!("unexpected {other}"),
+        });
+        assert_eq!(
+            start_agent(fake.engine().as_ref(), &node, &request),
+            WakeOutcome::Started
+        );
+        assert_eq!(
+            *node.carried.lock().unwrap(),
+            [hide_session::session_carry::SessionCarryRequest {
+                agent: hide_session::Agent::Claude,
+                session_id: "abc".into(),
+                cwd: Some("/work/agent".into()),
+                from: limited.clone(),
+                to: hide_agent_adapter::AccountKey::Default,
+            }]
+        );
+
+        let refusing = Carries {
+            answer: Err(hide_node_link::ErrorCode::Io),
+            carried: Default::default(),
+        };
+        let untouched = FakeEngine::start(|method, _| panic!("unexpected {method}"));
+        let outcome = start_agent(untouched.engine().as_ref(), &refusing, &request);
+        let WakeOutcome::Failed {
+            reason,
+            detail,
+            passing,
+        } = outcome
+        else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(reason, WAKE_NOT_RESUMED);
+        assert!(!passing);
+        assert!(
+            detail.contains(hide_session::session_carry::DIVERGED),
+            "{detail}"
+        );
+        assert!(untouched.methods().is_empty());
+
+        // A fresh start, or a wake on the account it slept in, carries
+        // nothing: the plain node refuses any call it does not expect.
+        for request in [
+            WakeRequest {
+                mode: WakeMode::Fresh,
+                ..request.clone()
+            },
+            WakeRequest {
+                carry_from: Some(hide_agent_adapter::AccountKey::Default),
+                ..request.clone()
+            },
+        ] {
+            let fake = FakeEngine::start(|method, _| match method {
+                "renew_holder" => reply(HolderRenewal::Current),
+                "pane_processes" => process_info(42, 42),
+                "start_agent" => started(),
+                "report_agent_session" => reply(Value::Null),
+                other => panic!("unexpected {other}"),
+            });
+            assert_eq!(
+                start_agent(fake.engine().as_ref(), &PlainNode, &request),
+                WakeOutcome::Started
+            );
         }
     }
 
@@ -1481,6 +1678,7 @@ mod tests {
 
     fn resume_in(cwd: &str) -> WakeRequest {
         WakeRequest {
+            carry_from: None,
             codex_daemon: Default::default(),
             profile: None,
             pane_id: "w1:p1".into(),
@@ -1641,6 +1839,7 @@ mod tests {
                 fake.engine().as_ref(),
                 &node,
                 &WakeRequest {
+                    carry_from: None,
                     codex_daemon: Default::default(),
                     profile: None,
                     pane_id: "w1:p1".into(),
@@ -1666,6 +1865,7 @@ mod tests {
             fake.engine().as_ref(),
             &hide_node::Local::of_process(),
             &WakeRequest {
+                carry_from: None,
                 codex_daemon: Default::default(),
                 profile: None,
                 pane_id: "w1:p1".into(),

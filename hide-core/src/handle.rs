@@ -1201,6 +1201,28 @@ impl Core {
         Ok(answer)
     }
 
+    /// Runs `hide agent wake` (with-hide/hide#3359): the wake it starts is
+    /// the runtime's, so it is asked under the lock.
+    pub fn agent_wake(
+        &self,
+        device: &str,
+        caller: &str,
+        expected: &crate::workspace_control::Context,
+        id: &str,
+        actor: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.wake") {
+            return Err("agent_unavailable".into());
+        }
+        let (answer, changed) = lock_recover(&self.runtime)
+            .agent_wake_command(device, caller, expected, id, actor, profile)?;
+        if changed {
+            notify_change(self);
+        }
+        Ok(answer)
+    }
+
     /// Runs `hide agent archive`: the screen's `세션 보관` for one registered
     /// agent, admitted under the lock like the screen's event.
     pub fn agent_archive(
