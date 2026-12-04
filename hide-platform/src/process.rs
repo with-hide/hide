@@ -4077,9 +4077,10 @@ mod sys {
             // with the `extern_proc` this head is a prefix of, and is aligned
             // for its words.
             let head = unsafe { buffer.as_ptr().cast::<Head>().read() };
-            // sys/sysctl.h's 64-bit kinfo_proc, as for KINFO_PROC above:
-            // kp_eproc.e_pcred.{p_ruid,p_svuid}, e_ucred.cr_uid and
-            // kp_eproc.e_ppid. Unlike proc_pidinfo, which refuses a root
+            // sys/sysctl.h's 64-bit kinfo_proc, as for KINFO_PROC above
+            // (each its `offsetof`): kp_eproc.e_pcred.p_ruid at 392,
+            // e_pcred.p_svuid at 396, e_ucred.cr_uid at 420 and
+            // kp_eproc.e_ppid at 560. Unlike proc_pidinfo, which refuses a root
             // process to another account, this public process table names
             // another account's sshd, and the parent of the setuid root
             // `login` Terminal starts every shell under, without access to
