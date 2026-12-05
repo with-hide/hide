@@ -374,7 +374,8 @@ pub fn row(kind: NoticeKind) -> Row {
             device_tile: NEEDS_YOU,
         },
         // A bot automation's results are the bot's: its post is a thread
-        // (PRD bot-automation D-18, B14).
+        // (PRD bot-automation D-18, B14), whose reply is that thread's line
+        // (`BotThreadUnreadReply`), never an automation's.
         BotAutomationPosted => Row {
             sidebar: None,
             tasks: None,
@@ -429,18 +430,22 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
         },
+        // A thread is a session whose parent is its bot: its finished reply
+        // not read stands where a session's finished turn does (mission-132
+        // bot-reads, operator decision 2026-12-05), a bot automation's
+        // posted run among them.
         BotThreadUnreadReply => Row {
-            sidebar: None,
-            tasks: None,
+            sidebar: DONE,
+            tasks: DONE,
             row_mark: DONE,
             bot_tile: DONE,
             automation_count: None,
             missions: None,
-            phone: None,
+            phone: DONE,
             phone_tab: None,
             push: None,
             app_badge: None,
-            device_tile: None,
+            device_tile: DONE,
         },
         // It rests on the phone as on the desktop (operator decision
         // 2026-12-05).
@@ -587,7 +592,9 @@ const PHONE_PAUSE: &str = "The pause rule is restated on each screen: given a fr
 const BOT_OFF: &str = "The core's resting list, a thread's mark and a bot's turn are not gated on Hide Bot being on, and the screen draws them (web/src/ownAsks.ts deskRests, web/src/threadTabs.ts botGroupTurn).";
 
 /// The cells no surface keeps yet. Strike one when its surface is moved
-/// onto the core's list; never add one.
+/// onto the core's list; never add one, but where the operator moves a row
+/// ahead of a surface that does not read its list yet (gap 9, mission-132
+/// bot-reads, whose phone mission-135 carries).
 pub const KNOWN_GAPS: &[Gap] = {
     use Decider::{Core, Screen};
     use NoticeKind::*;
@@ -624,6 +631,14 @@ pub const KNOWN_GAPS: &[Gap] = {
             None,
             Core,
             "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs).",
+        ),
+        gap(
+            9,
+            BotThreadUnreadReply,
+            Phone,
+            None,
+            Core,
+            "The phone's bots frame carries the asks and no list to read; mission-135 brings the phone onto the desktop's list (hide-core/src/agent_state/tally/phone/bots.rs).",
         ),
         gap(
             7,
@@ -736,6 +751,7 @@ mod tests {
             (5, BotThreadAsksWhileOff, BotTile, NEEDS_YOU),
             (5, BotThreadReadWhileOff, Tasks, SEEN),
             (6, BotThreadReadQuestion, Phone, None),
+            (9, BotThreadUnreadReply, Phone, None),
             (7, AutomationPausedByOperator, Phone, NEEDS_YOU),
             (7, AutomationPausedByOperator, PhoneTab, COUNTED),
             (7, AutomationPausedByOperator, AppBadge, COUNTED),

@@ -156,7 +156,7 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
 
 /** The automation an item is about; null for a mission's or a Hide Bot thread's. */
 function automationOf(own: OwnAsk): string | null {
-  return own.kind === "mission" || own.kind === "desk" ? null : own.ask.automation.id;
+  return own.kind === "mission" || own.kind === "desk" || own.kind === "desk_read" ? null : own.ask.automation.id;
 }
 
 /**

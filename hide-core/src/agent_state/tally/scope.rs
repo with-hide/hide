@@ -40,6 +40,9 @@ pub struct OwnGroups {
     pub automation_looks: AgentGroup,
     /// A Hide Bot thread that asks.
     pub desk_asks: AgentGroup,
+    /// A Hide Bot thread's finished reply not read yet, a result to read as
+    /// a session's finished turn is (mission-132 bot-reads).
+    pub desk_reads: AgentGroup,
 }
 
 pub const OWN_GROUPS: OwnGroups = OwnGroups {
@@ -47,6 +50,7 @@ pub const OWN_GROUPS: OwnGroups = OwnGroups {
     automation_asks: AgentGroup::NeedsYou,
     automation_looks: AgentGroup::Done,
     desk_asks: AgentGroup::NeedsYou,
+    desk_reads: AgentGroup::Done,
 };
 
 impl Default for OwnGroups {
@@ -195,6 +199,13 @@ pub struct Scope {
     /// counted as an automation's ask is; no phone reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desk_asks: Vec<u64>,
+    /// The Hide Bot threads that hold a finished reply no window has read,
+    /// by number, each its own line to read on the scope of the machine that
+    /// runs Hide Bot, in `desk_threads.reads`' order and counted in
+    /// `groups.done` beside the finished agents, as a session's finished
+    /// turn is (mission-132 bot-reads); never in Needs You nor pushed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub desk_reads: Vec<u64>,
     /// The group each of the lists above stands in, which its lines are
     /// counted in and drawn in.
     pub own_groups: OwnGroups,
@@ -868,8 +879,10 @@ pub(crate) struct Cache {
     /// stopped for a person, and the once ones whose run waits to be opened.
     automation_asks: BTreeMap<String, Vec<String>>,
     automation_looks: BTreeMap<String, Vec<String>>,
-    /// The Hide Bot threads that ask, on the machine that runs Hide Bot.
+    /// The Hide Bot threads that ask, and those with a finished reply not
+    /// read, on the machine that runs Hide Bot.
     desk_asks: BTreeMap<String, Vec<u64>>,
+    desk_reads: BTreeMap<String, Vec<u64>>,
     /// The bots in own mode, by connection id and name, in the access list's
     /// order: each has a cell (PRD hide-external-control D-47, mission-87);
     /// an all-mode bot's work is the operator's and has none.
@@ -1542,14 +1555,20 @@ impl Cache {
         true
     }
 
-    /// Takes the Hide Bot threads that ask, by the machine that runs Hide
-    /// Bot, laid as `note_automation_asks` lays automations; true when they
+    /// Takes the Hide Bot threads that ask (`asks`) and those with a
+    /// finished reply not read (`reads`), by the machine that runs Hide Bot,
+    /// laid as `note_automation_asks` lays automations; true when they
     /// moved.
-    pub(crate) fn note_desk_asks(&mut self, asks: BTreeMap<String, Vec<u64>>) -> bool {
-        if self.desk_asks == asks {
+    pub(crate) fn note_desk_asks(
+        &mut self,
+        asks: BTreeMap<String, Vec<u64>>,
+        reads: BTreeMap<String, Vec<u64>>,
+    ) -> bool {
+        if self.desk_asks == asks && self.desk_reads == reads {
             return false;
         }
         self.desk_asks = asks;
+        self.desk_reads = reads;
         true
     }
 
@@ -1583,6 +1602,9 @@ impl Cache {
         for asks in self.desk_asks.values() {
             with_desk_asks(&mut overall, asks);
         }
+        for reads in self.desk_reads.values() {
+            with_desk_reads(&mut overall, reads);
+        }
         let mut changed = false;
         overall.needs_you_lines = 0;
         for device in &mut snapshot.navigator.devices {
@@ -1603,6 +1625,9 @@ impl Cache {
             }
             if let Some(asks) = self.desk_asks.get(&device.id) {
                 with_desk_asks(&mut next, asks);
+            }
+            if let Some(reads) = self.desk_reads.get(&device.id) {
+                with_desk_reads(&mut next, reads);
             }
             next.needs_you_lines = next
                 .raised
@@ -1697,6 +1722,13 @@ fn with_desk_asks(scope: &mut Scope, asks: &[u64]) {
     scope.desk_asks.extend(asks.iter().copied());
 }
 
+/// Counts the Hide Bot threads with a finished reply not read with the
+/// finished agents to read, never in Needs You (mission-132 bot-reads).
+fn with_desk_reads(scope: &mut Scope, reads: &[u64]) {
+    count_own(scope, OWN_GROUPS.desk_reads, reads.len());
+    scope.desk_reads.extend(reads.iter().copied());
+}
+
 /// Counts `lines` own lines in `group`, the Overview's Needs You with the
 /// group's when it is Needs You.
 fn count_own(scope: &mut Scope, group: AgentGroup, lines: usize) {
@@ -1720,6 +1752,7 @@ impl Scope {
             (groups.automation_asks, self.automation_asks.len()),
             (groups.automation_looks, self.automation_looks.len()),
             (groups.desk_asks, self.desk_asks.len()),
+            (groups.desk_reads, self.desk_reads.len()),
         ]
         .into_iter()
         .filter(|(own, _)| *own == group)
@@ -1769,22 +1802,24 @@ mod own_group_tests {
         with_automation_asks(&mut scope, &["a".into()]);
         with_automation_looks(&mut scope, &["once".into(), "again".into()]);
         with_desk_asks(&mut scope, &[7]);
+        with_desk_reads(&mut scope, &[8]);
         assert_eq!(
             (
                 scope.groups.needs_you,
                 scope.groups.done,
                 scope.overview_needs_you
             ),
-            (3, 2, 3)
+            (3, 3, 3)
         );
         assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 3);
-        assert_eq!(scope.own_lines_in(AgentGroup::Done), 2);
+        assert_eq!(scope.own_lines_in(AgentGroup::Done), 3);
         let wire = serde_json::to_value(&scope).unwrap();
         assert_eq!(
             wire["own_groups"],
             serde_json::json!({
                 "mission_asks": "needs_you", "automation_asks": "needs_you",
                 "automation_looks": "done", "desk_asks": "needs_you",
+                "desk_reads": "done",
             })
         );
         scope.own_groups.automation_looks = AgentGroup::NeedsYou;

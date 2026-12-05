@@ -183,6 +183,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
         automation_asks: ask_group,
         automation_looks: look_group,
         desk_asks: desk_group,
+        desk_reads: read_group,
     } = scope.own_groups;
     let phone = projection(runtime);
     let list = turn_list(runtime);
@@ -288,6 +289,8 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             let section = threads.expect("Hide Bot's threads");
             let line = if scope.desk_asks.contains(number) {
                 place(desk_group)
+            } else if scope.desk_reads.contains(number) {
+                place(read_group)
             } else {
                 None
             };
