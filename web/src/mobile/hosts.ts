@@ -263,14 +263,20 @@ export const HOST_LIST_LINK = "/?list=1";
 export const ADD_DEVICE_LINK = "/?add=1";
 
 /**
- * The computer the start page opens without showing the list: the one its address names, or else the only computer
- * this phone keeps, unless the address asks for the list or the scanner, or that computer refused this phone.
+ * The computer the start page opens without showing the list: the one its address names; else the only computer this phone
+ * keeps, unless it refused this phone; else, with two or more, the door to the gathered 모든 기기 list (mission-131): the one
+ * this phone reached last of those that still take its credential, the first kept on a tie, the others gathering from it even
+ * while it is off. None when the address asks for the list or the scanner, or no kept computer takes this phone.
  */
 export function hostToOpen(query: URLSearchParams, hosts: readonly PairedHost[]): PairedHost | null {
   const named = query.get("host");
   if (named) return hosts.find((host) => host.room === named) ?? null;
-  if (query.has("list") || query.has("add") || hosts.length !== 1) return null;
-  return hosts[0]!.credential === null ? null : hosts[0]!;
+  if (query.has("list") || query.has("add")) return null;
+  let door: PairedHost | null = null;
+  for (const host of hosts) {
+    if (host.credential !== null && (door === null || (host.lastSeen ?? -1) > (door.lastSeen ?? -1))) door = host;
+  }
+  return door;
 }
 
 /** What a start-page address asks of its computer besides naming it, which the start page hands on to the bundle. */

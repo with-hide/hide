@@ -19,59 +19,62 @@ export const ROW_INSET = "pl-[calc(var(--size-agent-mark)+var(--spacing-sm))]";
 
 type DataProps = Record<`data-${string}`, string | number | boolean | undefined>;
 
-/** A list screen's head (Doop 01, 13, 15): the big title, one line under it, and its action at the right. */
+/**
+ * A list screen's head (Doop 01, 13, 15): the big title with its action at the right, and one line under them the head's width, so
+ * what folds open there (the device line, mission-131) spans the screen.
+ */
 export function ScreenHead({ title, line, action, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode } & DataProps) {
   return (
-    <header className="phone-safe-top flex min-w-0 items-start gap-md px-xl pb-sm" {...data}>
-      <div className="min-w-0 flex-1 pt-lg">
-        <h1 className="min-w-0 break-keep text-headline font-semibold text-foreground wrap-anywhere">{title}</h1>
-        {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
+    <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
+      <div className="flex min-w-0 items-start gap-md">
+        <h1 className="min-w-0 flex-1 break-keep pt-lg text-headline font-semibold text-foreground wrap-anywhere">{title}</h1>
+        {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
       </div>
-      {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
+      {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
     </header>
   );
 }
 
+/** Where a page head's second line starts: under the marks, past the back button that leads the first. */
+const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)-var(--spacing-sm)+var(--spacing-xs))]";
+
 /**
- * A page's head (Doop 02, 11, 14, 16): back, the marks that lead the title (`lead`), the title and one line under it, and an
- * action at the right; what the page keeps under its head (tabs, cells, buttons) comes as `children`. `back.tag` marks the back
- * press for tests and names the list it returns to.
+ * A page's head, in the desktop pane head's order (mission-131, docs/ui-behavior/agent-panes.md): on the first line back, the marks
+ * that lead the title (`lead`, an agent's status mark and logo), the title on one line cut with `…`, and an action at the right;
+ * on the second, from under the marks, one line (`line`, an agent's project · branch) and then what never shrinks after it
+ * (`titleEnd`, an agent's chips); what the page keeps under its head (tabs, cells, buttons) comes as `children`, a third line only
+ * where a page has one. `back.tag` marks the back press for tests and names the list it returns to.
  */
-export function PageHead({ back, lead, title, titleEnd, line, lineEnd, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; lineEnd?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
+export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
-      <div className="flex min-w-0 items-center gap-sm pt-sm">
-        <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
+      <div className="flex min-w-0 items-center gap-xs pt-sm">
+        <Button variant="ghost" size="icon" aria-label={back.label} className="-mr-sm -ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-        {/* One title line tall, so the marks sit on the title's first line however the title wraps. */}
-        {lead ? <span className="flex h-lh shrink-0 items-center gap-xs self-start text-title">{lead}</span> : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* What never shrinks after the title (an agent's chips) shares its line only, so the line under it keeps the full width. */}
-          <div className="flex min-w-0 items-start gap-sm">
-            <h1 className="min-w-0 flex-1 break-keep text-title font-semibold text-foreground wrap-anywhere">{title}</h1>
-            {titleEnd ? <div className="flex min-h-lh shrink-0 items-center text-title">{titleEnd}</div> : null}
-          </div>
-          {line || lineEnd ? (
-            // What sits at the right of the line under the title (an agent's tabs) never shrinks; the line gives up its width first.
-            <div className={cn("flex min-w-0 items-center gap-sm", lineEnd && "mt-xs")}>
-              <div className={cn("flex min-w-0 flex-1 items-center gap-x-xs text-body text-muted-foreground", !lineEnd && "flex-wrap")}>{line}</div>
-              {lineEnd ? <div className="shrink-0">{lineEnd}</div> : null}
-            </div>
-          ) : null}
-        </div>
+        {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
+        <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
         {action ? <div className="shrink-0">{action}</div> : null}
       </div>
+      {line || titleEnd ? (
+        // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
+        <div className={cn("flex min-w-0 items-center gap-sm", HEAD_INSET)} data-phone-head-line="">
+          {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
+          {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
+        </div>
+      ) : null}
       {children}
     </header>
   );
 }
 
 /**
- * A row of every phone list (Doop 01, 13-16): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined`
- * leaves it out), the head (a title with what never shrinks after it), the time at the right, and under them the second line,
- * from the title's column, then `foot`, a line of its own under everything else (the gathered view's computer chip). The caller
- * makes it a press.
+ * A row of every phone list (Doop 01, 13-16), in the desktop row's order (`SessionRowBody`, mission-131): the lead column (a status
+ * mark, a dot; `null` keeps the column empty, `undefined` leaves it out), the head (a title with what never shrinks after it), the
+ * time at the right; under them, from the title's column, the second line, what the row says now, and `foot`, the third, where the
+ * row belongs and its chips (the project, a device, a mission). A line with nothing in it is not drawn. The phone keeps its own row
+ * rather than `SessionRowBody`, whose line heights and type are the sidebar's 12 px lines, not the phone's touch-sized rows. The
+ * caller makes it a press.
  */
 export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; head: ReactNode; end?: ReactNode; line?: ReactNode; foot?: ReactNode }) {
   const column = lead !== undefined;
@@ -82,8 +85,8 @@ export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; 
         <span className="flex min-w-0 flex-1 items-center gap-sm">{head}</span>
         {end ? <span className="shrink-0 font-mono text-body text-muted-foreground">{end}</span> : null}
       </span>
-      {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body", column && ROW_INSET)}>{line}</span> : null}
-      {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body", column && ROW_INSET)}>{foot}</span> : null}
+      {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)}>{line}</span> : null}
+      {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)} data-phone-row-foot="">{foot}</span> : null}
     </span>
   );
 }

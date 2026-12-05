@@ -1,4 +1,5 @@
-// The phone's automations tab (PRD automations B34, B35, D-20): every
+// The phone's automations screen (PRD automations B34, B35, D-20), opened from
+// the first line of the 에이전트 tab (mission-131), whose back returns there: every
 // automation this computer's core runs, each a two-line row (Doop 15) with its
 // unseen dot and name, then its schedule and next run; only a row that stopped
 // for a person carries [다시 켜기], and a row opens its page, where running,
@@ -21,14 +22,13 @@ import { RowOverlayButton } from "../components/ui/row-button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { pressAutomation, seeAutomationLook } from "./connection";
+import { goBack, pressAutomation, seeAutomationLook } from "./connection";
 import { ConnectionLine } from "./OfflineText";
 import { BotFace } from "./BotFace";
 import { DeviceTag } from "./parts";
 import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
-import { SettingsButton, TabBar } from "./TabBar";
-import { ScreenHead, TwoLineRow } from "./layout";
-import { automationOf, openAutomation, usePhone } from "./store";
+import { PageHead, TwoLineRow } from "./layout";
+import { automationOf, openAutomation, setTab, usePhone } from "./store";
 
 export function AutomationsScreen() {
   const { t } = useInterfaceTranslation();
@@ -42,7 +42,7 @@ export function AutomationsScreen() {
   const dim = unreachable && !connected;
   return (
     <main className="flex min-h-full flex-col" data-phone-automations="true">
-      <ScreenHead title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} action={<SettingsButton />} />
+      <PageHead back={{ label: t("mobile.tab.agents"), onClick: () => goBack(() => setTab("agents")), tag: "agents" }} title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} />
       <ConnectionLine dim={dim} waiting={automations === null && !unreadable} />
       <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {unreadable ? <p role="status" className="break-keep px-xl py-sm text-body text-warning wrap-anywhere" data-phone-automations-unreadable="true">{t("mobile.automations.unreadable")}</p> : null}
@@ -64,7 +64,6 @@ export function AutomationsScreen() {
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-automations-omitted={omitted}>{t("mobile.automations.omitted", { count: omitted })}</p>
         ) : null}
       </div>
-      <TabBar active="automations" />
     </main>
   );
 }

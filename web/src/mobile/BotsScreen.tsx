@@ -5,6 +5,7 @@
 // desktop, and a question is counted in 내 차례 only. Everything drawn is the
 // core's (`bots` frame); the words are the desktop's.
 
+import { goBack } from "./connection";
 import { mentionWords } from "../desk";
 import { Fragment, useEffect, useRef } from "react";
 import { AgentMark } from "../AgentMark";
@@ -30,22 +31,23 @@ import { readOlderRows, refreshRoomRows } from "./botThreads";
 import { HostPicker } from "./HostPicker";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead, ScreenHead, TwoLineRow } from "./layout";
+import { useDeviceLine, type GatheredStage } from "./Gathered";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { hostedPhone } from "./relayRuntime";
 import { closeBot, openBot, openThread, usePhone } from "./store";
 import { SettingsButton, TabBar } from "./TabBar";
 
 /** The bot tab's place: the tiles, a bot's room, or a thread's page in it. */
-export function BotsTab() {
+export function BotsTab({ hosted, gathered }: { hosted?: boolean; gathered?: GatheredStage } = {}) {
   const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
   const thread = usePhone((s) => s.threadOpen);
   if (bot && thread !== null) return <BotThread bot={bot} thread={thread} />;
   if (bot) return <BotRoom bot={bot} />;
-  return <BotsScreen />;
+  return <BotsScreen hosted={hosted} gathered={gathered} />;
 }
 
 /** The tiles (Doop P1): each bot's face and name, a green dot while a reply is unread, an orange one while its question waits. */
-export function BotsScreen({ hosted = hostedPhone() }: { hosted?: boolean }) {
+export function BotsScreen({ hosted = hostedPhone(), gathered }: { hosted?: boolean; gathered?: GatheredStage }) {
   const { t } = useInterfaceTranslation();
   const macName = usePhone((s) => s.macName);
   const bots = usePhone((s) => s.bots);
@@ -53,11 +55,13 @@ export function BotsScreen({ hosted = hostedPhone() }: { hosted?: boolean }) {
   const unreachable = usePhone((s) => s.unreachable);
   const dim = unreachable && !connected;
   const list = bots?.bots ?? [];
+  // With two computers or more the tab's head is the other tabs': its name, then the `모든 기기 ▾` line (mission-131).
+  const { line: deviceLine } = useDeviceLine(hosted, gathered);
   return (
     <main className="flex min-h-full flex-col" data-phone-bots={list.length}>
       <ScreenHead
-        title={hosted ? <HostPicker name={macName} /> : macName || t("mobile.mac")}
-        line={list.length > 0 ? t("mobile.bots.count", { count: list.length }) : null}
+        title={deviceLine ? t("mobile.tab.bots") : hosted ? <HostPicker name={macName} /> : macName || t("mobile.mac")}
+        line={deviceLine ?? (list.length > 0 ? t("mobile.bots.count", { count: list.length }) : null)}
         action={<SettingsButton />}
       />
       <ConnectionLine dim={dim} waiting={bots === null} />
@@ -134,7 +138,7 @@ function BotRoom({ bot }: { bot: PhoneBot }) {
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
-      <PageHead back={{ label: t("common.back"), onClick: closeBot, tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
+      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
       <ConnectionLine dim={dim} waiting={false} />
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain pb-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {refreshFailed && rev !== undefined ? (
@@ -280,14 +284,15 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
           lead={<StatusMark mark="turn" />}
           head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>}
           end={since}
-          line={
-            <span className="flex min-w-0 items-center gap-sm">
+          line={<span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
+          // The third line names the bot where a session row names its project, then the computer, as the desktop's bot row (mission-131).
+          foot={
+            <>
+              {computer ? <DeviceTag label={computer} computer /> : null}
               <BotFace bot={bot} size="line" />
-              <span className="shrink-0 text-muted-foreground">{bot.name}</span>
-              <span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>
-            </span>
+              <span className="min-w-0 shrink truncate text-muted-foreground">{bot.name}</span>
+            </>
           }
-          foot={computer ? <DeviceTag label={computer} computer /> : undefined}
         />
       </div>
     </li>
