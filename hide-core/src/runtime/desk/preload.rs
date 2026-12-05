@@ -33,8 +33,8 @@ pub(in crate::runtime::desk) enum DeskBox {
 /// The boxes written in, at most [`MAX_WRITING`].
 ///
 /// - Counts: each box a window said it started writing in and has not said
-///   it left, sent from or cleared; in memory only, since a window says it
-///   again on its next keystroke after a restart.
+///   it left, sent from or cleared; in memory only, so after a restart a box
+///   counts again once a window starts writing in it anew.
 /// - Past it: the box that started longest ago goes, and its preload closes
 ///   at the next fit, so the newest writing keeps its seat.
 const MAX_WRITING: usize = 2 * DESK_THREADS_CAP_MAX as usize;
@@ -819,6 +819,23 @@ mod tests {
         assert!(
             matches!(&sent[..], [(at, SeatOrder::Send(send))] if *at == seat && send.thread == thread)
         );
+    }
+
+    /// Mission-132, engineering principle 15: the boxes written in stay at
+    /// 16; the one written in longest ago goes for a new one, a box already
+    /// held is not counted twice, and the newest stay.
+    #[test]
+    fn the_boxes_written_in_keep_the_newest_sixteen() {
+        let mut writing = super::Writing::default();
+        for thread in 1..=16 {
+            assert!(writing.start(super::DeskBox::Thread(thread), thread));
+        }
+        assert!(!writing.start(super::DeskBox::Thread(16), 99), "held once");
+        assert!(writing.start(super::DeskBox::Post("hide".into()), 17));
+        assert_eq!(writing.boxes.len(), super::MAX_WRITING);
+        assert!(!writing.holds(&super::DeskBox::Thread(1)), "the oldest went");
+        assert!(writing.holds(&super::DeskBox::Thread(2)));
+        assert!(writing.holds(&super::DeskBox::Post("hide".into())));
     }
 
     /// Mission-132 c1: a post sent while its box's process still opens joins
