@@ -40,7 +40,7 @@ function sleeping(index: number): PhoneSleepingSession {
 
 const FOLDED_TITLES = ["강의 영상 자막 점검", "주간 회고 정리", "카톡 수집기 로그 확인", "뉴스레터 초안", "테스트 서버 정리", "릴리스 체크리스트"];
 
-/** The five groups the board shows, with the folds the caps make: 내 차례 3, 작업 중 6 (5 listed), 확인함 24 (3 listed, 9 asleep among the rest). */
+/** The groups the board shows, with the 태스크 list's folds: 내 차례 3 and 작업 중 6 listed whole, 쉬는 중 24 folded (9 asleep among them). */
 export function phoneGroups(): AgentGroup[] {
   const parent = agent("a1", "리뷰 코멘트 반영하기", 3, {
     group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "herdr-ide · prd/review",
@@ -87,8 +87,8 @@ export function phoneGroups(): AgentGroup[] {
   ];
   return [
     { group: "needs_you", count: 3, rows: needsYou },
-    { group: "working", count: 6, rows: working, more: [row(agent("w6", "벤치마크 결과 정리", 40, { place: "herdr-ide · perf" }))] },
-    { group: "seen", count: 24, rows: seen, more: seenMore, more_asleep: 9 },
+    { group: "working", count: 6, rows: [...working, row(agent("w6", "벤치마크 결과 정리", 40, { place: "herdr-ide · perf" }))] },
+    { group: "seen", count: 24, rows: [], more: [...seen, ...seenMore], more_asleep: 9 },
   ];
 }
 

@@ -45,7 +45,7 @@ describe("the sample host", () => {
     const { state } = await demoPhone();
     const s = state();
     expect(s).toMatchObject({ demo: true, screen: "app", connected: true, macName: "Demo Mac" });
-    expect(s.groups?.map((group) => group.group)).toEqual(["needs_you", "done", "revisit", "working", "seen"]); // the core's GROUP_ORDER (tally.rs)
+    expect(s.groups?.map((group) => group.group)).toEqual(["needs_you", "done", "revisit", "working", "seen"]); // the 태스크 list's order (`tasks::TaskGroup`)
     const parent = s.groups![0]!.rows[0]!;
     expect(parent.kind === "agent" && parent.children?.length).toBe(2);
     expect(s.groups!.find((group) => group.group === "seen")!.more?.length).toBeGreaterThan(0);
