@@ -1011,8 +1011,8 @@ pub enum DeskProfileRefusal {
     Removing,
     /// Its account holds no sign-in, as its node found it.
     SignedOut,
-    /// It runs a program of its own, which the agent's bot process has no
-    /// place for (`hide_desk::AdapterId::program_slot`).
+    /// It runs a program of its own that does not fit the place the agent's
+    /// bot process has for one (`hide_desk::AdapterId::program_slot`).
     Program,
 }
 
