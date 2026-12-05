@@ -4043,7 +4043,11 @@ impl Runtime {
 
     /// Thread `thread` now has `replies` replies, as Desk's section reads it.
     pub(in crate::runtime) fn test_bot_thread_replies(&mut self, thread: u64, replies: u32) {
-        self.desk.threads.line_mut(thread).expect("a thread").replies = replies;
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .replies = replies;
         self.compose_desk_threads();
     }
 
