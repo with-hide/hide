@@ -74,6 +74,7 @@ export const DESK_SCENES = [
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
   { state: "s8", label: "8 Desk 대화도 세션과 같은 줄 (글 ●, 회색 도구 줄, 새 세션, 편지 띠)" },
   { state: "s8-working", label: "8 일하는 중: 부엉이 밑 지금 도는 도구" },
+  { state: "s8-focus", label: "8 일하는 중, 입력창에 focus: 한 단계 밝은 테두리와 ■ 옆 esc" },
   { state: "agent", label: "에이전트 고르기 · 바꿈 (B4, B8, B9, B44)" },
   { state: "agent-preparing", label: "Desk를 켠 직후 · 어댑터 받는 중 (B44, D-80)" },
   { state: "permissions", label: "권한: 다 허용 ⌄ 메뉴를 연 모습 (피드백 1, A2)" },
@@ -157,13 +158,13 @@ function ChatHead() {
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
-function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, mention = null, files = [], permission = "allow_all", queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | "permissions" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; mention?: ReactNode; files?: TrayFile[]; permission?: DeskPermission; queued?: DeskQueuedMessage[] }) {
+function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, focused = false, mention = null, files = [], permission = "allow_all", queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | "permissions" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; permission?: DeskPermission; queued?: DeskQueuedMessage[] }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState(value);
   return (
     <div className="flex min-w-0 flex-col gap-xs">
     <QueueGroup state="waiting" lines={queued.map((one) => ({ id: one.id, text: one.text, files: [] }))} sendable={!answering} onAction={noop} />
-    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} focused={mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
+    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
       <DeskPermissionMenu permission={permission} agent={agents.find((agent) => agent.id === selection.agent)?.label ?? null} open={menuOpen === "permissions" ? true : undefined} onPermission={noop} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
       <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} onAgentSettings={noop} />
@@ -403,7 +404,8 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       body = <Room chat={chat(turnLineItems(now), <ChatComposer selection={CLAUDE} />)} />;
       break;
     case "s8-working":
-      body = <Room chat={chat(turnLineItems(now).slice(0, 3).concat({ kind: "user", id: 90, text: "파리크라상 교육 자료를 어떻게 구성할지 계획을 세워 줘.", at_ms: now - 90_000, mentions: [] }), <ChatComposer selection={CLAUDE} answering />, { live: turnLineLive(now), working: "other" })} />;
+    case "s8-focus":
+      body = <Room chat={chat(turnLineItems(now).slice(0, 3).concat({ kind: "user", id: 90, text: "파리크라상 교육 자료를 어떻게 구성할지 계획을 세워 줘.", at_ms: now - 90_000, mentions: [] }), <ChatComposer selection={CLAUDE} answering focused={state === "s8-focus"} />, { live: turnLineLive(now), working: "other" })} />;
       break;
     case "s2b":
       body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} />;

@@ -5,7 +5,8 @@
 // registers its close here, and nested layers close innermost-first.
 
 import { useDismissableLayerSurface } from "@radix-ui/react-dismissable-layer";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ESCAPE_PLACE } from "../../escapeStops";
 import { restoreFocus } from "../../terminals";
 import { useUiStore } from "../../ui";
 import { returnKeyboardFocus } from "../../viewFocus";
@@ -28,11 +29,13 @@ export function useEscapeLayer(open: boolean, close: () => void, base = false, i
 
 /**
  * While `stop` is given, it is what Escape does on Hide Bot's screen once no
- * layer, confirmation or overlay is open, wherever the keyboard is but a
- * terminal or another text field (`keyboard.ts`): ■'s own press, never a close
- * (operator decision 2026-12-04).
+ * layer, confirmation or overlay is open, with the keyboard in the place `box`
+ * stands in, or in no place while it is the one ■ running (`escapeStopFor`,
+ * answered by `keyboard.ts`): ■'s own press, never a close (operator decision
+ * 2026-12-04). The place is the room's area around the box that carries
+ * `ESCAPE_PLACE`, else the box itself.
  */
-export function useEscapeStop(stop: (() => void) | undefined) {
+export function useEscapeStop(stop: (() => void) | undefined, box: RefObject<HTMLElement | null>) {
   const latest = useRef(stop);
   useEffect(() => {
     latest.current = stop;
@@ -40,8 +43,8 @@ export function useEscapeStop(stop: (() => void) | undefined) {
   const stands = stop !== undefined;
   useEffect(() => {
     if (!stands) return;
-    return useUiStore.getState().holdEscapeStop(() => latest.current?.());
-  }, [stands]);
+    return useUiStore.getState().holdEscapeStop({ stop: () => latest.current?.(), place: () => box.current?.closest(`[${ESCAPE_PLACE}]`) ?? box.current });
+  }, [stands, box]);
 }
 
 /**

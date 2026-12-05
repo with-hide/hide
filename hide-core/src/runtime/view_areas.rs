@@ -2237,20 +2237,10 @@ impl Runtime {
                 pending_save,
                 discard,
             } => {
-                // A tray tab an agent opened leaves the tray alone: the View
-                // stays in its pane's list to open again (PRD
-                // lane-desk-pair-view D-07, B11), and the last tab leaving
-                // folds the tray.
-                let agents = self
-                    .view_display(&key, &display_id)
-                    .is_some_and(|display| !display.operator && !display.openers.is_empty());
-                if agents
-                    && matches!(self.view_place(&key, &display_id), Some(Place::Tray(_)))
-                    && self.bring_view_to(&key, &display_id, &Place::Shelf)
-                {
-                    self.close_emptied_lane(&key);
-                    return true;
-                }
+                // A closed View is gone, an agent's as the operator's: it
+                // leaves its pane's list too, so focus mode never brings it
+                // back (operator decision 2026-12-05, replacing PRD
+                // lane-desk-pair-view D-07's move into the list).
                 return self.close_view_display(&key, &display_id, pending_save, discard);
             }
             ViewLayoutAction::Retry { display_id } => {
