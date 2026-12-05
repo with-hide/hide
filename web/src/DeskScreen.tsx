@@ -21,7 +21,8 @@ import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./convers
 import { threadTabPanesKey, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, deskPhase, holdsFoot, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
+import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
+import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomGroups, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
@@ -420,6 +421,20 @@ export function DeskScreen({ actions }: { actions: Actions }) {
 
   const empty = listed.every((row) => rowBot(row) !== botId) && !more;
   const stick = useConversationFoot(scroller, `desk:threads:${botId}`, empty || desk === null);
+  // A find over the room's posts (`DeskFindBar`): a hit on a post older than the listed ones reads back to it, and is
+  // lit and brought to the middle once listed; the list stops following its foot.
+  const roomFind = useShellStore((s) => s.sessionThreadFind);
+  const roomPlace = useMemo(() => ({ bot: { room: botId } }), [botId]);
+  const roomHit = useMemo(() => (roomFind && roomFind.item !== undefined && roomFind.term !== "" && findsIn(roomFind, { room: botId }) ? { thread: roomFind.item, term: roomFind.term, at: `${roomFind.index}/${roomFind.total}:${roomFind.item}` } : null), [roomFind, botId]);
+  const roomHitListed = roomHit !== null && rows.some((row) => row.number === roomHit.thread);
+  const roomReached = useRef<string | null>(null);
+  useEffect(() => {
+    if (roomHit === null) return;
+    stick.current = false;
+    if (roomHitListed || roomReached.current === roomHit.at) return;
+    roomReached.current = roomHit.at;
+    loadOlder(roomHit.thread);
+  }, [roomHit?.at, roomHitListed]);
   useFollowMoved();
   useAnswerEndsWithItsPane();
 
@@ -443,14 +458,16 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     });
   };
   const threadMenu = useThreadRowMenu(actions, cancel);
-  const loadOlder = () => {
+  // `through`: every post back to that thread, a find's hit on an older post, in one read.
+  const loadOlder = (through?: number) => {
     // A bot none of whose threads is among every bot's newest rows reads from its own newest (review round 1 of
     // room-projects-core): its 개요 and `› n개 더` send the operator here for them.
     const first = listed.find((row) => rowBot(row) === botId)?.number ?? Number.MAX_SAFE_INTEGER;
-    if (loadingOlder) return;
+    if (loadingOlder || (through !== undefined && through >= first)) return;
     setLoadingOlder(true);
     setListFailure(null);
-    void callDeskThreads({ list: named ? { before: first, bot: botId } : { before: first } }).then((answer) => {
+    const reach = through === undefined ? {} : { through };
+    void callDeskThreads({ list: named ? { before: first, bot: botId, ...reach } : { before: first, ...reach } }).then((answer) => {
       setLoadingOlder(false);
       if (!answer.ok) {
         setListFailure({ kind: "read" });
@@ -540,7 +557,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
           room={room}
           older={older?.rows ?? NO_ROWS}
           chat={(
-            <DeskChatColumn head={head} composer={composer} tray={tray} scrollRef={scroller}>
+            <DeskChatColumn head={head} find={<DeskFindBar actions={actions} place={roomPlace} />} composer={composer} tray={tray} scrollRef={scroller}>
               <DeskThreadList
                 rows={rows}
                 more={more}
@@ -550,7 +567,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 jobs={byId}
                 empty={<DeskEmpty onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}
                 filtered={filter !== null && rows.length === 0 && !empty ? { onClear: () => actions.deskBotFilter(botId, null) } : null}
-                onMore={loadOlder}
+                onMore={() => loadOlder()}
+                found={roomHit && rows.some((row) => row.number === roomHit.thread) ? roomHit : null}
                 bot={bot}
                 working={workingProject?.id ?? null}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
@@ -767,6 +785,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   // Kept while its content holds (its key names it all), so each reply reads its relative paths again only when the folders change.
   const foldersKey = threadFoldersKey(latest);
   const folders = useMemo(() => latest, [foldersKey]);
+  const findPlace = useMemo(() => ({ bot: { thread } }), [thread]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   return (
@@ -779,6 +798,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
       ) : (
         <>
           <ThreadShelfLine thread={thread} projects={projects} tabs={tabs} actions={actions} deskActions={deskActions} />
+          <DeskFindBar actions={actions} place={findPlace} />
           <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} box={box} posts={posts} />
         </>
       )}
@@ -1007,6 +1027,20 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     if (question.ask.kind === "session") return actions.openDeskSession(question.ask.pane_id, { thread, answer: true });
     setSeek(deskAskItem(question.id));
   };
+  // A find over this thread's whole record (`DeskFindBar`): a hit on a reply before the held ones reads back to it,
+  // and is lit and brought to the middle once held; the conversation stops following its foot.
+  const threadFind = useShellStore((s) => s.sessionThreadFind);
+  const hit = useMemo(() => (threadFind && threadFind.item !== undefined && threadFind.term !== "" && findsIn(threadFind, { thread }) ? { item: threadFind.item, term: threadFind.term, at: `${threadFind.index}/${threadFind.total}:${threadFind.item}` } : null), [threadFind, thread]);
+  const hitHeld = hit !== null && page !== null && (hit.item === page.head.item || items.some((item) => item.id === hit.item));
+  const reach = read.reach;
+  const reached = useRef<string | null>(null);
+  useEffect(() => {
+    if (hit === null) return;
+    stick.current = false;
+    if (hitHeld || reached.current === hit.at) return;
+    reached.current = hit.at;
+    reach(hit.item);
+  }, [hit?.at, hitHeld, reach]);
   const earlier = read.earlier;
   useEffect(() => {
     if (seek === null) return;
@@ -1029,7 +1063,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
               first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, automation: row.opener?.kind === "automation" ? row.opener.name : null }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
-              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
@@ -1347,6 +1381,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
   // A session with no pane has no tools: both heads draw none for it.
   const recordTools = { paneId: record.pane_id, title: record.title, pane: null, sleeping: false, explorerOpen: false, filesChord: null, terminalChord: null, deskActions, onFiles: () => undefined, onTerminal: () => undefined, onOwnTab: () => undefined };
   const resuming = resume.request !== null && !resume.uncertain;
+  const findPlace = useMemo(() => ({ session: record.pane_id }), [record.pane_id]);
   const failure = resumeFailureText(resume, t);
   const button = (
     <>
@@ -1363,11 +1398,14 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
       actions={actions}
       handedBy={handedBy}
       head={
-        inThread ? (
+        <>
+        {inThread ? (
           <SessionTabHead {...recordTools} job={job} row={null} machine={machine} disconnected={false} ended={{ pulls: record.pull_requests }} onOutput={() => undefined} onPull={() => undefined} />
         ) : (
           <SessionHead {...recordTools} job={job} row={null} machine={machine} disconnected={false} ended={{ pulls: record.pull_requests }} />
-        )
+        )}
+        <DeskFindBar actions={actions} place={findPlace} />
+        </>
       }
       foot={<SessionRecordFoot endedAt={record.ended_at_unix_ms} resume={button} blocked={reason} />}
       outputOf={(output, viewId) => outputOf(undefined, output, filePlace, viewId)}
@@ -1427,6 +1465,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
     onOwnTab: () => actions.openListedAgent(paneId),
   };
   const openOutput = (output: DeskOutput) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null });
+  const findPlace = useMemo(() => ({ session: paneId }), [paneId]);
   const openPull = (pull: SessionPull, external: boolean) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }));
   // A thread's session tab is one row of the pane head's parts; the session beside Desk keeps its head and the shelf under it.
   const head = inThread ? (
@@ -1453,7 +1492,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
       handedBy={handedBy}
       answer={answer}
       onAnswered={() => useUiStore.getState().setDeskRoom((now) => takeAnswer(now, paneId))}
-      head={head}
+      head={<>{head}<DeskFindBar actions={actions} place={findPlace} /></>}
       asks={row?.open_asks?.items}
       onAsk={(id, status) => {
         const asking = row ? askingSession(row) : null;

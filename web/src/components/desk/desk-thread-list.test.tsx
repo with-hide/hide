@@ -126,3 +126,19 @@ it("groups my posts under five minutes apart, heads the first unread with 새 �
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-open='4']")!.click());
   expect(opened).toEqual([4]);
 });
+
+// mission-132 `find`: a find's hit on a post of the room lights its term in the post's words, as a session's find
+// lights its message, and brings that post to the middle; each step brings it again.
+it("lights a find's term in the post it shows and brings that post to the middle", async () => {
+  const scrolled: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const rows = [{ ...post("배포 PORT 점검"), number: 1 }, { ...post("다른 글"), number: 2 }];
+  const draw = (at: string) => root.render(<TooltipProvider><DeskThreadList rows={rows} more={false} open={null} jobs={{}} empty={null} found={{ thread: 1, term: "port", at }} onMore={() => {}} onOpen={() => {}} onCancel={() => {}} /></TooltipProvider>);
+  await act(async () => draw("1/1:1"));
+  const found = document.querySelectorAll<HTMLElement>("[data-desk-found]");
+  expect([...found].map((row) => row.dataset.deskThreadRow)).toEqual(["1"]);
+  expect(found[0]!.querySelector("[data-markdown-lit]")?.textContent).toBe("PORT");
+  expect(scrolled).toEqual(["PORT"]);
+  await act(async () => draw("1/1:1 again"));
+  expect(scrolled).toEqual(["PORT", "PORT"]);
+});

@@ -13,8 +13,10 @@ export type AskWay = "choice" | "direct";
 /** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back; `intent` keys a new post, so one sent again makes one thread (B52). */
 export type DeskThreadCall =
   | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay } }
-  | { read: { thread: number; before?: number } | { pane: string; before?: number } }
-  | { list: { before: number; bot?: string } }
+  /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
+  | { read: { thread: number; before?: number; through?: number } | { pane: string; before?: number } }
+  /** `through` reaches back at least to that thread number, a find's hit on an older post. */
+  | { list: { before: number; bot?: string; through?: number } }
   | { cancel: { thread: number } }
   /** `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's. */
   | { delete: { thread: number } }

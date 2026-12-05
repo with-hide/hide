@@ -12,7 +12,7 @@
 // `deskSides.ts`).
 
 import { livePane } from "./desk";
-import type { DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
+import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 export type DeskRoomWindow = {
@@ -219,6 +219,37 @@ export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
   if (room.thread !== null) return "thread";
   if (room.session !== null) return "session";
   return folded ? null : "glance";
+}
+
+/**
+ * The conversation ⌘F finds in on Hide Bot's screen (mission-132 `find`): with the keyboard in the room's right side
+ * (`focusedPlace`), the session standing there (a thread's session tab or the session beside the room) or else the
+ * thread's replies; anywhere else, and while the bot settings stand at the right, the room's posts.
+ */
+export type DeskFind = { bot: BotConversation } | { session: string };
+
+export function deskFindPlace(room: DeskRoomWindow, inRightSide: boolean): DeskFind {
+  if (inRightSide && room.settings === null) {
+    if (room.session !== null) return { session: room.session };
+    if (room.thread !== null) return { bot: { thread: room.thread } };
+  }
+  return { bot: { room: room.bot } };
+}
+
+/** A find's conversation by name, as its bar's test mark names it: `room:<bot>`, `thread:<n>` or `session:<pane>`. */
+export function deskFindName(place: DeskFind): string {
+  if ("session" in place) return `session:${place.session}`;
+  return "thread" in place.bot ? `thread:${place.bot.thread}` : `room:${place.bot.room}`;
+}
+
+/** Whether two finds are over the same conversation. */
+export function sameDeskFind(a: DeskFind | null, b: DeskFind | null): boolean {
+  return a !== null && b !== null && deskFindName(a) === deskFindName(b);
+}
+
+/** Whether the find section is a find over `bot`. */
+export function findsIn(find: { bot?: BotConversation } | null | undefined, bot: BotConversation): boolean {
+  return find?.bot !== undefined && deskFindName({ bot: find.bot }) === deskFindName({ bot });
 }
 
 /** Something opened on Desk's desk: the desk shows with every tab it holds (B9-B11, B14). */

@@ -10,7 +10,7 @@
 // right, so the row's words stay there to select and copy.
 
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
@@ -30,7 +30,8 @@ import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
-import { SentFiles } from "./desk-chat";
+import { FoundWords, SentFiles } from "./desk-chat";
+import { bringToMiddle } from "../conversation/bring-to-middle";
 import { ClockWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
@@ -77,7 +78,7 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * Unread is the green dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
  */
-export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, onOpen, onCancel, onFilter }: {
+export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
@@ -87,6 +88,8 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   places?: RowNames;
   grouped?: boolean;
   cancelFailed?: boolean;
+  /** A find's term while the find shows this post: lit in its words. */
+  found?: string | null;
   onOpen: () => void;
   onCancel?: () => void;
   /** A press on the project at the bar's right end: the room shows that project's threads (B11). */
@@ -103,6 +106,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       data-desk-thread-grouped={grouped ? "true" : undefined}
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}
+      data-desk-found={found !== null || undefined}
     >
       {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
@@ -120,7 +124,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
             <ThreadClock at={row.at_unix_ms} />
           </div>
         )}
-        {row.text ? <RowPost thread={row.number} text={row.text} cut={row.text_cut} unread={row.unread} /> : null}
+        {row.text ? <RowPost thread={row.number} text={row.text} cut={row.text_cut} unread={row.unread} found={found} /> : null}
         {shownFiles > 0 ? (
           <div className="mt-xs self-start" data-desk-thread-files={row.files}>
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
@@ -190,7 +194,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
  * more; `더 보기` then reads the post whole from its thread, as `첫 글 복사` does, keeping it while the row is drawn, and
  * shows the row's part until it comes.
  */
-function RowPost({ thread, text, cut, unread }: { thread: number; text: string; cut: boolean; unread: boolean }) {
+function RowPost({ thread, text, cut, unread, found = null }: { thread: number; text: string; cut: boolean; unread: boolean; /** A find's term, lit where it first stands while the find shows this post. */ found?: string | null }) {
   const { t } = useInterfaceTranslation();
   const block = useRef<HTMLParagraphElement>(null);
   const [whole, setWhole] = useState(false);
@@ -207,7 +211,7 @@ function RowPost({ thread, text, cut, unread }: { thread: number; text: string; 
   return (
     <>
       <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead leading-relaxed text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>
-        {whole && full !== null ? full : cut ? `${text}…` : text}
+        <FoundWords text={whole && full !== null ? full : cut ? `${text}…` : text} term={found} />
       </p>
       {long || whole ? (
         <Button variant="text" size="inline" className="self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>
@@ -269,10 +273,13 @@ function DayCaption({ at }: { at: number }) {
  * The center list (B5-B8, B46): the posts oldest first under their day's caption, `이전 스레드 더 보기` at the top
  * while older threads exist, and the room's empty face (`empty`) while there is none.
  */
+/** A find's hit in a room: the post's thread, the term found, and which step brought it. */
+export type RoomFound = { thread: number; term: string; at: string };
+
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
-export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, onMore, onOpen, onCancel, onFilter, onAction }: {
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, found = null, onMore, onOpen, onCancel, onFilter, onAction }: {
   rows: readonly DeskThreadRow[];
   more: boolean;
   /** The room's bot (PRD Hide Bot 2 D-06). */
@@ -281,6 +288,8 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   working?: string | null;
   /** The room's project filter left no row: the list says so with the way back to every project (B11). */
   filtered?: { onClear: () => void } | null;
+  /** A find's hit on a post the list holds, by its thread: lit while the find shows it, each step (`at`) bringing it to the middle. */
+  found?: RoomFound | null;
   onFilter?: (project: string) => void;
   /** A row's right-click (B12); absent, a row has no menu. */
   onAction?: (row: DeskThreadRow, action: ThreadRowAction) => void;
@@ -294,6 +303,13 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   onCancel: (thread: number) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  const list = useRef<HTMLDivElement>(null);
+  const foundAt = found?.at ?? null;
+  useEffect(() => {
+    if (foundAt === null) return undefined;
+    const box = list.current;
+    return bringToMiddle(() => box?.querySelector<HTMLElement>("[data-desk-found] [data-markdown-lit]") ?? box?.querySelector<HTMLElement>("[data-desk-found]") ?? null);
+  }, [foundAt]);
   if (filtered && rows.length === 0 && !more) {
     return (
       <p className="flex flex-col items-center gap-xs px-xl pt-xxl text-body text-muted-foreground" data-desk-thread-filtered-empty="true">
@@ -308,7 +324,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   const unread = rows.filter((row) => row.unread).length;
   return (
     <PicturePreview>
-    <div className="flex min-w-0 flex-col pb-md" aria-label={t("desk.list.label")} data-desk-thread-list={rows.length}>
+    <div ref={list} className="flex min-w-0 flex-col pb-md" aria-label={t("desk.list.label")} data-desk-thread-list={rows.length}>
       {more ? (
         <div className="flex flex-col items-center gap-xs px-xl pt-lg">
           <Button variant="outline" size="sm" className="rounded-full" disabled={loading} data-desk-thread-more="true" onClick={onMore}>{t("desk.list.more")}</Button>
@@ -321,7 +337,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         const fresh = index === firstUnread;
         // A post groups under the one before only when the same writer wrote both: the operator, or the same automation.
         const sameWriter = before !== null && writerOf(before) === writerOf(row);
-        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} places={rowProjectNames(row, working)} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
+        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} places={rowProjectNames(row, working)} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
