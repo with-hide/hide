@@ -76,15 +76,37 @@ fn read_waiting(
     command: DeskThreadCommand,
 ) -> Result<Value, String> {
     let _held = waits.take(caller)?;
+    let changes = core.notify.subscribe();
+    let mut last = command.clone();
+    if let DeskThreadCommand::Read { wait, .. } = &mut last {
+        *wait = false;
+    }
+    wait_for_end(
+        || core.desk_thread_command(device, caller, command.clone()),
+        || core.desk_thread_command(device, caller, last),
+        changes,
+        Instant::now() + Duration::from_millis(DESK_WAIT_MS),
+    )
+}
+
+/// The wait itself: `read` again on each change Hide announces, until its
+/// page says why the wait ends or a refusal ends the connection, and at
+/// `deadline` the thread as `last` reads it, marked as timed out.
+fn wait_for_end(
+    mut read: impl FnMut() -> Result<Value, String>,
+    last: impl FnOnce() -> Result<Value, String>,
+    mut changes: broadcast::Receiver<()>,
+    deadline: Instant,
+) -> Result<Value, String> {
+    // Its own timer, made and awaited on this runtime, so the wait needs no
+    // other runtime around the blocking thread it holds.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "desk_thread_unavailable".to_owned())?;
-    let mut changes = core.notify.subscribe();
-    let deadline = Instant::now() + Duration::from_millis(DESK_WAIT_MS);
     loop {
         let read_at = Instant::now();
-        let page = match core.desk_thread_command(device, caller, command.clone()) {
+        let page = match read() {
             Ok(page) => page,
             Err(code) => {
                 return ended_by(&code)
@@ -97,10 +119,10 @@ fn read_waiting(
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return timed_out(core, (device, caller), command);
+            return timed_out(last);
         }
-        match runtime.block_on(tokio::time::timeout(left, changes.recv())) {
-            Err(_) => return timed_out(core, (device, caller), command),
+        match runtime.block_on(async { tokio::time::timeout(left, changes.recv()).await }) {
+            Err(_) => return timed_out(last),
             Ok(Ok(()) | Err(broadcast::error::RecvError::Lagged(_))) => {}
             Ok(Err(broadcast::error::RecvError::Closed)) => {
                 return Err("desk_thread_unavailable".to_owned());
@@ -109,20 +131,13 @@ fn read_waiting(
         // The changes that land meanwhile are read together by the next
         // read, which holds its rate under a stream of a turn's words.
         let next = (read_at + WAIT_READ_EVERY).min(deadline);
-        runtime.block_on(tokio::time::sleep_until(next.into()));
+        runtime.block_on(async { tokio::time::sleep_until(next.into()).await });
     }
 }
 
-/// The thread as it is when the wait ran out.
-fn timed_out(
-    core: &CoreHandle,
-    (device, caller): (&str, &str),
-    mut command: DeskThreadCommand,
-) -> Result<Value, String> {
-    if let DeskThreadCommand::Read { wait, .. } = &mut command {
-        *wait = false;
-    }
-    let mut page = core.desk_thread_command(device, caller, command)?;
+/// The thread as `last` reads it when the wait ran out.
+fn timed_out(last: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
+    let mut page = last()?;
     page["ended"] = json!(DeskWaitEnd::Timeout);
     Ok(page)
 }
@@ -433,6 +448,47 @@ mod tests {
         assert!(waits.take("access:b").is_ok());
         held.pop();
         assert!(waits.take("access:a").is_ok());
+    }
+
+    /// PRD external-connections D-31, B27, B29, B30: a wait whose
+    /// connection ends while it waits, by a revoke, its bot's delete or Hide
+    /// Bot switched off, ends saying which; a refusal that ends nothing is
+    /// answered as it is; and at its deadline it answers the thread as it
+    /// is then, timed out.
+    #[test]
+    fn a_wait_ends_when_its_connection_ends_and_when_its_time_runs_out() {
+        let far = || Instant::now() + Duration::from_secs(30);
+        for (code, ended) in [
+            ("access_revoked", Some("disconnected")),
+            ("access_reapprove", Some("disconnected")),
+            ("credential_expired", Some("disconnected")),
+            ("access_bot_deleted", Some("bot_deleted")),
+            ("access_bot_off", Some("hide_bot_off")),
+            (hide_core::access::BOT_TALK_ONLY, None),
+        ] {
+            let (sender, changes) = broadcast::channel(4);
+            sender.send(()).unwrap();
+            let mut reads = vec![Ok(json!({"ended": null})), Err(code.to_owned())].into_iter();
+            let answer = wait_for_end(
+                || reads.next().expect("a read per change"),
+                || panic!("no deadline"),
+                changes,
+                far(),
+            );
+            match ended {
+                Some(ended) => assert_eq!(answer, Ok(json!({"ended": ended})), "{code}"),
+                None => assert_eq!(answer, Err(code.to_owned())),
+            }
+        }
+
+        let (_sender, changes) = broadcast::channel(4);
+        let answer = wait_for_end(
+            || Ok(json!({"ended": null})),
+            || Ok(json!({"items": [], "ended": null})),
+            changes,
+            Instant::now() + Duration::from_millis(50),
+        );
+        assert_eq!(answer, Ok(json!({"items": [], "ended": "timeout"})));
     }
 
     /// PRD external-connections B15: a reply's file on another device comes
