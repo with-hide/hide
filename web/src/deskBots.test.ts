@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
+import { botDraft, botEditOf, botTiles, handingCard, roomGroups, roomRows, rowProjectNames } from "./deskBots";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
-import type { DeskBot, DeskJob, DeskThreadRow } from "./snapshot";
+import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
 
 const row = (number: number, bot: string | undefined, projects: { id: string; label: string }[] = []) => ({ number, bot, projects }) as unknown as DeskThreadRow;
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
@@ -14,13 +14,6 @@ describe("a bot's room", () => {
     expect(roomRows(ROWS, "b1", { kind: "project", id: "ws-app" }).map((one) => one.number)).toEqual([2, 4]);
     expect(roomRows(ROWS, "b1", { kind: "no_project" }).map((one) => one.number)).toEqual([3]);
     expect(roomRows(ROWS, "b9", null)).toEqual([]);
-  });
-
-  // Review round 1: a filter to a project none of the listed rows went to read `모든 프로젝트`.
-  it("keeps the project the room is filtered to in 개요 by its name while no listed row went there", () => {
-    const listed = new Map([["ws-app", "app"], ["ws-api", "api"], ["ws-web", "web"]]);
-    expect(roomProjects(ROWS, "b1", null, listed, "ws-web").projects.at(-1)).toEqual({ id: "ws-web", label: "web", gone: false, count: 0, working: false });
-    expect(roomProjects(ROWS, "b1", null, listed, "ws-app").projects).toHaveLength(2);
   });
 
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
@@ -87,47 +80,66 @@ describe("the bot that handed a session its task", () => {
   });
 });
 
-// Drawing ⑫ (operator decision 2026-12-04): a thread's projects are the core's record (`DeskThreadRow.projects`); its
-// row names those other than its bot's working project, `+` when it also worked there, and 개요 lists the working
-// project first even with no thread, the rest by how many, then the threads that worked in none.
+// Drawing ⑫ (operator decision 2026-12-04): a thread's projects are the core's record (`DeskThreadRow.projects`), each
+// named and judged gone by the core; its row names those other than its bot's working project, `+` when it also worked
+// there.
 describe("a bot's projects, case by case", () => {
-  const CREATOR = { id: "ws-creator", label: "creator" };
-  const APP = { id: "ws-hide-app", label: "hide-app" };
-  const BOTH = new Map([[CREATOR.id, "creator"], [APP.id, "hide-app"]]);
-  const names = (projects: { id: string; label: string }[], working: string | null, listed: ReadonlyMap<string, string> = BOTH) => {
-    const named = rowProjectNames(row(0, "b1", projects), working, listed);
+  const CREATOR: DeskThreadProject = { id: "ws-creator", label: "creator", gone: false };
+  const APP: DeskThreadProject = { id: "ws-hide-app", label: "hide-app", gone: false };
+  const names = (projects: DeskThreadProject[], working: string | null) => {
+    const named = rowProjectNames(row(0, "b1", projects), working);
     return `${named.add ? "+ " : ""}${named.projects.map((one) => (one.gone ? `(${one.label})` : one.label)).join(", ")}`;
   };
-  const overview = (rows: DeskThreadRow[], working: { id: string; name: string; gone: boolean } | null, listed: ReadonlyMap<string, string> = BOTH) => {
-    const { projects, none } = roomProjects(rows, "b1", working, listed);
-    return [...projects.map((one) => `${one.gone ? "(" : ""}${one.label}${one.working ? " 일하는 곳" : ""} ${one.count}${one.gone ? ")" : ""}`), ...(none > 0 ? [`없음 ${none}`] : [])];
-  };
 
-  it("1: working in creator, a row names hide-app alone with +, and 개요 lists creator first", () => {
-    const rows = [row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR, APP]), row(4, "b1", [CREATOR])];
-    expect(rows.map((one) => names(one.projects!, CREATOR.id))).toEqual(["", "", "+ hide-app", ""]);
-    expect(overview(rows, { id: CREATOR.id, name: "creator", gone: false })).toEqual(["creator 일하는 곳 4", "hide-app 1"]);
+  it("1: working in creator, a row names hide-app alone with +", () => {
+    expect([[CREATOR], [CREATOR], [CREATOR, APP], [CREATOR]].map((went) => names(went, CREATOR.id))).toEqual(["", "", "+ hide-app", ""]);
   });
 
   it("2: with no working project, a row names every project it worked in, none for one that worked nowhere", () => {
-    const rows = [row(1, "b1", [APP]), row(2, "b1", [CREATOR]), row(3, "b1"), row(4, "b1", [APP]), row(5, "b1", [APP]), row(6, "b1")];
-    expect(rows.slice(0, 3).map((one) => names(one.projects!, null))).toEqual(["hide-app", "creator", ""]);
-    expect(overview(rows, null)).toEqual(["hide-app 3", "creator 1", "없음 2"]);
+    expect([[APP], [CREATOR], []].map((went) => names(went, null))).toEqual(["hide-app", "creator", ""]);
   });
 
   it("3: moved from creator to hide-app, old threads keep creator and name it, + only where they also worked in hide-app", () => {
-    const rows = [row(5, "b1", [APP]), row(1, "b1", [CREATOR]), row(3, "b1", [CREATOR, APP]), row(2, "b1", [CREATOR])];
-    expect(rows.map((one) => names(one.projects!, APP.id))).toEqual(["", "creator", "+ creator", "creator"]);
-    expect(overview(rows, { id: APP.id, name: "hide-app", gone: false })).toEqual(["hide-app 일하는 곳 2", "creator 3"]);
-    expect(overview([], { id: APP.id, name: "hide-app", gone: false }), "even with no thread").toEqual(["hide-app 일하는 곳 0"]);
+    expect([[APP], [CREATOR], [CREATOR, APP], [CREATOR]].map((went) => names(went, APP.id))).toEqual(["", "creator", "+ creator", "creator"]);
   });
 
-  it("4: creator removed from Hide stays recorded, dimmed in 개요 and on a row that names it", () => {
-    const gone = new Map([[APP.id, "hide-app"]]);
-    const rows = [row(6, "b1"), row(1, "b1", [CREATOR]), row(2, "b1", [CREATOR]), row(3, "b1", [CREATOR]), row(4, "b1", [CREATOR])];
-    expect(names([CREATOR], CREATOR.id, gone), "its own working project, gone or not, is never named").toBe("");
-    expect(names([CREATOR], APP.id, gone)).toBe("(creator)");
-    expect(overview(rows, { id: CREATOR.id, name: "creator", gone: true }, gone)).toEqual(["(creator 일하는 곳 4)", "없음 1"]);
+  it("4: a project the core says is gone is named dimmed under the name the core gives, never one it does not", () => {
+    const gone = { ...CREATOR, gone: true };
+    expect(names([gone], CREATOR.id), "its own working project, gone or not, is never named").toBe("");
+    expect(names([gone], APP.id)).toBe("(creator)");
+    // A device's project, its device away, is listed by no catalog here and still not gone: the core says so.
+    expect(names([{ id: "remote:mini:project:p", label: "p", gone: false }], null)).toBe("p");
+  });
+});
+
+// PR 3553 review round 3, 3: 개요 is the core's parts of the bot as they come (`desk_threads.bots[].parts`), then a
+// project only a session, a mission or a file lies in, then 프로젝트 없음.
+describe("개요's groups", () => {
+  const part = (project: DeskThreadProject | null, start: boolean, threads: number, recent: number[] = []): DeskBotPart => ({
+    project, start, threads, recent: recent.map((number) => ({ number, title: `#${number}`, replies: 0, last_at_unix_ms: number })),
+  });
+  const card = (workspace: string | null, label = "") => ({ project: { workspace_id: workspace, label } });
+  const drawn = (groups: ReturnType<typeof roomGroups<ReturnType<typeof card>, string>>) =>
+    groups.map((one) => [one.project?.label ?? "없음", one.start, one.count, one.threads.map((thread) => thread.number), one.sessions.length, one.files.length]);
+
+  it("keeps the core's parts, order and counts, and places each session and file in its project", () => {
+    const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12, [9, 8]), part({ id: "w-old", label: "old", gone: true }, false, 3, [5]), part(null, false, 2, [4])];
+    const groups = roomGroups(parts, { sessions: [card("w-start", "start"), card("w-zed", "zed"), card(null)], missions: [card("w-api", "api")], files: ["f-start", "f-api"] }, (file) => (file === "f-start" ? { id: "w-start", label: "start" } : { id: "w-api", label: "api" }));
+    expect(drawn(groups)).toEqual([
+      ["start", true, 12, [9, 8], 1, 1],
+      ["old", false, 3, [5], 0, 0],
+      // A project only a session, a mission or a file lies in follows by name, listed and never gone.
+      ["api", false, 0, [], 0, 1],
+      ["zed", false, 0, [], 1, 0],
+      ["없음", false, 2, [4], 1, 0],
+    ]);
+    expect(groups.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
+    expect(groups.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
+  });
+
+  it("stands 프로젝트 없음 only when something lies in none", () => {
+    expect(drawn(roomGroups([part({ id: "w", label: "w", gone: false }, false, 1, [1])], { sessions: [], missions: [], files: [] }, () => null)).map((one) => one[0])).toEqual(["w"]);
+    expect(drawn(roomGroups([], { sessions: [card(null)], missions: [], files: [] }, () => null)).map((one) => one[0])).toEqual(["없음"]);
   });
 });
 

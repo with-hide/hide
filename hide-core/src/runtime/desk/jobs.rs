@@ -2356,6 +2356,7 @@ pub(super) mod tests {
         let app = crate::model::DeskThreadProject {
             id: "ws-app".into(),
             label: "app".into(),
+            gone: false,
         };
         assert_eq!(
             row(&runtime).projects,
@@ -2368,7 +2369,11 @@ pub(super) mod tests {
         runtime.snapshot.navigator.workspaces.clear();
         runtime.compose_desk_sections();
         assert_eq!(card(&runtime, "a").project.workspace_id, None);
-        assert_eq!(row(&runtime).projects, [app]);
+        assert_eq!(
+            row(&runtime).projects,
+            [crate::model::DeskThreadProject { gone: true, ..app }],
+            "named under its recorded name, dimmed"
+        );
     }
 
     #[test]

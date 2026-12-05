@@ -8,8 +8,7 @@
 import type { BotTile } from "./components/sidebar-bots";
 import { DEFAULT_BOT } from "./deskRoom";
 import type { DeskBotEdit } from "./deskThreadCall";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
-import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskPartThread, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -102,129 +101,72 @@ export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: De
   return rows.filter((row) => rowBot(row) === bot && passesFilter(row, filter));
 }
 
-/** The catalog's current name of each project Hide lists, by id: a project a thread recorded that is not here is gone. */
-export type ListedProjects = ReadonlyMap<string, string>;
-
-export function listedProjects(rest: SnapshotRest | null): ListedProjects {
-  return new Map(catalogWorkspaces(rest).map((workspace) => [workspace.id, workspace.label]));
-}
-
-/**
- * A project a thread worked in, as a row and 개요 name it (operator decision 2026-12-04, drawing ⑫): the catalog's name
- * while Hide lists it, else the name it was recorded under, `gone` so it is drawn dimmed.
- */
-export type NamedProject = { id: string; label: string; gone: boolean };
-
-function named(project: { id: string; label: string }, listed: ListedProjects): NamedProject {
-  const label = listed.get(project.id);
-  return label === undefined ? { id: project.id, label: project.label, gone: true } : { id: project.id, label, gone: false };
-}
-
 /**
  * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
  * project, `add` (`+ hide-app`) when it worked in that one too, and every one when the bot has no start folder; a
- * thread that worked only where its bot works names none.
+ * thread that worked only where its bot works names none. Each is named and dimmed as the core says (`gone`).
  */
-export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: string | null, listed: ListedProjects): { add: boolean; projects: NamedProject[] } {
+export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: string | null): { add: boolean; projects: DeskThreadProject[] } {
   const all = row.projects ?? [];
-  const others = all.filter((project) => project.id !== working).map((project) => named(project, listed));
+  const others = all.filter((project) => project.id !== working);
   return { add: working !== null && others.length > 0 && all.some((project) => project.id === working), projects: others };
-}
-
-/** A project of a bot's room as 개요 lists it, with how many of the room's threads worked in it. */
-export type RoomProject = NamedProject & { count: number; working: boolean };
-
-/**
- * 개요's `프로젝트` (drawing ⑪ ②, ⑫): the bot's start folder first, marked, even with no thread, then the other
- * projects its threads worked in by how many, then how many threads worked in none (`none`). The project the room is
- * filtered to stays listed while none of the rows the window holds went there. Counted over the rows the window holds.
- */
-export function roomProjects(
-  rows: readonly DeskThreadRow[],
-  bot: string,
-  working: { id: string; name: string; gone: boolean } | null,
-  listed: ListedProjects,
-  picked: string | null = null,
-): { projects: RoomProject[]; none: number } {
-  const counts = new Map<string, RoomProject>();
-  const add = (project: { id: string; label: string }, count: number) => {
-    const known = counts.get(project.id);
-    if (known) known.count += count;
-    else counts.set(project.id, { ...named(project, listed), count, working: project.id === working?.id });
-  };
-  // The start folder is gone as the core says, where a new thread starts in no project (review round 3).
-  if (working) counts.set(working.id, { ...named({ id: working.id, label: working.name }, listed), gone: working.gone, count: 0, working: true });
-  let none = 0;
-  for (const row of rows) {
-    if (rowBot(row) !== bot) continue;
-    const went = row.projects ?? [];
-    if (went.length === 0) none += 1;
-    for (const project of went) add(project, 1);
-  }
-  if (picked !== null && !counts.has(picked)) add({ id: picked, label: listed.get(picked) ?? picked }, 0);
-  const projects = [...counts.values()].sort(roomOrder);
-  return { projects, none };
-}
-
-/** 개요's order of a room's projects (operator 2026-12-04): the start folder first, then by threads, then by name. */
-function roomOrder(a: RoomProject, b: RoomProject): number {
-  return Number(b.working) - Number(a.working) || b.count - a.count || a.label.localeCompare(b.label);
 }
 
 /**
  * One project's part of 개요 (operator 2026-12-04, drawing `overview-by-project-approved`): the project, null for
- * `프로젝트 없음`, then what the room has there: the sessions and missions its threads started, the files they opened,
- * and its threads, newest first.
+ * `프로젝트 없음`, whether it is the bot's start folder, how many of the bot's threads worked there and the newest of
+ * them, as the core composed it, then what the room has there: the sessions and missions its threads started and the
+ * files they opened.
  */
-export type RoomGroup<Card, File> = { project: RoomProject | null; threads: DeskThreadRow[]; sessions: Card[]; missions: Card[]; files: File[] };
+export type RoomGroup<Card, File> = {
+  project: DeskThreadProject | null;
+  start: boolean;
+  count: number;
+  threads: readonly DeskPartThread[];
+  sessions: Card[];
+  missions: Card[];
+  files: File[];
+};
 
 /**
- * 개요 by project: `roomProjects`' projects in its order, each project a session, a mission or a file lies in added after
- * them in the same order even with no thread the window holds, then `프로젝트 없음` with what lies in none. A session or
- * mission lies where its card says it runs; a file where `fileProject` finds it; a thread in each project it worked in.
+ * 개요 by project: the core's parts of the bot (`desk_threads.bots[].parts`, composed from every thread of the bot) in
+ * its order, then a project only a session, a mission or a file lies in, which no thread of the bot recorded yet (a
+ * session still waiting for its place, a file in a project its bot never opened one in), by name, then `프로젝트
+ * 없음`. Such a project is one Hide lists, since a card names only a listed project and `fileProject` finds only a listed
+ * checkout, so it is never gone. A session or mission lies where its card says it runs, a file where `fileProject` finds
+ * it.
  */
 export function roomGroups<Card extends Pick<DeskJob, "project">, File>(
-  rows: readonly DeskThreadRow[],
-  bot: string,
-  working: { id: string; name: string; gone: boolean } | null,
-  listed: ListedProjects,
-  picked: string | null,
+  parts: readonly DeskBotPart[],
   glance: { sessions: readonly Card[]; missions: readonly Card[]; files: readonly File[] },
-  fileProject: (file: File) => string | null,
+  fileProject: (file: File) => { id: string; label: string } | null,
 ): RoomGroup<Card, File>[] {
-  const { projects } = roomProjects(rows, bot, working, listed, picked);
-  const known = new Set(projects.map((project) => project.id));
-  const more: RoomProject[] = [];
-  const add = (id: string, label: string) => {
-    if (known.has(id)) return;
-    known.add(id);
-    more.push({ ...named({ id, label }, listed), count: 0, working: false });
-  };
-  for (const card of [...glance.sessions, ...glance.missions]) if (card.project.workspace_id) add(card.project.workspace_id, card.project.label);
-  for (const file of glance.files) {
-    const id = fileProject(file);
-    if (id) add(id, listed.get(id) ?? id);
+  const group = (project: DeskThreadProject | null, part?: DeskBotPart): RoomGroup<Card, File> => ({
+    project, start: part?.start ?? false, count: part?.threads ?? 0, threads: part?.recent ?? [], sessions: [], missions: [], files: [],
+  });
+  const groups = new Map<string, RoomGroup<Card, File>>();
+  let none: RoomGroup<Card, File> | null = null;
+  for (const part of parts) {
+    if (part.project) groups.set(part.project.id, group(part.project, part));
+    else none = group(null, part);
   }
-  const groups = new Map<string | null, RoomGroup<Card, File>>();
-  const empty = (project: RoomProject | null): RoomGroup<Card, File> => ({ project, threads: [], sessions: [], missions: [], files: [] });
-  for (const project of [...projects, ...more.sort(roomOrder)]) groups.set(project.id, empty(project));
-  const at = (id: string | null) => {
-    const group = groups.get(id) ?? empty(null);
-    groups.set(id, group);
-    return group;
+  const more = new Map<string, DeskThreadProject>();
+  const lies = (project: { id: string; label: string } | null) => {
+    if (project && !groups.has(project.id) && !more.has(project.id)) more.set(project.id, { id: project.id, label: project.label, gone: false });
   };
-  const newest = [...rows].filter((row) => rowBot(row) === bot).sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms);
-  for (const row of newest) {
-    const went = row.projects ?? [];
-    if (went.length === 0) at(null).threads.push(row);
-    for (const project of went) at(project.id).threads.push(row);
-  }
-  for (const card of glance.sessions) at(card.project.workspace_id).sessions.push(card);
-  for (const card of glance.missions) at(card.project.workspace_id).missions.push(card);
+  const cardProject = (card: Card) => (card.project.workspace_id ? { id: card.project.workspace_id, label: card.project.label } : null);
+  for (const card of [...glance.sessions, ...glance.missions]) lies(cardProject(card));
+  for (const file of glance.files) lies(fileProject(file));
+  for (const project of [...more.values()].sort((a, b) => a.label.localeCompare(b.label))) groups.set(project.id, group(project));
+  const at = (project: { id: string } | null) => {
+    if (project) return groups.get(project.id)!;
+    none ??= group(null);
+    return none;
+  };
+  for (const card of glance.sessions) at(cardProject(card)).sessions.push(card);
+  for (const card of glance.missions) at(cardProject(card)).missions.push(card);
   for (const file of glance.files) at(fileProject(file)).files.push(file);
   // `프로젝트 없음` last, drawn only when something lies in none.
-  const none = groups.get(null);
-  groups.delete(null);
   return none ? [...groups.values(), none] : [...groups.values()];
 }
 

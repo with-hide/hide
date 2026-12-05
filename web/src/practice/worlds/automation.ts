@@ -445,7 +445,7 @@ const HIDE_BOT: HideBotSections = {
     bots: [HIDE],
   },
   threads: { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false, bots: [{ bot: "hide", unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false }] },
-  jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } },
+  jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } },
   mentions: { sessions: [], projects: [], threads: [] },
 };
 

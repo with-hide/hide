@@ -492,14 +492,10 @@ pub struct DeskGlanceSnapshot {
     /// not looked at first, then the newest first, at most 32 of each bot's
     /// (B51) and 32 of those no bot's work opened, which no room lists.
     pub files: Vec<DeskGlanceFile>,
-    /// How many more Views there are than `files` holds, every bot's and
-    /// those no bot's work opened together: the count an older shell, which
-    /// lists them all as Hide's, reads.
-    pub files_more: usize,
     /// How many more of each bot's Views there are than `files` holds, by
-    /// bot id; a bot with none past its 32 is not named. Always sent, empty
-    /// included, so a shell reads its room's count here and only when the
-    /// field is absent (an older core) reads `files_more` as Hide's.
+    /// bot id, the list's cut said in the answer; a bot with none past its
+    /// 32 is not named. 개요 lists only what `files` holds (the operator's
+    /// 12-04 screen), so no screen shows it.
     pub bot_files_more: std::collections::BTreeMap<String, usize>,
 }
 
@@ -1955,8 +1951,8 @@ pub struct DeskThreadRow {
     /// start folder at the start, the projects its sessions started in and
     /// those whose files and pages its bot opened, at most
     /// `MAX_THREAD_PROJECTS`; the row names those other than its bot's start
-    /// folder (drawing ⑫), and the room's filter and 개요 read them; none
-    /// from a core before them.
+    /// folder (drawing ⑫), and the room's filter reads them; none from a
+    /// core before them.
     #[serde(default)]
     pub projects: Vec<DeskThreadProject>,
     /// `projects` is not every project the thread worked in: its record lost
@@ -1993,12 +1989,17 @@ pub struct DeskThreadRow {
     pub rev: u64,
 }
 
-/// A registered project one of a thread's sessions went to: the catalog's
-/// id, which the room's filter keeps, and its name.
+/// A project a thread worked in as every screen names it: the catalog's id,
+/// which the room's filter keeps, the catalog's name while Hide lists it,
+/// else the name it was recorded under, and `gone` while it is one of this
+/// machine's the catalog no longer lists (`GoneProjects`, the one judge; a
+/// device's never is), which a screen draws dimmed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadProject {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub gone: bool,
 }
 
 /// What a Hide Bot thread asks the operator (D-29).
@@ -2112,7 +2113,65 @@ pub struct DeskBotThreads {
     /// Its threads older than the section's rows, which `list` with its
     /// `bot` reads (B7).
     pub more: bool,
+    /// Its room's 개요, one part per project (operator 2026-12-04, drawing
+    /// `overview-by-project`), composed from every thread of the bot, not
+    /// only the rows the section carries: its start folder first, even with
+    /// no thread, then the projects its threads worked in by how many, then
+    /// by name, the project its room is filtered to among them even with
+    /// none, at most [`DESK_BOT_PARTS`] of them; then the threads that worked
+    /// in no project, while there is one.
+    pub parts: Vec<DeskBotPart>,
+    /// Projects left out past [`DESK_BOT_PARTS`], the fewest threads'
+    /// first; the start folder and the filtered project never are. Absent
+    /// while none is.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub parts_more: u32,
 }
+
+/// One part of a bot room's 개요: a project, or no project for the threads
+/// that worked in none, with how many of the bot's threads worked there and
+/// the newest of them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskBotPart {
+    /// None for `프로젝트 없음`.
+    pub project: Option<DeskThreadProject>,
+    /// The project is the bot's start folder (`시작 폴더`).
+    pub start: bool,
+    /// Every thread of the bot that worked there.
+    pub threads: u32,
+    /// The newest of them by when each last moved, newest first, at most
+    /// [`DESK_PART_THREADS`]: `threads` past its length were cut, which the
+    /// part's `스레드 n` says and its press lists in the room.
+    pub recent: Vec<DeskPartThread>,
+}
+
+/// A thread in a part of 개요 as its row there draws it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskPartThread {
+    pub number: u64,
+    pub title: String,
+    pub replies: u32,
+    pub last_at_unix_ms: u64,
+}
+
+/// The projects one bot's 개요 lists (`DeskBotThreads::parts`). It counts
+/// the distinct projects the bot's threads worked in, which use adds (a gone
+/// project stays recorded); past it the projects with the fewest threads
+/// are left out and `parts_more` counts them, while the start folder, the
+/// filtered project and `프로젝트 없음` always stand. 32 parts are already
+/// a long panel, as 32 of a bot's files are (`MAX_GLANCE_FILES`).
+pub const DESK_BOT_PARTS: usize = 32;
+/// The newest threads one part of 개요 carries (`DeskBotPart::recent`): it
+/// draws three, and `› n개 더`, counting every thread past them, opens the
+/// rest in place when these are all of them, else lists them all in the
+/// room through its filter. A thread here is at most about 420 bytes (a
+/// 120-character Korean title is 360), and one bot has at most 34 parts
+/// (32, the filtered one past them and `프로젝트 없음`), so the parts of one
+/// bot are at most about 140 KB and of [`DESK_BOTS_MAX`] bots about 4.6 MB,
+/// each entry also a thread and project the index records (at most
+/// `MAX_THREADS` threads); a few KB in use. `desk_threads` carries them
+/// whole each time it is composed again.
+pub const DESK_PART_THREADS: usize = 10;
 
 /// The newest threads the section lists (D-18).
 pub const DESK_THREAD_ROWS: usize = 50;

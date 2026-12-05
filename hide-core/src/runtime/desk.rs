@@ -25,6 +25,7 @@ pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+mod overview;
 mod parent;
 mod record;
 mod seat;
@@ -127,6 +128,10 @@ pub(super) struct Desk {
     /// What the catalog said of each agent when the bar was last composed.
     catalog: Vec<CatalogAgent>,
     threads: threads::Threads,
+    /// What the catalog lists of projects, the one judge of a recorded
+    /// project being gone (`threads::GoneProjects`), taken as the catalog
+    /// moves; never stored.
+    projects: threads::GoneProjects,
     /// Each shown thread's state as the last compose decided it, which a
     /// bot automation's run mark reads by its thread's number (PRD
     /// bot-automation B13), and its revision, moved when a state moved;
@@ -3462,12 +3467,13 @@ impl Runtime {
     }
 
     /// The `desk` section, a new `Arc` whenever it is composed.
-    fn compose_desk(&mut self) {
+    pub(in crate::runtime) fn compose_desk(&mut self) {
         if self.desk.worker.is_none() {
             return;
         }
         let catalog = self.desk_catalog();
         self.desk.catalog = catalog.clone();
+        self.desk_projects_moved();
         let bots = self.desk_bots_snapshot();
         let own_agent = self.desk_bot_own(DEFAULT_BOT).agent;
         let desk = &self.desk;

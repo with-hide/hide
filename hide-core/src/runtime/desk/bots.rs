@@ -1140,9 +1140,7 @@ impl Runtime {
                 project: bot.project.as_ref().map(|project| DeskBotProject {
                     id: project.id.clone(),
                     name: project.name.clone(),
-                    gone: !self
-                        .catalog_workspaces()
-                        .any(|workspace| workspace.id == project.id),
+                    gone: self.desk.projects.holds(&project.id),
                 }),
                 words: bot.words.clone(),
                 memory: bot.memory,
@@ -1156,7 +1154,8 @@ impl Runtime {
     /// Each live bot's threads for `desk_threads.bots`, from every line's
     /// state (`states`, in the lines' order), the threads that stand in
     /// Needs You and the rows' window: lines before `newest` are older than
-    /// the section's rows.
+    /// the section's rows; its room's 개요 parts read every line of it
+    /// (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
         states: &[(u64, DeskThreadState)],
@@ -1174,6 +1173,8 @@ impl Runtime {
             })
             .collect();
         let mut states_by_bot: Vec<Vec<DeskThreadState>> = vec![Vec::new(); by_bot.len()];
+        let mut parts_by_bot: Vec<super::overview::Parts> =
+            by_bot.iter().map(|_| Default::default()).collect();
         // The lines `states` was read from: a leaving bot's are not there.
         let shown = self
             .desk
@@ -1191,9 +1192,23 @@ impl Runtime {
             entry.turn |= asking.contains(&line.number);
             entry.more |= at < newest;
             states_by_bot[index].push(*state);
+            parts_by_bot[index].add(line);
         }
-        for (entry, states) in by_bot.iter_mut().zip(states_by_bot) {
+        let filters = &self.desk.stored.lane.bot_filters;
+        for ((entry, states), parts) in by_bot.iter_mut().zip(states_by_bot).zip(parts_by_bot) {
             entry.counts = super::threads::desk_thread_counts(states.into_iter());
+            let start = self
+                .desk
+                .bots
+                .list
+                .get(&entry.bot)
+                .and_then(|bot| bot.project.as_ref())
+                .map(|project| (project.id.as_str(), project.name.as_str()));
+            let picked = match filters.get(&entry.bot) {
+                Some(crate::model::DeskBotFilter::Project { id }) => Some(id.as_str()),
+                Some(crate::model::DeskBotFilter::NoProject) | None => None,
+            };
+            (entry.parts, entry.parts_more) = parts.compose(start, picked, &self.desk.projects);
         }
         by_bot
     }

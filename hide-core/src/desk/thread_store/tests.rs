@@ -1041,3 +1041,34 @@ fn an_older_line_with_a_project_on_each_of_its_most_sessions_folds_every_one() {
     );
     assert!(!line.projects_cut);
 }
+
+/// #3553 review round 3, 9: an older line's session projects fold through
+/// the one record ([`ThreadLine::record_project`]), so the cap holds there
+/// too: a line that already records its most projects takes none more from
+/// its sessions and says its record is no longer whole.
+#[test]
+fn an_older_line_s_session_projects_fold_through_the_one_record_and_its_cap() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "t", &[]);
+    line.projects = (1..MAX_THREAD_PROJECTS)
+        .map(|at| project(&format!("ws-{at}"), "p"))
+        .collect();
+    line.spawned = ["ws-1", "ws-a", "ws-b"]
+        .iter()
+        .enumerate()
+        .map(|(at, id)| ThreadSpawned {
+            intent: format!("i-{at}"),
+            at_ms: 1,
+            session: None,
+            project: Some(project(id, "s")),
+        })
+        .collect();
+    line.fold_projects();
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS);
+    assert_eq!(line.projects.last(), Some(&project("ws-a", "s")));
+    assert!(
+        !line.holds_project("ws-b"),
+        "past the cap with nothing gone"
+    );
+    assert!(line.projects_cut);
+    assert!(line.spawned.iter().all(|spawned| spawned.project.is_none()));
+}

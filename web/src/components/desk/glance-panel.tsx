@@ -5,7 +5,7 @@ import { roomGroups, startedBy, type RoomGroup } from "../../deskBots";
 import { oneRowPerShown } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskBotFilter, DeskGlance, DeskGlanceFile, DeskMission, DeskThreadRow } from "../../snapshot";
+import type { DeskBotFilter, DeskBotPart, DeskGlance, DeskGlanceFile, DeskMission, DeskPartThread } from "../../snapshot";
 import { Elapsed } from "../elapsed";
 import { MissionRowFace } from "../mission-chip";
 import { Button } from "../ui/button";
@@ -64,14 +64,17 @@ export type GlanceProjects = {
 };
 
 /**
- * 개요's projects drawn with nothing to press, for a scene that shows the room without a core: every project a card
- * runs in is listed under the card's name, and a file lies where the session that opened it runs.
+ * 개요's projects drawn with nothing to press, for a scene that shows the room without a core: the parts a core would
+ * send (`parts`, none by default), then every project a card runs in under the card's name, a file lying where the
+ * session that opened it runs.
  */
-export function sceneProjects(glance: BotGlance, bot: string, rows: readonly DeskThreadRow[] = []): GlanceProjects {
+export function sceneProjects(glance: BotGlance, parts: readonly DeskBotPart[] = []): GlanceProjects {
   const cards = [...glance.sessions, ...glance.missions];
-  const listed = new Map(cards.flatMap((card) => (card.project.workspace_id ? [[card.project.workspace_id, card.project.label] as const] : [])));
-  const fileProject = (file: DeskGlanceFile) => cards.find((card) => card.pane_id !== null && card.pane_id === file.pane_id)?.project.workspace_id ?? null;
-  return { groups: roomGroups(rows, bot, null, listed, null, glance, fileProject), filter: null, shown: null, opens: () => false, onFilter: null, onFiles: () => undefined };
+  const fileProject = (file: DeskGlanceFile) => {
+    const project = cards.find((card) => card.pane_id !== null && card.pane_id === file.pane_id)?.project;
+    return project?.workspace_id ? { id: project.workspace_id, label: project.label } : null;
+  };
+  return { groups: roomGroups(parts, glance, fileProject), filter: null, shown: null, opens: () => false, onFilter: null, onFiles: () => undefined };
 }
 
 /**
@@ -143,23 +146,28 @@ function ProjectPart({ group, projects, selected, names, threadLabel, onThread, 
   onFile: (file: DeskGlanceFile) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const { project, threads, sessions, missions, files } = group;
+  const { project, start, count, threads, sessions, missions, files } = group;
   const { shown, opens, onFilter, onFiles } = projects;
   const id = project?.id ?? NO_PROJECT_ROW;
   const label = project?.label ?? t("deskBots.filter.none");
   const gone = project?.gone ?? false;
-  const press = onFilter ? () => onFilter(selected ? null : project ? { kind: "project", id: project.id } : { kind: "no_project" }) : null;
-  // A start folder Hide no longer lists starts nothing there: a new thread starts in no project (review round 3).
-  const waiting = project?.working && !gone && threads.length + sessions.length + missions.length + files.length === 0;
+  const own: DeskBotFilter = project ? { kind: "project", id: project.id } : { kind: "no_project" };
+  const press = onFilter ? () => onFilter(selected ? null : own) : null;
+  // Its threads past the ten the core sent are in the room's list once filtered to it, where the head's press goes; a
+  // part already filtered to has them all beside it (review round 1, O1).
+  const rest = onFilter && !selected ? () => onFilter(own) : null;
+  // A start folder Hide no longer lists starts nothing there: a new thread starts in no project (review round 3). A
+  // thread of the bot's there counts though no row of it is in the window (the core's count).
+  const waiting = start && !gone && count + sessions.length + missions.length + files.length === 0;
   return (
     <section className="border-b border-border px-xs pb-sm pt-xs" aria-label={label} data-desk-glance-project={id || "none"} data-desk-glance-project-selected={selected ? "true" : undefined} data-desk-glance-project-gone={gone ? "true" : undefined}>
       <div className={cn("relative flex h-(--size-control) items-center gap-xs rounded-sm px-xs text-body", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : press && "hover:bg-accent")}>
         {press ? <RowOverlayButton aria-label={t("deskBots.project.filter", { name: label })} aria-pressed={selected} hover={false} className="rounded-sm" data-desk-glance-project-filter={id || "none"} onClick={press} /> : null}
         <span className={cn("pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs font-semibold", project ? "text-foreground" : "text-muted-foreground", gone && "text-muted-foreground opacity-(--opacity-dimmed)")}>
           <span className="min-w-0 truncate">{label}</span>
-          {project?.working ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-project-working="true">{t("desk.glance.working")}</Badge> : null}
+          {start ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-project-working="true">{t("desk.glance.working")}</Badge> : null}
         </span>
-        <span className="pointer-events-none relative shrink-0 text-caption tabular-nums text-muted-foreground">{t("desk.glance.threads", { count: project ? project.count : threads.length })}</span>
+        <span className="pointer-events-none relative shrink-0 text-caption tabular-nums text-muted-foreground">{t("desk.glance.threads", { count })}</span>
         {project ? <FilesButton labelled open={shown === project.id} disabled={!opens(project.id)} className="pointer-events-auto relative shrink-0" data-desk-glance-project-files={project.id} onClick={() => onFiles(project.id)} /> : null}
       </div>
       {waiting ? <Quiet data-desk-glance-start="true">{t("desk.glance.startHere")}</Quiet> : null}
@@ -186,7 +194,7 @@ function ProjectPart({ group, projects, selected, names, threadLabel, onThread, 
       ) : null}
       {threads.length > 0 ? (
         <Part label={t("desk.glance.recent")} kind="threads">
-          <Capped rows={threads} cap={GLANCE_THREAD_ROWS} data="threads">
+          <Capped rows={threads} cap={GLANCE_THREAD_ROWS} total={count} onRest={rest} data="threads">
             {(row) => <ThreadRow key={row.number} row={row} onOpen={() => onThread(row.number)} />}
           </Capped>
         </Part>
@@ -219,8 +227,11 @@ function Folded<Row>({ rows, ended, more, data, children }: { rows: readonly Row
   );
 }
 
-/** `› 끝남 n` or `› n개 더`: what a part folds, opened and closed in place. */
-function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
+/**
+ * `› 끝남 n` or `› n개 더`: what a part folds, opened and closed in place; with no `open`, a press that lists the rest
+ * somewhere else (the room's list) and opens nothing here.
+ */
+function MoreLine({ label, open, onToggle, data }: { label: string; open?: boolean; onToggle: () => void; data: string }) {
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <RowButton className="gap-xxs py-xxs text-caption text-muted-foreground" aria-expanded={open} data-desk-glance-more={data} onClick={onToggle}>
@@ -264,15 +275,21 @@ function SessionRow({ job, thread, onSession }: { job: DeskJob; thread: string |
   );
 }
 
-/** The first `cap` rows, the rest behind `› n개 더`, which a press opens in place (B51). */
-function Capped<Row>({ rows, cap, data, children }: { rows: readonly Row[]; cap: number; data: string; children: (row: Row) => ReactNode }) {
+/**
+ * The first `cap` rows, the rest behind `› n개 더`, which counts every row past them, `total` of them where the core
+ * counts more than it sent (B51). A press opens the rest in place when every one is here; when the core sent fewer
+ * than it counts, the press is `onRest`, which lists them all elsewhere, and with none the line is left out.
+ */
+function Capped<Row>({ rows, cap, total = rows.length, onRest = null, data, children }: { rows: readonly Row[]; cap: number; total?: number; onRest?: (() => void) | null; data: string; children: (row: Row) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
-  const folded = rows.length - cap;
+  const folded = Math.max(total, rows.length) - cap;
+  const cut = total > rows.length;
+  const label = t("desk.glance.more", { count: folded });
   return (
     <>
-      {(open ? rows : rows.slice(0, cap)).map(children)}
-      {folded > 0 ? <MoreLine label={t("desk.glance.more", { count: folded })} open={open} onToggle={() => setOpen(!open)} data={data} /> : null}
+      {(open && !cut ? rows : rows.slice(0, cap)).map(children)}
+      {folded <= 0 ? null : !cut ? <MoreLine label={label} open={open} onToggle={() => setOpen(!open)} data={data} /> : onRest ? <MoreLine label={label} onToggle={onRest} data={data} /> : null}
     </>
   );
 }
@@ -297,7 +314,7 @@ function FileRow({ file, names, onFile }: { file: DeskGlanceFile; names: Readonl
 }
 
 /** A thread of the project, newest first: `#`, its title, its replies and when it last moved; a press opens it. */
-function ThreadRow({ row, onOpen }: { row: DeskThreadRow; onOpen: () => void }) {
+function ThreadRow({ row, onOpen }: { row: DeskPartThread; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <RowButton className="gap-xs text-body" data-desk-glance-recent={row.number} onClick={onOpen}>
