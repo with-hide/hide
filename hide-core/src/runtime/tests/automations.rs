@@ -1404,8 +1404,7 @@ fn a_run_carries_what_its_conversation_spent_as_the_ledger_read_it() {
                         ..Default::default()
                     },
                 ])),
-                failed: false,
-                hide_ai_micro_usd: None,
+                ..Default::default()
             },
             history: None,
             agents: Vec::new(),

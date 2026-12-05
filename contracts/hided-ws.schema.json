@@ -310,7 +310,82 @@
           "description": "What Hide AI's own calls cost in the seven days, kept apart from every task (PRD project-panel-results D-10, B24); absent until a build succeeded.",
           "type": "integer",
           "minimum": 0
+        },
+        "bots": {
+          "description": "Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. Amounts are millionths of a dollar.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/botWeek"
+          }
         }
+      }
+    },
+    "botWeek": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bot", "micro_usd", "tokens", "days", "models", "projects", "costly", "threads", "replies", "sessions", "worked_ms", "missions", "missions_ended", "unpriced_agents", "partial", "waiting", "stale", "limited"],
+      "properties": {
+        "bot": { "type": "string" },
+        "micro_usd": { "type": "integer", "minimum": 0 },
+        "tokens": { "description": "New tokens of the seven days' calls: input, output and cache writes.", "type": "integer", "minimum": 0 },
+        "days": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date", "micro_usd"],
+            "properties": { "date": { "type": "string" }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "models": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "model", "micro_usd"],
+            "properties": { "agent": { "type": "string" }, "model": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "projects": {
+          "description": "Each project's priced amount, largest first; workspace_id null is the calls outside every project.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workspace_id", "micro_usd"],
+            "properties": { "workspace_id": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "costly": {
+          "description": "The costliest threads, at most three.",
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title", "micro_usd", "unpriced"],
+            "properties": {
+              "number": { "type": "integer", "minimum": 0 },
+              "title": { "type": "string" },
+              "micro_usd": { "type": "integer", "minimum": 0 },
+              "unpriced": { "description": "Some of its calls had no price, so its amount is a lower bound.", "type": "boolean" }
+            }
+          }
+        },
+        "threads": { "description": "The bot's threads that moved in the seven days.", "type": "integer", "minimum": 0 },
+        "replies": { "description": "Those threads' replies.", "type": "integer", "minimum": 0 },
+        "sessions": { "description": "The bot's sessions that made a call in the seven days.", "type": "integer", "minimum": 0 },
+        "worked_ms": { "description": "Their working time added up: the gaps between a session's calls up to five minutes.", "type": "integer", "minimum": 0 },
+        "missions": { "description": "The missions whose Conductor is among those sessions.", "type": "integer", "minimum": 0 },
+        "missions_ended": { "type": "integer", "minimum": 0 },
+        "unpriced_agents": { "type": "array", "items": { "type": "string" } },
+        "partial": { "type": "boolean" },
+        "waiting": { "type": "boolean" },
+        "stale": { "type": "boolean" },
+        "limited": { "type": "boolean" }
       }
     },
     "projectCost": {

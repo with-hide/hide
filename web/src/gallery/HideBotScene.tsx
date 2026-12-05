@@ -14,11 +14,12 @@ import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openBot, openSettings, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { openBot, openSettings, openThread, openWeek, DESK_ROOM_CLOSED } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
-import type { AgentRow, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { BotWeek } from "../generated/hided-ws";
+import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -48,6 +49,11 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-filter", label: "⑪ ①②: the room filtered to hide-app from 개요, the head's chip with ✕ and the row selected" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
+  { state: "overview-first", label: "개요 ②: a first bot with no start folder; its projects part says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134)" },
+  { state: "overview-zero", label: "개요 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134)" },
+  { state: "overview-busy", label: "개요: a bot at work; 최근 7일 on top, a row per project, automations with their ⋯, missions with 끝남 folded, then files (mission-134)" },
+  { state: "overview-week", label: "개요 › 최근 7일: the week's amount, days, four figures, by model, by project and the costliest threads (mission-134, Doop dneUQ8rc5r)" },
+  { state: "overview-idle", label: "개요: a bot with no session in seven days; 최근 7일 dimmed with example figures, automations with only ＋ (mission-134)" },
 ] as const;
 
 type SceneState = (typeof HIDE_BOT_SCENES)[number]["state"];
@@ -139,6 +145,9 @@ type ProjectCase = {
   /** 개요's parts in the order the core sends them for these rows (`overview.rs`), `null` for `프로젝트 없음`. */
   parts: ({ id: string; label: string } | null)[];
   /** Sessions, a mission and files the bot's threads started and opened (개요 A). */ work?: boolean;
+  /** The bot's seven days as the usage frame carries them; none is a bot whose sessions made no call. */ week?: boolean;
+  /** The bot's automations (mission-134). */ automations?: boolean;
+  /** 개요's `최근 7일` detail stands at the right. */ weekOpen?: boolean;
 };
 
 function creatorBot(project: DeskBot["project"]): DeskBot {
@@ -176,9 +185,48 @@ function projectCase(state: SceneState): ProjectCase | null {
         bot: creatorBot({ id: CREATOR.id, name: "creator", gone: true }), listed: CASE_PROJECTS.filter((one) => one.id !== CREATOR.id),
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR]], ["기존 인프런 강의 준비 이어서…", [CREATOR]], ["새 글 하나 써줘", []]], parts: [CREATOR, null],
       };
+    case "overview-first":
+    case "overview-zero":
+      return { bot: { ...creatorBot(null), id: "research", name: "리서치", look: { animal: "otter", color: "teal" }, threads: 0 }, listed: state === "overview-zero" ? [] : CASE_PROJECTS, rows: [], parts: [] };
+    case "overview-busy":
+    case "overview-week":
+      return {
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week",
+        rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]], parts: [CREATOR, APP, null],
+      };
+    case "overview-idle":
+      return { bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, rows: [["지난달 강의 자료 정리", [CREATOR]]], parts: [CREATOR] };
     default:
       return null;
   }
+}
+
+/**
+ * The busy bot's seven days (mission-134), invented: Claude Code priced, Codex partly unpriced so the total reads `≥`,
+ * most of it in creator and some outside every project.
+ */
+function caseWeek(bot: string, now: number): BotWeek {
+  const amounts = [1_200_000, 3_400_000, 0, 2_100_000, 5_600_000, 2_800_000, 3_300_000];
+  const days = amounts.map((micro_usd, index) => ({ date: new Date(now - (6 - index) * 24 * 60 * MINUTE).toISOString().slice(0, 10), micro_usd }));
+  return {
+    bot, micro_usd: 18_400_000, tokens: 2_412_000, days,
+    models: [{ agent: "claude", model: "claude-opus-4-1", micro_usd: 14_900_000 }, { agent: "claude", model: "claude-sonnet-4-5", micro_usd: 2_300_000 }, { agent: "codex", model: "gpt-5", micro_usd: 1_200_000 }],
+    projects: [{ workspace_id: CREATOR.id, micro_usd: 12_600_000 }, { workspace_id: APP.id, micro_usd: 4_100_000 }, { workspace_id: null, micro_usd: 1_700_000 }],
+    costly: [{ number: 53, title: "Hide 강의 데모 버그 고쳐줘", micro_usd: 7_800_000, unpriced: false }, { number: 51, title: "강의 썸네일 시안 세 개 뽑아 줘", micro_usd: 4_200_000, unpriced: false }, { number: 52, title: "링크드인 글 하나 써보려고…", micro_usd: 2_900_000, unpriced: true }],
+    threads: 9, replies: 31, sessions: 14, worked_ms: (6 * 60 + 40) * MINUTE, missions: 2, missions_ended: 1,
+    unpriced_agents: ["codex"], partial: true, waiting: false, stale: false, limited: false,
+  };
+}
+
+/** The busy bot's automations: one each morning on weekdays that ran, one paused (mission-134). */
+function caseAutomations(bot: DeskBot, now: number): Automation[] {
+  const hour = 60 * MINUTE;
+  const run = (number: number, ago: number, state: "succeeded" | "failed") => ({ kind: "run" as const, number, trigger: "scheduled" as const, due_unix_ms: now - ago * hour, started_at_unix_ms: now - ago * hour, ended_at_unix_ms: now - ago * hour + 9 * MINUTE, state, attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true });
+  const base = { agent: { kind: "claude" as const }, folder: { path: "/Users/me/creator", default: false, worktree: false }, running: false, done: false, unseen: 0, bot: { id: bot.id, name: bot.name } };
+  return [
+    { ...base, id: "a-brief", name: "아침 브리핑", task: "어제 올라온 강의 질문을 모아 정리해 줘.", schedule: { kind: "weekdays", time: "09:00" }, reads_as: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: now + 15 * hour, records: [run(3, 9, "succeeded"), run(2, 33, "failed"), run(1, 57, "succeeded")] },
+    { ...base, id: "a-weekly", name: "주간 회고 초안", task: "이번 주 스레드를 읽고 회고 초안을 써 줘.", schedule: { kind: "weekly", days: ["fri"], time: "17:00" }, reads_as: { kind: "weekly", days: ["fri"], time: "17:00" }, next_run_at_unix_ms: null, paused: { reason: "operator", at_unix_ms: now - 20 * hour }, records: [] },
+  ] as Automation[];
 }
 
 /** A project as the core names it on the wire: the catalog's name while the case lists it, else gone under its own. */
@@ -299,15 +347,18 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       const drawn = shown.rows.map(([text, projects], index) => row(51 + index, now, text, { bot: shown.bot.id, replies: 1 + ((index * 3) % 7), summary: null, projects: projects.map((project) => caseProject(shown, project)) }));
       const bots = shown.bot.id === "hide" ? [HIDE] : [HIDE, shown.bot];
       const work = shown.work ? caseWork(jobs, now, shown.bot.id) : { cards: [], files: [] };
+      const weeks = shown.week ? [caseWeek(shown.bot.id, now)] : [];
       useShellStore.setState({
         connection: "live", agents: [],
         desk: { ...DESK, bots, lane: { ...DESK.lane, bot_filters: shown.filter ? { [shown.bot.id]: { kind: "project", id: shown.filter } } : {} } },
         deskThreads: { ...section(drawn), bots: [{ bot: shown.bot.id, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, parts: caseParts(shown, drawn) }] }, deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
         access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+        usage: { nodes: [{ bots: weeks, projects_failed: false }] },
+        automations: { items: shown.automations ? caseAutomations(shown.bot, now) : [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
-      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : front } as never);
+      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openWeek(front) : front } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
       return undefined;

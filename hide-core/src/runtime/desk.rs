@@ -2463,6 +2463,34 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// Every kept thread of a bot that is not leaving, with the sessions it
+    /// started on this machine: its own agent's (D-08) and the ones its line
+    /// keeps (D-28). What a bot's week is read from (`bot_week`); read only.
+    pub(super) fn desk_bot_week_threads(&self) -> Vec<super::bot_week::BotThread> {
+        let node = self.node.as_str();
+        self.desk
+            .threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
+            .map(|line| super::bot_week::BotThread {
+                bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+                number: line.number,
+                title: threads::thread_title(line),
+                last_at_ms: line.last_at_ms,
+                replies: line.replies,
+                sessions: line
+                    .session
+                    .iter()
+                    .cloned()
+                    .chain(line.spawned.iter().filter_map(|spawned| {
+                        let named = spawned.session.as_ref()?;
+                        (named.session.device_id == node).then(|| named.session.session_id.clone())
+                    }))
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Whether Desk is on (Settings › Labs); `None` where this machine runs
     /// no Desk.
     pub(super) fn desk_enabled(&self) -> Option<bool> {

@@ -22,7 +22,7 @@ import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, deskPhase, holdsFoot, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
-import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomGroups, roomRows, rowBot, rowBotFace } from "./deskBots";
+import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
@@ -47,6 +47,9 @@ import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-sh
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
+import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
+import { StartFolder } from "./components/desk/start-folder";
+import { automationRuns, botWeekRead, workedWeek } from "./botWeek";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
@@ -382,7 +385,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const listed = useMemo(() => (threads ? listRows(older?.rows ?? NO_ROWS, threads) : NO_ROWS), [threads, older]);
   const rows = useMemo(() => roomRows(listed, botId, filter), [listed, botId, filter]);
   const workingProject = bot?.project ?? null;
-  const settingsOpen = useUiStore((s) => s.deskRoom.settings !== null);
   const own = botThreads(threads, botId);
   // The head's chip names the project the room is filtered to as 개요's part does, from the core's parts, which list the
   // filtered project even with no thread; a core before them names it by its id.
@@ -527,7 +529,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       bot={named ? bot : null}
       counts={own?.counts ?? threads?.counts ?? NO_COUNTS}
       picked={named && picked ? { ...picked, onClear: () => actions.deskBotFilter(botId, null) } : null}
-      settings={named ? { open: settingsOpen, onOpen: () => (settingsOpen ? actions.deskCloseSession() : actions.openBotSettings({ id: botId })) } : null}
       onActive={() => openNext(actions, named ? botNumbers(threads?.active, botId, rowOf) : (threads?.active ?? []), place.thread)}
       onAsking={() => openNext(actions, named ? botNumbers(threads?.asking, botId, rowOf) : (threads?.asking ?? []), place.thread)}
       onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null}
@@ -1154,10 +1155,12 @@ function currentDraft(thread: number | null, bot: string | null): DeskDraft {
 }
 
 /**
- * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51): a
- * mission row opens its thread with the Conductor's tab in front and the map on the room's desk, a session row opens
- * the thread that started it with that session's tab in front, a file row opens it in front of the desk and turns it
- * seen; `▯|`, which folds it whole, is the core's.
+ * 개요 at a bot room's right while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
+ * mission-134): its `⚙` stands the bot's settings at the right, its `최근 7일` line opens the week's detail in its
+ * place until `‹ 개요`, a project row is the room's filter and its 📁 the room's own desk's Explorer, `시작 폴더 정하기`
+ * saves the bot's start folder as its settings do, a mission row opens its thread with the Conductor's tab in front
+ * and the map on the room's desk, and a file row opens it in front of the desk and turns it seen; `▯|`, which folds
+ * it whole, is the core's.
  */
 function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: RoomActions; bot: string; older: readonly DeskThreadRow[] }) {
   const section = useShellStore((s) => s.deskJobs);
@@ -1166,22 +1169,25 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
   const automationItems = useShellStore((s) => s.automations?.items);
   const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
-  // 개요 by project (operator 2026-12-04): the core's parts of the bot, composed from every thread of it (its start
-  // folder, then where its threads went, then none), with where its sessions, missions and files lie; a project's press
-  // is the room's filter, the core's, and its 📁 the room's own desk's Explorer.
   const desk = useShellStore((s) => s.desk);
   const named = desk?.bots !== undefined;
   const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
   const rest = useShellStore((s) => s.rest);
+  const node = useShellStore((s) => s.usage?.nodes[0]);
+  const read = useMemo(() => botWeekRead(node, bot), [node, bot]);
+  const weekOpen = useUiStore((s) => s.deskRoom.week);
   const parts = botThreads(threads, bot)?.parts ?? NO_PARTS;
-  const groups = useMemo(() => {
+  // 개요's projects (decision 2): the core's parts of the bot, composed from every thread of it, then where its missions
+  // and files lie.
+  const rows = useMemo(() => {
     if (!glance) return [];
     const fileProject = (file: DeskGlanceFile) => {
       const place = fileCheckout(rest, file);
       if (!place) return null;
       return { id: place.workspace, label: catalogWorkspaces(rest).find((workspace) => workspace.id === place.workspace)?.label ?? place.workspace };
     };
-    return roomGroups(parts, glance, fileProject);
+    const lies = [...glance.missions.map((card) => (card.project.workspace_id ? { id: card.project.workspace_id, label: card.project.label } : null)), ...glance.files.map(fileProject)];
+    return roomProjects(parts, lies);
   }, [glance, parts, rest]);
   const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
   if (!glance) return null;
@@ -1189,20 +1195,33 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
     const row = threadRow(number, threads, older);
     return row ? `#${number} ${row.title}` : `#${number}`;
   };
-  // A pane that moved opens where its session runs now, as a card's press does.
-  const openCard = (card: DeskJob) => {
-    if (!card.pane_id) return useShellStore.getState().noteDiagnostic("desk glance: no pane behind the row pressed");
-    // A thread's session lives in the Workspace, as from its thread's head (final.html ⑥).
-    if (card.thread != null) return openThreadSession(actions, card.thread, card.pane_id, { sessions: [], records: section?.records ?? [] });
-    actions.openDeskSession(livePane(section?.moved, card.pane_id));
+  const own = named ? botOf(desk, bot) : null;
+  const device = localDeviceId(rest);
+  // The start folder a pick or an added project becomes, saved as the bot settings save it (decisions 8, 9).
+  const saveStart = (project: string) => {
+    void callDeskThreads({ bot_edit: { id: bot, project } }).then((answer) => {
+      if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk bot start folder: ${answer.code}`);
+    });
   };
+  const week = workedWeek(read);
+  if (weekOpen && week) {
+    return (
+      <BotWeekDetail
+        week={week}
+        failed={read.state === "ready" && read.failed}
+        counts={(() => { const runs = automationRuns(automations, Date.now()); return { automationRuns: runs.runs, automationFailed: runs.failed }; })()}
+        projectName={(id) => catalogWorkspaces(rest).find((workspace) => workspace.id === id)?.label ?? null}
+        onThread={(thread) => actions.openDeskThread(thread, bot)}
+        onBack={() => actions.deskGlanceBack()}
+      />
+    );
+  }
   return (
     <GlancePanel
       glance={glance}
-      // B5: the part is drawn only while an automation writes to this bot.
-      automations={automations.length > 0 ? <GlanceAutomations automations={automations} desk={desk} onOpen={(id) => actions.openAutomation(id)} onNew={() => actions.newBotAutomation(bot)} /> : null}
+      week={<BotWeekLine read={read} onOpen={() => actions.deskOpenWeek()} />}
       projects={{
-        groups,
+        rows,
         filter,
         shown,
         // A core before many bots keeps no room filter and no room desk.
@@ -1210,15 +1229,30 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
         onFilter: named ? (next) => actions.deskBotFilter(bot, next) : null,
         onFiles: (project) => actions.deskToggleProjectFiles(project),
       }}
+      start={own && own.project === null ? (
+        <StartFolder
+          projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
+          onPick={saveStart}
+          onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
+        />
+      ) : null}
+      automations={(
+        <GlanceAutomations
+          automations={automations}
+          desk={desk}
+          onOpen={(id) => actions.openAutomation(id)}
+          onNew={() => actions.newBotAutomation(bot)}
+          onAction={(id, action) => (action === "edit" ? actions.editAutomation(id) : actions.automation(action, id))}
+        />
+      )}
       threadLabel={threadLabel}
-      onThread={(thread) => actions.openDeskThread(thread, bot)}
+      settings={named ? () => actions.openBotSettings({ id: bot }) : null}
       onMission={(card, mission) => {
         // A thread's Conductor lives in the Workspace (final.html ⑥): its thread opens, with the mission beside on its desk.
         if (card.thread != null) actions.openDeskThread(card.thread, bot);
-        else openCard(card);
+        else if (card.pane_id) actions.openDeskSession(livePane(section?.moved, card.pane_id));
         room.mission(mission);
       }}
-      onSession={openCard}
       onFile={(file) => actions.deskOpen({ kind: "output", output: file })}
       onFold={() => actions.deskGlanceFold(true)}
     />

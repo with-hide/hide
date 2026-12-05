@@ -22,6 +22,8 @@ import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
 import { botGlance, GlanceCrumb, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
+import { GlanceAutomations } from "../components/desk/glance-automations";
+import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
 import { OutputShelf } from "../components/desk/output-shelf";
 import { FileDropZone } from "../components/desk/file-drop";
@@ -67,8 +69,8 @@ export const DESK_SCENES = [
   { state: "s2b", label: "2-1 현황 묻기 (B7, D-24)" },
   { state: "s3", label: "3 카드 상태 모음 (B16-B24, B36-B39)" },
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
-  { state: "glance", label: "개요: 미션, 세션, 파일, 끝난 것과 나머지는 접힘" },
-  { state: "glance-empty", label: "개요: 모을 것이 없는 봇은 한 줄" },
+  { state: "glance", label: "개요: 최근 7일 한 줄, 프로젝트, 자동화, 미션, 파일, 끝난 것과 나머지는 접힘" },
+  { state: "glance-empty", label: "개요: 모을 것이 없는 봇도 자동화의 ＋와 흐린 최근 7일을 둠" },
   { state: "glance-crumb", label: "개요: 세션 위 길 표시 ‹ 개요 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
@@ -343,10 +345,9 @@ function Room({ chat, session = null, glance = false, panel = null }: { chat: Re
   return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
-/** 개요 over the story's jobs: the mission a thread started, the sessions, their Views and a file the bot opened, past the newest three (drawing ⑬). */
+/** 개요 over the story's jobs: the mission a thread started and the files the bot opened, past the newest three (drawing ⑬; mission-134). */
 function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; empty?: boolean }) {
   const cards = Object.values(jobs).map((card, at) => ({ ...card, thread: 6 + at }));
-  const listed = ["gallery", "release", "mention", "record"].map((id) => jobs[id]!);
   const files: DeskGlanceFile[] = [
     { ...OUTPUTS.compareLight, pane_id: jobs.gallery!.pane_id },
     { ...OUTPUTS.compareDark, pane_id: jobs.gallery!.pane_id },
@@ -355,10 +356,22 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
     { ...OUTPUTS.notes, pane_id: jobs.release!.pane_id },
     ...[1, 2, 3, 4].map((at) => ({ ...OUTPUTS.light1, id: `light-${at}`, label: `light-${at}.png`, pane_id: jobs.gallery!.pane_id })),
   ].map((file, at) => ({ ...file, opened_at_unix_ms: Date.now() - (3 + at * 9) * 60_000 }));
-  const glance = { sessions: empty ? [] : listed.map((job) => job.pane_id!), files: empty ? [] : files } satisfies DeskGlance;
+  const glance = { files: empty ? [] : files } satisfies Pick<DeskGlance, "files">;
   const titles = ["1.3.1 릴리스 준비됐어?", "Windows 설치 확인", "1.3.1 서명 확인", "TestFlight 빌드 번호 정리"];
   const gathered = botGlance(glance, empty ? [] : cards, "hide");
-  return <GlancePanel glance={gathered} projects={sceneProjects(gathered)} threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />;
+  return (
+    <GlancePanel
+      glance={gathered}
+      week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
+      projects={sceneProjects(gathered)}
+      automations={<GlanceAutomations automations={[]} desk={null} onOpen={noop} onNew={noop} onAction={noop} />}
+      threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
+      settings={noop}
+      onMission={noop}
+      onFile={noop}
+      onFold={noop}
+    />
+  );
 }
 
 export function DeskScene({ params }: { params: URLSearchParams }) {

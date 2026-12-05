@@ -19,7 +19,9 @@ fn prepare(
     for call in calls {
         preparation.add(&call.agent, &call.day, &call.event)?;
     }
-    preparation.finish(limited, table, now)
+    preparation
+        .finish(limited, table, now)
+        .map(|prepared| prepared.projects)
 }
 
 fn call(
@@ -209,4 +211,64 @@ fn an_agent_with_priced_and_unpriced_models_stays_named_apart() {
     assert_eq!(hide.micro_usd, 2_000_000);
     assert_eq!(hide.unpriced_agents, ["pi"]);
     assert!(hide.partial, "the unpriced calls leave the total short");
+}
+
+/// mission-134: every session's seven days are priced wherever it ran, in a
+/// project, outside every checkout or with no folder, by day, model and
+/// project; a call older than the seven days is in none.
+#[test]
+fn a_session_s_week_counts_its_calls_in_and_outside_every_project() {
+    let calls = vec![
+        call(
+            "claude",
+            "2026-10-23",
+            "bot",
+            Some("/work/hide"),
+            "opus",
+            Some(100),
+        ),
+        call("claude", "2026-10-22", "bot", None, "opus", Some(200)),
+        call(
+            "claude",
+            "2026-10-23",
+            "bot",
+            Some("/elsewhere"),
+            "sonnet",
+            Some(300),
+        ),
+        call("claude", "2026-10-16", "bot", None, "opus", Some(9_000)),
+    ];
+    let projects = projects();
+    let mut preparation = Preparation::new(&projects, today()).unwrap();
+    for call in &calls {
+        preparation.add(&call.agent, &call.day, &call.event).unwrap();
+    }
+    let sessions = preparation.finish(false, None, 0).unwrap().sessions;
+    assert_eq!(
+        sessions.days,
+        [
+            "2026-10-17",
+            "2026-10-18",
+            "2026-10-19",
+            "2026-10-20",
+            "2026-10-21",
+            "2026-10-22",
+            "2026-10-23"
+        ]
+    );
+    let [week] = sessions.weeks.as_slice() else {
+        panic!("one session: {:?}", sessions.weeks);
+    };
+    assert_eq!((week.agent.as_str(), week.session_id.as_str()), ("claude", "bot"));
+    assert_eq!(week.micro_usd, 600);
+    assert_eq!(week.days, [0, 0, 0, 0, 0, 200, 400]);
+    assert_eq!(week.models, [("opus".to_owned(), 300), ("sonnet".to_owned(), 300)]);
+    assert_eq!(
+        week.projects,
+        [(None, 500), (Some("hide".to_owned()), 100)],
+        "the calls outside every checkout are the week's too"
+    );
+    // Three calls of 1000 input and 100 output tokens each.
+    assert_eq!(week.tokens, 3_300);
+    assert!(!week.unpriced && !week.partial);
 }
