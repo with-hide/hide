@@ -90,6 +90,8 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     expect(after[0]).toBe("agent head");
     for (const colorScheme of ["light", "dark"] as const) {
       await phone.emulateMedia({ colorScheme });
+      // The colours ease to the new scheme; the picture waits until they arrive.
+      await phone.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
       await screenshot(phone, `phone-conversation-rail-${colorScheme}`);
     }
 

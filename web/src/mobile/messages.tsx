@@ -16,7 +16,7 @@ import { RailEnd, RailItem, RailLetter, RailProgress, RailRun } from "../compone
 import { MessageAside, ThreadMessage } from "../components/conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type RowPlace } from "../components/conversation/writers";
 import { BackgroundEndLine } from "../components/conversation/tool-lines";
-import { Button } from "../components/ui/button";
+import { SessionChip } from "../components/desk/session-chip";
 import { conversationRows, conversationTurns, type ConversationRow, type UserLine } from "../components/conversation/rows";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -114,11 +114,11 @@ function PhoneWords({ text, rail = false }: { text: string; rail?: boolean }) {
 }
 
 /**
- * A session's name on the phone that opens its detail, inside a rail step's line: the line's own words, reaching a finger's
- * height above and below without moving the line (`--size-touch-target`).
+ * A session's name in a rail step's line that opens its detail: the desktop's plain chip, with no card on a screen with
+ * no pointer, reaching a finger's height above and below without moving the line (`--size-touch-target`).
  */
-function SessionPress({ name, onPress, ...data }: { name: string; onPress: () => void } & Record<`data-${string}`, string>) {
-  return <Button variant="text" size="inline" className="pointer-events-auto -my-[calc((var(--size-touch-target)_-_1lh)_/_2)] min-w-0 truncate py-[calc((var(--size-touch-target)_-_1lh)_/_2)] font-semibold underline-offset-2 hover:underline" onClick={onPress} {...data}>{name}</Button>;
+function SessionPress({ session, onPress }: { session: DeskSessionRef; onPress: () => void }) {
+  return <SessionChip session={session} look="plain" card={false} onPress={onPress} className="-my-[calc((var(--size-touch-target)_-_1lh)_/_2)] py-[calc((var(--size-touch-target)_-_1lh)_/_2)]" />;
 }
 
 /** What one row draws inside its message: the desktop's part for it at the phone's size, or the phone's own words and files. */
@@ -157,15 +157,15 @@ function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Om
       return <NewSessionLine name={name} label={session.name} project={null} onPress={press ?? undefined} link={link} size="phone" data-phone-spawn={session.name} />;
     }
     case "letter": {
-      const peer = row.letter.peer?.name ?? null;
-      const press = peer ? onSession(peer) : null;
+      const peer = row.letter.peer;
+      const press = peer ? onSession(peer.name) : null;
       // A letter a bot sent stands in that bot's message, whose head already names it.
-      const name = place.writer?.sender.kind === "bot" ? false : press && peer ? <SessionPress name={peer} onPress={press} data-phone-letter-session="true" /> : undefined;
+      const name = place.writer?.sender.kind === "bot" ? false : press && peer ? <SessionPress session={peer} onPress={press} /> : undefined;
       return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} size="phone" />;
     }
     case "end": {
       const press = onSession(row.end.session.name);
-      return <RailEnd end={row.end} link={link} size="phone" name={press ? <SessionPress name={row.end.session.name} onPress={press} data-phone-end-session="true" /> : undefined} />;
+      return <RailEnd end={row.end} link={link} size="phone" name={press ? <SessionPress session={row.end.session} onPress={press} /> : undefined} />;
     }
     case "question":
       return <QuestionLineView line={row.line} />;
