@@ -3059,6 +3059,10 @@ impl Runtime {
                     } else {
                         line.session = Some(session_id);
                     }
+                    // A new session holds nothing of the context before it.
+                    if new {
+                        self.desk.threads.set_context(thread, None);
+                    }
                     self.forget_stopped(thread);
                     if resume_failed {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
@@ -3268,6 +3272,27 @@ impl Runtime {
                     return false;
                 }
                 self.compose_desk_live();
+                return true;
+            }
+            SeatReport::Usage { thread, usage, .. } => {
+                if !self.desk.threads.set_context(thread, Some(usage)) {
+                    return false;
+                }
+                // While its turn runs the live turn carries it, as often as
+                // the agent tells it; otherwise the thread's page does, read
+                // again once its row moves.
+                let running = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|held| held.turn.as_ref())
+                    .is_some_and(|turn| turn.thread == thread);
+                if running {
+                    self.compose_desk_live();
+                } else {
+                    self.desk.threads.moved(thread);
+                    self.compose_desk_threads();
+                }
                 return true;
             }
             SeatReport::AttachmentsGone { tag } => {
@@ -3762,14 +3787,18 @@ impl Runtime {
             .seats
             .iter()
             .filter_map(|(_, seat)| seat.turn.as_ref())
-            .map(|turn| (turn.thread, live_turn(turn)))
+            .map(|turn| {
+                let context = self.desk.threads.context(turn.thread).map(Into::into);
+                (turn.thread, live_turn(turn, context))
+            })
             .collect();
         self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot { threads }));
     }
 }
 
-/// A running turn as the screen draws it while it is written.
-fn live_turn(turn: &Turn) -> DeskLiveTurn {
+/// A running turn as the screen draws it while it is written, with how
+/// full its thread's session context is.
+fn live_turn(turn: &Turn, context: Option<crate::model::DeskContextUsage>) -> DeskLiveTurn {
     DeskLiveTurn {
         text: turn.answer.text().to_owned(),
         started_at_ms: turn.started_at_ms,
@@ -3780,6 +3809,7 @@ fn live_turn(turn: &Turn) -> DeskLiveTurn {
         mentions: session_chips(&turn.answer),
         missions: mission_mentions(&turn.answer),
         automations: automation_mentions(&turn.answer),
+        context,
     }
 }
 

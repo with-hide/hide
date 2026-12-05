@@ -1069,6 +1069,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
               tray={tray}
               kept={reply.kept}
               notice={lineNotice}
+              context={live?.context ?? page?.context ?? null}
               answering={answering}
               held={blocked !== null || reply.sending}
               focused={menus.menuOpen}

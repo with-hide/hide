@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::adapter::FailedTurnMark;
+use crate::context::{Usage, Windows};
 use crate::escapes::Escapes;
 use crate::rpc::{CallError, Connection, Incoming, Sink};
 
@@ -42,6 +43,9 @@ pub struct Opened {
     /// A resume was asked for and the agent could not load it.
     pub resume_failed: bool,
     pub choices: Choices,
+    /// The context window of each model the session lists, which only Grok
+    /// names ([`crate::context`]).
+    pub windows: Windows,
     /// The text the adapter said it writes on its own after the session
     /// opens (Pi's startup lines, `_meta.piAcp.startupInfo`): not a reply.
     pub prelude: Option<String>,
@@ -140,6 +144,7 @@ pub fn open(
         resumed,
         resume_failed,
         choices: choices(&answer),
+        windows: answer.get("models").map(Windows::read).unwrap_or_default(),
         prelude: answer
             .pointer("/_meta/piAcp/startupInfo")
             .and_then(Value::as_str)
@@ -298,6 +303,9 @@ pub enum Update {
     /// The session's own facts moved (`session_info_update`): its title, or
     /// what an adapter adds in `_meta`, such as a failed turn's mark.
     Info(Value),
+    /// How full the session's context window is now (`usage_update`); each
+    /// report replaces the one before.
+    Usage(Usage),
     Other,
 }
 
@@ -367,6 +375,17 @@ pub fn read_update(params: &Value) -> Update {
         Some("config_option_update") => Update::Choices(choices(update)),
         Some("available_commands_update") => Update::Commands(update.clone()),
         Some("session_info_update") => Update::Info(update.clone()),
+        Some("usage_update") => Usage::of_update(update).map_or_else(
+            || {
+                hide_platform::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.usage_unread",
+                    "session_id": params["sessionId"].as_str(),
+                }));
+                Update::Other
+            },
+            Update::Usage,
+        ),
         _ => Update::Other,
     }
 }
@@ -410,6 +429,7 @@ impl ReplyBlocks {
             | Update::Choices(_)
             | Update::Commands(_)
             | Update::Info(_)
+            | Update::Usage(_)
             | Update::Other => None,
         }
     }

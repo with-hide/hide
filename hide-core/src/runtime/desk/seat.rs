@@ -25,6 +25,7 @@ use std::thread::JoinHandle;
 
 use hide_desk::AdapterId;
 use hide_desk::adapter;
+use hide_desk::context::{self, Usage};
 use hide_desk::host::{Host, MAX_DESCENDANTS, MAX_RSS_BYTES};
 use hide_desk::permission;
 use hide_desk::rpc::{CallError, Incoming, Sink};
@@ -168,6 +169,13 @@ pub(super) enum SeatReport {
     Measured {
         grant: u64,
         rss_bytes: u64,
+    },
+    /// How full the context of the session the process `grant` runs for
+    /// `thread` is now, as its agent last told it.
+    Usage {
+        grant: u64,
+        thread: u64,
+        usage: Usage,
     },
     /// The process `grant` ended, and why. `turn` is the turn that ends
     /// with it and how, told here and nowhere else, so no order between two
@@ -452,6 +460,7 @@ impl SeatReport {
             SeatReport::OpenFailed { turn, .. } => Some(Answers::Turn(*turn)),
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
+            | SeatReport::Usage { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -517,6 +526,10 @@ struct Running {
     /// The tool calls the session announced, by id.
     announced: HashMap<String, Value>,
     announced_order: Vec<String>,
+    /// Each listed model's context window, kept only for an agent that
+    /// tells its context in a prompt's answer
+    /// ([`AdapterId::context_in_reply`]).
+    windows: Option<context::Windows>,
     /// The running turn, its reply and its tool calls; it owns only what
     /// arrived after its prompt went out, so a `session/load`'s replay still
     /// waiting in the channel is no turn's.
@@ -846,6 +859,7 @@ impl SeatWorker {
                 credential,
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
+                windows: adapter.context_in_reply().then_some(opened.windows),
                 turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark()),
                 guide: hide_desk::Guide::resumed(),
                 record,
@@ -934,6 +948,7 @@ impl SeatWorker {
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
                 let adapter = running.adapter;
+                let (grant, thread) = (running.grant, running.thread);
                 match update {
                     Update::Tool { id, call } => {
                         let first = !running.announced.contains_key(&id);
@@ -977,6 +992,11 @@ impl SeatWorker {
                         commands: hide_desk::commands::read(adapter, &update),
                         read: None,
                     }),
+                    Update::Usage(usage) => self.tell(SeatReport::Usage {
+                        grant,
+                        thread,
+                        usage,
+                    }),
                     Update::Text { .. } | Update::Break | Update::Info(_) | Update::Other => {}
                 }
                 if let Some((tag, text)) = text {
@@ -984,6 +1004,11 @@ impl SeatWorker {
                         self.tell(SeatReport::Step { tag, step: None });
                     }
                     self.tell(SeatReport::Text { tag, text });
+                }
+            }
+            Incoming::Notification { method, params } if method == context::MODELS_UPDATE => {
+                if let Some(windows) = &mut running.windows {
+                    *windows = context::Windows::read(&params);
                 }
             }
             Incoming::Notification { .. } => {}
@@ -1000,6 +1025,16 @@ impl SeatWorker {
             }
             Incoming::Reply { tag, result } => {
                 let adapter = running.adapter;
+                let usage = running
+                    .windows
+                    .as_ref()
+                    .zip(result.as_ref().ok())
+                    .and_then(|(windows, answer)| Usage::of_answer(answer, windows))
+                    .map(|usage| SeatReport::Usage {
+                        grant: running.grant,
+                        thread: running.thread,
+                        usage,
+                    });
                 let answered = running.turn.end(tag);
                 let current = answered.is_some();
                 let failed = answered
@@ -1011,6 +1046,9 @@ impl SeatWorker {
                     if let Some(text) = answered.rest {
                         self.tell(SeatReport::Text { tag, text });
                     }
+                }
+                if let Some(usage) = usage {
+                    self.tell(usage);
                 }
                 let outcome = match result {
                     Ok(answer) => match (session::stop_reason(&answer), failed) {
@@ -1518,6 +1556,7 @@ pub(super) mod tests {
                 },
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
+                windows: adapter.context_in_reply().then(Default::default),
                 turn,
                 guide: hide_desk::Guide::resumed(),
                 record: None,
@@ -1604,6 +1643,74 @@ pub(super) mod tests {
         assert!(worker.running.is_none());
         assert_eq!(sends(&received), Vec::<String>::new());
         assert_eq!(after(&runtime), (false, 1, Some(DeskHostState::Stopped)));
+    }
+
+    /// How full a thread's session context is reaches its page as its agent
+    /// tells it: Claude Code's `usage_update`, the newest replacing the one
+    /// before, while its prompt's answer is not read; Grok's answer, its
+    /// turn's last model call against the window its model list names, as
+    /// grok 1.0.104 sent them on 2026-12-05.
+    #[test]
+    fn a_thread_s_context_comes_from_its_agent_s_own_report() {
+        use crate::model::DeskContextUsage;
+        use crate::runtime::desk::tests::{live, page};
+        let context = |runtime: &Arc<Mutex<Runtime>>| page(&runtime.lock().unwrap()).context;
+        let grok_answer = || {
+            Ok(json!({"stopReason": "end_turn", "_meta": {
+                "modelId": "grok-4.7", "inputTokens": 36_572, "outputTokens": 54,
+                "usage": {"inputTokens": 109_320, "outputTokens": 347, "modelCalls": 3}}}))
+        };
+        let grok_models = || Incoming::Notification {
+            method: context::MODELS_UPDATE.into(),
+            params: json!({"currentModelId": "grok-4.7", "availableModels": [
+                {"modelId": "grok-4.7", "_meta": {"totalContextTokens": 256_000}}]}),
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        let usage = |used: u64| Incoming::Notification {
+            method: "session/update".into(),
+            params: json!({"sessionId": "s1", "update": {"sessionUpdate": "usage_update",
+                "used": used, "size": 1_000_000}}),
+        };
+        worker.incoming(1, usage(30_000));
+        worker.incoming(2, usage(45_210));
+        let told = DeskContextUsage {
+            used: 45_210,
+            size: 1_000_000,
+        };
+        assert_eq!(live(&runtime.lock().unwrap()).unwrap().context, Some(told));
+        // Even with a window listed, a Claude Code answer is not read.
+        worker.incoming(3, grok_models());
+        worker.incoming(
+            4,
+            Incoming::Reply {
+                tag,
+                result: grok_answer(),
+            },
+        );
+        assert_eq!(context(&runtime), Some(told), "Claude's answer is not read");
+        drop(worker);
+
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::GROK);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::GROK, tag);
+        worker.incoming(1, grok_models());
+        worker.incoming(
+            2,
+            Incoming::Reply {
+                tag,
+                result: grok_answer(),
+            },
+        );
+        assert_eq!(
+            context(&runtime),
+            Some(DeskContextUsage {
+                used: 36_626,
+                size: 256_000
+            })
+        );
     }
 
     /// A seat handed to another thread ends its process and opens the next

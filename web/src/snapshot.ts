@@ -3988,13 +3988,16 @@ export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other"
 /** Each running turn by its thread's number (PRD hide-bot-threads). */
 export type DeskLive = { threads?: Record<string, DeskLiveTurn> };
 
+/** How full a Hide Bot thread's session context is, as its agent last told it: `used` tokens of its model's window, `size`. */
+export type DeskContextUsage = { used: number; size: number };
+
 /**
  * One turn being written in a thread (`desk_live.threads`): its reply so far, when it started, what its newest tool
  * call does while the agent has written nothing since, what it did so far besides its words (`lines`, as its reply
  * will keep them, and `lines_cut`), and the sessions and missions its reply names so far, each read once its token
- * closed.
+ * closed; `context`, newer than the thread page's while the turn runs, absent while unknown.
  */
-export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] };
+export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; context?: DeskContextUsage };
 
 /**
  * Where Desk's agent compacted its conversation during a turn, kept beside its lines so an older screen draws the turn
@@ -4130,6 +4133,8 @@ export type DeskThreadPage = {
    * its agent's list until answered or folded; never a card that waits. Absent for none.
    */
   question?: DeskThreadAsk;
+  /** How full the thread's session context is, which its reply box draws; absent while unknown. */
+  context?: DeskContextUsage;
 };
 
 /** Older threads (`desk_thread_call` `list`), oldest first, at most 50. */
