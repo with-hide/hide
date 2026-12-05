@@ -201,6 +201,10 @@ pub(super) struct Desk {
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
     unread: BTreeMap<AdapterId, crate::model::DeskCommandsUnread>,
+    /// The agents whose `/` menu the operator opened since launch: with the
+    /// agents a thread runs, the ones whose commands are read ahead
+    /// (`desk_reading`); never stored, since a thread outlives a restart.
+    lists_asked: BTreeSet<AdapterId>,
     /// The queued starts the queue handed to be run, in order; tests answer
     /// them themselves.
     #[cfg(test)]
@@ -900,7 +904,17 @@ impl Runtime {
             DeskEvent::CommandsCheck(payload) => {
                 // The `/` menu opened on this agent: the reader looks at
                 // what its list depends on and reads it again only when
-                // that moved, while the menu shows the list it has.
+                // that moved, while the menu shows the list it has. The
+                // first one on an agent no thread runs makes it one the
+                // reader reads (B44).
+                if self.desk.lists_asked.insert(payload.agent) {
+                    let (on, signed_out) = self.desk_reading(&self.desk_catalog());
+                    self.order(Order::Lists {
+                        marks: self.agent_commands.read_marks.clone(),
+                        on: on.into_iter().collect(),
+                        signed_out: signed_out.into_iter().collect(),
+                    });
+                }
                 self.order(Order::CommandsCheck(payload.agent));
                 false
             }
@@ -3922,7 +3936,7 @@ impl Runtime {
         self.compose_desk();
         self.compose_agent_commands();
         if moved && self.desk.stored.settings.enabled {
-            let (on, signed_out) = reading(&catalog);
+            let (on, signed_out) = self.desk_reading(&catalog);
             self.order(Order::Lists {
                 marks: self.agent_commands.read_marks.clone(),
                 on: on.into_iter().collect(),
@@ -3931,12 +3945,29 @@ impl Runtime {
         }
     }
 
+    /// What the reader reads ahead of the operator: the agents switched on
+    /// that Hide Bot has used, one a thread runs or whose `/` menu the
+    /// operator opened, so switching Hide Bot on starts no agent (PRD
+    /// external-connections B44, letter-58854); and the agents the operator
+    /// is signed out of.
+    fn desk_reading(&self, catalog: &[CatalogAgent]) -> (BTreeSet<AdapterId>, BTreeSet<AdapterId>) {
+        let (on, signed_out) = reading(catalog);
+        let used: BTreeSet<AdapterId> = self
+            .desk
+            .threads
+            .lines()
+            .filter_map(|line| line.agent)
+            .chain(self.desk.lists_asked.iter().copied())
+            .collect();
+        (on.intersection(&used).copied().collect(), signed_out)
+    }
+
     /// The look at every agent Desk orders: with the last reads ahead, the
     /// agents switched on, whose commands are read, and those the operator
     /// is signed out of (`desk/lists.rs`); `retry` when the operator asked
     /// for it, so a failed read is tried once more.
     fn desk_check(&self, retry: bool) -> Order {
-        let (on, signed_out) = reading(&self.desk_catalog());
+        let (on, signed_out) = self.desk_reading(&self.desk_catalog());
         Order::Check {
             marks: self.agent_commands.read_marks.clone(),
             on: on.into_iter().collect(),
@@ -6370,6 +6401,49 @@ mod tests {
         )));
     }
 
+    /// letter-58854, PRD external-connections B44: switching Hide Bot on
+    /// reads ahead no agent's commands, so it starts none; an agent a
+    /// thread runs, or whose `/` menu the operator opened, is read.
+    #[test]
+    fn hide_bot_reads_ahead_only_the_agents_it_has_used() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        let read = |received: &Receiver<Order>| -> Vec<BTreeSet<AdapterId>> {
+            received
+                .try_iter()
+                .filter_map(|order| match order {
+                    Order::Check { on, .. } | Order::Lists { on, .. } => {
+                        Some(on.into_iter().collect())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        event(&mut runtime, "desk_settings_set", json!({"enabled": false}));
+        while received.try_recv().is_ok() {}
+        event(&mut runtime, "desk_settings_set", json!({"enabled": true}));
+        assert_eq!(read(&received), [BTreeSet::new()]);
+
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        event(&mut runtime, "desk_commands_check", json!({"agent": "omp"}));
+        assert_eq!(
+            read(&received),
+            [BTreeSet::from([AdapterId::CLAUDE, AdapterId::OMP])]
+        );
+        // The menu opened again asks the reader alone.
+        event(&mut runtime, "desk_commands_check", json!({"agent": "omp"}));
+        assert!(read(&received).is_empty());
+        // A later look reads the same.
+        let Order::Check { on, .. } = runtime.desk_check(false) else {
+            panic!("a look");
+        };
+        assert_eq!(
+            on.into_iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([AdapterId::CLAUDE, AdapterId::OMP])
+        );
+    }
+
     /// PRD external-connections B44: the first message to an agent whose
     /// adapter is not in place fetches it and says so in its thread; a
     /// failed fetch says why there and keeps the message, which goes once
@@ -7877,6 +7951,11 @@ mod tests {
         // read; switched on again, the next look reads it.
         let all: Vec<&str> = AdapterId::all().map(|agent| agent.catalog().id).collect();
         let without_pi: Vec<&str> = all.iter().copied().filter(|id| *id != "pi").collect();
+        // The reader reads the agents Hide Bot has used (B44), here the ones
+        // whose `/` menu the operator opened.
+        for agent in ["omp", "pi"] {
+            event(&mut runtime, "desk_commands_check", json!({"agent": agent}));
+        }
         while received.try_recv().is_ok() {}
         kit_on(&mut runtime, &without_pi);
         assert_eq!(unread(&runtime, AdapterId::PI), Some(Why::AgentOff));
@@ -7923,6 +8002,12 @@ mod tests {
             &mut runtime,
             "desk_commands_check",
             json!({"agent": "grok"})
+        ));
+        // The first one on an agent no thread runs makes the reader read it
+        // (B44).
+        assert!(matches!(
+            received.try_recv(),
+            Ok(Order::Lists { on, .. }) if on == [AdapterId::GROK]
         ));
         assert!(matches!(
             received.try_recv(),
