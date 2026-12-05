@@ -1193,7 +1193,7 @@ async fn a_cut_ssh_carrier_is_dialed_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "the system's sshd; the remote mailbox lane runs it"]
 async fn a_cancelled_ssh_attempt_leaves_no_process_on_either_machine() {
-    use hide_holder_protocol::record::Identity;
+    use hide_holder_protocol::record::{Identity, Liveness};
 
     let pair = SshOnly::connected().await;
     let bound = Duration::from_secs(10);
@@ -1214,13 +1214,13 @@ async fn a_cancelled_ssh_attempt_leaves_no_process_on_either_machine() {
         .run(&["device", "remove", &pair.host_id(), "--json"]);
     assert!(removed.ok, "{}", removed.text());
     pair.until("the attempt's ssh ends on the guest", bound, || {
-        ssh.iter().all(Identity::gone)
+        ssh.iter().all(|process| process.judge() == Liveness::Gone)
     })
     .await;
     pair.until(
         "the attempt's far command ends on the target",
         bound,
-        || far.iter().all(Identity::gone),
+        || far.iter().all(|process| process.judge() == Liveness::Gone),
     )
     .await;
     pair.until(
