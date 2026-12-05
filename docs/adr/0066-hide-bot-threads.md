@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -49,8 +49,16 @@ A process runs in its thread's profile, resolved as a pane's start resolves one 
 The turn, the waiting cards, the refusal still to tell the agent, and a session not yet told the guide belong to the seat and leave with its process.
 A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict and what was read.
 
+A box being written in opens the process its next message goes to ahead of it (mission-132, `preload.rs`).
+The window tells the core when a thread's reply box or a bot's post box starts and stops holding words (`desk_typing`), and the core keeps the boxes written in, at most 16, dropping the oldest past it (`Writing`).
+The fit at the end of `desk_dispatch` opens a process in an empty seat for each such box whose message would need a new seat (`SeatOrder::Open`), while its agent is ready and signed in and its thread is not stopped, held, in the line or unread from disk: a thread's box opens that thread's session as its next message would, and a bot's box a new session in the bot's pick, folder and profile with no thread yet; the box reads `준비 중` until it opened (`desk_live.opening`).
+It takes an empty seat only while another stays empty for a message sent meanwhile, no thread waits in the line and the seats hold less than the memory total, and it closes no other seat (engineering principle 15); a seat it opened is a quiet seat a waiting thread may take.
+The message the box sends takes that seat before the fit runs (`desk_preload_sent`): a reply as its thread's, and a new post as its new thread's while the post kept the pick the box opened with, else the seat closes and the post opens its own; a message sent before the process opened waits in it and goes once it opened.
+One step owns every seat a box opened and closes it on each way the box is left (`desk_preloads_settle`, at the head of the fit, engineering principle 14): the box cleared or left (`abandoned`), its pick or profile changed (closed, then opened again in the new one), its thread or bot deleted (`thread_deleted`, `bot_deleted`), Hide Bot off (`labs_off`), the sleep setting passing (`slept`), and the app's end with the worker's.
+An open that fails, or a process that ends before its message, is logged (`desk.preload_failed`, `desk.open_failed` with `preloaded`) and drops the box until its next first keystroke; its thread is not stopped, and its message opens a process as any other does.
+
 Each seat has a runner (`seat.rs`), its own channel and thread that start, drive, measure and end that seat's process, so one seat's start (up to 90 s), stop or measure never waits on another's.
-The Desk worker (`worker.rs`) routes each seat's orders to its runner and starts the runner on the seat's first message; it is the one owner of at most eight, and Off and the worker's own end drop every runner, which ends its process and joins its thread.
+The Desk worker (`worker.rs`) routes each seat's orders to its runner and starts the runner on the seat's first message or open; it is the one owner of at most eight, and Off and the worker's own end drop every runner, which ends its process and joins its thread.
 A runner reports under a short lock, each report naming its seat and the turn or the process it answers: an open, its start and its refusal name their turn's tag, and a question, a measure and an end name their process's grant.
 The core takes a report only while its seat still runs that turn or holds that grant, so what a process the seat let go says late (its open, a question it asks, its memory, its end) changes nothing, not even Hide's own answer to the question.
 The worker stamps each message with the ends it asked of the runner before it, so a message handed over before an end (Off, or the seat closed) opens nothing, and a process opened for it while the end was on its way ends at once untold; the core's check above stays the rule.
@@ -68,8 +76,10 @@ The seats together may hold 8 GiB (`MAX_SEATS_RSS_BYTES`): past it no empty seat
 The fit step at the head of `desk_dispatch` is the one place a seat closes for the cap or the memory: while more seats hold a thread than the cap (`cap_lowered`, B27), or the seats hold more than 8 GiB (`memory_total`, B28), the quietest seat that is not busy closes, then the next while still past.
 A busy seat never closes there, and since the fit runs after every report, it closes once its work ends.
 A closed seat's thread gives the seat up without a stop and loads its session on its next message.
-Hide Bot off closes every seat that holds a thread (`labs_off`), its turn cancelled and its cards closed; the threads, their waiting messages and the seat line stay, and on starts them again (D-19).
-The log names each step by seat and thread (D-23): `desk.seat_started`, `desk.seat_wait`, and `desk.seat_closed` with its reason, which for a process that ended on its own is its end (`crashed`, `cap_crossed`).
+A seat that rests past the session sleep setting (`agent_sleep_after_hours`: 12 h by default, 1 to 24 h, or off) closes at the minute decision that puts sessions to sleep (`slept`, `desk_sleep_seats`), unless it is busy or its thread can go; with the setting off no seat closes for rest, and a box written in that long is written in no more.
+Rest counts from the end of the seat's last turn, or from the open a box asked for.
+Hide Bot off closes every seat that holds a thread or a box's open (`labs_off`), its turn cancelled and its cards closed; the threads, their waiting messages and the seat line stay, and on starts them again (D-19).
+The log names each step by seat and thread (D-23): `desk.preload_started`, `desk.seat_started` (`preloaded` when a box opened it), `desk.seat_wait`, and `desk.seat_closed` with its reason, which for a process that ended on its own is its end (`crashed`, `cap_crossed`).
 
 ### One place decides what goes next
 
