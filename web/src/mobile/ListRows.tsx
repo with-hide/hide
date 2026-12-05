@@ -344,12 +344,20 @@ export function GatheredRowItem({ item, dim, computer }: { item: GatheredRow; di
   );
 }
 
+/** No marks: the phone holds the missions and pull requests of the open computer only. */
+const NO_LINKS: AgentLinks = { missions: [], prs: [] };
+
 function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: GatheredRow; computer: string | undefined }) {
   const { t } = useInterfaceTranslation();
   const elapsed = useElapsed(agentSince(agent));
   const words = agent.status_code === "sleeping" && agent.mark === "asleep" ? t("panes.sleep.sleeping") : markWords(t, agent);
   const turn = agent.human_turn ? humanTurnText(t, agent.human_turn) : null;
-  const label = [words, agent.title, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
+  // The open computer's row carries its marks as on that computer's own list; another computer's row has none, since its pane
+  // ids are that computer's and could name a different agent here.
+  const own = useRowLinks(agent);
+  const links = item.here ? own : NO_LINKS;
+  const marks = [...links.prs.map((pr) => pullLabel(pr)), ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`)];
+  const label = [words, agent.title, ...marks, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
   const open = () => {
     if (item.here) openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation");
     else openAddress(hostLink(item.host, keyTag(agent)));
@@ -363,7 +371,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
     >
       <TwoLineRow
         lead={<AgentStatusMark agent={agent} />}
-        head={<AgentTitle agent={agent} />}
+        head={<><AgentTitle agent={agent} /><RowMarks links={links} /></>}
         end={elapsed}
         line={
           /* A person's turn says what it waits on; its Done is on the row's own computer. */
@@ -379,6 +387,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
           <>
             {computer ? <DeviceTag label={computer} computer /> : null}
             <PlaceParts agent={agent} project />
+            <RowMissions links={links} />
           </>
         }
       />
