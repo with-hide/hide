@@ -6,7 +6,7 @@
 // each page is its own module under `settings/`.
 
 import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, FlaskConicalIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, BirdIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { Actions } from "./actions";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
@@ -63,7 +63,9 @@ const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
 function SettingsSheet({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const close = () => useUiStore.getState().closeOverlay("settings");
-  const [tab, setTab] = useState<SettingsTab>(() => useUiStore.getState().settingsTab);
+  // The page shown is the shell's one `settingsTab`, so a link inside a page (Mission's 용도별 모델 열기) moves the open sheet as a way in from outside does.
+  const tab = useUiStore((s) => s.settingsTab);
+  const setTab = (next: SettingsTab) => useUiStore.getState().openSettings(next);
   // On a screen another machine shows of this one, the names below are what that window calls this machine (`ownMachineName`), which can arrive while the sheet is open.
   useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // The device in front when this window does not run on it, the core's machine included on a node's window.

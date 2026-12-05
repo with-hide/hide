@@ -8,9 +8,8 @@ import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
-import { useAgentLogosShown } from "./agentLogoMode";
 import { agentProductName } from "./agentAdapters";
-import { agentWithProfile, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
+import { agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
 import { RevisitStar, starred } from "./components/revisit-mark";
 import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type TreePlace } from "./components/agent-tree";
@@ -19,6 +18,8 @@ import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { childrenOf } from "./components/agent-tree-popover";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
+import { conductedBy } from "./missions";
+import { RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
@@ -566,24 +567,28 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   const read = card.read === true;
   const revisitWords = starMark || starred(agent) ? t("taskLens.revisit.starred") : read ? t("taskLens.revisit.readAsk") : null;
   const words = [card.state === "resting" || card.state === "cleanup" ? t(`taskLens.state.${card.state}`) : markWords(t, agent), revisitWords].filter(Boolean).join(" · ");
-  const sentence = rowSentence(t, agent);
+  const sentence = heldWords(t, agent);
   const names = useShellStore((s) => automationNames(s.automations));
   // The visible second line follows the button and is read after it, so the name leaves the sentence to it.
   const name = [agent.identity_label, entry.device, forkLabel(t, agent), agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, words, hideAiWords(t, agent.hide_ai, names, agent.request?.pull_requests)].filter(Boolean).join(", ");
+  const lines = useTaskLines(entry, showProject, actions);
   return (
     <EntryContextMenu asChild label={t("taskLens.more", { name: agent.identity_label })} title={agent.identity_label} items={menu.items} onSelect={menu.select} disabled={disabled} data-task-context={agent.pane_id}>
     <li className={cn("group/task group/turn relative flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
       data-task-row={agent.pane_id} data-motion-key={taskMotion(entry)} data-task-state={card.state} data-task-read={read ? "true" : undefined} data-selected={selected ? "true" : undefined} onClick={go}>
       <TreeChevron name={agent.identity_label} open={open} onToggle={toggle} hangs={false} disabled={disabled} data-task-chevron={agent.pane_id} />
-      <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
-        <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
+      <SessionRowBody
+        className="pl-xs"
+        mark={<>
+          {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
+          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
+        </>}
+        head={<>
           <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined} aria-label={name}
             title={[beside ? t("desk.room.besideHint") : null, agent.identity_label, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, words, sentence].filter(Boolean).join("\n")}
             onClick={(event) => { event.stopPropagation(); go(); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
             className={cn("flex min-w-0 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50", rename.renaming ? "shrink-0" : "flex-1")}>
-            {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
-            <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
             {rename.renaming ? null : <>
               <AgentRecordTitle agent={agent} className="text-caption font-medium" />
               <AgentForkMark agent={agent} />
@@ -591,13 +596,14 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
             </>}
           </button>
           {rename.renaming && session ? <SessionNameField session={session} name={agent.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
-          {entry.device ? <DeviceChip label={entry.device} className="max-w-2/5" /> : null}
           <AgentPrMark agent={agent} pulls={rowPulls(agent)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: project?.id ?? null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: agent.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
-          <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} />
           <TimeSlot agent={agent} since={waitedSince(entry)} record={record} menu={menu} revisit={{ on: starred(agent), disabled, actions }} />
-        </div>
-        <SecondLine entry={entry} showProject={showProject} actions={actions} />
-      </div>
+        </>}
+        detail={lines.detail}
+        foot={lines.foot}
+      >
+        {lines.below}
+      </SessionRowBody>
       {number !== null ? <Keycap number={number} /> : null}
     </li>
     </EntryContextMenu>
@@ -617,7 +623,8 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
   const { t } = useInterfaceTranslation();
   const { row, project } = entry;
   const [root] = row.members;
-  const indent = detailIndent(useAgentLogosShown());
+  // Whether the archived root conducted a mission, whose chip then stands on its third line.
+  const mission = useShellStore((s) => (root ? conductedBy(s.rest, { session: root.session }) !== null : false));
   // A row of a device that is gone keeps its record and its delete; resuming waits for the device (B13).
   const away = useShellStore((s) => row.device_id !== localDeviceId(s.rest) && !deviceConnected(s.rest, row.device_id));
   if (!root) return null;
@@ -645,28 +652,28 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
       <li className={cn("group/task relative flex min-w-0 cursor-pointer items-stretch rounded-xs pr-xs hover:bg-accent focus-within:bg-accent", (pending || away) && "opacity-(--opacity-dimmed)")}
         data-archived-row={row.id} data-motion-key={motionKey("archived", row.id)} data-archived-phase={row.phase} data-archived-resume={failed ? "failed" : pending ? "pending" : undefined} onClick={record}>
         <TreeChevron name={root.title} open={null} onToggle={() => {}} hangs={false} />
-        <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
-          <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
+        <SessionRowBody
+          className="pl-xs"
+          mark={<AgentRowMark kind={root.agent_kind} hideAi={null} />}
+          head={<>
             <button type="button" data-task-focus="row" aria-label={[root.title, agentProductName(root.agent_kind), t("archive.state"), row.starred ? t("taskLens.revisit.starred") : null, state].filter(Boolean).join(", ")}
               title={[root.title, agentProductName(root.agent_kind), root.last_line].filter(Boolean).join("\n")}
               onClick={(event) => { event.stopPropagation(); record(); }}
               onKeyDown={(event) => { if (event.key === " ") { event.preventDefault(); record(); } }}
               className="flex min-w-0 flex-1 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring">
-              <AgentRowMark kind={root.agent_kind} hideAi={null} />
               <span className="min-w-0 truncate text-caption font-medium text-muted-foreground">{root.title}</span>
               {row.starred ? <RevisitStar /> : null}
             </button>
             {parts ? <PartsMark parts={parts} /> : null}
-            <MissionChip agent={{ session: root.session }} onOpen={(id) => actions.openMission(id)} />
             <RowTimeSlot since={row.archived_at_unix_ms} label={label} title={root.title} items={items} onSelect={select} menu={{ "data-archived-menu": row.id }} more={{ "data-archived-more": row.id }} />
-          </div>
-          {showProject || state ? (
-            <div className={cn(indent, "flex min-w-0 items-baseline gap-xs text-micro")} data-archived-line="">
-              {showProject ? <span className="shrink-0 text-muted-foreground" data-task-project={project?.id ?? row.project_root}>{project?.label ?? row.project_label}</span> : null}
-              {state ? <span className={cn("min-w-0 truncate", failed ? "text-destructive" : "text-subtle-foreground")}>{state}</span> : null}
-            </div>
-          ) : null}
-        </div>
+          </>}
+          // What its archive or its resume is doing, or how it failed, is the result it shows.
+          detail={state ? <span className={cn("min-w-0 truncate", failed ? "text-destructive" : "text-subtle-foreground")} data-archived-line="">{state}</span> : null}
+          foot={showProject || mission ? <>
+            {showProject ? <RowPlace data-task-project={project?.id ?? row.project_root}>{project?.label ?? row.project_label}</RowPlace> : null}
+            <MissionChip agent={{ session: root.session }} onOpen={(id) => actions.openMission(id)} />
+          </> : null}
+        />
       </li>
     </EntryContextMenu>
   );
@@ -741,41 +748,42 @@ function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, r
 }
 
 /**
- * B8: the project's name in 상태별, then the question, the block's cause, the
- * label line or the unfinished work; none is drawn when there is nothing to say.
- * A read ask resting says its question in a resting row's grey.
+ * A task row's lines under its title (B8, on the session row's three lines, mission-132 ②). Line two is the
+ * question while the task asks (in 내 차례, and a read ask resting in 쉬는 중 in a resting row's grey), the
+ * block's cause or what its home waits for, and the result while it is unread; nothing otherwise. Line three
+ * is the project in 상태별, or the automation or tool the work is for in its place, then its chips: the
+ * device of another device's task, the mission it conducts and the View it opened. A person's turn keeps its
+ * Done under them (PRD ask-human B10, B19).
  */
-function SecondLine({ entry, showProject, actions }: { entry: TaskEntry; showProject: boolean; actions: Actions }) {
+function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions): { detail: ReactNode; foot: ReactNode; below: ReactNode } {
   const { t } = useInterfaceTranslation();
-  const indent = detailIndent(useAgentLogosShown() || Boolean(entry.agent.hide_ai) || botStarter(entry.agent) !== null || Boolean(entry.agent.profile));
   const toolList = useContext(InToolCell);
   const { agent, card, project } = entry;
   const names = useShellStore((s) => automationNames(s.automations));
+  const conducts = useShellStore((s) => conductedBy(s.rest, agent) !== null);
   // An automation run names its automation where a project would stand, its own folder being no project (PRD automations B15, B30).
   const origin = agent.hide_ai?.task?.kind === "automation" ? taskLine(t, agent.hide_ai.task, names) : null;
   const ask = card.state === "needs_you" ? agent.state.ask : null;
   const turn = card.state === "needs_you" && !ask ? agent.hide_ai?.turn : undefined;
-  const parts: LineParts | null = ask ? askParts(t, ask) : turn ? { lead: null, text: homeTurnLine(t, turn, agent.request?.pull_requests), tail: null } : card.state === "resting" && !agent.state.session.unfinished && !card.read ? null : agentLineParts(t, agent);
+  const parts: LineParts | null = ask ? askParts(t, ask) : turn ? { lead: null, text: homeTurnLine(t, turn, agent.request?.pull_requests), tail: null } : detailShown(agent) ? agentLineParts(t, agent) : null;
   // In a tool's cell every row is the tool's, so none names it (PRD hide-external-control B40).
   const tool = toolList ? undefined : agent.tool;
-  // What it opened rides its own chip, which opens it in focus mode, under whatever the line says: an ask, a run's result
-  // or the agent's own line (operator decisions 2026-11-21, 2026-11-23).
+  // What it opened rides its own chip, which opens it in focus mode (operator decisions 2026-11-21, 2026-11-23).
   const look = agent.look ?? undefined;
-  if (!parts && !(showProject && project) && !tool && !origin && !look) return null;
-  // A person's turn says its kind and place as selectable text with its device, and Done under it (PRD ask-human B10, B19).
   const human = ask?.subject?.cause === "human_turn" && agent.human_turn ? agent.human_turn : null;
-  return (
-    <>
-      <div className={cn(indent, "flex min-w-0 items-baseline gap-xs text-micro")} data-task-line={card.state}>
-        <ToolLabel tool={tool} />
-        {origin ? <span className="shrink-0 text-muted-foreground" data-task-origin="automation">{origin}</span> : showProject && project ? <span className="shrink-0 text-muted-foreground" data-task-project={project.id}>{project.label}</span> : null}
-        {human && ask ? <AskLine ask={ask} copy={actions.copyText} className="min-w-0 flex-1 text-micro" /> : parts ? <RowLineText parts={parts} className={cn("min-w-0 flex-1", (toolList ? null : LINE_TONE[card.state]) ?? "text-subtle-foreground")} title={partsTitle(parts)} /> : null}
-        {ask && !human ? <DecisionViewsCount subject={ask.subject} /> : null}
-      </div>
-      {human ? <HumanTurnDone turn={human} actions={actions} className={indent} /> : null}
-      {look ? <div className={cn(indent, "flex min-w-0")}><LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /></div> : null}
-    </>
-  );
+  const place = tool ? <ToolLabel tool={tool} separated={false} /> : origin ? <RowPlace data-task-origin="automation">{origin}</RowPlace> : showProject && project ? <RowPlace data-task-project={project.id}>{project.label}</RowPlace> : null;
+  const detail = human && ask ? <span className="flex min-w-0 flex-1" data-task-line={card.state}><AskLine ask={ask} copy={actions.copyText} className="min-w-0 flex-1" /></span>
+    : parts ? <span className="flex min-w-0 flex-1 items-baseline gap-xs" data-task-line={card.state}>
+      <RowLineText parts={parts} className={cn("min-w-0 flex-1", (toolList ? null : LINE_TONE[card.state]) ?? "text-subtle-foreground")} title={partsTitle(parts)} />
+      {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
+    </span> : null;
+  const foot = place || entry.device || conducts || look ? <>
+    {place}
+    {entry.device ? <DeviceChip label={entry.device} className="max-w-2/5" /> : null}
+    {conducts ? <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} /> : null}
+    {look ? <LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /> : null}
+  </> : null;
+  return { detail, foot, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
 }
 
 /**
@@ -799,6 +807,21 @@ function agentLineParts(t: ReturnType<typeof useInterfaceTranslation>["t"], agen
   // With no sentence (Hide AI off, or its answer not in yet), the read questions still waiting behind the news are the line.
   if (!text && !agent.asks_behind) return null;
   return { lead: agent.mark === "going" || agent.mark === "waiting" ? null : leadWord(t, agent), text: text || null, tail: [leftTail(t, agent), asksBehindTail(t, agent)].filter(Boolean).join(" · ") || null };
+}
+
+/**
+ * A row's sentence for its hover, with what its line would say when that is no question or result, such as the
+ * work a read stop left (mission-132 ②), so nothing the row stopped drawing is lost.
+ */
+function heldWords(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: AgentRow): string {
+  const held = detailShown(agent) ? null : agentLineParts(t, agent);
+  return [rowSentence(t, agent), held ? partsTitle(held) : null].filter((words, index, all) => words && all.indexOf(words) === index).join("\n");
+}
+
+/** Whether a row's line is its second line (`detailLine`): its own state's line first, as `agentLineParts` reads it. */
+function detailShown(agent: AgentRow): boolean {
+  const own = stateLine(agent);
+  return own !== null && detailLine(agent, own ?? rowLine(agent)) !== null;
 }
 
 const partsTitle = (parts: LineParts) => [parts.lead, parts.text, parts.tail].filter(Boolean).join(" · ");
@@ -829,50 +852,48 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
       data-task-child={child.pane_id} data-motion-key={motionKey("child", child.pane_id)} data-depth={depth} data-selected={selected ? "true" : undefined} onClick={go}>
       <TreeRails place={place} />
       <TreeChevron name={child.identity_label} open={open} onToggle={toggle} hangs chain={place.chain} disabled={disabled} data-task-chevron={child.pane_id} />
-      <div className="flex min-w-0 flex-1 flex-col gap-xs py-xs pl-xs">
-        <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
+      <SessionRowBody
+        className="pl-xs"
+        mark={<><StatusMark mark={child.mark} human={child.human_turn !== undefined} className={markTone(child)} /><AgentRowMark kind={child.agent_kind} profile={child.profile} /></>}
+        head={<>
           <button ref={focus} type="button" data-task-focus="row" disabled={disabled} aria-current={selected || beside ? "true" : undefined} data-desk-beside={beside ? "true" : undefined} aria-expanded={open ?? undefined}
             aria-label={[child.identity_label, forkLabel(t, child), agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), child.state.branch_badge, device].filter(Boolean).join(", ")}
-            title={[beside ? t("desk.room.besideHint") : null, child.identity_label, agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), rowSentence(t, child)].filter(Boolean).join("\n")}
+            title={[beside ? t("desk.room.besideHint") : null, child.identity_label, agentWithProfile(t, child), recordWords(t, child), child.record_summary, markWords(t, child), heldWords(t, child)].filter(Boolean).join("\n")}
             onClick={(event) => { event.stopPropagation(); go(); }}
             onKeyDown={(event) => rowKey(event, open, toggle, record)}
             className={cn("flex min-w-0 items-center gap-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50", rename.renaming ? "shrink-0" : "flex-1")}>
-            <StatusMark mark={child.mark} human={child.human_turn !== undefined} className={markTone(child)} /><AgentRowMark kind={child.agent_kind} profile={child.profile} />
             {rename.renaming ? null : <>
               <AgentRecordTitle agent={child} className={cn("text-caption", quiet ? "text-subtle-foreground" : "text-foreground")} />
               <AgentForkMark agent={child} />
             </>}
           </button>
           {rename.renaming && session ? <SessionNameField session={session} name={child.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
-          {device ? <span className="flex shrink-0 items-center gap-xxs rounded-xs border border-border px-xxs text-micro text-muted-foreground" data-task-device={device}><ServerIcon aria-hidden="true" className="size-(--size-icon-sm)" />{device}</span> : null}
           <AgentPrMark agent={child} pulls={rowPulls(child)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: workspace, url: pull.url, number: pull.number, reference: pull.reference }, { pane: child.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
           <TimeSlot agent={child} record={record} menu={menu} />
-        </div>
-        <ChildLine child={child} actions={actions} />
-        {child.state.branch_badge ? <BranchLine agent={child} branch={child.state.branch_badge} /> : null}
-      </div>
+        </>}
+        detail={<ChildLine child={child} actions={actions} />}
+        // Inside the tree its project is the root's, so line three is only another checkout's branch, another device and the View it opened.
+        foot={child.state.branch_badge || device || child.look ? <>
+          {child.state.branch_badge ? <BranchPart agent={child} branch={child.state.branch_badge} /> : null}
+          {device ? <span className="flex min-w-0 max-w-2/5" data-task-device={device}><DeviceChip label={device} /></span> : null}
+          {child.look ? <LookChip look={child.look} onOpen={() => actions.openLook(child.pane_id, child.look!)} /> : null}
+        </> : null}
+      >
+        {child.human_turn ? <HumanTurnDone turn={child.human_turn} actions={actions} className="mt-xxs" /> : null}
+      </SessionRowBody>
     </li>
   );
 }
 
+/** A child's second line: its person's turn, its question, or its unread result; nothing otherwise (mission-132 ②). */
 function ChildLine({ child, actions }: { child: AgentRow; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const indent = detailIndent(useAgentLogosShown() || Boolean(child.profile));
   // A declaring child says its person's turn and keeps Done in the tree too (PRD ask-human B14, B17).
-  if (child.human_turn) {
-    return <>
-      <div className={cn(indent, "flex min-w-0 text-micro")} data-task-line="human_turn"><HumanTurnLine turn={child.human_turn} copy={actions.copyText} className="min-w-0 flex-1 text-micro" /></div>
-      <HumanTurnDone turn={child.human_turn} actions={actions} className={indent} />
-    </>;
-  }
+  if (child.human_turn) return <span className="flex min-w-0 flex-1" data-task-line="human_turn"><HumanTurnLine turn={child.human_turn} copy={actions.copyText} className="min-w-0 flex-1" /></span>;
   const ask = child.state.session.group === "needs_you" ? child.state.ask : null;
-  const parts: LineParts | null = ask ? askParts(t, ask) : agentLineParts(t, child);
-  const look = child.look ?? undefined;
-  if (!parts && !look) return null;
-  return <>
-    {parts ? <div className={cn(indent, "flex min-w-0 text-micro", ask ? "text-warning" : "text-subtle-foreground")} data-task-line={ask ? "ask" : "label"}><RowLineText parts={parts} className="min-w-0 flex-1" title={partsTitle(parts)} /></div> : null}
-    {look ? <div className={cn(indent, "flex min-w-0")}><LookChip look={look} onOpen={() => actions.openLook(child.pane_id, look)} /></div> : null}
-  </>;
+  const parts: LineParts | null = ask ? askParts(t, ask) : detailShown(child) ? agentLineParts(t, child) : null;
+  if (!parts) return null;
+  return <span className="flex min-w-0 flex-1" data-task-line={ask ? "ask" : "label"}><RowLineText parts={parts} className={cn("min-w-0 flex-1", ask ? "text-warning" : "text-subtle-foreground")} title={partsTitle(parts)} /></span>;
 }
 
 /** Past five siblings, the rest wait behind one line at their depth (B10). */
@@ -883,28 +904,21 @@ function TreeMoreRow({ line, onShowAll }: { line: Extract<SidebarTreeLine, { kin
       <TreeRails place={line.place} />
       <TreeChevron name="" open={null} hangs chain={line.place.chain} />
       <Button variant="text" size="inline" data-task-focus="tree-more" data-tree-more={line.count} onClick={() => onShowAll(line.parent)}
-        className="min-w-0 flex-1 justify-start py-xs pl-xs text-micro">
+        className="min-w-0 flex-1 justify-start py-xxs pl-xs text-micro">
         <span className="min-w-0 truncate">{t("agentSessions.tree.more", { count: line.count })}</span>
       </Button>
     </li>
   );
 }
 
-const DETAIL_INDENT = "pl-[calc(var(--size-agent-mark)+var(--spacing-xs))]";
-/** A row that draws a mark before its title (the logo, or an automation's, a Hide AI's, a bot's or a profile's own mark while logos are hidden) indents its detail lines past it too. */
-const DETAIL_INDENT_MARKED = "pl-[calc(var(--size-agent-mark)+var(--size-agent-badge-compact)+2*var(--spacing-xs))]";
-
-function detailIndent(marked: boolean): string {
-  return marked ? DETAIL_INDENT_MARKED : DETAIL_INDENT;
-}
-
-function BranchLine({ agent, branch }: { agent: AgentRow; branch: string }) {
+/** Another checkout's branch on a child's third line, its path in its hover. */
+function BranchPart({ agent, branch }: { agent: AgentRow; branch: string }) {
   const path = useShellStore((state) => checkoutPathOfPane(state.rest, agent.pane_id));
   return (
-    <div className={cn(detailIndent(useAgentLogosShown() || Boolean(agent.profile)), "flex min-w-0 items-center gap-xs text-micro text-muted-foreground")}>
+    <span className="flex min-w-0 items-center gap-xs text-muted-foreground">
       <GitBranchIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       <span className="min-w-0 truncate font-mono" data-task-branch={agent.pane_id} title={[branch, path].filter(Boolean).join("\n")}>{branch}</span>
-    </div>
+    </span>
   );
 }
 

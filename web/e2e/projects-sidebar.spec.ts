@@ -587,9 +587,9 @@ test("Needs You and Unread are raised above the projects and stay in their tree,
     expect(await top(done.locator('[data-raised-fold="done"]'))).toBeLessThan(await top(project.locator("[data-project-row]")));
     await expect(page.locator("[data-raised-more]")).toHaveCount(0);
     await expect(page.locator("[data-project-list] > li[data-raised-group]").first()).toHaveAttribute("data-raised-group", "needs_you");
-    // The raised row names its project on its first line, as the Agents list's place line does.
-    await expect(needsYou.locator(`[data-pane="${asking}"] [data-agent-place-head]`)).toHaveAttribute("data-agent-place-head", "raised › main");
-    await expect(needsYou.locator(`[data-pane="${asking}"] [data-agent-place-head]`)).toHaveText("raised");
+    // The raised row names its project on its third line, under its title and its question (mission-132 ②).
+    await expect(needsYou.locator(`[data-pane="${asking}"] [data-session-row-foot] [data-agent-place]`)).toHaveAttribute("data-agent-place", "raised › main");
+    await expect(needsYou.locator(`[data-pane="${asking}"] [data-session-row-foot] [data-agent-place]`)).toHaveText("raised");
 
     // The agent stays in its checkout tree too.
     const checkoutToggle = project.locator("[data-checkout-toggle]");

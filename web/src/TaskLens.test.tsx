@@ -97,7 +97,11 @@ it.each(["status", "project"] as const)("in %s orders resting tasks by their dis
 // Operator decision 2026-11-23: a finish over a read question counts it behind its news, even with no sentence of its own
 // (Hide AI off, or its answer not in yet); a finish with nothing behind it has no line.
 it("says 외 N건 on a finished row with no sentence of its own", async () => {
-  const finished = (id: string, asks: number) => row(id, { status_code: "stopped", mark: "done", group: "done", unread: true, activity: "stopped", asks_behind: asks } as Partial<AgentRow>, { group: "done" });
+  // The core gives such a finish its empty news line (`agentRow.test.ts`), which still counts what waits behind it.
+  const finished = (id: string, asks: number) => {
+    const agent = row(id, { status_code: "stopped", mark: "done", group: "done", unread: true, activity: "stopped", asks_behind: asks } as Partial<AgentRow>, { group: "done" });
+    return { ...agent, state: { ...agent.state, line: { text: "", mode: "news" as const, tone: { kind: "news" as const, read: false } } } };
+  };
   const agents = [finished("behind", 1), finished("bare", 0)];
   const { container } = await render(snapshot(agents, [card("behind", "done", "hide-main"), card("bare", "done", "hide-main")]), agents);
   const parts = (pane: string) => [...container.querySelectorAll(`[data-task-row="${pane}"] [data-task-line] [data-line-part]`)].map((part) => part.textContent);
@@ -108,7 +112,7 @@ it("says 외 N건 on a finished row with no sentence of its own", async () => {
 it("groups the device's tasks as 내 차례 (a block included), 읽을 것 and 작업 중 (a wait included, under the working ones), drops empty groups, names each row's project, and folds the resting and cleanup ones (B4, B5, B9; status-marks B32)", async () => {
   const agents = [
     row("ask", { status_code: "question", state: undefined as never }, { group: "needs_you" }),
-    row("stuck", { status_code: "error", demand: "error", mark: "turn" }, { group: "needs_you", line: "API 서버에 닿지 못해 멈춤" }),
+    row("stuck", { status_code: "error", demand: "error", mark: "turn", detail: "API 서버에 닿지 못해 멈춤" }, { group: "needs_you", line: "API 서버에 닿지 못해 멈춤" }),
     row("waits"), row("works", {}, { line: "테스트 돌리는 중" }), row("done"), row("rest"), row("clean"),
   ];
   agents[0] = { ...agents[0]!, state: { ...agents[0]!.state, ask: { verb: "answer", what: "새 언어로 다시 쓸까요?", more: 0 } } };
@@ -119,12 +123,16 @@ it("groups the device's tasks as 내 차례 (a block included), 읽을 것 and �
   expect(rows(container)).toEqual(["ask", "stuck", "done", "works", "waits"]);
   expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 5");
   const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`);
-  // A question says only what it asks, as the sidebar row does: its ! and colour say whose turn it is.
-  expect(line("ask")?.textContent).toBe("herdr-ide새 언어로 다시 쓸까요?");
+  const project = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-session-row-foot] [data-task-project]`)?.textContent;
+  // A question says only what it asks, as the sidebar row does: its ! and colour say whose turn it is; the project stands on line three.
+  expect(line("ask")?.textContent).toBe("새 언어로 다시 쓸까요?");
+  expect(project("ask")).toBe("herdr-ide");
   expect(line("ask")?.querySelector(".text-warning")).not.toBeNull();
   // A block is the operator's turn: its cause in the warning colour, led by 막힘.
   expect(line("stuck")?.querySelector(".text-warning")?.textContent).toBe("막힘 · API 서버에 닿지 못해 멈춤");
-  expect(line("waits")?.textContent).toBe("site");
+  // A waiting task has no second line; its project still stands on its third (mission-132 ②).
+  expect(line("waits")).toBeNull();
+  expect(project("waits")).toBe("site");
   // The folds open in place and close with 접기.
   const folds = [...container.querySelectorAll<HTMLElement>("[data-task-fold] > button")];
   expect(folds.map((fold) => fold.textContent)).toEqual(["쉬는 중 1", "정리할 것 1"]);
@@ -179,7 +187,7 @@ it("keeps a read row's View chip where the row rests (operator decision 2026-11-
   const { container } = await render(snapshot([agent], [card("report", "resting", "hide-main")]), [agent]);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
   const task = container.querySelector('[data-task-row="report"]')!;
-  expect(task.querySelector('[data-task-focus="row"] [data-mark]')?.getAttribute("data-mark")).toBe("quiet");
+  expect(task.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("quiet");
   expect(task.querySelector('[data-look-chip="v3"]')?.textContent).toContain("report.html");
 });
 
@@ -206,9 +214,9 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
   // The row names the tool, as the agent's pane head does (D-15).
   expect(container.querySelector('[data-task-row="tool"] [data-tool-mark="c0ffee00c0ffee00"]')?.textContent).toBe("nightly");
   expect(container.querySelector('[data-task-row="tool"] [data-look-chip="v1"]')?.textContent).toContain("tool-report.md");
-  const line = container.querySelector('[data-task-row="tool"] [data-task-line]')!;
-  expect(line.textContent).not.toContain("볼 것");
-  expect(line.textContent).not.toContain("Which order?");
+  // The View is the chip and the tool's question no line of the operator's, so the row has no second line.
+  expect(container.querySelector('[data-task-row="tool"] [data-task-line]')).toBeNull();
+  expect(container.querySelector('[data-task-row="tool"]')?.textContent).not.toContain("Which order?");
 });
 
 // Operator decision 2026-11-23: every row with a View to look at carries its chip, the row whose only call is the View
@@ -216,10 +224,10 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
 // focus mode, in one event.
 it("draws a View-only row's chip under the agent's own line, sends the row to the pane only and the chip into focus mode", async () => {
   const look = { group: "done", count: 2, view_id: "v7", label: "daily.html", workspace_id: "hide", checkout_id: "hide-main" };
-  const agent = row("report", { mark: "look", group: "needs_you", status_code: "done", activity: "stopped", look } as Partial<AgentRow>, { group: "done", line: "오늘 지표와 이슈 4건 정리" });
+  const agent = row("report", { mark: "look", group: "needs_you", status_code: "done", activity: "stopped", unread: true, detail: "오늘 지표와 이슈 4건 정리", look } as Partial<AgentRow>, { group: "done", line: "오늘 지표와 이슈 4건 정리" });
   const { container, sent } = await render(snapshot([agent], [card("report", "needs_you", "hide-main")]), [agent]);
   const task = container.querySelector('[data-task-row="report"]')!;
-  expect(task.querySelector('[data-task-focus="row"] [data-mark]')?.getAttribute("data-mark")).toBe("look");
+  expect(task.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("look");
   expect(task.querySelector("[data-task-line]")?.textContent).toContain("오늘 지표와 이슈 4건 정리");
   expect(task.querySelector("[data-task-line]")?.textContent).not.toContain("daily.html");
   const chip = task.querySelector<HTMLButtonElement>('[data-look-chip="v7"]')!;
@@ -632,7 +640,7 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   waits.state = { ...waits.state, line: { text: "", mode: "waiting", tone: { kind: "subtle", read: false }, pull_request: 58 } };
   const agents = [
     waits,
-    row("left", { mark: "unread", status_code: "unfinished", activity: "stopped", unread: true }, { group: "done", line: "테스트 환경 연결 남음", unfinished: true }),
+    row("left", { mark: "unread", group: "done", status_code: "unfinished", activity: "stopped", unread: true, detail: "테스트 환경 연결 남음" }, { group: "done", line: "테스트 환경 연결 남음", unfinished: true }),
     row("read", { mark: "quiet", status_code: "unfinished", activity: "stopped" }, { group: "idle", line: "문서 정리 남음", unfinished: true }),
     row("sleep", { mark: "asleep", status_code: "sleeping", activity: "stopped" }, { line: "파서를 나눴어요" }),
     row("lost", { mark: "unknown", status_code: "unknown", activity: "unknown" }),
@@ -647,7 +655,8 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   const mark = (pane: string) => at(pane).querySelector("[data-mark]")?.getAttribute("data-mark");
   const said = (pane: string) => [...at(pane).querySelectorAll("[data-task-line] [data-line-part]")].map((part) => part.textContent).join("");
   expect(mark("waits")).toBe("waiting");
-  expect(said("waits")).toBe("CI 기다림 · PR #58");
+  // A row's second line is only a question or a result (mission-132 ②): what it waits on is its hover's.
+  expect(said("waits")).toBe("");
   // The row's name and hover say the mark as the sidebar does (B3, B33).
   const named = (pane: string) => at(pane).querySelector('[data-task-focus="row"]')!;
   expect(named("waits").getAttribute("aria-label")).toContain("진행 중 · CI 기다림");
@@ -658,7 +667,8 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   expect(mark("left")).toBe("unread");
   // Read, work left draws no mark and a quiet line; no warning ◐ anywhere.
   expect(mark("read")).toBe("quiet");
-  expect(said("read")).toBe("일 남음 · 문서 정리 남음");
+  expect(said("read")).toBe("");
+  expect(named("read").getAttribute("title")).toContain("문서 정리 남음");
   expect(container.textContent).not.toContain("◐");
   expect(mark("sleep")).toBe("asleep");
   expect(said("sleep")).toBe("");
@@ -780,7 +790,7 @@ it("draws a tool's cell as the tool's turn, 작업 중 and 끝남, never in the 
   const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-mission-chip="mission-tool"]');
   expect([chip?.dataset.missionChipTurn, chip?.dataset.missionChipTone, chip?.className.includes("text-mission-hold")]).toEqual(["decision", "waiting", false]);
   expect(container.querySelector('[data-task-group-head="needs_you"] button')?.className).not.toContain("text-warning");
-  expect(container.querySelector('[data-task-row="ask"] [data-task-line]')?.className).not.toContain("text-warning");
+  expect(container.querySelector('[data-task-row="ask"] [data-session-row-detail] .text-warning')).toBeNull();
   expect(container.querySelector("[data-tool-mark]")).toBeNull();
   expect(container.querySelector('[data-task-row="away"]')?.textContent).toContain("mini");
   await cleanup?.();
@@ -789,15 +799,25 @@ it("draws a tool's cell as the tool's turn, 작업 중 and 끝남, never in the 
   expect(empty.container.querySelector("[data-tool-cell-empty]")?.textContent).toBe("아직 맡은 일이 없어요");
 });
 
-it("indents an automation run's line past the mark that stands in its logo's place while logos are hidden", async () => {
+it("starts an automation run's lines under its title, past the mark that stands in its logo's place, and names the automation where the project stands", async () => {
   const run = { hide_ai: { task: { kind: "automation", target: "brief" }, home: "automations" } } as Partial<AgentRow>;
-  const asking = { group: "needs_you" as const };
-  const agents = [row("run", run, asking), row("plain", {}, asking)];
-  const { container } = await render(snapshot(agents, [card("run", "needs_you", "hide-main"), card("plain", "needs_you", "hide-main")]), agents);
-  const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`)!.className;
-  expect(container.querySelector('[data-task-row="run"] [data-automation-mark="repeat"]')).not.toBeNull();
-  expect(line("run")).toContain("size-agent-badge-compact");
-  expect(line("plain")).not.toContain("size-agent-badge-compact");
+  const agents = [row("run", run, { group: "needs_you" })];
+  const { container } = await render(snapshot(agents, [card("run", "needs_you", "hide-main")]), agents);
+  const task = container.querySelector('[data-task-row="run"] [data-session-row-body]')!;
+  // The marks stand in their own column; every line under the title stands in the title's column beside them.
+  const [marks, text] = [...task.children];
+  expect(marks!.querySelector('[data-automation-mark="repeat"]')).not.toBeNull();
+  expect(text!.querySelector("[data-session-row-foot] [data-task-origin=\"automation\"]")).not.toBeNull();
+  expect(text!.querySelector("[data-task-project]")).toBeNull();
+});
+
+// A read ask and a starred task keep the mark in the logo's place beside their turn mark or ★, as every other row does (agent-rows.md, Agent logos).
+it("keeps the agent's mark beside a read ask's dimmed turn mark and a starred task's ★", async () => {
+  const run = { hide_ai: { task: { kind: "automation", target: "brief" }, home: "automations" }, mark: "quiet", group: "seen", activity: "idle" } as Partial<AgentRow>;
+  const agents = [row("asked", { ...run, demand: "question", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>), row("kept", { ...run, revisit: { starred: true, read_ask: false, since_unix_ms: 1 } } as Partial<AgentRow>)];
+  const { container } = await render(snapshot(agents, [{ ...card("asked", "resting", "hide-main"), read: true }, card("kept", "revisit", "hide-main")]), agents);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
+  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark="repeat"]`)).not.toBeNull();
 });
 
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */

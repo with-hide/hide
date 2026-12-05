@@ -1,9 +1,9 @@
 import { sectionTree, sectionCount, directChildren, unfoldedRows } from "../test/legacyRowTree";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { describe, expect, it } from "vitest";
-import { projectTreeLine, asksOperator, badgeParts, badgeWords, branchChip, forkLabel, lineParts, lineText, markWords, rowAccessibleName, rowDimmed, lineShownAtRest, lineTone, markTone, rowLine, sidebarLine, treeLine } from "./agentRow";
+import { detailLine, asksOperator, badgeParts, badgeWords, branchChip, forkLabel, lineParts, lineText, markWords, rowAccessibleName, rowDimmed, lineShownAtRest, lineTone, markTone, rowLine, sidebarLine, treeLine } from "./agentRow";
 import { createInterfaceI18n } from "./i18n/instance";
-import type { AgentRow } from "./snapshot";
+import type { AgentRow, LineMode } from "./snapshot";
 
 function row(pane: string, patch: Partial<AgentRow> = {}): AgentRow {
   return legacyAgentRow({
@@ -49,6 +49,35 @@ describe("the second line (sidebar-agent-status D-05, B7, B8)", () => {
   it("draws no second line for a row the core gave no sentence, and never a progress number", () => {
     expect(rowLine(row("s", { group: "seen", activity: "stopped", detail: null, unread: true }))).toBeNull();
     expect(rowLine(row("blank", { detail: "   " }))).toBeNull();
+  });
+});
+
+describe("a session row's second line (mission-132 ②)", () => {
+  const line = (mode: LineMode) => ({ text: "x", mode });
+  it("is the question while the row asks, read or not, and the result while it is unread", () => {
+    const asking = row("q", { demand: "question", activity: "stopped", detail: "PR 병합 전 검증을 다시 돌려도 될까요?", group: "seen", unread: false });
+    expect(detailLine(asking, rowLine(asking))).toMatchObject({ mode: "request" });
+    const finished = row("f", { group: "done", activity: "stopped", detail: "PR #41 올림", unread: true });
+    expect(detailLine(finished, rowLine(finished))).toMatchObject({ mode: "news" });
+    for (const mode of ["checks_passed", "checks_failed", "vanished"] as const) expect(detailLine(finished, line(mode))).toMatchObject({ mode });
+  });
+
+  it("is nothing otherwise: a working, waiting, kept or quiet row's sentence stays in its hover", () => {
+    const working = row("x", { detail: "파서 고치는 중", unread: false });
+    for (const mode of ["waiting", "kept", "quiet"] as const) expect(detailLine(working, line(mode))).toBeNull();
+    expect(detailLine(working, sidebarLine(working))).toBeNull();
+    expect(detailLine(working, null)).toBeNull();
+    // A resumed session still carries its last turn's unread result; while it works again, that is not its line.
+    const resumed = row("r", { group: "working", activity: "working", detail: "검증 결과를 정리했습니다", unread: true });
+    expect(rowLine(resumed)).toMatchObject({ mode: "news" });
+    for (const mode of ["news", "checks_passed", "checks_failed", "vanished"] as const) expect(detailLine(resumed, line(mode))).toBeNull();
+  });
+
+  it("keeps the line a row's own state decides, waking, a failed sleep or unknown, which its mark cannot say alone", () => {
+    for (const status_code of ["unknown", "waking", "sleep_failed"] as const) {
+      const own = row("own", { mark: status_code === "unknown" ? "unknown" : "asleep", status_code, activity: "stopped" } as Partial<AgentRow>);
+      expect(detailLine(own, sidebarLine(own))).toMatchObject({ mode: "kept" });
+    }
   });
 });
 
@@ -251,8 +280,8 @@ describe("the line's words (status-marks D-04, B7, B10, B13, B16)", () => {
     unproven.state = { ...unproven.state, line: { text: "결과 기다리는 중", mode: "waiting", tone: { kind: "subtle", read: false } } };
     expect(lineText(t, unproven, sidebarLine(unproven)!)).toBe("대기 · 결과 기다리는 중");
     expect(treeLine(said)).toMatchObject({ mode: "waiting" });
-    // The project tree keeps a row to one line, so a waiting row's sentence stays in its hint.
-    expect(projectTreeLine(said)).toBeNull();
+    // A session row's second line is only a question or a result, so a waiting row's sentence stays in its hint.
+    expect(detailLine(said, sidebarLine(said))).toBeNull();
     // A working row says its sentence alone, and a tree row draws none of it.
     const working = row("x", { detail: "파서 고치는 중", unread: true });
     expect(lineText(t, working, sidebarLine(working)!)).toBe("파서 고치는 중");

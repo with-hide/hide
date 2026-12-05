@@ -37,14 +37,17 @@ async function render(one: DeskAsk, bots: DeskSection["bots"]) {
   });
 }
 
-// PRD Hide Bot 2 B18 (drawings ③ and ⑥): a bot's ask in 내 차례 wears that bot's face and says its name before the ask.
-it("wears the asking bot's face and names it before what it asks, and stays Hide Bot's line on a core before many bots", async () => {
+// PRD Hide Bot 2 B18 (drawings ③ and ⑥): a bot's ask in 내 차례 wears that bot's face; on a session row's three lines
+// (mission-132 ②) its question is line two and the bot's name stands where a session's project does.
+it("wears the asking bot's face, says what it asks on line two and names the bot on line three, Hide Bot's on a core before many bots", async () => {
+  const lines = () => [...document.querySelectorAll("[data-session-row-detail], [data-session-row-foot]")].map((line) => line.textContent);
   await render(ask("b2"), SCENE_BOTS);
   expect(document.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
-  expect(document.querySelector("[data-desk-ask-line]")?.textContent).toBe("배포 점검 · 서명 키를 새로 만들까요?");
+  expect(lines()).toEqual(["서명 키를 새로 만들까요?", "배포 점검"]);
+  expect(document.querySelector("[data-desk-ask-line]")?.closest("[data-session-row-detail]")).not.toBeNull();
   await render(ask(), undefined);
   expect(document.querySelector("[data-hide-bot-face]")).not.toBeNull();
-  expect(document.querySelector("[data-desk-ask-line]")?.textContent).toBe("서명 키를 새로 만들까요?");
+  expect(lines()).toEqual(["서명 키를 새로 만들까요?", "Hide Bot"]);
 });
 
 // Operator 2026-12-03: a bot's line in 내 차례 is the operator's turn to answer it, so its press opens the thread with

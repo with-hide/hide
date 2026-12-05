@@ -1,7 +1,8 @@
 // A Hide Bot thread that asks the operator, its own 내 차례 line (PRD
-// hide-bot-threads D-29, B53, B54; Doop frame ⑦; Hide Bot 2 B18): its bot's
-// face with the Needs You mark, the thread's first post cut to one line, how
-// long it has waited, and a second line of the bot's name and what it asks. A waiting card says what it
+// hide-bot-threads D-29, B53, B54; Doop frame ⑦; Hide Bot 2 B18), on a session
+// row's three lines (mission-132 ②): its bot's face with the Needs You mark, the
+// thread's first post cut to one line and how long it has waited, what it asks,
+// and the bot's name where a session's project stands. A waiting card says what it
 // asks leave for; a reply Hide AI read as a question says that question.
 // The core names the threads (`agent_scope.desk_asks`) and holds the words
 // (`desk_threads.asks`, and `desk_threads.resting` for the lines read); a
@@ -14,7 +15,7 @@ import { BotFace, HideBotFace } from "./bot-mark";
 import type { DeskBot } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { askBotLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
+import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
 import { useShellStore } from "../store";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
@@ -22,7 +23,7 @@ import { EntryContextMenu } from "./entry-menu";
 import { RowTimeSlot } from "./row-time-slot";
 import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/thread-row-menu";
 import { threadRow } from "../deskThreads";
-import { SessionRowBody } from "./session-row";
+import { RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
@@ -74,8 +75,10 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
   const label = t("deskBots.row.menu");
   const items = () => (row ? threadRowMenu(row, t) : []);
   const select = (action: ThreadRowAction) => (row ? menu.select(row, action) : undefined);
+  // A thread is a session whose parent is the bot: its row is a session's, its question on line two and its bot's name where a project stands.
+  const question = deskAskLine(ask, t);
   const lineItem = (
-    <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -104,11 +107,9 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           {/* The projects tree ends every row in the fold slot; a 태스크 row ends in its time. */}
           {task ? null : <FoldLane />}
         </>}
-      >
-        <span aria-hidden="true" className={cn("pointer-events-none flex min-w-0 items-baseline", task ? "mt-xs text-micro" : "leading-(--size-sidebar-line-detail)")}>
-          <span className={cn("min-w-0 truncate", !task && "text-caption", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{line}</span>
-        </span>
-      </SessionRowBody>
+        detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{question}</span>}
+        foot={<RowPlace data-desk-ask-bot={bot?.id ?? "hide"}>{bot ? bot.name : t("desk.name")}</RowPlace>}
+      />
     </li>
   );
   return (

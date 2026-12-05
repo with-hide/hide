@@ -399,7 +399,7 @@
     "web/src/MissionMap.test.tsx": {"max": 1, "reason": "test"},
     "web/src/PaneHeaderBand.test.tsx": {"max": 2, "reason": "test"},
     "web/src/StartPanel.test.tsx": {"max": 1, "reason": "test"},
-    "web/src/TaskLens.test.tsx": {"max": 3, "reason": "test"},
+    "web/src/TaskLens.test.tsx": {"max": 2, "reason": "test"},
     "web/src/actions.ts": {"max": 5, "reason": "import"},
     "web/src/agentPicker.test.ts": {"max": 1, "reason": "test"},
     "web/src/agentReference.test.ts": {"max": 1, "reason": "test"},
