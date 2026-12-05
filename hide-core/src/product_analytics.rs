@@ -218,10 +218,13 @@ pub enum Feature {
     PhoneAnswer,
     /// A reply sent from a phone with files attached to it.
     PhoneAttachments,
+    /// A mission or one of its nodes renamed by a person, from the map or
+    /// `hide mission rename` (with-hide/hide#3465).
+    MissionRename,
 }
 
 impl Feature {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -229,6 +232,7 @@ impl Feature {
         Self::Gitlab,
         Self::PhoneAnswer,
         Self::PhoneAttachments,
+        Self::MissionRename,
     ];
 
     fn name(self) -> &'static str {
@@ -240,6 +244,7 @@ impl Feature {
             Self::Gitlab => "gitlab",
             Self::PhoneAnswer => "phone_answer",
             Self::PhoneAttachments => "phone_attachments",
+            Self::MissionRename => "mission_rename",
         }
     }
 }
@@ -315,6 +320,8 @@ pub struct ActiveDays {
     phone_attachments: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pane_conversation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mission_rename: Option<u64>,
 }
 
 impl ActiveDays {
@@ -333,6 +340,7 @@ impl ActiveDays {
             Daily::Feature(Feature::PhoneAnswer) => &mut self.phone_answer,
             Daily::Feature(Feature::PhoneAttachments) => &mut self.phone_attachments,
             Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
+            Daily::Feature(Feature::MissionRename) => &mut self.mission_rename,
         };
         if *recorded == Some(day) {
             return false;

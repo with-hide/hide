@@ -311,6 +311,7 @@ fn mission(
         asks: Vec::new(),
         id: id.into(),
         title: format!("{id} title"),
+        planned_title: None,
         tool: None,
         workspace_id: "project".into(),
         project: "/fixture/main".into(),
@@ -334,6 +335,8 @@ fn mission(
         nodes: vec![NodeView {
             key: "fix".into(),
             title: "Fix it".into(),
+            planned_title: None,
+            issues: Vec::new(),
             kind: NodeKind::Change,
             preset: None,
             icon: None,

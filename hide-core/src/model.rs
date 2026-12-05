@@ -3892,6 +3892,18 @@ pub struct SessionRenameSnapshot {
     pub phase: String,
 }
 
+/// The answer to the shell's last `mission_rename` (with-hide/hide#3465).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MissionRenameSnapshot {
+    pub request_id: String,
+    /// `succeeded` or `failed`.
+    pub phase: String,
+    /// Why it failed, a refusal code the screen words
+    /// (`mission_title_invalid`, `mission_node_unknown`, `mission_unknown`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TabRenameSnapshot {
     pub request_id: String,
@@ -8730,6 +8742,8 @@ pub struct StatusSnapshot {
     pub server_discovery: ServerDiscoverySnapshot,
     pub tab_rename: Option<TabRenameSnapshot>,
     pub session_rename: Option<SessionRenameSnapshot>,
+    /// The answer to the shell's last `mission_rename`.
+    pub mission_rename: Option<MissionRenameSnapshot>,
     pub engine: ProviderStatusSnapshot,
     /// What this machine's Herdr save offers to import into the core's own
     /// engine (PRD engine-bundle-4-herdr-removal); absent while there is
@@ -9568,6 +9582,7 @@ impl Snapshot {
                 start_profiles: BTreeMap::new(),
                 tab_rename: None,
                 session_rename: None,
+                mission_rename: None,
                 // The engine's status until the session sync first answers.
                 engine: ProviderStatusSnapshot {
                     state: "unconfigured".to_owned(),

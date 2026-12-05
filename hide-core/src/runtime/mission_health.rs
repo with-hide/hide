@@ -533,7 +533,7 @@ pub(super) fn closing_report_in(
             .count();
         lines.push(format!(
             "- {} ({}): {}{}{}",
-            node.plan.title,
+            node.title(),
             node.key,
             node.status.as_str(),
             if prs.is_empty() {
@@ -572,7 +572,7 @@ pub(super) fn closing_report_in(
                 .operator_merge
                 .as_deref()
                 .map_or_else(String::new, |why| format!(" · {why}"));
-            format!("- {} ({}){pr}{why}", node.plan.title, node.key)
+            format!("- {} ({}){pr}{why}", node.title(), node.key)
         })
         .collect();
     if !left.is_empty() {

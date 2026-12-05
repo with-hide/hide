@@ -136,6 +136,8 @@ mod mission_letters;
 mod mission_worker_item;
 #[path = "tests/mission_worker_sleep.rs"]
 mod mission_worker_sleep;
+#[path = "tests/mission_names.rs"]
+mod mission_names;
 #[path = "tests/missions.rs"]
 mod missions;
 #[path = "tests/named_tab.rs"]
