@@ -162,6 +162,7 @@ pub(super) fn groups(
                 let group = on_phone(placed.group);
                 agent.group = wire_id(group).to_owned();
                 agent.emphasized = matches!(group, TaskGroup::NeedsYou | TaskGroup::Done);
+                agent.standing = Some(placed.standing.key());
                 sections
                     .entry(group)
                     .or_default()
@@ -179,6 +180,7 @@ pub(super) fn groups(
             Cow::Owned(format!("{since:013}")),
         );
         session.group = wire_id(TaskGroup::Resting).to_owned();
+        session.standing = Some(standing.key());
         sections
             .entry(TaskGroup::Resting)
             .or_default()

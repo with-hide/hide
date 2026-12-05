@@ -43,7 +43,7 @@ export function PhoneChip({ raised = false, className, children, ...data }: { ra
   );
 }
 
-/** What leads the detail's title: the mark and the agent's logo, which a list row leaves out (PRD agent-mark-quiet B12). */
+/** What leads an agent's row and its detail's title: the status mark and the agent's logo, as the desktop's row draws them (mission-131). */
 export function AgentLead({ agent }: { agent: PhoneAgent }) {
   return (
     <>
