@@ -339,6 +339,18 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(phone.locator('[data-phone-group="needs_you"]').locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
     // The row's press lies behind its content (Doop 01), so its line is read from the row itself.
     await expect(phone.locator(`[data-phone-row$="|${one}"] [data-phone-line]`)).toHaveText("배포 전에 테스트를 다시 돌릴까요?");
+    // mission-131: the row is the desktop's row part at the phone's size: the agent's logo beside its mark, a touch target tall,
+    // its title in the phone's title size.
+    const body = phone.locator(`[data-phone-row$="|${one}"] [data-session-row-body="phone"]`);
+    await expect(body.locator("[data-agent-mark]")).toBeVisible();
+    expect((await body.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await body.locator("[data-session-row-head]").evaluate((head) => {
+      const probe = Object.assign(document.createElement("span"), { className: "text-title" });
+      document.body.append(probe);
+      const title = getComputedStyle(probe).fontSize;
+      probe.remove();
+      return getComputedStyle(head).fontSize === title;
+    })).toBe(true);
     await expect(phone.locator("[data-phone-group] h2").first()).toContainText("Needs You");
     // 작업 중 stands on the 에이전트 tab, 내 차례 on 알림 (mission-131).
     await phone.locator('[data-phone-tab="agents"]').tap();
@@ -942,6 +954,8 @@ test("the phone's mission page ends each step in the desktop's line to the missi
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
     await phone.locator('[data-phone-tab="missions"]').tap();
+    // A mission's row is the same row part as a session's (mission-131).
+    await expect(phone.locator('[data-phone-mission] [data-session-row-body="phone"]').first()).toBeVisible();
     await phone.locator("[data-phone-mission]").first().tap();
     // The page opens on its step list (Doop 14); the cards and their lines are the map's, one press away.
     await expect(phone.locator('[data-phone-mission-view="steps"]')).toBeVisible();

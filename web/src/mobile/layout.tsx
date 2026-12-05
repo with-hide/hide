@@ -1,5 +1,5 @@
 // The phone's shared layout parts (docs/DESIGN_GUIDE.md, The phone): a list
-// screen's head, a page's one-line head, the two-line row every list draws,
+// screen's head, a page's one-line head, the two-line row of a list that is no session's,
 // the state strip under a page's head, the line at the foot of a
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
@@ -69,12 +69,10 @@ export function PageHead({ back, lead, title, titleEnd, line, action, children, 
 }
 
 /**
- * A row of every phone list (Doop 01, 13-16), in the desktop row's order (`SessionRowBody`, mission-131): the lead column (a status
- * mark, a dot; `null` keeps the column empty, `undefined` leaves it out), the head (a title with what never shrinks after it), the
- * time at the right; under them, from the title's column, the second line, what the row says now, and `foot`, the third, where the
- * row belongs and its chips (the project, a device, a mission). A line with nothing in it is not drawn. The phone keeps its own row
- * rather than `SessionRowBody`, whose line heights and type are the sidebar's 12 px lines, not the phone's touch-sized rows. The
- * caller makes it a press.
+ * A row of a phone list that is no session's (an automation, a run, a mission step; a session's row is the desktop's
+ * `SessionRowBody` at `size="phone"`): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined` leaves it
+ * out), the head (a title with what never shrinks after it), the time at the right; under them, from the title's column, the
+ * second line, what the row says now, and `foot`, the third. A line with nothing in it is not drawn. The caller makes it a press.
  */
 export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; head: ReactNode; end?: ReactNode; line?: ReactNode; foot?: ReactNode }) {
   const column = lead !== undefined;

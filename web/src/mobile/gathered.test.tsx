@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListScreen } from "./App";
+import { TabBar } from "./TabBar";
 import type { ConnectableHost, Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
@@ -410,4 +411,22 @@ it("hints at no machine this phone already keeps", async () => {
   expect(container.querySelector("[data-phone-add-hint]")).toBeNull();
   await act(async () => applyFrame({ type: "meta", push_mode: "off", other_phones: 0, machines: [{ machine: "pc-node", name: "Windows PC" }] }));
   expect(container.querySelector("[data-phone-add-hint]")?.getAttribute("data-phone-add-hint")).toBe("pc-node");
+});
+
+// mission-131: the 알림 tab's number is the 내 차례 the list shows: in 모든 기기 every computer's, on one computer's list its own.
+it("counts on the 알림 tab every computer's 내 차례 the 모든 기기 list shows, and one computer's once it is chosen", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await act(async () => root.render(<><ListScreen tab="attention" hosted gathered={{ room: MAC.room, watch }} /><TabBar active="attention" /></>));
+  await act(async () => { await Promise.resolve(); });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
+  const shown = () => container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')?.textContent;
+  const number = () => container.querySelector('[data-phone-tab="attention"]')?.getAttribute("data-phone-tab-count");
+  expect(shown()).toBe("2");
+  expect(number()).toBe("2");
+
+  await unfold();
+  await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MAC.room}"]`)!.click());
+  expect(shown()).toBe("1");
+  expect(number()).toBe("1");
 });
