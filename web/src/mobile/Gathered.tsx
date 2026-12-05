@@ -25,7 +25,7 @@ import { ADD_DEVICE_LINK, automationLink, dropHostPush, hostLink, hostStore, mis
 import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
 import { watchHost, type Presence } from "./presence";
 import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
-import { setListScope, useOwnLines, usePhone } from "./store";
+import { patch, setListScope, useOwnLines, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
@@ -233,6 +233,11 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   ];
   // Only the lines of the tab's groups: each stands in the tab its group is in.
   const ownLines = allOwnLines.filter((line) => shown.includes(line.group));
+  // The 알림 tab's number is the 내 차례 this list draws, every computer's, whichever tab is on screen.
+  const needsYou = (allGathered.find((group) => group.group === "needs_you")?.count ?? 0) + ownCount(allOwnLines, "needs_you");
+  useEffect(() => {
+    patch({ gatheredNeedsYou: needsYou });
+  }, [needsYou]);
   const inGroup = <T extends { host: GatheredHost }>(items: readonly T[], kind: OwnLineKind, id: GroupId) => items.filter(({ host }) => groupsOf(host)[kind] === id);
   // Whether rows carry their computer's chip is the whole list's (`computerChip`), whichever tab is on screen.
   const chip = computerChip([

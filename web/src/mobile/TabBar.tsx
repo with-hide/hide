@@ -25,13 +25,15 @@ export const PHONE_TABS: readonly { id: BarTab; icon: ComponentType<{ className?
 ];
 
 /**
- * The 알림 tab's number: the open computer's 내 차례, its rows and the own lines its core puts there (an automation stopped for a
+ * The 알림 tab's number, the 내 차례 count of the list shown: in 모든 기기 every computer's together, as that list draws them
+ * (`gatheredNeedsYou`); else the open computer's, its rows and the own lines its core puts there (an automation stopped for a
  * person, PRD automations D-12, B23; a mission's own item; a Hide Bot thread that asks, PRD Hide Bot 2 B37, B40), the number the
  * desktop's 내 차례 says. No other place carries one (mission-131: a bot tile's dot and a mission row's mark say theirs).
  */
 function useAttentionCount(): number {
   const own = ownCount(useOwnLines(), "needs_you");
-  return usePhone((s) => s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + own;
+  const here = usePhone((s) => s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + own;
+  return usePhone((s) => s.gatheredNeedsYou) ?? here;
 }
 
 /** The top of each list's way to Settings, which left the bottom bar for the bot tab (PRD Hide Bot 2 B35, D-32). */

@@ -262,6 +262,11 @@ type PhoneState = {
   /** The agents the last list left out to fit one relay message, shown as a line under the list. */
   agentsOmitted: number;
   /**
+   * The 내 차례 count the 모든 기기 list last drew, every computer's rows and own lines together, which the 알림 tab's number says
+   * while that list is the one shown (mission-131); null while the list is one computer's, whose own count the number says.
+   */
+  gatheredNeedsYou: number | null;
+  /**
    * What this phone's operator chose on the list, which the desktop's sidebar never sees (PRD mobile-companion-ui D-03): a parent's
    * children opened or closed against what the core opened by default, keyed by `device|pane`; and the folds that were opened, keyed
    * `group:<id>` or `children:<device|pane>`. Both keep only rows and groups the list still has.
@@ -415,6 +420,7 @@ const initial: PhoneState = {
   groups: null,
   devices: [],
   agentsOmitted: 0,
+  gatheredNeedsYou: null,
   childrenOpen: {},
   foldsOpen: {},
   detail: null,
