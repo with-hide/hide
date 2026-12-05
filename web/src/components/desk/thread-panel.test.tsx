@@ -1212,15 +1212,16 @@ it("folds the calls between a running turn's words into gray lines and draws the
   expect(runs().map((run) => [run.getAttribute("data-conversation-run"), run.textContent])).toEqual([["folded", "Ran 1 command"], ["folded", "Changed 1 file+2 −1"]]);
   expect(container.querySelectorAll('[data-desk-thread-line="tool"]')).toHaveLength(0);
   expect(container.textContent).not.toContain("threadView.ts:105");
-  // The call still running is its file and what it changed, under the owl and out of its gray line.
-  expect(live()?.textContent).toMatch(/^Edit web\/src\/thread-view\.tsx\+2 −2Running/);
+  // The call still running is its file and what it changed, under the owl and out of its gray line, with no `Running`:
+  // the owl's line says it runs and for how long (operator decision 2026-12-05).
+  expect(live()?.textContent).toBe("Edit web/src/thread-view.tsx+2 −2");
   // A command that comes next takes its place, as its first line alone, and the finished edit joins the gray line.
   await shown(tail([edit("e2", "web/src/thread-view.tsx", "a\nb", "a2\nb2"), shell("r1", "pnpm --dir web test\n  --run desk", "in_progress")]));
-  expect(live()?.textContent).toMatch(/^pnpm --dir web testRunning/);
+  expect(live()?.textContent).toBe("pnpm --dir web test");
   expect(runs()[1]?.textContent).toBe("Changed 2 files+4 −3");
   // An agent whose record carries no change shows the file alone.
   await shown(tail([{ sessionUpdate: "tool_call", toolCallId: "e3", kind: "edit", title: "Edit web/src/app.ts", status: "in_progress" }]));
-  expect(live()?.textContent).toMatch(/^Edit web\/src\/app\.tsRunning/);
+  expect(live()?.textContent).toBe("Edit web/src/app.ts");
   expect(live()?.querySelector("[data-tool-change]")).toBeNull();
   // Opened, every finished call stands under its gray line as its head alone, never what came out (mockup v3 section 4).
   for (const run of runs()) await act(async () => run.click());
@@ -1475,6 +1476,22 @@ it("names the call still running whatever it was: a command under any input word
   // A title that already says it is not repeated.
   await running({ sessionUpdate: "tool_call", toolCallId: "cg", kind: "search", title: "Grep needle", rawInput: { pattern: "needle" } });
   expect(live()).toBe("Grep needle");
+});
+
+// claude-agent-acp reports a command first with its input empty, titled `Terminal`, and the command a moment later:
+// the line under the owl waits for the command rather than showing the stand-in (operator decision 2026-12-05).
+it("draws no live line for a call whose input has not come, and the command once it does", async () => {
+  const { container } = await mount();
+  useShellStore.setState({ agents: [workingRow()] });
+  const started = { sessionUpdate: "tool_call", toolCallId: "t", kind: "execute", title: "Terminal", status: "pending", rawInput: {} };
+  const page = (...calls: object[]) => shown({ record: "r1", start: 0, updates: [operator("빌드해줘"), ...calls], parts: {}, sessions: {} } as ThreadPage);
+  const live = () => container.querySelector("[data-conversation-live]");
+  await page(started);
+  expect(container.querySelector("[data-working-line]")).not.toBeNull();
+  expect(live()).toBeNull();
+  expect(container.textContent).not.toContain("Terminal");
+  await page(started, { sessionUpdate: "tool_call_update", toolCallId: "t", title: "pnpm --dir web build", status: "in_progress", rawInput: { command: "pnpm --dir web build" } });
+  expect(live()?.textContent).toBe("pnpm --dir web build");
 });
 
 it("folds a finished turn's calls under one gray line of counts by kind, with no live line", async () => {

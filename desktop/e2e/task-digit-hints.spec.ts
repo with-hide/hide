@@ -1,6 +1,6 @@
 // The sidebar's 태스크 list under an ⌥ hold (PRD sidebar-task-lens with
 // electron-digit-shortcuts-hints D-02): holding ⌥ numbers the task rows top
-// to bottom and moves nothing on them, releasing hides the numbers, ⌥n opens
+// to bottom with numbers that float and take no room, releasing hides them, ⌥n opens
 // the task at that number as one focus_pane, a number with no task sends
 // nothing, and the `프로젝트 | 태스크` switch decides which list the numbers
 // belong to. A private engine, hided and Electron app.
@@ -35,6 +35,15 @@ async function boxes(locators: Locator[]): Promise<string[]> {
   }));
 }
 
+/**
+ * A title's line and right end. The agent logo a hold peeks at takes its place at the title's left
+ * (agent-logo-view-mode B13), so its left edge moves; a number takes no room, so these stay.
+ */
+async function titleLine(title: Locator): Promise<number[]> {
+  const box = (await title.boundingBox())!;
+  return [box.y, box.x + box.width, box.height].map(Math.round);
+}
+
 /** After the one expected event, a quiet moment in which no second one arrives. */
 async function exactlyOnce(sent: Map<string, number>, kind: string, expected: number, page: Page): Promise<void> {
   await expect.poll(() => sent.get(kind) ?? 0).toBe(expected);
@@ -66,14 +75,17 @@ test("⌥ numbers the 태스크 list's rows without moving them, ⌥n opens that
   await expect(rows).toHaveCount(2, { timeout: 30_000 });
   await expect(page.locator("[data-keycap]")).toHaveCount(0);
 
-  // The hold floats a digit on each task row in list order; the rows and their titles keep their boxes.
-  const kept = [rows.first(), rows.first().locator('[data-task-focus="row"]'), rows.nth(1)];
+  // The hold floats a digit on each task row in list order; the rows keep their boxes and the title its line and right end.
+  const kept = [rows.first(), rows.nth(1)];
+  const title = rows.first().locator('[data-task-focus="row"]');
   const before = await boxes(kept);
+  const line = await titleLine(title);
   await page.keyboard.down("Alt");
   const caps = page.locator("[data-task-list] [data-keycap]");
   await expect(caps).toHaveCount(2);
   await expect(caps).toHaveText(["1", "2"]);
   expect(await boxes(kept)).toEqual(before);
+  expect(await titleLine(title)).toEqual(line);
   await screenshot(page, "task-digit-hints-held");
   await page.keyboard.up("Alt");
   await expect(page.locator("[data-keycap]")).toHaveCount(0);
