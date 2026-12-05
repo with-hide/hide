@@ -31,7 +31,8 @@ import { FileDropZone } from "./file-drop";
 import { LeftoverStrip } from "./leftover-strip";
 import { QueueGroup } from "./queue-group";
 import { SessionThreadAsk } from "./session-ask";
-import { ThreadView, type SessionBots, type ThreadPartActions } from "./thread-view";
+import { ThreadView, type ThreadPartActions } from "./thread-view";
+import type { SessionBots } from "../conversation/writers";
 
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
