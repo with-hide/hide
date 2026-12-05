@@ -1,7 +1,7 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
-import { askPlace, letterFromHide, letterThread, markedMention, mentionParts, textMentions, unquotedMentions } from "../../desk";
+import { askPlace, letterFromHide, letterThread, unquotedMentions } from "../../desk";
 import { HIDE_FACE } from "../../deskBots";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { letterPeerName } from "../letter-mark";
@@ -21,7 +21,7 @@ import { sentWords, type ComposerTray } from "../../deskComposer";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
 import { SessionChip, sessionTarget, useSessionFacts } from "./session-chip";
-import { DeskMentionChip, MarkedText, useMentionChips, type MentionPress } from "./desk-chat";
+import { foundMark, MarkedText, MarkedWords, useMentionChips, type MentionPress } from "./desk-chat";
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
@@ -38,6 +38,7 @@ import { CompactionLine } from "../conversation/compaction-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
+import { bringToMiddle } from "../conversation/bring-to-middle";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
@@ -166,44 +167,6 @@ function AgentWords({ line, words, lit, live, rail }: { line: Extract<ThreadLine
 const NO_MENTIONS: readonly DeskMention[] = [];
 
 /**
- * `words` with each session or project they mark drawn as its chip (`MarkedText`), and the stretch `mark` covers lit
- * where it falls outside a chip, as a find lights the words it found (`foundMark`); `words` are already unquoted.
- */
-function LitWords({ words, mark, pressOf }: { words: string; mark: MarkdownMark | null; pressOf?: MentionPress }) {
-  let at = 0;
-  return (
-    <>
-      {mentionParts(words, textMentions(words, NO_MENTIONS), markedMention).map((part, index) => {
-        if (typeof part !== "string") {
-          at += markedMention(part).length;
-          return <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />;
-        }
-        const from = at;
-        at += part.length;
-        if (!mark || mark.to <= from || mark.from >= at) return <Fragment key={index}>{part}</Fragment>;
-        const [start, end] = [Math.max(mark.from, from) - from, Math.min(mark.to, at) - from];
-        return (
-          <Fragment key={index}>
-            {part.slice(0, start)}
-            <mark className="rounded-xs bg-open-ask/20 text-inherit" data-markdown-lit="true">{part.slice(start, end)}</mark>
-            {part.slice(end)}
-          </Fragment>
-        );
-      })}
-    </>
-  );
-}
-
-/** Where `term` first stands in `text`, in any case, for a find's hit to light; null when it does not, or when changing the case moved the letters. */
-export function foundMark(text: string, term: string): MarkdownMark | null {
-  const needle = term.toLowerCase();
-  const haystack = text.toLowerCase();
-  if (!needle || haystack.length !== text.length) return null;
-  const from = haystack.indexOf(needle);
-  return from < 0 ? null : { from, to: from + needle.length };
-}
-
-/**
  * The words the session was given in their message at the left, as every message stands (`ThreadMessage`; D-75), the
  * words then the files and pictures they sent; whose message it is, the operator's or the bot's that handed the task,
  * is its writer's (`rowWriter`). `found` lights a find's term in them.
@@ -224,7 +187,7 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {shown ? (
-        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><LitWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
+        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
       <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
@@ -692,10 +655,6 @@ type HeldPage = { start: number };
 
 /** How long the sentence a question asks stays lit after the question line brought it into view (Doop N3 가). */
 const LIT_MS = 2_000;
-/** A lit message stands where it was brought once it has not moved for this many frames. */
-const LIT_STILL_FRAMES = 3;
-/** The most frames a lit message is brought to the middle again while the rows on its way are measured, about a second. */
-const LIT_SEEK_FRAMES = 60;
 
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_ROWS: readonly ConversationRow[] = [];
@@ -706,33 +665,12 @@ type Lit = { id: string; sentence: MarkdownMark | null; ask: string };
 /** The message a find's hit is in, by its line id, and the term found; `at` names the hit, so each step brings its message into view again. */
 export type Found = { id: string; term: string; at: string };
 
-/**
- * Brings the message `id` to the middle of `box`, its lit stretch when one is drawn: the rows on the way are measured
- * as they are drawn and move it, so it is brought there again until it stays, for at most a second. Returns the stop.
- */
-function bringToMiddle(box: RefObject<HTMLDivElement | null>, id: string): () => void {
-  let frame = 0;
-  let frames = 0;
-  let still = 0;
-  let last: number | null = null;
-  const center = () => {
-    const message = box.current?.querySelector<HTMLElement>(`[data-desk-thread-message="${CSS.escape(id)}"]`);
-    const target = message?.querySelector<HTMLElement>("[data-markdown-lit]") ?? message;
-    if (target) {
-      const top = target.getBoundingClientRect().top;
-      if (top === last) still += 1;
-      else {
-        target.scrollIntoView({ block: "center" });
-        last = target.getBoundingClientRect().top;
-        still = 0;
-      }
-    }
-    frames += 1;
-    if (still < LIT_STILL_FRAMES && frames < LIT_SEEK_FRAMES) frame = window.requestAnimationFrame(center);
-  };
-  center();
-  return () => window.cancelAnimationFrame(frame);
+/** The message `id` of the conversation in `box`, its lit stretch when one is drawn. */
+function litMessage(box: RefObject<HTMLDivElement | null>, id: string): HTMLElement | null {
+  const message = box.current?.querySelector<HTMLElement>(`[data-desk-thread-message="${CSS.escape(id)}"]`);
+  return message?.querySelector<HTMLElement>("[data-markdown-lit]") ?? message ?? null;
 }
+
 
 /** The default a caller without questions gets, one array, so nothing reads it as changed. */
 const NO_ASKS: readonly AskLine[] = [];
@@ -890,7 +828,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     // The message is drawn wherever it stands while it is lit, then brought to the middle; its sentence is drawn lit a
     // frame later, inside the message's own editor, and is what is brought there once drawn.
     scroller.release();
-    const stop = bringToMiddle(box, lit.id);
+    const stop = bringToMiddle(() => litMessage(box, lit.id));
     const timer = window.setTimeout(() => setLit(null), LIT_MS);
     return () => {
       stop();
@@ -903,7 +841,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   useEffect(() => {
     if (!foundAt || !foundId) return undefined;
     scroller.release();
-    return bringToMiddle(box, foundId);
+    return bringToMiddle(() => litMessage(box, foundId));
   }, [foundAt, foundId]);
   // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
   // owl's time is the turn's, from the one start the core gave it, whatever call runs now.

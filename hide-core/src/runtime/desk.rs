@@ -31,6 +31,7 @@ mod record;
 mod seat;
 mod seats;
 mod thread_call;
+pub(in crate::runtime) use thread_call::{DeskFindRecord, RoomPost, desk_body_hits};
 pub(super) mod thread_cards;
 pub(super) mod thread_tab;
 mod threads;
