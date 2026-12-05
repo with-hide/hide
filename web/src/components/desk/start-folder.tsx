@@ -1,5 +1,6 @@
 import { PlusIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { pathParts } from "../../settings/skillsMcp";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 
@@ -29,11 +30,11 @@ export function StartFolder({ projects, onPick, onAdd }: { projects: readonly St
         <DropdownMenuTrigger asChild>
           <Button variant="secondary" size="sm" data-desk-glance-start-pick="true">{t("desk.glance.startFolder.pick")}</Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" aria-label={t("desk.glance.startFolder.pick")} data-desk-glance-start-menu="true">
+        <DropdownMenuContent align="start" className="max-w-(--size-picker-popover)" aria-label={t("desk.glance.startFolder.pick")} data-desk-glance-start-menu="true">
           {projects.map((project) => (
-            <DropdownMenuItem key={project.id} className="gap-sm" onSelect={() => onPick(project.id)} data-desk-glance-start-project={project.id}>
+            <DropdownMenuItem key={project.id} className="min-w-0 gap-sm" title={project.path} onSelect={() => onPick(project.id)} data-desk-glance-start-project={project.id}>
               <span className="shrink-0 text-foreground">{project.label}</span>
-              <span className="min-w-0 truncate text-caption text-muted-foreground">{project.path}</span>
+              <FolderPath path={project.path} />
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
@@ -44,5 +45,16 @@ export function StartFolder({ projects, onPick, onAdd }: { projects: readonly St
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+/** A folder in one line: the front cut first, so its own name stays (as Settings › Skills spells a path). */
+function FolderPath({ path }: { path: string }) {
+  const { head, tail } = pathParts(path);
+  return (
+    <span className="ml-auto flex min-w-0 text-caption text-muted-foreground">
+      {head ? <span className="min-w-0 truncate">{head}</span> : null}
+      <span className="shrink-0 whitespace-nowrap">{tail}</span>
+    </span>
   );
 }

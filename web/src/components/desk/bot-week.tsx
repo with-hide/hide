@@ -67,7 +67,7 @@ function LineFace({ total, rest, heights, chevron = false }: { total: string; re
       <span className="shrink-0">{t("projectTool.week")}</span>
       <span className="shrink-0 font-semibold tabular-nums text-foreground" data-bot-week-total={total}>{total}</span>
       <span className="min-w-0 flex-1 truncate">{rest}</span>
-      <span aria-hidden="true" className="flex h-(--size-icon-sm) w-(--size-control) shrink-0 items-end gap-px">
+      <span aria-hidden="true" className="flex h-(--size-icon-sm) w-(--size-bot-week-bars) shrink-0 items-end gap-px">
         {heights.map((height, index) => <span key={index} className="min-w-0 flex-1 rounded-t-xs bg-primary" style={{ height: `${Math.max(height * 100, 12)}%`, opacity: height > 0 ? 1 : 0.3 }} />)}
       </span>
       {chevron ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-subtle-foreground" /> : null}
