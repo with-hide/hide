@@ -1,20 +1,27 @@
-import { PlusIcon, RepeatIcon } from "lucide-react";
+import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
+import { useState } from "react";
 import { deskAgentText } from "../../AutomationBotFields";
 import { ToneMark, useWords } from "../../automationMarks";
-import { recordText, scheduleText, whenText } from "../../automationWords";
+import { onceTaken, recordText, scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { AutomationRemoveDialog } from "../automation-remove-dialog";
+import { EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
-import { RowButton } from "../ui/row-button";
-import { Hint } from "../ui/tooltip";
+import { RowOverlayButton } from "../ui/row-button";
 
-// A bot's 개요 `자동화 N` part (PRD bot-automation B5, B6, Doop ③): the
-// automations that write to this bot, each its name and next time over its
-// schedule, the agent its posts take (`봇 설정대로` while it follows the
-// bot), its newest marks and its last thread; `+` opens a new automation's
-// form on this bot. The automations are the core's `automations` section.
+// A bot's 개요 automations (PRD bot-automation B5, B6, Doop ③; mission-134
+// decision 3): drawn whether the bot has any or not, `자동화 N` with
+// `＋ 새 자동화`, which opens a new automation's form on this bot, and one
+// quiet line while there is none. Each row is an automation that writes to
+// this bot, its name and next time over its schedule, the agent its posts
+// take (`봇 설정대로` while it follows the bot), its newest marks and its
+// last thread; its press opens it on the automation screen, and its `⋯`
+// edits it, runs it now, pauses or resumes it, or deletes it after the
+// automation screen's own confirm. The automations are the core's
+// `automations` section.
 
 /** How many of the newest results a row draws as marks. */
 const MARKS = 5;
@@ -24,23 +31,30 @@ export function botAutomations(items: readonly Automation[] | undefined, bot: st
   return (items ?? []).filter((automation) => automation.bot?.id === bot);
 }
 
-export function GlanceAutomations({ automations, desk, onOpen, onNew }: {
+/** What a row's `⋯` does: the automation screen's own actions. */
+export type AutomationRowAction = "edit" | "run" | "pause" | "resume" | "remove";
+
+export function GlanceAutomations({ automations, desk, onOpen, onNew, onAction }: {
   automations: readonly Automation[];
   desk: DeskSection | null;
   onOpen: (id: string) => void;
   onNew: () => void;
+  /** A pick in a row's `⋯`; `remove` only after its confirm. */
+  onAction: (id: string, action: AutomationRowAction) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const label = t("desk.glance.automations", { count: automations.length });
+  const label = automations.length > 0 ? t("desk.glance.automations", { count: automations.length }) : t("desk.glance.automationsNone");
   return (
     <section aria-label={label} data-desk-glance-part="automations">
-      <h3 className="flex items-center gap-xs px-xs pb-xxs text-caption font-semibold text-muted-foreground">
+      <h3 className="flex items-center gap-xs px-xs pb-xxs text-caption text-muted-foreground">
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        <Hint label={t("desk.glance.automationNew")}>
-          <Button variant="ghost" size="icon-xs" className="text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={onNew} data-desk-glance-automation-new="true"><PlusIcon /></Button>
-        </Hint>
+        <Button variant="text" size="inline" className="gap-xxs text-caption text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={onNew} data-desk-glance-automation-new="true">
+          <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+          {t("desk.glance.automationAdd")}
+        </Button>
       </h3>
-      {automations.map((automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} />)}
+      {automations.length === 0 ? <p className="px-xs pb-xxs text-caption text-muted-foreground" data-desk-glance-automations-empty="true">{t("desk.glance.automationEmpty")}</p> : null}
+      {automations.map((automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />)}
     </section>
   );
 }
@@ -75,22 +89,42 @@ export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutoma
   );
 }
 
-function AutomationRow({ automation, desk, onOpen }: { automation: Automation; desk: DeskSection | null; onOpen: (id: string) => void }) {
+function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Automation; desk: DeskSection | null; onOpen: (id: string) => void; onAction: (id: string, action: AutomationRowAction) => void }) {
   const words = useWords();
   const { t } = words;
+  const [removing, setRemoving] = useState(false);
+  const [menu, setMenu] = useState(false);
   const pick = automation.bot?.agent?.agent ? automation.bot.agent : null;
   const agent = pick && desk ? deskAgentText(desk.agents, pick.agent, pick.model) : null;
   const runs = automation.records.filter((record) => record.kind !== "missed").slice(0, MARKS);
   // The newest run's thread, `마지막 #57`, which the row's press does not open: the automation does.
   const last = automation.records.flatMap((record) => (record.kind === "run" && record.thread ? [record.thread.number] : []))[0];
   const next = automation.paused ? null : automation.next_run_at_unix_ms;
+  const items: MenuEntry<AutomationRowAction>[] = [
+    { id: "edit", label: t("automationScreen.edit"), unavailable: null },
+    { id: "run", label: t("automationScreen.runNow"), unavailable: automation.running ? t("automationScreen.runGoing") : null },
+    // A once automation whose time was taken has none left to pause for, as on its detail (S-3).
+    ...(onceTaken(automation) ? [] : [automation.paused ? { id: "resume" as const, label: t("automationScreen.resume"), unavailable: null } : { id: "pause" as const, label: t("automationScreen.pause"), unavailable: null }]),
+    { id: "remove", label: t("automationScreen.remove"), unavailable: null, separated: true, destructive: true },
+  ];
   return (
-    <RowButton className={cn("items-start gap-xs py-xs", automation.paused && "opacity-(--opacity-dimmed)")} aria-label={automation.name} onClick={() => onOpen(automation.id)} data-desk-glance-automation={automation.id}>
-      <span className="flex h-(--size-sidebar-line) shrink-0 items-center"><RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span>
-      <span className="flex min-w-0 flex-1 flex-col">
+    <div className={cn("group/automation relative flex min-w-0 items-start gap-xs rounded-xs px-xs py-xs hover:bg-accent", automation.paused && "opacity-(--opacity-dimmed)")} data-desk-glance-automation={automation.id}>
+      <RowOverlayButton aria-label={automation.name} hover={false} onClick={() => onOpen(automation.id)} />
+      <span className="pointer-events-none relative flex h-(--size-sidebar-line) shrink-0 items-center"><RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span>
+      <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-xs">
           <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{automation.name}</span>
-          {next != null ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{whenText(next, words.now, words.zone, words.language, t)}</span> : null}
+          {next != null ? <span className={cn("shrink-0 text-caption tabular-nums text-muted-foreground", menu ? "hidden" : "group-hover/automation:hidden group-focus-within/automation:hidden hoverless:hidden")}>{whenText(next, words.now, words.zone, words.language, t)}</span> : null}
+          <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/automation:flex group-focus-within/automation:flex hoverless:flex")}>
+            <EntryDropdown
+              label={t("desk.glance.automationMenu", { name: automation.name })}
+              items={items}
+              onOpenChange={setMenu}
+              onSelect={(action) => (action === "remove" ? setRemoving(true) : onAction(automation.id, action))}
+              data-desk-glance-automation-menu={automation.id}
+              trigger={<Button variant="row-action" size="icon-xs" aria-label={t("desk.glance.automationMenu", { name: automation.name })} data-desk-glance-automation-more={automation.id}><EllipsisIcon /></Button>}
+            />
+          </span>
         </span>
         <span className="flex min-w-0 items-center gap-xxs text-caption text-subtle-foreground">
           <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)} · {agent ?? t("automationScreen.detail.botOwn")}</span>
@@ -103,6 +137,7 @@ function AutomationRow({ automation, desk, onOpen }: { automation: Automation; d
           {last !== undefined ? <span className="shrink-0">· {t("desk.glance.automationLast", { thread: last })}</span> : null}
         </span>
       </span>
-    </RowButton>
+      <AutomationRemoveDialog automation={automation} open={removing} onOpenChange={setRemoving} onConfirm={() => onAction(automation.id, "remove")} />
+    </div>
   );
 }

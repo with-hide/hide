@@ -528,6 +528,16 @@ pub mod phone {
         /// When the core last saw the agent change state; the phone counts the
         /// elapsed time from it, so time passing sends nothing.
         pub changed_at_unix_ms: Option<u64>,
+        /// When the row's ask began (`RowState::request_since`), which a 내
+        /// 차례 row's time counts from on the phone as on the desktop's 태스크
+        /// row (`taskRowSince`, mission-131); absent when it asks nothing.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub request_since_unix_ms: Option<u64>,
+        /// Since when the row waits in 다시 볼 것 or its read ask rests
+        /// (`Revisit::since_unix_ms`), which a read ask's time counts from on
+        /// both screens; absent when it has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub revisit_since_unix_ms: Option<u64>,
         /// The agent's turn, the desktop row's own (`AgentTurnSnapshot`): the
         /// phone's working line and its time read it as the desktop's do. A
         /// phone reading a Mac that predates it finds none and reads
@@ -1262,6 +1272,12 @@ pub mod phone {
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
+                request_since_unix_ms: agent
+                    .pointer("/state/request_since")
+                    .and_then(Value::as_u64),
+                revisit_since_unix_ms: agent
+                    .pointer("/revisit/since_unix_ms")
+                    .and_then(Value::as_u64),
                 turn: agent
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),

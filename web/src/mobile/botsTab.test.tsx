@@ -89,12 +89,15 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
     const read = row(12, { unread: false, mark_read: !native, rev: 4 });
     await serve({ ...BOTS, rows: [read], asks: native ? [ask] : [] });
     expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(!native);
+    // Back goes where the thread was opened from, the 알림 list (mission-131).
     await click('[data-phone-back="bot"]');
-    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
-    await click('[data-phone-back="bots"]');
-    await click('[data-phone-tab="agents"]');
+    expect(q('[data-phone-tab="attention"]')!.getAttribute("aria-current")).toBe("page");
     expect(q("[data-phone-bot-ask]") !== null).toBe(native);
-    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
+    expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
+    // The bot's room shows the thread in the same read state.
+    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-bot="deploy"] [data-slot="row-overlay-button"]');
+    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
   } finally {
     await unmount();
   }
@@ -297,9 +300,10 @@ it("shows no bot tab against a Hide that sends no bots, and once it does the til
   try {
     expect(q('[data-phone-tab="bots"]')).toBeNull();
     await serve(BOTS);
-    expect(all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "bots", "prs"]);
-    // The question is counted in 내 차례 alone (B40).
-    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    // The bar's five places (mission-131).
+    expect(all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["attention", "bots", "agents", "missions", "prs"]);
+    // The question is counted in 내 차례 alone (B40), on 알림.
+    expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe("1");
     expect(q('[data-phone-tab="bots"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await click('[data-phone-tab="bots"]');
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);

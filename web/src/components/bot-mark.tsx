@@ -221,3 +221,17 @@ export function BotFaceWithDot({ face, badge, agent, size = "tile", className }:
     </span>
   );
 }
+
+/**
+ * The default Hide Bot's face as a line glyph, at an icon's size in the text colour: the rounded head and its two eyes, drawn as a
+ * lucide icon is, so it stands among them, as the phone bar's 봇 tab does (mission-131, operator 2026-12-05). Decorative.
+ */
+export function BotFaceGlyph({ className }: { className?: string; "aria-hidden"?: "true" }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} data-bot-face-glyph="">
+      <path d="M5 9.5a7 7 0 0 1 14 0V15a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z" />
+      <circle cx="9.3" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="14.7" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

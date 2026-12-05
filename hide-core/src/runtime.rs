@@ -35,6 +35,7 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
+pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
 pub(crate) use desk::DeskBodyRead;
@@ -44,6 +45,7 @@ pub(crate) use session_thread::{
     ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, address_replies,
     page_sessions,
 };
+mod bot_week;
 mod control_lane;
 mod core_calls;
 pub(crate) mod delivery;
@@ -2142,6 +2144,12 @@ pub struct Runtime {
     /// Each local project's seven days of spends as the ledger worker last
     /// built them; `publish_project_tasks` makes the frame's tasks from them.
     ledger_spends: Option<Arc<Vec<crate::usage_ledger::project_cost::ProjectCost>>>,
+    /// Every session's seven days as the ledger worker last built them;
+    /// `publish_bot_weeks` makes the bots' weeks from them.
+    ledger_sessions: Option<Arc<crate::usage_ledger::project_cost::SessionWeeks>>,
+    /// Desk's threads section the bots' weeks were last built with, so a new
+    /// thread or reply rebuilds them (`refresh_bot_weeks`).
+    bot_weeks_threads: Option<Arc<crate::model::DeskThreadsSection>>,
     /// The projects whose last task build crossed a cap, so the crossing is
     /// logged once (`project_tasks_capacity`).
     tasks_capped: HashSet<String>,
@@ -2909,6 +2917,8 @@ impl Runtime {
             worktree_project_generations: HashMap::new(),
             turn_working_panes: HashSet::new(),
             ledger_spends: None,
+            ledger_sessions: None,
+            bot_weeks_threads: None,
             tasks_capped: HashSet::new(),
             tasks_built: HashMap::new(),
             tasks_scope_input: 0,

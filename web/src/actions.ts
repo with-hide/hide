@@ -105,7 +105,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
@@ -2494,6 +2494,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (state.screen?.kind !== "automations") state.setScreen({ kind: "automations" });
     },
 
+    /** An automation's edit form on the automation screen, as its detail's `편집` opens it (a bot's 개요 row menu, mission-134). */
+    editAutomation(id: string) {
+      this.openAutomation(id);
+      ui().setAutomations({ form: "edit" });
+    },
+
     /**
      * A press on an automation whose result the snapshot shows (PRD
      * automations B11, B16, B19, B23, B25, B27): `automation_run`,
@@ -3186,6 +3192,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     closeBotSettings(open: BotSettingsOpen) {
       if (ui().deskRoom.settings !== open) return;
       this.deskGlanceBack();
+    },
+
+    /** 개요's `최근 7일` line (mission-134 decision 11): the week's detail stands in 개요's place until `‹ 개요`. */
+    deskOpenWeek() {
+      ui().setDeskRoom(openDeskWeek);
     },
 
     /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */

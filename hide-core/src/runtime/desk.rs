@@ -2575,6 +2575,34 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// Every kept thread of a bot that is not leaving, with the sessions it
+    /// started on this machine: its own agent's (D-08) and the ones its line
+    /// keeps (D-28). What a bot's week is read from (`bot_week`); read only.
+    pub(super) fn desk_bot_week_threads(&self) -> Vec<super::bot_week::BotThread> {
+        let node = self.node.as_str();
+        self.desk
+            .threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
+            .map(|line| super::bot_week::BotThread {
+                bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+                number: line.number,
+                title: threads::thread_title(line),
+                last_at_ms: line.last_at_ms,
+                replies: line.replies,
+                sessions: line
+                    .session
+                    .iter()
+                    .cloned()
+                    .chain(line.spawned.iter().filter_map(|spawned| {
+                        let named = spawned.session.as_ref()?;
+                        (named.session.device_id == node).then(|| named.session.session_id.clone())
+                    }))
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Whether Desk is on (Settings › Labs); `None` where this machine runs
     /// no Desk.
     pub(super) fn desk_enabled(&self) -> Option<bool> {
@@ -4110,6 +4138,67 @@ impl Runtime {
         bot.id = id.to_owned();
         bot.name = name.to_owned();
         self.desk.bots.list.bots.push(bot);
+    }
+
+    /// A bot being deleted, whose threads leave with it.
+    pub(in crate::runtime) fn test_bot_leaving(&mut self, id: &str) {
+        self.desk
+            .bots
+            .list
+            .bots
+            .iter_mut()
+            .find(|bot| bot.id == id)
+            .expect("a made bot")
+            .deleting = true;
+    }
+
+    /// A new thread of `bot` (none for the default bot's) whose own agent ran
+    /// `session`, which last moved at `last_at_ms` with `replies` replies and
+    /// kept the sessions `spawned` started, each `(device, session)` as its
+    /// pane was seen.
+    pub(in crate::runtime) fn test_bot_thread(
+        &mut self,
+        bot: Option<&str>,
+        session: &str,
+        spawned: &[(&str, &str)],
+        last_at_ms: u64,
+        replies: u32,
+    ) -> u64 {
+        let thread = self.test_new_thread();
+        let line = self.desk.threads.line_mut(thread).expect("a thread");
+        line.bot = bot.map(str::to_owned);
+        line.session = Some(session.to_owned());
+        line.last_at_ms = last_at_ms;
+        line.replies = replies;
+        line.spawned = spawned
+            .iter()
+            .map(|(device, id)| crate::desk::thread_store::ThreadSpawned {
+                intent: format!("intent-{id}"),
+                at_ms: last_at_ms,
+                session: Some(crate::desk::NamedSession {
+                    pane_id: format!("pane-{id}"),
+                    session: crate::links::ledger::SessionIdentity {
+                        device_id: (*device).to_owned(),
+                        agent: "claude".into(),
+                        session_id: (*id).to_owned(),
+                    },
+                    agent_kind: "claude".into(),
+                    thread: None,
+                }),
+                project: None,
+            })
+            .collect();
+        thread
+    }
+
+    /// Thread `thread` now has `replies` replies, as Desk's section reads it.
+    pub(in crate::runtime) fn test_bot_thread_replies(&mut self, thread: u64, replies: u32) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .replies = replies;
+        self.compose_desk_threads();
     }
 
     /// Thread `thread` started the session `intent`, as its admission

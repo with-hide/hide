@@ -34,7 +34,7 @@ const words = {
     "practice.hide-bots.glance.quest": "Close the thread",
     "practice.hide-bots.glance.kick": "Its overview",
     "practice.hide-bots.glance.title": "See the overview",
-    "practice.hide-bots.glance.text": "Close the thread. The overview lists this bot's missions, sessions and the files they opened."
+    "practice.hide-bots.glance.text": "Close the thread. The overview shows this bot's last 7 days, its projects, automations, missions and the files its sessions opened."
   },
   "ko": {
     "practice.hide-bots.title": "나만의 봇 만들기",
@@ -69,7 +69,7 @@ const words = {
     "practice.hide-bots.glance.quest": "스레드 닫기",
     "practice.hide-bots.glance.kick": "개요",
     "practice.hide-bots.glance.title": "개요 보기",
-    "practice.hide-bots.glance.text": "스레드를 닫아요. 개요에 이 봇의 미션, 세션, 세션이 연 파일이 모여요."
+    "practice.hide-bots.glance.text": "스레드를 닫아요. 개요에 이 봇의 최근 7일, 프로젝트, 자동화, 미션, 세션이 연 파일이 모여요."
   },
   "zh-CN": {
     "practice.hide-bots.title": "创建自己的机器人",
@@ -104,7 +104,7 @@ const words = {
     "practice.hide-bots.glance.quest": "关闭讨论串",
     "practice.hide-bots.glance.kick": "概览",
     "practice.hide-bots.glance.title": "查看概览",
-    "practice.hide-bots.glance.text": "关闭讨论串。概览会列出这个机器人的任务、会话以及它们打开的文件。"
+    "practice.hide-bots.glance.text": "关闭讨论串。概览会显示这个机器人最近 7 天、项目、自动化、任务以及会话打开的文件。"
   },
   "ja": {
     "practice.hide-bots.title": "自分のボットを作る",
@@ -139,7 +139,7 @@ const words = {
     "practice.hide-bots.glance.quest": "スレッドを閉じる",
     "practice.hide-bots.glance.kick": "概要",
     "practice.hide-bots.glance.title": "概要を見る",
-    "practice.hide-bots.glance.text": "スレッドを閉じます。概要にこのボットのミッション、セッション、セッションが開いたファイルが集まります。"
+    "practice.hide-bots.glance.text": "スレッドを閉じます。概要にこのボットの直近 7 日、プロジェクト、自動化、ミッション、セッションが開いたファイルが集まります。"
   }
 } as const satisfies Catalogs<Record<string, string>>;
 export default words;

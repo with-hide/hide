@@ -7,8 +7,9 @@ import { chooseTheme, screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
 // and hided: `+` beside 봇 makes a bot, its settings standing at the room's
-// right, whose tile opens its own room, with 개요 at the right saying it has
-// gathered nothing (B4, B7, B21; drawing ⑪); and a thread that
+// right, whose tile opens its own room, with 개요 at the right showing its week as
+// a dimmed example and offering `시작 폴더 정하기`, whose pick is its start folder
+// at once (B4, B7, B21; drawing ⑪; mission-134 decisions 8, 12); and a thread that
 // started sessions keeps `답글 n` at the strip's left while its session tabs
 // slide under it, the chosen one sliding into sight (B39), gathers what its
 // sessions opened on one line under the replies tab (B47), and opens a chip of
@@ -21,7 +22,7 @@ import { chooseTheme, screenshot } from "./wire";
 
 const room = (page: Page) => page.locator("[data-desk-room]");
 
-test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says it gathered nothing yet (PRD Hide Bot 2 B4, B7, B21) @platform", async ({ page }) => {
+test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows a dimmed example week and a start folder picked from its menu is saved at once (PRD Hide Bot 2 B4, B7, B21; mission-134) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startRooms(page, "hide-bot-rooms-make", false);
@@ -53,9 +54,21 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
     await expect(page.locator("[data-desk-chat-head]")).toContainText("Release");
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
-    await expect(page.locator("[data-desk-glance-part]")).toHaveCount(0);
-    await expect(page.locator("[data-desk-glance-empty]")).toBeVisible();
+    // A bot that has not worked shows its week as a dimmed example it cannot press (mission-134 decision 12).
+    await expect(page.locator('[data-bot-week="example"]')).toBeVisible();
+    // With no start folder 개요 says what one does and offers `시작 폴더 정하기` (decision 8): its menu lists Hide's
+    // projects and `프로젝트 추가…`, and a pick is the bot's start folder at once, as its settings save it.
+    const start = page.locator('[data-desk-glance-start-folder="pick"]');
+    await expect(start).toBeVisible();
     await screenshot(page, "hide-bot-rooms-made");
+    await start.locator("[data-desk-glance-start-pick]").click();
+    const menu = page.locator("[data-desk-glance-start-menu]");
+    await expect(menu.locator("[data-desk-glance-start-project]")).toHaveText([/^fixture/]);
+    await expect(menu.locator("[data-desk-glance-start-menu-add]")).toBeVisible();
+    await menu.locator("[data-desk-glance-start-project]").click();
+    await expect(start).toHaveCount(0);
+    const startRow = page.locator("[data-desk-glance-project]:has([data-desk-glance-project-working])");
+    await expect(startRow).toContainText("fixture");
 
     // Hide's tile opens Hide's room, whose list the new bot's posts never join.
     await page.locator('[data-sidebar-bot="hide"]').click();
@@ -168,10 +181,10 @@ test("a thread's session that leads a mission puts its chip in the thread head's
   }
 });
 
-// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①② and the approved 개요 by project): thread 1's sessions ran in
-// the fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one part for
-// each, a project head's press filters the room's list through the core, the head's chip ✕ lifts it, and `📁 파일`
-// lists the project's folder in the Explorer of the room's own desk.
+// Review round 1, O2 (operator 2026-12-04, drawings ⑪ ①②; mission-134 decision 2): thread 1's sessions ran in the
+// fixture project, which the core records on the thread, and thread 2 worked nowhere. 개요 stands one row for each, a
+// row's press filters the room's list through the core, the head's chip ✕ lifts it, and `📁 파일` lists the
+// project's folder in the Explorer of the room's own desk.
 test("filters the room's threads by a project in 개요 through the core and lists that project's folder on the room's desk @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -184,15 +197,20 @@ test("filters the room's threads by a project in 개요 through the core and lis
     // The core records the fixture project on thread 1 once its sessions run there; thread 2 is under 프로젝트 없음.
     const fixture = page.locator("[data-desk-glance-project]:not([data-desk-glance-project='none'])");
     await expect(fixture).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the core's session pass records the fixture project on thread 1 once it has read this machine's projects
-    await expect(fixture.locator("[data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "1");
-    await expect(page.locator("[data-desk-glance-project='none'] [data-desk-glance-recent]")).toHaveAttribute("data-desk-glance-recent", "2");
+    // One row per project with its thread count (mission-134 decision 2).
+    await expect(fixture).toContainText("1 thread");
+    await expect(page.locator("[data-desk-glance-project='none']")).toContainText("1 thread");
     await screenshot(page, "hide-bot-rooms-projects");
 
-    await fixture.locator("[data-desk-glance-project-filter]").click();
+    // The row's filter is a button the keyboard reaches and presses.
+    await fixture.locator("[data-desk-glance-project-filter]").focus();
+    await page.keyboard.press("Enter");
     await expect(rows).toHaveCount(1);
     await expect(rows).toHaveAttribute("data-desk-thread-row", "1");
     await expect(page.locator("[data-desk-head-filter]")).toContainText("fixture");
-    await expect(page.locator("[data-desk-glance-project]")).toHaveCount(1);
+    // Every project's row stays, the filtered one pressed.
+    await expect(page.locator("[data-desk-glance-project]")).toHaveCount(2);
+    await expect(fixture).toHaveAttribute("data-desk-glance-project-selected", "true");
     await page.locator("[data-desk-head-filter-clear]").click();
     await expect(rows).toHaveCount(2);
     await expect(page.locator("[data-desk-head-filter]")).toHaveCount(0);

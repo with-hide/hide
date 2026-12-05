@@ -6307,8 +6307,10 @@ impl Runtime {
         let next = MissionsSnapshot { items, failed };
         if self.snapshot.missions != next {
             self.snapshot.missions = next;
-            // The 작업 비용 tasks read the missions' nodes and PRs.
+            // The 작업 비용 tasks read the missions' nodes and PRs, and a
+            // bot's week which of its missions ended.
             self.publish_project_tasks();
+            self.publish_bot_weeks();
         }
         self.missions.views = ViewsMadeFrom {
             running,

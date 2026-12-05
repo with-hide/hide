@@ -165,6 +165,6 @@ export const HIDE_BOTS_WORLD: PracticeWorld<HideBotsModel> = {
   desk: call,
   // The bot's agent answers the post a few seconds after it went, as an agent at work would.
   later: (model) => (model.post && !model.replied ? { at: model.post.at + REPLIES_AFTER_MS, event: { kind: REPLIES, payload: {} } } : null),
-  // The session and file the answer made up, where 개요 lists them.
-  examples: ["[data-desk-glance-session]", "[data-desk-glance-file]"],
+  // The file the answer made up, where 개요 lists it.
+  examples: ["[data-desk-glance-file]"],
 };
