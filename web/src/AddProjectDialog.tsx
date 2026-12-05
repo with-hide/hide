@@ -346,12 +346,13 @@ export function AddProjectViews({
   );
 }
 
-/** One way to add, as a tile: its large icon over its name on one line. Browse folder, the first, holds the keyboard so Enter picks a folder. */
+/** One way to add, as a tile: its large icon over its name. Browse folder, the first, holds the keyboard so Enter picks a folder. */
 function WayButton({ icon: Icon, label, ref, ...props }: { icon: LucideIcon; label: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentProps<typeof Button>, "children">) {
   return (
-    <Button ref={ref} variant="secondary" className="h-auto min-w-0 flex-col gap-sm px-sm py-lg text-center" {...props}>
+    <Button ref={ref} variant="secondary" className="h-auto min-w-0 flex-col gap-sm whitespace-normal px-sm py-lg text-center" {...props}>
       <Icon className="size-(--size-icon-lg)" />
-      <span className="min-w-0 max-w-full truncate text-body">{label}</span>
+      {/* One line in Korean; a longer English name wraps rather than losing its end. */}
+      <span className="min-w-0 max-w-full text-balance text-body">{label}</span>
     </Button>
   );
 }
