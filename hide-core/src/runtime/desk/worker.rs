@@ -615,7 +615,7 @@ pub(super) fn launch_for(
     adapter: AdapterId,
     places: &crate::desk::DeskPlaces,
     capability: Option<&std::path::Path>,
-) -> Result<(adapter::Launch, Option<std::path::PathBuf>), String> {
+) -> Result<(adapter::Launch, std::path::PathBuf), String> {
     let package = match adapter.pin() {
         Some(_) => Some((
             install::installed(&places.adapters, adapter)
@@ -626,14 +626,10 @@ pub(super) fn launch_for(
         )),
         None => None,
     };
-    let own_cli = match adapter.own_cli() {
-        Some(cli) => Some(
-            programs::find_cli(cli)
-                .ok_or_else(|| format!("{cli} is missing"))?
-                .into_path(),
-        ),
-        None => None,
-    };
+    let cli = adapter.own_cli();
+    let own_cli = programs::find_cli(cli)
+        .ok_or_else(|| format!("{cli} is missing"))?
+        .into_path();
     let search = programs::account_path();
     // From the same login shell read as the search, kept until a startup
     // file changes, so a start asks no shell of its own.
@@ -644,7 +640,7 @@ pub(super) fn launch_for(
             package: package
                 .as_ref()
                 .map(|(package, node)| (package.as_path(), node.as_path())),
-            own_cli: own_cli.as_deref(),
+            own_cli: Some(&own_cli),
             hide_dir: &places.hide_dir,
             search: search.as_ref(),
             account: account.as_deref(),
@@ -670,9 +666,8 @@ fn look(
     cli_found: &dyn Fn(&str) -> bool,
     installed: &dyn Fn(AdapterId) -> bool,
 ) -> Look {
-    if let Some(cli) = adapter.own_cli()
-        && !cli_found(cli)
-    {
+    let cli = adapter.own_cli();
+    if !cli_found(cli) {
         return Look::State(DeskAgentState::CliMissing, Some(cli.to_owned()));
     }
     if adapter.pin().is_none() || installed(adapter) {
@@ -813,7 +808,7 @@ mod tests {
             looked[0],
             ("claude", Look::State(DeskAgentState::NodeMissing, None))
         );
-        // Codex's adapter runs the account's own `codex`, as Pi's runs `pi`.
+        // A vendor's adapter runs the account's own CLI, as Codex's does `codex`.
         assert_eq!(
             looked[1],
             (
