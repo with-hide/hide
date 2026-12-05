@@ -156,6 +156,8 @@ async function pageOnA() {
   await serve(a, AGENTS);
   await serve(a, { type: "automations", items: [] });
   await act(async () => root.render(<App />));
+  // Its row stands in 쉬는 중, on the 에이전트 tab (mission-131).
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   const field = () => container.querySelector<HTMLTextAreaElement>("[data-phone-reply]");
   await act(async () => {
@@ -230,6 +232,8 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
   await serve(a, { ...hello("Mac A"), device_connect: true });
   await serve(a, AGENTS);
   const choice = (room: string) => container.querySelector(`[data-phone-computer-choice="${room}"]`)?.textContent;
+  // The device line folds open into every computer by name (mission-131).
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!.click());
   await vi.waitFor(() => expect(choice(A)).toBe("Mac A"));
   // The other computer, watched under 모두, greets by its new name too: its row and its chip say it.
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
@@ -238,6 +242,8 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
   await serve(b, hello("Mac B"));
   await serve(b, { ...AGENTS, groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed, pane_id: "w2:p1", root_pane_id: "w2:p1" }] }] });
   await vi.waitFor(() => expect(choice(B)).toBe("Mac B"));
+  // Both rows rest in 쉬는 중, on the 에이전트 tab.
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   const chips = () => [...container.querySelectorAll("[data-phone-computer]")].map((tag) => tag.getAttribute("data-phone-computer")).sort();
   await vi.waitFor(() => expect(chips()).toEqual(["Mac A", "Mac B"]));
   const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; name: string }[]).map((host) => host.name);
@@ -364,7 +370,8 @@ it.each([
   await act(async () => connection.openAddress(link));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const b = FakeSocket.all[1]!;
-  const tabs = () => container.querySelector(`[data-phone-tabs="${tab}"]`);
+  // The missions tab's list, or the automations screen, which opens from the 에이전트 tab and has no place on the bar (mission-131).
+  const tabs = () => container.querySelector(tab === "automations" ? '[data-phone-automations="true"]' : `[data-phone-tabs="${tab}"]`);
   expect(tabs()).not.toBeNull();
   expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
   // Out of reach before its record came: the screen says so and stays.
@@ -464,22 +471,24 @@ it("opens what a pressed address of the open computer asks in front of its detai
   await act(async () => connection.openAddress(hosts.missionLink({ room: A }, "m1")));
   expect(usePhone.getState()).toMatchObject({ detail: null, tab: "missions", missionOpen: "m1" });
   await act(async () => connection.openAddress(hosts.hostLink({ room: A })));
-  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "agents", listScope: "all" });
+  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "attention", listScope: "all" });
   expect(FakeSocket.all).toHaveLength(1);
 });
 
-// docs/adr/0059-mobile-companion/transport-and-app.md: a hello field may hold a screen's place before its frame.
+// docs/adr/0059-mobile-companion/transport-and-app.md: a hello field may hold a screen's place before its frame; the automations
+// screen's place is the first line of the 에이전트 tab (mission-131).
 it.each([
-  ["a computer that says it sends automations keeps the bar's four places through the switch", true, true, 4, 4],
-  ["an older computer that says nothing of automations stays at three", undefined, undefined, 3, 3],
-  ["a saved answer the hello no longer gives drops the tab", true, undefined, 4, 3],
+  ["a computer that says it sends automations keeps the 자동화 line through the switch", true, true, 1, 1],
+  ["an older computer that says nothing of automations has no 자동화 line", undefined, undefined, 0, 0],
+  ["a saved answer the hello no longer gives drops the line", true, undefined, 1, 0],
 ] as const)("%s", async (_name, saved, said, before, after) => {
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
     { room: A, name: "Mac A", protocol: 5, lastSeen: null },
     { room: B, name: "Mac B", protocol: 5, lastSeen: null, automations: saved },
   ]));
   const { connection, usePhone, hosts, serve } = await pageOnA();
-  const places = () => container.querySelectorAll("[data-phone-tab]").length;
+  // The switch keeps the 에이전트 tab the page stood on.
+  const places = () => container.querySelectorAll("[data-phone-automations-line]").length;
   await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const b = FakeSocket.all[1]!;
@@ -496,7 +505,7 @@ it.each([
   expect(places()).toBe(after);
 });
 
-it("draws the automations tab's loading line when it is opened before its frame", async () => {
+it("draws the automations screen's loading line when it is opened before its frame", async () => {
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
     { room: A, name: "Mac A", protocol: 5, lastSeen: null },
     { room: B, name: "Mac B", protocol: 5, lastSeen: null, automations: true },
@@ -504,7 +513,7 @@ it("draws the automations tab's loading line when it is opened before its frame"
   const { connection, hosts, serve } = await pageOnA();
   await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
-  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="automations"]')!.click());
+  await act(async () => container.querySelector<HTMLElement>("[data-phone-automations-line]")!.click());
   expect(container.querySelector('[data-phone-automations="true"] [data-phone-list-state="connecting"]')).not.toBeNull();
   const b = FakeSocket.all[1]!;
   await act(async () => b.open());

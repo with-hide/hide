@@ -29,7 +29,8 @@ const kids = (n: number, from = 0) => Array.from({ length: n }, (_, at) => agent
 
 async function mount(groups: AgentGroup[], devices: PhoneDevice[] = []) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  patch({ screen: "app", groups, devices });
+  // The rows stand in 작업 중, on the 에이전트 tab (mission-131).
+  patch({ screen: "app", groups, devices, tab: "agents" });
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => root.render(<App />));
