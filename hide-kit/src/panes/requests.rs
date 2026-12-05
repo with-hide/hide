@@ -73,6 +73,16 @@ impl Owner {
             .next()
     }
 
+    /// The highest number of this incarnation issued or admitted so far. A
+    /// link that takes this owner after another link numbered for it, as
+    /// every link of a node that outlives its links does, numbers after it.
+    pub fn last_request(&self) -> u64 {
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .high
+    }
+
     /// Synchronous library callers own one whole request, without a wire
     /// sender. They use the same admission and retirement state machine.
     pub fn issue(&self, pane: &str, digest: &str) -> Result<Request<'_>, String> {
