@@ -747,10 +747,14 @@ impl Runtime {
         self.desk.handle = Some(handle);
         match worker::start(platform, runtime, notifier) {
             Ok(handle) => {
-                // Desk switched off looks at no agent (D-76).
+                // Desk switched off looks at no agent (D-76). On, as it is
+                // by default, its start asks Hide AI to read nothing: the
+                // agents' sign-ins are read when a screen shows the lists or
+                // the operator switches Hide Bot on, so a start runs no
+                // agent's program for Hide Bot (PRD external-connections
+                // B44, letter-58854).
                 if self.desk.stored.settings.enabled {
                     let _ = handle.orders.send(self.desk_check(false));
-                    self.ask_ai_catalog_read();
                 }
                 self.desk.worker = Some(handle);
             }
