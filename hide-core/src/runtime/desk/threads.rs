@@ -418,6 +418,14 @@ impl Threads {
     /// Takes a pass's read of what each thread's sessions do; a thread whose
     /// read moved moves its `rev`, so a window holding it reads its tabs
     /// again (review S2). Whether any moved.
+    /// What thread `thread`'s sessions do, as a pass reads it.
+    #[cfg(test)]
+    pub(super) fn test_spawned(&mut self, thread: u64, facts: SpawnedFacts) {
+        let mut read = self.spawned.clone();
+        read.insert(thread, facts);
+        self.read_spawned(read);
+    }
+
     fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
         if read == self.spawned {
             return false;

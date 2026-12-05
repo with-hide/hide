@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::super::Runtime;
 use super::DeskPosts;
-use super::threads::desk_thread_state;
+use super::threads::{Facts, desk_thread_state};
 use crate::access::{APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, IN_FLIGHT};
 use crate::model::{
     DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadCall, DeskThreadOpener, DeskThreadSend,
@@ -123,13 +123,20 @@ impl Runtime {
             return Some(DeskWaitEnd::Question);
         }
         // A newer reply ends it whenever no turn of the thread is under way
-        // or waiting for its seat: a reply Hide AI reads as a question, or
-        // a session the thread started that asks, is still the answer the
-        // wait was for (B8).
+        // and none of its messages waits for the seat, read off the facts
+        // themselves and not off the state, which puts a question first: a
+        // reply Hide AI reads as a question, or a session the thread
+        // started that asks, is still the answer the wait was for (B8,
+        // review round 1 S1).
         let newer = line
             .last_reply
             .is_some_and(|reply| after.is_none_or(|after| reply > after));
-        match desk_thread_state(line, &facts) {
+        let moving = Facts {
+            asks: false,
+            spawned_asking: false,
+            ..facts
+        };
+        match desk_thread_state(line, &moving) {
             DeskThreadState::Stopped => Some(DeskWaitEnd::Stopped),
             DeskThreadState::Thinking | DeskThreadState::Waiting => None,
             DeskThreadState::Asking | DeskThreadState::Working | DeskThreadState::Done => {
@@ -525,6 +532,57 @@ mod tests {
             Some(DeskWaitEnd::Replied)
         );
         assert_eq!(runtime.desk_wait_end(1, Some(40)), None);
+    }
+
+    /// B8, review round 1 S1: while the thread's turn runs, or a message
+    /// waits in its line, a session the thread started that asks does not
+    /// end the wait on a reply newer than what it read; the reply to the
+    /// last message does.
+    #[test]
+    fn a_wait_goes_on_while_its_thread_works_though_a_session_it_started_asks() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let tool = bot_connection(&mut bot.runtime, "hide");
+        talk(
+            &mut bot.runtime,
+            &tool,
+            json!({"text": "go on", "thread": 1}),
+        )
+        .unwrap();
+        let (first, _) = bot.sends().pop().expect("the reply took the seat");
+        let waiting = talk(
+            &mut bot.runtime,
+            &tool,
+            json!({"text": "and this", "thread": 1}),
+        )
+        .unwrap();
+        let after = waiting["item"].as_u64().expect("its item");
+        // A session the thread started asks the operator meanwhile.
+        bot.runtime.desk.threads.test_spawned(
+            1,
+            super::super::threads::SpawnedFacts {
+                asking: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(bot.state(), crate::model::DeskThreadState::Asking);
+        // An earlier message's reply took an id past what the wait read.
+        bot.runtime.desk.threads.line_mut(1).unwrap().last_reply = Some(after + 1);
+        assert_eq!(bot.runtime.desk_wait_end(1, Some(after)), None);
+
+        ended(&mut bot.runtime, 0, first);
+        let (second, _) = bot.sends().pop().expect("the line's message went");
+        assert_eq!(bot.runtime.desk_wait_end(1, Some(after)), None);
+        bot.runtime
+            .test_seat_report(super::super::seat::SeatReport::Text {
+                tag: second,
+                text: "done".into(),
+            });
+        ended(&mut bot.runtime, 0, second);
+        assert_eq!(
+            bot.runtime.desk_wait_end(1, Some(after)),
+            Some(DeskWaitEnd::Replied)
+        );
     }
 
     /// D-31, B8: a wait ends when its thread stops, whatever it read
