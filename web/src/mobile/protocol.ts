@@ -63,6 +63,8 @@ export type PhoneAgent = {
   request_since_unix_ms?: number;
   /** Since when it waits in 다시 볼 것 or its read ask rests, which a read ask's time counts from; absent when it has none and from a Mac that predates it. */
   revisit_since_unix_ms?: number;
+  /** Where a top row's task stands in its group, one key the core writes so that keys compared as text stand rows as its 태스크 list does (`tasks::Standing::key`); the 모든 기기 list mixes two computers' rows by it. Absent on a child's row and from a Mac that predates it. */
+  standing?: string;
   /** The agent's turn, the desktop row's own: whether it works and since when, which the working line reads; absent from a Mac that predates it. */
   turn?: RowTurn;
   /** The desktop row's second line (`RowLine`), worded the same way. */
@@ -125,6 +127,8 @@ export type PhoneSleepingSession = {
   wake_available: boolean;
   checking: boolean;
   attention: boolean;
+  /** Where it stands in 쉬는 중, as an agent row's `standing` says it; absent from a Mac that predates it. */
+  standing?: string;
 };
 
 /** A top row of a group: an agent with its tree, or a sleeping conversation. */

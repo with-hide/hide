@@ -7,6 +7,7 @@ import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
 import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
 import type { Presence } from "../mobile/presence";
+import { railConversation } from "./railConversationData";
 import type { Detail } from "../mobile/store";
 
 export const PHONE_ROOM = "a".repeat(43);
@@ -242,7 +243,7 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
  * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
  * gray line and a background failure, so each leading mark's place on its first line can be looked at and measured.
  */
-export function phoneConversationDetail(language: string): Detail {
+export function phoneConversationDetail(language: string, rail = false): Detail {
   const at = Date.now() - 4 * MINUTE;
   const ko = language === "ko";
   const meta = (offset: number) => ({ hide: { at_ms: at + offset } });
@@ -257,6 +258,7 @@ export function phoneConversationDetail(language: string): Detail {
     words(6, ko ? "고쳤고 테스트도 통과했어요. PR을 열게요." : "Fixed, and the tests pass. Opening the PR now.", 9000),
   ] as PhoneThreadUpdate[];
   const base = phoneLookDetail("phone-looks");
+  if (rail) return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: railConversation(Date.now()) };
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
 }
 

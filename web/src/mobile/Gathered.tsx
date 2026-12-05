@@ -7,7 +7,7 @@
 // never holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useRef, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, Loader2Icon, PlusIcon } from "lucide-react";
 import { tileMonogram } from "../tileMonogram";
 import { DeviceTile } from "../components/device-tile";
 import { Button } from "../components/ui/button";
@@ -15,9 +15,7 @@ import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { AutomationMark } from "../components/automation-mark";
-import { StatusMark } from "../components/status-mark";
-import { AskLine, PhoneLookLine } from "./AutomationsScreen";
+import { AutomationAskBody, AutomationLookBody } from "./AutomationsScreen";
 import { BotAskRow } from "./BotsScreen";
 import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
@@ -25,10 +23,9 @@ import { computerChip, gatherGroups, hereLine, hostLine, type GatheredAsk, type 
 import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
-import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, ownMark, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
-import { setListScope, useOwnLines, usePhone } from "./store";
+import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
+import { patch, setListScope, useOwnLines, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
 export type ConnectableHost = PairedHost & { credential: string };
@@ -236,6 +233,11 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   ];
   // Only the lines of the tab's groups: each stands in the tab its group is in.
   const ownLines = allOwnLines.filter((line) => shown.includes(line.group));
+  // The 알림 tab's number is the 내 차례 this list draws, every computer's, whichever tab is on screen.
+  const needsYou = (allGathered.find((group) => group.group === "needs_you")?.count ?? 0) + ownCount(allOwnLines, "needs_you");
+  useEffect(() => {
+    patch({ gatheredNeedsYou: needsYou });
+  }, [needsYou]);
   const inGroup = <T extends { host: GatheredHost }>(items: readonly T[], kind: OwnLineKind, id: GroupId) => items.filter(({ host }) => groupsOf(host)[kind] === id);
   // Whether rows carry their computer's chip is the whole list's (`computerChip`), whichever tab is on screen.
   const chip = computerChip([
@@ -346,13 +348,8 @@ function OtherAskRow({ host, ask, computer }: OtherAsk & { computer: string | un
   return (
     <li className="relative" data-phone-gathered-ask={`${host.room}|${ask.id}`}>
       <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: ask.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, ask.id))} />
-      <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <StatusMark mark="turn" />
-        <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
-          <span className="flex min-w-0 items-center gap-xs"><AutomationMark kind={ask.once ? "once" : "repeat"} className="size-(--size-icon)" /><AskLine name={ask.name} reason={ask.reason} /></span>
-          {computer ? <DeviceTag label={computer} computer /> : null}
-        </span>
-        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+      <div className="pointer-events-none relative flex">
+        <AutomationAskBody name={ask.name} once={ask.once} reason={ask.reason} computer={computer} />
       </div>
     </li>
   );
@@ -363,14 +360,8 @@ function OtherLookRow({ host, look, group, computer }: OtherLook & { group: Grou
   return (
     <li className="relative" data-phone-gathered-look={`${host.room}|${look.id}`}>
       <RowOverlayButton aria-label={`${t("mobile.automations.open", { name: look.name })}, ${host.name}`} hover={false} className="active:bg-accent" onClick={() => openAddress(automationLink(host, look.id))} />
-      <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <StatusMark mark={ownMark(group)} />
-        <span className="flex min-w-0 flex-1 flex-col items-start gap-xs">
-          <span className="flex min-w-0 items-center gap-xs"><AutomationMark kind="once" className="size-(--size-icon)" /><span className="break-keep text-body font-medium text-foreground wrap-anywhere">{look.name}</span></span>
-          <span className="break-keep text-body wrap-anywhere"><PhoneLookLine automation={look} /></span>
-          {computer ? <DeviceTag label={computer} computer /> : null}
-        </span>
-        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+      <div className="pointer-events-none relative flex">
+        <AutomationLookBody name={look.name} group={group} automation={look} computer={computer} />
       </div>
     </li>
   );

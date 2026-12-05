@@ -8,6 +8,8 @@
 
 import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
 import { ProgressCells } from "../components/mission-tone";
+import { KindIcon } from "../components/kind-mark";
+import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { useElapsed } from "../components/elapsed";
 import { GateAheadCount } from "../components/mission-gate";
@@ -24,7 +26,7 @@ import { DeviceTag } from "./parts";
 import { missionEntries, openCount, progress, useMissionEntries } from "./missionModel";
 import type { PhoneMission } from "./protocol";
 import { SettingsButton, TabBar } from "./TabBar";
-import { ScreenHead, TwoLineRow } from "./layout";
+import { ScreenHead } from "./layout";
 import { openMission, setMissionFold, usePhone } from "./store";
 
 export function MissionsScreen() {
@@ -127,7 +129,6 @@ export function OtherMissionAskRow({ mission, computer, onOpen }: { mission: Pho
 function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission>; computer?: string; onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
   const { mission, group, lead } = entry;
-  const { done, total } = progress(mission);
   const elapsed = useElapsed(mission.stale ? null : (mission.started_at_unix_ms ?? mission.created_at_unix_ms));
   const line = rowLine(mission, lead);
   const text = entryLineText(entry, t);
@@ -137,35 +138,41 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
       aria-label={t("missionScreen.open", { title: mission.title })}
       data-phone-mission={mission.id}
       data-phone-mission-state={group}
-      className={cn("min-h-(--size-touch-target) rounded-none px-none py-md hover:bg-transparent active:bg-accent", mission.stale && "opacity-(--opacity-dimmed)")}
+      className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", mission.stale && "opacity-(--opacity-dimmed)")}
       onClick={onOpen ?? (() => openMission(mission.id))}
     >
-      <TwoLineRow
-        lead={<StatusMark mark={mark} data-phone-mission-mark={mark ?? undefined} />}
-        head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{mission.title}</span>}
-        end={elapsed}
-        line={
-          <span className="flex min-w-0 flex-1 flex-col gap-xs">
-            {/* A question wraps in full; the other lines keep to two. */}
-            {text ? <span className={cn("break-keep wrap-anywhere", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
-            {mission.nodes.length > 0 || mission.device_label || computer ? (
-              <span className="flex min-w-0 flex-wrap items-center gap-sm text-muted-foreground">
-                {/* The paired computer's letters lead the line, as on an agent's row (mission-131). */}
-                {computer ? <DeviceTag label={computer} computer /> : null}
-                {mission.nodes.length > 0 ? (
-                  <>
-                    <ProgressCells tones={missionCells(mission)} size="chip" />
-                    <span className="shrink-0 font-mono" data-phone-mission-counts={`${done}/${total}`}>{done}/{total}</span>
-                    <GateAheadCount count={gatesAhead(mission).length} />
-                  </>
-                ) : null}
-                {mission.device_label ? <DeviceTag label={mission.device_label} /> : null}
-              </span>
-            ) : null}
-          </span>
-        }
+      {/* On the desktop's row part, as its mission row (`SidebarMissionRow`): the mark and the mission's mark in the logo's place, the
+          title and time, what waits or works on line two, and on line three the computer's letters, the cells and the device. */}
+      <SessionRowBody
+        size="phone"
+        mark={<><StatusMark mark={mark} data-phone-mission-mark={mark ?? undefined} /><KindIcon kind="mission" className="size-(--size-agent-badge-compact)" /></>}
+        head={<>
+          <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{mission.title}</span>
+          {elapsed ? <span className="shrink-0 font-mono text-body text-muted-foreground">{elapsed}</span> : null}
+        </>}
+        // A question wraps in full; the other lines keep to two.
+        detail={text ? <span className={cn("min-w-0 break-keep wrap-anywhere", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
+        foot={mission.nodes.length > 0 || mission.device_label || computer ? <MissionFoot mission={mission} computer={computer} gates /> : null}
       />
     </RowButton>
+  );
+}
+
+/** A mission row's line three: the computer's letters while the list mixes computers, a cell per step with `n/m` and the gates ahead, then its SSH device. */
+function MissionFoot({ mission, computer, gates = false }: { mission: PhoneMission; computer?: string; gates?: boolean }) {
+  const { done, total } = progress(mission);
+  return (
+    <>
+      {computer ? <DeviceTag label={computer} computer /> : null}
+      {mission.nodes.length > 0 ? (
+        <>
+          <ProgressCells tones={missionCells(mission)} size="chip" />
+          <span className="shrink-0 font-mono" data-phone-mission-counts={`${done}/${total}`}>{done}/{total}</span>
+          {gates ? <GateAheadCount count={gatesAhead(mission).length} /> : null}
+        </>
+      ) : null}
+      {mission.device_label ? <DeviceTag label={mission.device_label} /> : null}
+    </>
   );
 }
 
@@ -174,34 +181,27 @@ function ClosedRow({ mission }: { mission: PhoneMission }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const closed = mission.closed_at_unix_ms;
-  const { done, total } = progress(mission);
   return (
     <RowButton
       aria-label={t("missionScreen.open", { title: mission.title })}
       data-phone-mission={mission.id}
       data-phone-mission-state="closed"
-      className="min-h-(--size-touch-target) rounded-none px-none py-md hover:bg-transparent active:bg-accent"
+      className="rounded-none px-none py-none hover:bg-transparent active:bg-accent"
       onClick={() => openMission(mission.id)}
     >
-      <TwoLineRow
-        lead={mission.status === "done"
-          ? <CheckIcon role="img" aria-label={t(STATE_PILL.done)} className="size-full text-mission-done" data-phone-mission-closed="done" />
-          : <XIcon role="img" aria-label={t(STATE_PILL.cancelled)} className="size-full text-muted-foreground" data-phone-mission-closed="cancelled" />}
-        head={<span className="min-w-0 flex-1 truncate text-title font-medium text-subtle-foreground">{mission.title}</span>}
-        end={closed != null ? formatDateTime(language, closed, { month: "numeric", day: "numeric" }) : null}
-        line={
-          mission.nodes.length > 0 || mission.device_label ? (
-            <span className="flex min-w-0 flex-wrap items-center gap-sm text-muted-foreground">
-              {mission.nodes.length > 0 ? (
-                <>
-                  <ProgressCells tones={missionCells(mission)} size="chip" />
-                  <span className="shrink-0 font-mono">{done}/{total}</span>
-                </>
-              ) : null}
-              {mission.device_label ? <DeviceTag label={mission.device_label} /> : null}
-            </span>
-          ) : null
-        }
+      <SessionRowBody
+        size="phone"
+        mark={<>
+          {mission.status === "done"
+            ? <CheckIcon role="img" aria-label={t(STATE_PILL.done)} className="size-(--size-agent-mark) text-mission-done" data-phone-mission-closed="done" />
+            : <XIcon role="img" aria-label={t(STATE_PILL.cancelled)} className="size-(--size-agent-mark) text-muted-foreground" data-phone-mission-closed="cancelled" />}
+          <KindIcon kind="mission" className="size-(--size-agent-badge-compact)" />
+        </>}
+        head={<>
+          <span className="min-w-0 flex-1 truncate text-title font-medium text-subtle-foreground">{mission.title}</span>
+          {closed != null ? <span className="shrink-0 font-mono text-body text-muted-foreground">{formatDateTime(language, closed, { month: "numeric", day: "numeric" })}</span> : null}
+        </>}
+        foot={mission.nodes.length > 0 || mission.device_label ? <MissionFoot mission={mission} /> : null}
       />
     </RowButton>
   );

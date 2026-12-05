@@ -1453,6 +1453,21 @@ fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Opt
             if let Some(at) = hide["at_ms"].as_u64() {
                 kept.insert("at_ms".to_owned(), json!(at));
             }
+            // Hide's own ring for a delegated session's end is that end, which
+            // the phone draws on the rail as the desktop does: the session's
+            // name, whether it stopped and the stop's reason word, nothing more.
+            if let (Some(name), Some(stopped)) = (
+                hide["notice"]["name"].as_str(),
+                hide["notice"]["stopped"].as_bool(),
+            ) {
+                let reason = hide["notice"]["reason"]
+                    .as_str()
+                    .map(|reason| cut(reason, NAME_CHARS));
+                kept.insert(
+                    "notice".to_owned(),
+                    json!({"name": cut(name, NAME_CHARS), "stopped": stopped, "reason": reason}),
+                );
+            }
             if !kept.is_empty() {
                 out["_meta"] = json!({"hide": kept});
             }
@@ -2609,6 +2624,9 @@ mod tests {
         "kind",
         "summary",
         "at_ms",
+        "notice",
+        "stopped",
+        "reason",
         "toolCallId",
         "title",
         "status",
@@ -3068,7 +3086,7 @@ mod tests {
             updates.push(json!({
                 "sessionUpdate": "agent_message_chunk", "messageId": format!("m{at}{}", widest(ID_CHARS * 2)),
                 "content": {"type": "text", "text": widest(MESSAGE_CHARS * 2)},
-                "_meta": {"hide": {"from": widest(NAME_CHARS * 2), "kind": widest(NAME_CHARS * 2), "summary": widest(SUMMARY_CHARS * 2), "origin": "letter", "at_ms": u64::MAX}},
+                "_meta": {"hide": {"from": widest(NAME_CHARS * 2), "kind": widest(NAME_CHARS * 2), "summary": widest(SUMMARY_CHARS * 2), "origin": "letter", "at_ms": u64::MAX, "notice": {"name": widest(NAME_CHARS * 2), "stopped": true, "reason": widest(NAME_CHARS * 2)}}},
             }));
             let letter = format!("l{at}{}", widest(ID_CHARS * 2));
             updates.push(json!({"sessionUpdate": "tool_call", "toolCallId": letter, "title": "", "kind": "execute", "status": "completed", "_meta": {"hide": {"at_ms": u64::MAX}}}));
@@ -3406,6 +3424,35 @@ mod tests {
         let letter = &fields["updates"][0]["update"];
         assert_eq!(letter["_meta"]["hide"]["origin"], "letter");
         assert_eq!(letter["_meta"]["hide"]["from"], "m110-mini-journey");
+    }
+
+    /// Hide's ring for a delegated session's end reaches the phone as that
+    /// end, which it draws on the rail as the desktop does, not as a letter
+    /// from Hide. The end is a mark added beside the letter's own, which come
+    /// as before, so an older phone that knows no end still draws the ring as
+    /// Hide's letter and `PHONE_PROTOCOL` stays.
+    #[test]
+    fn a_delegated_sessions_end_reaches_the_phone_as_its_end() {
+        let session = Session::new(&[]);
+        session.append(&[
+            session.human("🦉 Hide 진행: ✓ agent-two", 1),
+            session.human("🦉 Hide progress: ■ deploy (error) · hide inbox", 2),
+        ]);
+        let (_, page) = session.open(Form::Thread);
+        let fields = fields_of_thread(&page);
+        let notice = |at: usize| fields["updates"][at]["update"]["_meta"]["hide"]["notice"].clone();
+        assert_eq!(
+            notice(0),
+            json!({"name": "agent-two", "stopped": false, "reason": null})
+        );
+        assert_eq!(
+            notice(1),
+            json!({"name": "deploy", "stopped": true, "reason": "error"})
+        );
+        let hide = &fields["updates"][0]["update"]["_meta"]["hide"];
+        assert_eq!(hide["origin"], "letter");
+        assert_eq!(hide["from"], "Hide");
+        assert_eq!(hide["summary"], "✓ agent-two");
     }
 
     /// Where background work ended reaches a phone only when it failed, as

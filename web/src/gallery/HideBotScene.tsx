@@ -10,7 +10,7 @@ import { DeskSettingsTab } from "../components/desk/desk-settings";
 import { SidebarHeader } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
-import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
+import { SidebarDeskAskRow, SidebarDeskReadRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
@@ -69,6 +69,11 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
     ...extra,
   };
 }
+
+/** The thread whose finished reply no window has read, in 읽을 것 with the View its bot opened (mission-132 bot-reads). */
+const READ_THREAD = 4;
+const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
+const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
 
 /** The room's posts: one of each state the list draws, a question and a reply no window has read (mockup U1), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
 function rows(now: number): DeskThreadRow[] {
@@ -382,7 +387,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : list, asks);
     const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
-      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
+      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: state === "needs-you" ? [READ_FILE] : [] } }, deskLive: null,
       agents: sessions?.agents ?? [],
       rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
@@ -404,6 +409,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         {[...asks].sort((a, b) => a.since_unix_ms - b.since_unix_ms).map((ask) => <SidebarDeskAskRow key={ask.thread} ask={{ ...ask, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
         {/* A line the operator read, resting in 쉬는 중: its turn mark dimmed and its line grey. */}
         {asks[0] ? <SidebarDeskAskRow key="rest" ask={{ ...asks[0], thread: -1, device_id: "local" }} rest inset="var(--spacing-md)" actions={actions} /> : null}
+        {/* A finished reply no window has read, its line to read with the View its bot opened (mission-132 bot-reads). */}
+        <SidebarDeskReadRow read={{ thread: READ_THREAD, row: readRow(now), since_unix_ms: now - 12 * MINUTE, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />
       </ul>
     </aside>
   ) : state === "settings" ? (

@@ -181,6 +181,11 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
     if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed, omitted === 0);
   }, [groups, connected, listed, omitted]);
   const dim = unreachable && !connected;
+  // The 알림 tab's number follows the list shown: one computer's list hands it back to that computer's own count.
+  const gatheredView = Boolean(computers && activeRoom && scope === "all");
+  useEffect(() => {
+    if (!gatheredView) patch({ gatheredNeedsYou: null });
+  }, [gatheredView]);
   return (
     <main className="flex min-h-full flex-col">
       {/* The computer's name is the screen's title (Doop 01); on the hosted phone it opens the device sheet. */}

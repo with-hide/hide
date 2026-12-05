@@ -23,7 +23,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{self, EndReason, Identity, PaneRecord, Phase, RECORD_FORMAT};
+use hide_holder_protocol::record::{
+    self, EndReason, Identity, Liveness, PaneRecord, Phase, RECORD_FORMAT,
+};
 use hide_holder_protocol::{Answer, Size};
 use hide_kit::layout;
 use hide_kit::panes::{StartRequest, Started};
@@ -456,7 +458,7 @@ impl Drop for Folder {
                 continue;
             };
             if let Some(holder) = record.holder
-                && holder.runs()
+                && holder.judge() == Liveness::Runs
             {
                 let _ = hide_platform::process::kill_tree(holder.pid);
             }
@@ -571,7 +573,7 @@ fn a_started_pane_shows_its_first_full_screen_takes_input_and_converges() {
         .unwrap();
     assert_eq!(ended.phase, Phase::Ended);
     assert_eq!(ended.end.map(|end| end.reason), Some(EndReason::Terminated));
-    assert!(!holder.runs());
+    assert!(holder.judge() == Liveness::Gone);
 }
 
 /// The saved layout, or a newly drawn pane, can attach before its holder's
@@ -880,7 +882,9 @@ fn cancelled_dead_holders_stay_closed_on_the_next_owner() {
         let mut abandoned = folder.record(pane);
         let holder = abandoned.holder.unwrap();
         hide_platform::process::kill_tree(holder.pid).unwrap();
-        wait_until("the test holder to exit", || !holder.runs());
+        wait_until("the test holder to exit", || {
+            holder.judge() == Liveness::Gone
+        });
         // Model the durable record left when its final write never arrives.
         abandoned.phase = phase;
         abandoned.end = (phase == Phase::Ended).then(|| {
@@ -1177,7 +1181,7 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
         assert!(!next.screens.drew(pane), "{pane} past the cap was attached");
         let (holder, _) = before[pane];
         assert!(
-            holder.unwrap().runs(),
+            holder.unwrap().judge() == Liveness::Runs,
             "{pane} past the cap stopped running"
         );
     }
@@ -1188,7 +1192,7 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
             before[pane],
             "{pane}'s holder or program changed"
         );
-        assert!(record.holder.unwrap().runs());
+        assert!(record.holder.unwrap().judge() == Liveness::Runs);
     }
     println!(
         "{} panes: started and attached in {:?}, found again and 64 drawn in {:?}",
@@ -1203,7 +1207,7 @@ struct EndsHolder(Identity);
 
 impl Drop for EndsHolder {
     fn drop(&mut self) {
-        if self.0.runs() {
+        if self.0.judge() == Liveness::Runs {
             let _ = hide_platform::process::kill_tree(self.0.pid);
         }
     }
@@ -1232,12 +1236,14 @@ fn a_holder_whose_record_was_deleted_runs_on_until_its_shell_ends() {
         "the next node knows nothing of the pane: {recovered:?}"
     );
     assert!(
-        holder.0.runs(),
+        holder.0.judge() == Liveness::Runs,
         "the next node ended a holder it holds no record of"
     );
 
     hide_platform::process::kill_tree(program.pid).unwrap();
-    wait_until("the holder to end with its shell", || !holder.0.runs());
+    wait_until("the holder to end with its shell", || {
+        holder.0.judge() == Liveness::Gone
+    });
 }
 
 /// B9: a bad first message leaves the node's connection alone; a second

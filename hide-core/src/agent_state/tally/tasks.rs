@@ -115,6 +115,51 @@ impl<'a> Standing<'a> {
             _ => other.recency.cmp(&self.recency),
         })
     }
+
+    /// The standing as one key that sorts the way `order` does, for a list
+    /// that mixes the rows of computers each of whose cores stood its own
+    /// (the phone's 모든 기기 list, mission-131): it compares two keys as
+    /// text and needs no rule of its own. The state's place, then per state
+    /// the time it stands by and the recency, a later one written inverted
+    /// so that it sorts first, and an unknown time placed as `order` places
+    /// it. `recency` is digits (`SidebarAgentSnapshot::last_activity`).
+    pub fn key(&self) -> String {
+        let place = self.state as u8;
+        let part = match self.state {
+            TaskState::NeedsYou => match self.since {
+                Some(since) => format!("0{}", later_first(&format!("{since:020}"))),
+                None => "1".to_owned(),
+            },
+            TaskState::Revisit => match self.since {
+                Some(since) => format!("1{since:020}"),
+                None => "0".to_owned(),
+            },
+            TaskState::Resting => {
+                let since = match self.since {
+                    Some(since) => format!("0{}", later_first(&format!("{since:020}"))),
+                    None => "1".to_owned(),
+                };
+                format!("{since}|{}", later_first(&self.recency))
+            }
+            _ => later_first(&self.recency),
+        };
+        format!("{place:02}|{part}")
+    }
+}
+
+/// Digits written so that the later of two sorts first as text: each digit
+/// turned around (`0` ↔ `9`), and an end mark above every digit, so a key
+/// that is a prefix of a longer one, the earlier as written, sorts after it.
+fn later_first(digits: &str) -> String {
+    let mut out: String = digits
+        .chars()
+        .map(|c| match c.to_digit(10) {
+            Some(d) => char::from_digit(9 - d, 10).expect("a digit turned around is a digit"),
+            None => c,
+        })
+        .collect();
+    out.push('~');
+    out
 }
 
 /// The time a task stands by in its group (B9): in 내 차례 when its ask
@@ -537,5 +582,58 @@ fn state(root: &Place<'_>, stage: Option<u8>, rows: &[&Place<'_>]) -> TaskState 
         TaskState::Cleanup
     } else {
         TaskState::Resting
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Standing, TaskState};
+    use std::borrow::Cow;
+
+    /// Every standing of a spread of states, times and recencies, sorted by
+    /// its key, lies in the order `order` gives: a mixed list sorted by the
+    /// keys alone stands its rows as each core's own list does.
+    #[test]
+    fn standing_keys_sort_as_standings_order() {
+        let states = [
+            TaskState::NeedsYou,
+            TaskState::Blocked,
+            TaskState::Working,
+            TaskState::Waiting,
+            TaskState::Done,
+            TaskState::Revisit,
+            TaskState::Resting,
+            TaskState::Cleanup,
+        ];
+        let times = [
+            None,
+            Some(5),
+            Some(1_796_000_000_000),
+            Some(1_796_000_000_001),
+        ];
+        let recencies = [
+            "",
+            "0000000042",
+            "1796000000000",
+            "1796000000001",
+            "17960000000001",
+        ];
+        let mut all = Vec::new();
+        for state in states {
+            for since in times {
+                for recency in recencies {
+                    all.push(Standing::new(state, since, Cow::Borrowed(recency)));
+                }
+            }
+        }
+        for left in &all {
+            for right in &all {
+                assert_eq!(
+                    left.key().cmp(&right.key()),
+                    left.order(right),
+                    "{left:?} against {right:?}"
+                );
+            }
+        }
     }
 }

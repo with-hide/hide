@@ -2160,6 +2160,12 @@ pub struct DeskThreadsSection {
     /// list's 쉬는 중 (a question Hide AI read, the thread's own or a
     /// session's), oldest first, until answered or the thread's next turn.
     pub resting: Vec<DeskThreadAsk>,
+    /// The threads that hold a finished reply no window has read, each a
+    /// line to read as a session's finished turn is, the thread being a
+    /// session whose parent is its bot (mission-132 bot-reads): unread,
+    /// asking nothing and at rest, by when that reply came, oldest first;
+    /// the scope's `desk_reads` counts them.
+    pub reads: Vec<u64>,
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
     pub unreadable: bool,

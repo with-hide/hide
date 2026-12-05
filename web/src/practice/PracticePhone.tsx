@@ -1,11 +1,12 @@
 // The phone a chapter about the phone puts beside the screen: one agent's
 // conversation as the phone draws it, from the phone's own parts
-// (`MessageItem`, `ActivityLine`, `AskCardView`, and for a reply's files
+// (`PhoneMessages`, `ActivityLine`, `AskCardView`, and for a reply's files
 // `ComposerFiles`, `SentFiles` and the reply bar), standing at the window's
 // foot like a phone held beside the computer. Its presses go to the world as
 // the computer would take them (`world.ts`, `PracticePhoneScreen`); nothing
 // leaves the page, and there is no relay or phone behind it.
 
+import { useMemo } from "react";
 import { agentProductName } from "../agentAdapters";
 import { AgentLogo } from "../components/agent-logo";
 import { useElapsed } from "../components/elapsed";
@@ -13,12 +14,13 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { AskCardView } from "../mobile/AskCard";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "../mobile/Attachments";
 import { ActivityLine, Composer } from "../mobile/layout";
-import { MessageItem } from "../mobile/messages";
+import { PhoneMessages } from "../mobile/messages";
 import type { CoreEvent, PracticePhoneScreen } from "./world";
 
 export function PracticePhone({ screen, send }: { screen: PracticePhoneScreen; send: (event: CoreEvent) => void }) {
   const { t } = useInterfaceTranslation();
   const waited = useElapsed(screen.ask?.since_ms ?? null);
+  const said = useMemo(() => screen.said.map((one, index) => ({ id: index + 1, who: one.who, text: one.text, truncated: false, at_ms: 0 })), [screen.said]);
   return (
     <aside
       aria-label={t("practice.phone")}
@@ -31,11 +33,7 @@ export function PracticePhone({ screen, send }: { screen: PracticePhoneScreen; s
         <span className="rounded-full bg-secondary px-sm text-caption">{t("mobile.tab.conversation")}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-lg py-md">
-        <ol aria-label={t("mobile.tab.conversation")} className="flex flex-col gap-md">
-          {screen.said.map((said, index) => (
-            <MessageItem key={index} message={{ id: index, who: said.who, text: said.text, truncated: false, at_ms: 0 }} timed={false} files={screen.attached?.[index]} />
-          ))}
-        </ol>
+        <PhoneMessages className="-mx-lg" messages={said} agent={screen.kind} files={said.map((_, index) => screen.attached?.[index])} />
         {screen.running !== null ? <ActivityLine word={t("mobile.runningCommand")} since={screen.running} clock /> : null}
         {screen.ask ? (
           <AskCardView
