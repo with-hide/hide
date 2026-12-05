@@ -7,8 +7,8 @@ import { peerRows } from "./guestWork";
 import { missionEntry, turnCount } from "./missionList";
 import { turnItems } from "./missions";
 import { missionEntries } from "./mobile/missionModel";
-import { asksOf, looksOf } from "./mobile/gather";
-import { needsYouTotal, withOwnFrame, type OwnGroups as PhoneOwnGroups, type OwnKnown, type PhoneAutomation, type PhoneMission, type ServerFrame } from "./mobile/protocol";
+import { asksOf, botAsksOf, looksOf, missionAsksOf } from "./mobile/gather";
+import { needsYouTotal, withOwnFrame, type OwnGroups as PhoneOwnGroups, type OwnKnown, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type ServerFrame } from "./mobile/protocol";
 import { agentsBadge, ownLines } from "./mobile/store";
 import { automationRests, deskRests, ownAskGroup } from "./ownAsks";
 import type { AgentGroup as PhoneAgentGroup } from "./mobile/protocol";
@@ -39,7 +39,7 @@ type World = {
   /** Hide Bot's group of thread tabs in the checkout, by thread. */
   threadTabs?: number[];
   peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[] };
-  phone?: { groups?: { group: string; count: number }[]; missions?: Mission[]; missionAsks?: string[]; automationAsks?: string[]; automationLooks?: string[]; asksOmitted?: number; deskAsks?: string[] };
+  phone?: { groups?: { group: string; count: number }[]; missions?: Mission[]; missionAsks?: string[]; automationAsks?: string[]; automationLooks?: string[]; asksOmitted?: number; botAsks?: PhoneBotAsk[] };
 };
 
 /** What the screens of one kind's item are derived from: the item's family, which says the surfaces a screen derives for it. */
@@ -65,6 +65,9 @@ function threadRow(mark: string, extra: Record<string, unknown> = {}) {
   return { number: 1, bot: "hide", title: "thread", state: "done", mark, mark_read: false, unread: false, ...extra };
 }
 
+/** The bots a computer's bots frame lists: Hide Bot alone. */
+const PHONE_BOTS = [{ id: "hide", name: "Hide Bot", default: true }] as unknown as PhoneBot[];
+
 const asking = { id: "ask-1", thread: 1, bot: "hide", title: "thread", since_unix_ms: 1, ask: { kind: "bot", line: "Merge?" } };
 
 /** A mission that asks, as the core sends it: in its scope's list (unless put away), its section and the phone's frames. */
@@ -86,7 +89,7 @@ function automationWorld(item: Automation, lists: { asks?: string[]; looks?: str
 }
 
 function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean): Fixture {
-  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: 0 }, desk_asks: asks ? [1] : [] }, desk, threadTabs: [1], phone: { deskAsks: asks ? ["ask-1"] : [] } } };
+  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: 0 }, desk_asks: asks ? [1] : [] }, desk, threadTabs: [1], phone: { botAsks: asks ? [asking as unknown as PhoneBotAsk] : [] } } };
 }
 
 function agentWorld(group: "needs_you" | "done" | "working" | "seen"): Fixture {
@@ -97,6 +100,8 @@ function agentWorld(group: "needs_you" | "done" | "working" | "seen"): Fixture {
 /** One item of each kind as the core sends it today; a kind the table names and this does not fails below. */
 const FIXTURES: Record<string, () => Fixture> = {
   agent_turn: () => agentWorld("needs_you"),
+  // A connected device's pane: the core counts it on that device's scope, which the screens read as this Mac's.
+  device_agent_turn: () => agentWorld("needs_you"),
   agent_done: () => agentWorld("done"),
   agent_working: () => agentWorld("working"),
   agent_resting: () => agentWorld("seen"),
@@ -155,7 +160,7 @@ function phoneKnown(world: World): OwnKnown {
   const frames = [
     { type: "missions", asks: phone.missionAsks ?? [], asks_omitted: 0 },
     { type: "automations", asks: phone.automationAsks ?? [], looks: phone.automationLooks ?? [], asks_omitted: phone.asksOmitted ?? 0, looks_omitted: 0 },
-    { type: "bots", asks: (phone.deskAsks ?? []).map((id) => ({ id })) },
+    { type: "bots", asks: phone.botAsks ?? [] },
   ] as unknown as ServerFrame[];
   return frames.reduce(withOwnFrame, {} as OwnKnown);
 }
@@ -193,12 +198,12 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
     cells.phone = groupOf([
       ...asksOf(phoneAutomations, phone.automationAsks ?? []).map(() => OWN.automation_asks),
       ...looksOf(phoneAutomations, phone.automationLooks ?? []).map(() => OWN.automation_looks),
-      ...(phone.missionAsks ?? []).map(() => OWN.mission_asks),
-      ...(phone.deskAsks ?? []).map(() => OWN.desk_asks),
+      ...missionAsksOf((phone.missions ?? []) as never, phone.missionAsks ?? []).map(() => OWN.mission_asks),
+      ...botAsksOf(PHONE_BOTS, phone.botAsks ?? []).map(() => OWN.desk_asks),
     ]);
   }
   const groups = (phone.groups ?? []) as unknown as PhoneAgentGroup[];
-  const lines = ownLines(OWN as PhoneOwnGroups, { desk_asks: phone.deskAsks?.length ?? 0, automation_asks: phone.automationAsks?.length ?? 0, mission_asks: phone.missionAsks?.length ?? 0, automation_looks: phone.automationLooks?.length ?? 0 });
+  const lines = ownLines(OWN as PhoneOwnGroups, { desk_asks: phone.botAsks?.length ?? 0, automation_asks: phone.automationAsks?.length ?? 0, mission_asks: phone.missionAsks?.length ?? 0, automation_looks: phone.automationLooks?.length ?? 0 });
   cells.phone_tab = agentsBadge(groups, lines) > 0 ? "counted" : null;
   cells.app_badge = (needsYouTotal(groups, phoneKnown(world), OWN as PhoneOwnGroups) ?? 0) > 0 ? "counted" : null;
   return cells;
@@ -247,7 +252,8 @@ describe("the notice table on the screens (mission-132)", () => {
     expect(screenGaps.filter((gap) => !checked.has(gap))).toEqual([]);
   });
 
-  it("knows every surface the table names", () => {
-    expect(contract.surfaces.map((row) => row.surface)).toEqual(["sidebar", "tasks", "row_mark", "bot_tile", "automation_count", "missions", "phone", "phone_tab", "push", "app_badge", "device_tile"]);
+  it("reads only surfaces the table names", () => {
+    const surfaces = contract.surfaces.map((row) => row.surface);
+    expect(Object.values(SURFACES).flat().filter((surface) => !surfaces.includes(surface))).toEqual([]);
   });
 });

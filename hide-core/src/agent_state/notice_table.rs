@@ -65,6 +65,7 @@ listed! {
     NoticeKind {
         AgentTurn = "agent_turn", "An agent session waits on the operator: a question, an approval or a block";
         AgentDone = "agent_done", "An agent session finished a turn not read yet";
+        DeviceAgentTurn = "device_agent_turn", "An agent session on a connected device waits on the operator";
         AgentWorking = "agent_working", "An agent session at work";
         AgentResting = "agent_resting", "An agent session read and resting";
         MissionAsk = "mission_ask", "An open mission asks the operator";
@@ -177,11 +178,26 @@ const WORKING: Option<Place> = Some(Place::WORKING);
 const SEEN: Option<Place> = Some(Place::SEEN);
 const COUNTED: Option<Place> = Some(Place::Counted);
 
-/// Where `kind` shows, the one place it is decided.
+/// Where `kind` shows, written once: the core's lists and the screens still
+/// decide it, and the tests hold each of them to this row.
 pub fn row(kind: NoticeKind) -> Row {
     use NoticeKind::*;
     match kind {
         AgentTurn => Row {
+            sidebar: NEEDS_YOU,
+            tasks: NEEDS_YOU,
+            row_mark: NEEDS_YOU,
+            bot_tile: None,
+            automation_count: None,
+            missions: None,
+            phone: NEEDS_YOU,
+            phone_tab: COUNTED,
+            push: COUNTED,
+            app_badge: COUNTED,
+            device_tile: NEEDS_YOU,
+        },
+        // A pane of a connected device is the same as one of this machine.
+        DeviceAgentTurn => Row {
             sidebar: NEEDS_YOU,
             tasks: NEEDS_YOU,
             row_mark: NEEDS_YOU,
@@ -567,7 +583,7 @@ const FINISHED_MISSION: &str =
     "The Missions screen keeps open missions only (web/src/missions.ts turnItems).";
 const PUT_AWAY: &str = "Only the core's 내 차례 list skips a put-away mission; the Missions screen regroups by its asks (web/src/missionList.ts missionEntry).";
 const PEER_LINES: &str = "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
-const PHONE_PAUSE: &str = "While its frame still names it, the phone lists and counts an automation the operator paused, which the desktop drops (web/src/mobile/gather.ts asksOf).";
+const PHONE_PAUSE: &str = "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks).";
 const BOT_OFF: &str = "The core's resting list, a thread's mark and a bot's turn are not gated on Hide Bot being on, and the screen draws them (web/src/ownAsks.ts deskRests, web/src/threadTabs.ts botGroupTurn).";
 
 /// The cells no surface keeps yet. Strike one when its surface is moved
@@ -701,38 +717,50 @@ mod tests {
         );
     }
 
-    /// The gaps of the notice map of 2026-12-05. A gap that closes is struck
-    /// from `KNOWN_GAPS` and from here; one that is not here fails.
-    const PINNED: &[(u8, NoticeKind, Surface)] = {
+    /// The gaps of the notice map of 2026-12-05, each with what it shows
+    /// today. A gap that closes is struck from `KNOWN_GAPS` and from here in
+    /// the same change; a gap here and not there, one there and not here, or
+    /// one whose value moved fails.
+    const PINNED: &[(u8, NoticeKind, Surface, Option<Place>)] = {
         use NoticeKind::*;
         use Surface::*;
         &[
-            (2, FinishedMissionAsk, Missions),
-            (2, FinishedMissionAsk, RowMark),
-            (3, PutAwayMissionAsk, Missions),
-            (3, PutAwayMissionAsk, RowMark),
-            (4, PeerOwnLine, Sidebar),
-            (4, PeerOwnLine, Tasks),
-            (4, PeerOwnLine, DeviceTile),
-            (5, BotThreadAsksWhileOff, RowMark),
-            (5, BotThreadAsksWhileOff, BotTile),
-            (5, BotThreadReadWhileOff, Tasks),
-            (6, BotThreadReadQuestion, Phone),
-            (7, AutomationPausedByOperator, Phone),
-            (7, AutomationPausedByOperator, PhoneTab),
-            (7, AutomationPausedByOperator, AppBadge),
-            (8, AutomationPastPhoneFrame, PhoneTab),
+            (2, FinishedMissionAsk, Missions, None),
+            (2, FinishedMissionAsk, RowMark, None),
+            (3, PutAwayMissionAsk, Missions, NEEDS_YOU),
+            (3, PutAwayMissionAsk, RowMark, NEEDS_YOU),
+            (4, PeerOwnLine, Sidebar, None),
+            (4, PeerOwnLine, Tasks, None),
+            (4, PeerOwnLine, DeviceTile, None),
+            (5, BotThreadAsksWhileOff, RowMark, NEEDS_YOU),
+            (5, BotThreadAsksWhileOff, BotTile, NEEDS_YOU),
+            (5, BotThreadReadWhileOff, Tasks, SEEN),
+            (6, BotThreadReadQuestion, Phone, None),
+            (7, AutomationPausedByOperator, Phone, NEEDS_YOU),
+            (7, AutomationPausedByOperator, PhoneTab, COUNTED),
+            (7, AutomationPausedByOperator, AppBadge, COUNTED),
+            (8, AutomationPastPhoneFrame, PhoneTab, None),
         ]
     };
 
     #[test]
     fn the_known_gaps_only_shrink() {
-        for gap in KNOWN_GAPS {
+        let known: Vec<_> = KNOWN_GAPS
+            .iter()
+            .map(|gap| (gap.number, gap.kind, gap.surface, gap.today))
+            .collect();
+        for gap in &known {
             assert!(
-                PINNED.contains(&(gap.number, gap.kind, gap.surface)),
+                PINNED.contains(gap),
                 "{gap:?} is a new gap: give {} its row on {} instead",
-                gap.kind.wire(),
-                gap.surface.wire()
+                gap.1.wire(),
+                gap.2.wire()
+            );
+        }
+        for gap in PINNED {
+            assert!(
+                known.contains(gap),
+                "{gap:?} was struck from KNOWN_GAPS: strike it here too"
             );
         }
     }

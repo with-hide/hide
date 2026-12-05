@@ -14,6 +14,7 @@ use crate::agent_state::notice_table::{self, Decider, NoticeKind, Place, Surface
 use crate::agent_state::phone::{PhoneAutomations, PhoneBots, PhoneMissions, Projection};
 use crate::agent_state::push::{OwnAsks, TurnList};
 use crate::agent_state::sessions::Revisit;
+use crate::agent_state::tally::scope::OwnGroups;
 use crate::agent_state::tally::tasks::TaskGroup;
 use crate::agent_state::{AgentGroup, RowMark};
 use serde_json::{Value, json};
@@ -38,11 +39,6 @@ const SCREEN_DERIVED: &[(NoticeKind, Surface)] = &[
     // S2: `botTiles` reads the thread rows' states.
     (NoticeKind::BotThreadWorking, Surface::BotTile),
 ];
-
-/// The cells no fixture here can build an item for: a thread's turn in
-/// progress is Hide Bot's worker's, which a runtime test does not run. The
-/// web test reads the screen's side of them.
-const UNBUILT: &[(NoticeKind, Surface)] = &[(NoticeKind::BotThreadWorking, Surface::RowMark)];
 
 fn group(name: &str) -> Option<Place> {
     match name {
@@ -75,8 +71,8 @@ fn mark(mark: RowMark, read: bool, unread: bool) -> Option<Place> {
         RowMark::Turn => Some(Place::NEEDS_YOU),
         RowMark::Going | RowMark::Waiting => Some(Place::WORKING),
         RowMark::Done | RowMark::Unread | RowMark::Look => Some(Place::DONE),
-        _ if unread => Some(Place::DONE),
-        _ => Some(Place::SEEN),
+        RowMark::Quiet | RowMark::Unknown | RowMark::Asleep if unread => Some(Place::DONE),
+        RowMark::Quiet | RowMark::Unknown | RowMark::Asleep => Some(Place::SEEN),
     }
 }
 
@@ -179,7 +175,15 @@ fn counts(runtime: &Runtime) -> Cells {
 /// Where the core's lists put `item` in a settled `runtime`.
 fn observe(runtime: &Runtime, item: &Item) -> Cells {
     let scope = &runtime.snapshot.navigator.agent_scope;
-    let own = &scope.own_groups;
+    // Each kind of own line the scope lists, by the group it stands in: a new
+    // kind of own line does not compile here until it has a kind, a row and
+    // a fixture.
+    let OwnGroups {
+        mission_asks: mission_group,
+        automation_asks: ask_group,
+        automation_looks: look_group,
+        desk_asks: desk_group,
+    } = scope.own_groups;
     let phone = projection(runtime);
     let list = turn_list(runtime);
     let rung = |id: &str| list.rows().any(|row| row.notice.key.pane_id == id);
@@ -216,6 +220,15 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 .navigator
                 .agents
                 .iter()
+                .chain(
+                    runtime
+                        .snapshot
+                        .status
+                        .remote
+                        .iter()
+                        .filter_map(|remote| remote.session.as_ref())
+                        .flat_map(|session| &session.agents),
+                )
                 .find(|row| row.pane_id == *pane)
                 .expect("the fixture's row");
             cells.insert(
@@ -231,7 +244,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
         }
         Item::Mission(id) => {
             let asks = scope.mission_asks.iter().any(|ask| ask == id);
-            let line = if asks { place(own.mission_asks) } else { None };
+            let line = if asks { place(mission_group) } else { None };
             cells.insert(Surface::Sidebar, line);
             cells.insert(Surface::Tasks, line);
             let frame = PhoneMissions::project(&rest(runtime), &local(runtime), &phone);
@@ -248,9 +261,9 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
         }
         Item::Automation(id) => {
             let line = if scope.automation_asks.iter().any(|ask| ask == id) {
-                place(own.automation_asks)
+                place(ask_group)
             } else if scope.automation_looks.iter().any(|look| look == id) {
-                place(own.automation_looks)
+                place(look_group)
             } else {
                 None
             };
@@ -274,7 +287,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
         Item::Thread(number) => {
             let section = threads.expect("Hide Bot's threads");
             let line = if scope.desk_asks.contains(number) {
-                place(own.desk_asks)
+                place(desk_group)
             } else {
                 None
             };
@@ -304,7 +317,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::RowMark, mark(row.mark, row.mark_read, row.unread));
             let phone_bots = bots(runtime);
             let ask = phone_bots.asks.iter().find(|ask| ask.thread == *number);
-            cells.insert(Surface::Phone, ask.and(place(AgentGroup::NeedsYou)));
+            cells.insert(Surface::Phone, ask.and(place(desk_group)));
             cells.insert(Surface::Push, counted(ask.is_some_and(|ask| rung(&ask.id))));
         }
     }
@@ -359,6 +372,58 @@ fn agent_turn() -> Cells {
         row.state.request_since = Some(30);
     });
     observe(&runtime, &Item::Agent("item"))
+}
+
+/// The same turn on a connected device, as `phone_task_list.rs` places one.
+fn device_agent_turn() -> Cells {
+    let away = "remote:mini:pane:p1";
+    let mut runtime = runtime();
+    let mut device = crate::workspace::local_device(&crate::node::test_node(), None, None);
+    device.id = "mini".into();
+    device.label = Some("mini".into());
+    device.kind = "remote".into();
+    runtime.snapshot.navigator.devices.push(device);
+    let mut rows = project_agents(
+        serde_json::from_value(json!({"agents": [
+            {"pane_id": away, "agent": "claude", "agent_status": "idle", "state_change_seq": 1}
+        ]}))
+        .unwrap(),
+    )
+    .agents;
+    rows[0].last_activity = "1".into();
+    stand(&mut rows[0], "needs_you", "question", "stopped");
+    rows[0].state.request_since = Some(30);
+    rows[0].mark = RowMark::of(&rows[0]);
+    let mut project = workspace(
+        "docs",
+        "docs",
+        "/docs",
+        vec![checkout("docs", "main", "/docs", Some(pane(away, "/docs")))],
+    );
+    project.device_id = "mini".into();
+    runtime.snapshot.status.remote = vec![RemoteStatusSnapshot {
+        target_id: "mini".into(),
+        state: "connected".into(),
+        unreachable_since_unix_ms: None,
+        message: None,
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: Some(RemoteSessionSnapshot {
+            workspaces: vec![project],
+            agents: rows,
+            active_tab_ids: Default::default(),
+            focused_workspace_id: None,
+            focused_checkout_id: None,
+            focused_tab_id: None,
+            focused_pane_id: None,
+            pane_layouts: Vec::new(),
+            pane_hook_tokens: Default::default(),
+            issue_tokens: Default::default(),
+            issue_links: Default::default(),
+        }),
+    }];
+    assert!(runtime.refresh_agent_scopes());
+    observe(&runtime, &Item::Agent(away))
 }
 
 fn agent_done() -> Cells {
@@ -636,8 +701,10 @@ fn bot_thread_read_question() -> Cells {
     })
 }
 
+/// A post waits in the thread for Hide Bot's seat: its work in progress,
+/// short of a seat's turn, which a runtime test does not run.
 fn bot_thread_working() -> Cells {
-    thread(|_, _| {})
+    thread(|runtime, thread| runtime.test_thread_waits(thread))
 }
 
 fn bot_thread_asks_while_off() -> Cells {
@@ -661,7 +728,7 @@ fn bot_thread_read_while_off() -> Cells {
 /// own list (`peer_work::told`), this machine takes it as hided hands it on
 /// (`peer_machines`, then `peer_work`), and `sender` rings for its own
 /// lines, which go to the computer in use.
-fn peer(sender: &Runtime) -> Cells {
+fn peer(sender: &Runtime, id: &str) -> Cells {
     let told = crate::peer_work::told(&projection(sender));
     // A connection id as a peer's key spells one.
     let key = "ab".repeat(32);
@@ -721,7 +788,10 @@ fn peer(sender: &Runtime) -> Cells {
             .next()
             .and(Some(Place::NEEDS_YOU)),
     );
-    cells.insert(Surface::Push, counted(!turn_list(sender).is_empty()));
+    let rung = turn_list(sender)
+        .rows()
+        .any(|row| row.notice.key.pane_id == id);
+    cells.insert(Surface::Push, counted(rung));
     cells
 }
 
@@ -730,11 +800,11 @@ fn peer_agent_turn() -> Cells {
         stand(row, "needs_you", "question", "stopped");
         row.state.request_since = Some(30);
     });
-    peer(&sender)
+    peer(&sender, "item")
 }
 
 fn peer_own_line() -> Cells {
-    mission(|_| {}, peer)
+    mission(|_| {}, |sender| peer(sender, "mission-1"))
 }
 
 /// Where the core puts one item of `kind`: the one fixture per kind, which
@@ -744,6 +814,7 @@ fn observed(kind: NoticeKind) -> Cells {
     match kind {
         AgentTurn => agent_turn(),
         AgentDone => agent_done(),
+        DeviceAgentTurn => device_agent_turn(),
         AgentWorking => agent_working(),
         AgentResting => agent_resting(),
         MissionAsk => mission_ask(),
@@ -780,7 +851,7 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
     for &kind in NoticeKind::ALL {
         let row = notice_table::row(kind);
         for (surface, shows) in observed(kind) {
-            if SCREEN_DERIVED.contains(&(kind, surface)) || UNBUILT.contains(&(kind, surface)) {
+            if SCREEN_DERIVED.contains(&(kind, surface)) {
                 continue;
             }
             let gap = notice_table::known_gap(kind, surface);

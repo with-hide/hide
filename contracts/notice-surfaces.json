@@ -81,6 +81,23 @@
       }
     },
     {
+      "kind": "device_agent_turn",
+      "says": "An agent session on a connected device waits on the operator",
+      "shows": {
+        "sidebar": "needs_you",
+        "tasks": "needs_you",
+        "row_mark": "needs_you",
+        "bot_tile": null,
+        "automation_count": null,
+        "missions": null,
+        "phone": "needs_you",
+        "phone_tab": "counted",
+        "push": "counted",
+        "app_badge": "counted",
+        "device_tile": "needs_you"
+      }
+    },
+    {
       "kind": "agent_working",
       "says": "An agent session at work",
       "shows": {
@@ -550,7 +567,7 @@
       "surface": "phone",
       "today": "needs_you",
       "decider": "screen",
-      "reason": "While its frame still names it, the phone lists and counts an automation the operator paused, which the desktop drops (web/src/mobile/gather.ts asksOf)."
+      "reason": "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks)."
     },
     {
       "number": 7,
@@ -558,7 +575,7 @@
       "surface": "phone_tab",
       "today": "counted",
       "decider": "screen",
-      "reason": "While its frame still names it, the phone lists and counts an automation the operator paused, which the desktop drops (web/src/mobile/gather.ts asksOf)."
+      "reason": "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks)."
     },
     {
       "number": 7,
@@ -566,7 +583,7 @@
       "surface": "app_badge",
       "today": "counted",
       "decider": "screen",
-      "reason": "While its frame still names it, the phone lists and counts an automation the operator paused, which the desktop drops (web/src/mobile/gather.ts asksOf)."
+      "reason": "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks)."
     },
     {
       "number": 8,
