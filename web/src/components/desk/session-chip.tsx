@@ -6,6 +6,7 @@ import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Elapsed } from "../elapsed";
+import { StatusMark } from "../status-mark";
 import { PrMark } from "../pr-mark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -81,7 +82,10 @@ export function useSessionChipBridge(): (node: ReactNode) => ReactNode {
  * (mockup v3 section 7; B26, B49, B50, D-75, D-85): its agent's mark and its
  * name (its sidebar row's while the sidebar lists it) in the session blue,
  * the same in the composer, the chat, a thread and its history. Its state is
- * never drawn in the line: it shows only in the card. A session the sidebar
+ * drawn in the line only with `status`, where a thread's conversation names a
+ * session its bot started or a letter's other side (final.html ⑥): the status
+ * mark its sidebar row wears before its name, while the sidebar lists it;
+ * elsewhere it shows only in the card. A session the sidebar
  * no longer lists whose record Hide keeps reads as that record, its title and
  * agent, one step quieter, and still opens (feedback 2, frame K); one with no
  * record is dimmed and opens nothing (D-86). Under the pointer the name is
@@ -95,7 +99,7 @@ export function useSessionChipBridge(): (node: ReactNode) => ReactNode {
  * session's node does, whose rail mark is `새 세션`'s ＋ (option D, operator
  * 2026-12-04); `card={false}` draws the name alone, as inside another card.
  */
-export function SessionChip({ session, onPress, card: carded = true, look: drawn = "line", className }: { session: DeskSessionRef; onPress?: () => void; card?: boolean; look?: "line" | "plain" | "marked"; className?: string }) {
+export function SessionChip({ session, onPress, card: carded = true, look: drawn = "line", status = false, className }: { session: DeskSessionRef; onPress?: () => void; card?: boolean; look?: "line" | "plain" | "marked"; /** Its sidebar row's status mark before its name. */ status?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
   const source = useContext(SourceContext);
   const facts = useSessionFacts(session);
@@ -108,7 +112,10 @@ export function SessionChip({ session, onPress, card: carded = true, look: drawn
   // A listed session is called what its sidebar row calls it, an ended one what its record does, whatever name the words that named it wrote.
   const name = (known ? facts.name : null) ?? session.name;
   // The name stands on the baseline of the words around it, as the text after it does, and the mark is centred on it.
-  const lead = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={cn("self-center", drawn === "marked" && "size-(--size-icon-sm)!")} />;
+  const logo = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={cn("self-center", drawn === "marked" && "size-(--size-icon-sm)!")} />;
+  // A session no longer listed has no live state, so no mark stands for it.
+  const mark = status && facts?.listed && facts.mark !== null ? <StatusMark mark={facts.mark} className="self-center" data-desk-session-chip-mark={facts.mark} /> : null;
+  const lead = mark || logo ? <>{mark}{logo}</> : null;
   const plain = drawn !== "line";
   // The name of the session open beside Desk stays underlined, as a hovered one is (B16, frame J).
   const shown = !dimmed && source?.open != null && source.open === sessionTarget(session, facts);

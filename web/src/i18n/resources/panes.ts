@@ -5,6 +5,7 @@ import type { Catalog, Catalogs } from "../schema";
 
 export const panesEnglish = {
   "panes.conversation.show": "View conversation",
+  "panes.thread.back": "Back to thread {{name}}",
   "panes.conversation.pending": "Finding the session",
   "panes.conversation.reclaim": "View here again",
   "panes.conversation.showTerminal": "View terminal",
@@ -266,6 +267,7 @@ export const panesEnglish = {
 
 const ko = {
   "panes.conversation.show": "대화로 보기",
+  "panes.thread.back": "스레드로 돌아가기 · {{name}}",
   "panes.conversation.pending": "세션을 찾는 중",
   "panes.conversation.reclaim": "여기서 다시 보기",
   "panes.conversation.showTerminal": "터미널로 보기",
@@ -527,6 +529,7 @@ const ko = {
 
 const zhCN = {
   "panes.conversation.show": "查看对话",
+  "panes.thread.back": "回到话题 {{name}}",
   "panes.conversation.pending": "正在查找会话",
   "panes.conversation.reclaim": "在这里重新查看",
   "panes.conversation.showTerminal": "查看终端",
@@ -788,6 +791,7 @@ const zhCN = {
 
 const ja = {
   "panes.conversation.show": "会話を表示",
+  "panes.thread.back": "スレッドへ戻る · {{name}}",
   "panes.conversation.pending": "セッションを検索中",
   "panes.conversation.reclaim": "ここでもう一度表示",
   "panes.conversation.showTerminal": "ターミナルを表示",

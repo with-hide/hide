@@ -381,8 +381,8 @@ describe("Find on Hide Bot's screen", () => {
       expect(bar()).toBeNull();
       expect(document.activeElement).toBe(document.querySelector("[data-side-box]"));
 
-      // A session tab of the thread: the session's own find, by its thread's generation.
-      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7, session: "w1:p2" } });
+      // A session beside the room: the session's own find, by its thread's generation.
+      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", session: "w1:p2" } });
       act(() => actions.openFind());
       expect(bar()?.dataset.findBar).toBe("session:w1:p2");
       type("port");

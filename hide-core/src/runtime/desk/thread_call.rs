@@ -373,6 +373,14 @@ impl Runtime {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable".into());
         }
+        if let DeskThreadCommand::Read {
+            device: Some(device),
+            ..
+        } = command
+            && device != self.node.as_str()
+        {
+            return Err("thread_on_another_device".into());
+        }
         let value = match command {
             DeskThreadCommand::List { limit } => {
                 let limit = limit.unwrap_or(DESK_THREAD_LIST_DEFAULT) as usize;
@@ -391,7 +399,7 @@ impl Runtime {
                     more: lines.len() > limit,
                 })
             }
-            DeskThreadCommand::Read { thread, before } => {
+            DeskThreadCommand::Read { thread, before, .. } => {
                 let read = DeskThreadRead {
                     thread: Some(*thread),
                     before: *before,
@@ -1344,6 +1352,7 @@ pub(super) mod tests {
             DeskThreadCommand::Read {
                 thread: 0,
                 before: None,
+                device: None,
             },
         ] {
             assert_eq!(
@@ -1359,6 +1368,29 @@ pub(super) mod tests {
             runtime.desk_thread_command(&most).unwrap()["threads"][0]["number"],
             1
         );
+    }
+
+    /// Mission-132 heads, review: a thread's copied reference names the machine whose core keeps it. Read on another
+    /// machine, which may keep a thread of the same number, it is refused, never answered with that other thread.
+    #[test]
+    fn a_read_naming_another_machine_is_refused_and_one_naming_this_machine_reads() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "하나"}})).unwrap();
+        let read = |device: Option<&str>| DeskThreadCommand::Read {
+            thread: 1,
+            before: None,
+            device: device.map(str::to_owned),
+        };
+        assert_eq!(
+            runtime.desk_thread_command(&read(Some("another-machine"))),
+            Err("thread_on_another_device".into())
+        );
+        let own = runtime.node.as_str().to_owned();
+        for named in [Some(own.as_str()), None] {
+            let page = runtime.desk_thread_command(&read(named)).unwrap();
+            assert_eq!(page["head"]["text"], "하나", "{named:?}");
+        }
     }
 
     fn no_send(received: &Receiver<Order>) {

@@ -563,11 +563,12 @@ test("Desk is off on a new install, its switch in Settings shows it without a re
   try {
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
-    await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toHaveCount(0);
     const front = await page.locator('[data-pane-view][data-focused="true"]').getAttribute("data-pane-view");
 
     await switchDesk(page, true);
-    await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toBeVisible();
+    // Desk's own session names no Hide Bot thread, so its head has no `#n` back to one (final.html ⑤).
+    await expect(page.locator(`[data-pane-view="${desk.pane}"]`)).toBeVisible();
+    await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-pane-thread]`)).toHaveCount(0);
     await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
 
@@ -576,9 +577,8 @@ test("Desk is off on a new install, its switch in Settings shows it without a re
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await expect(page.locator(`[data-pane-view="${front}"]`)).toHaveAttribute("data-focused", "true");
     await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
-    // The session Desk started stays, an ordinary session with no way back to a Desk that is off.
+    // The session Desk started stays, an ordinary session.
     await expect(page.locator(`[data-pane-view="${desk.pane}"]`)).toBeVisible();
-    await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toHaveCount(0);
   } finally {
     desk.daemon.stop();
     desk.engine.stop();
