@@ -10,12 +10,12 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::agent_state::{AgentGroup, RowMark};
 use crate::agent_state::notice_table::{self, Decider, NoticeKind, Place, Surface};
 use crate::agent_state::phone::{PhoneAutomations, PhoneBots, PhoneMissions, Projection};
 use crate::agent_state::push::{OwnAsks, TurnList};
 use crate::agent_state::sessions::Revisit;
 use crate::agent_state::tally::tasks::TaskGroup;
+use crate::agent_state::{AgentGroup, RowMark};
 use serde_json::{Value, json};
 
 /// What a fixture holds, by the id each list names it by.
@@ -129,15 +129,16 @@ fn counts(runtime: &Runtime) -> Cells {
     let scope = &runtime.snapshot.navigator.agent_scope;
     let threads = runtime.snapshot.desk_threads.as_deref();
     let mut cells = Cells::new();
-    let (needs_you, done) = runtime
-        .snapshot
-        .navigator
-        .devices
-        .iter()
-        .fold((0, 0), |(needs_you, done), device| {
-            let groups = device.agent_scope.groups;
-            (needs_you + groups.needs_you, done + groups.done)
-        });
+    let (needs_you, done) =
+        runtime
+            .snapshot
+            .navigator
+            .devices
+            .iter()
+            .fold((0, 0), |(needs_you, done), device| {
+                let groups = device.agent_scope.groups;
+                (needs_you + groups.needs_you, done + groups.done)
+            });
     cells.insert(
         Surface::DeviceTile,
         if needs_you > 0 {
@@ -159,7 +160,9 @@ fn counts(runtime: &Runtime) -> Cells {
                 .is_some_and(|section| section.unseen > 0),
         ),
     );
-    let tiles = threads.map(|section| section.bots.as_slice()).unwrap_or_default();
+    let tiles = threads
+        .map(|section| section.bots.as_slice())
+        .unwrap_or_default();
     cells.insert(
         Surface::BotTile,
         if tiles.iter().any(|bot| bot.turn) {
@@ -235,7 +238,11 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             let listed = frame.asks.iter().any(|ask| ask == id);
             cells.insert(
                 Surface::Phone,
-                if listed { place(frame.own_groups.mission_asks) } else { None },
+                if listed {
+                    place(frame.own_groups.mission_asks)
+                } else {
+                    None
+                },
             );
             cells.insert(Surface::Push, counted(rung(id)));
         }
@@ -282,14 +289,19 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 .unwrap_or_else(|| {
                     panic!(
                         "thread {number}'s row among {:?} / {:?}",
-                        section.rows.iter().map(|row| row.number).collect::<Vec<_>>(),
-                        section.live_rows.iter().map(|row| row.number).collect::<Vec<_>>()
+                        section
+                            .rows
+                            .iter()
+                            .map(|row| row.number)
+                            .collect::<Vec<_>>(),
+                        section
+                            .live_rows
+                            .iter()
+                            .map(|row| row.number)
+                            .collect::<Vec<_>>()
                     )
                 });
-            cells.insert(
-                Surface::RowMark,
-                mark(row.mark, row.mark_read, row.unread),
-            );
+            cells.insert(Surface::RowMark, mark(row.mark, row.mark_read, row.unread));
             let phone_bots = bots(runtime);
             let ask = phone_bots.asks.iter().find(|ask| ask.thread == *number);
             cells.insert(Surface::Phone, ask.and(place(AgentGroup::NeedsYou)));
@@ -322,7 +334,12 @@ fn agent(edit: impl FnOnce(&mut SidebarAgentSnapshot)) -> Runtime {
         "ide",
         "ide",
         "/ide",
-        vec![checkout("ide", "item", "/ide/item", Some(pane("item", "/ide/item")))],
+        vec![checkout(
+            "ide",
+            "item",
+            "/ide/item",
+            Some(pane("item", "/ide/item")),
+        )],
     );
     project.device_id.clone_from(&local_id);
     runtime.snapshot.navigator.workspaces = vec![project];
@@ -404,12 +421,15 @@ fn mission_ask() -> Cells {
 }
 
 fn finished_mission_ask() -> Cells {
-    mission(|runtime| {
-        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
-        mission.status = crate::missions::MissionStatus::Done;
-        mission.closed_at_unix_ms = Some(2);
-        runtime.save_missions();
-    }, the_mission)
+    mission(
+        |runtime| {
+            let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+            mission.status = crate::missions::MissionStatus::Done;
+            mission.closed_at_unix_ms = Some(2);
+            runtime.save_missions();
+        },
+        the_mission,
+    )
 }
 
 fn put_away_mission_ask() -> Cells {
@@ -676,7 +696,13 @@ fn peer(sender: &Runtime) -> Cells {
     cells.insert(Surface::Tasks, line);
     cells.insert(
         Surface::RowMark,
-        row.map(|row| if row.mark == "turn" { Place::NEEDS_YOU } else { Place::DONE }),
+        row.map(|row| {
+            if row.mark == "turn" {
+                Place::NEEDS_YOU
+            } else {
+                Place::DONE
+            }
+        }),
     );
     cells.insert(
         Surface::DeviceTile,
@@ -688,7 +714,13 @@ fn peer(sender: &Runtime) -> Cells {
             None
         },
     );
-    cells.insert(Surface::Phone, projection(&runtime).agents().next().and(Some(Place::NEEDS_YOU)));
+    cells.insert(
+        Surface::Phone,
+        projection(&runtime)
+            .agents()
+            .next()
+            .and(Some(Place::NEEDS_YOU)),
+    );
     cells.insert(Surface::Push, counted(!turn_list(sender).is_empty()));
     cells
 }

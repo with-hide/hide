@@ -566,8 +566,7 @@ const fn gap(
 const FINISHED_MISSION: &str =
     "The Missions screen keeps open missions only (web/src/missions.ts turnItems).";
 const PUT_AWAY: &str = "Only the core's 내 차례 list skips a put-away mission; the Missions screen regroups by its asks (web/src/missionList.ts missionEntry).";
-const PEER_LINES: &str =
-    "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
+const PEER_LINES: &str = "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
 const PHONE_PAUSE: &str = "While its frame still names it, the phone lists and counts an automation the operator paused, which the desktop drops (web/src/mobile/gather.ts asksOf).";
 const BOT_OFF: &str = "The core's resting list, a thread's mark and a bot's turn are not gated on Hide Bot being on, and the screen draws them (web/src/ownAsks.ts deskRests, web/src/threadTabs.ts botGroupTurn).";
 
@@ -578,8 +577,22 @@ pub const KNOWN_GAPS: &[Gap] = {
     use NoticeKind::*;
     use Surface::*;
     &[
-        gap(2, FinishedMissionAsk, Missions, None, Screen, FINISHED_MISSION),
-        gap(2, FinishedMissionAsk, RowMark, None, Screen, FINISHED_MISSION),
+        gap(
+            2,
+            FinishedMissionAsk,
+            Missions,
+            None,
+            Screen,
+            FINISHED_MISSION,
+        ),
+        gap(
+            2,
+            FinishedMissionAsk,
+            RowMark,
+            None,
+            Screen,
+            FINISHED_MISSION,
+        ),
         gap(3, PutAwayMissionAsk, Missions, NEEDS_YOU, Screen, PUT_AWAY),
         gap(3, PutAwayMissionAsk, RowMark, NEEDS_YOU, Screen, PUT_AWAY),
         gap(4, PeerOwnLine, Sidebar, None, Core, PEER_LINES),
@@ -596,9 +609,30 @@ pub const KNOWN_GAPS: &[Gap] = {
             Core,
             "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs).",
         ),
-        gap(7, AutomationPausedByOperator, Phone, NEEDS_YOU, Screen, PHONE_PAUSE),
-        gap(7, AutomationPausedByOperator, PhoneTab, COUNTED, Screen, PHONE_PAUSE),
-        gap(7, AutomationPausedByOperator, AppBadge, COUNTED, Screen, PHONE_PAUSE),
+        gap(
+            7,
+            AutomationPausedByOperator,
+            Phone,
+            NEEDS_YOU,
+            Screen,
+            PHONE_PAUSE,
+        ),
+        gap(
+            7,
+            AutomationPausedByOperator,
+            PhoneTab,
+            COUNTED,
+            Screen,
+            PHONE_PAUSE,
+        ),
+        gap(
+            7,
+            AutomationPausedByOperator,
+            AppBadge,
+            COUNTED,
+            Screen,
+            PHONE_PAUSE,
+        ),
         gap(
             8,
             AutomationPastPhoneFrame,
