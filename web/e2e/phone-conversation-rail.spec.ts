@@ -88,11 +88,16 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     });
     expect(after.filter((row) => row.endsWith("head"))).toEqual(["agent head"]);
     expect(after[0]).toBe("agent head");
+    // The pictures keep this turn, from my ask to the end of the conversation: the fixture's session had words of its own
+    // before it, which are not this turn's.
+    const [ask, list] = [await boxOf(conversation.locator('[data-phone-writer="me"]', { hasText: "로그인 만료 버그" })), await boxOf(conversation)];
+    const turnClip = { x: 0, y: ask.y, width: PHONE.width, height: list.y + list.height - ask.y };
     for (const colorScheme of ["light", "dark"] as const) {
       await phone.emulateMedia({ colorScheme });
-      // The colours ease to the new scheme; the picture waits until they arrive.
+      // The colours ease to the new scheme from the next frame; the picture waits until they arrive.
+      await phone.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       await phone.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
-      await screenshot(phone, `phone-conversation-rail-${colorScheme}`);
+      await screenshot(phone, `phone-conversation-rail-${colorScheme}`, turnClip);
     }
 
     // Nothing reaches past the screen's sides, and the page never scrolls sideways.
