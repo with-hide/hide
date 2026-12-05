@@ -254,6 +254,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_stop", Screen),
     ("desk_thread_call", Screen),
     ("desk_thread_seen", Screen),
+    ("desk_typing", Screen),
     ("desk_view_open", Screen),
     ("desktop_activity", Desktop),
     ("desktop_notices", Desktop),

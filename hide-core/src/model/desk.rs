@@ -1769,6 +1769,25 @@ pub struct DeskLiveSnapshot {
     /// Each thread's turn being written, by thread number (PRD
     /// hide-bot-threads D-06).
     pub threads: std::collections::BTreeMap<u64, DeskLiveTurn>,
+    /// The boxes whose seat opens ahead of their post (mission-132).
+    #[serde(skip_serializing_if = "DeskOpening::is_empty")]
+    pub opening: DeskOpening,
+}
+
+/// The boxes whose seat's process opens while they are written in, before
+/// any post of theirs (mission-132): each says `준비 중` until it is ready.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskOpening {
+    /// Threads' reply boxes, by number.
+    pub threads: Vec<u64>,
+    /// Bots' boxes for a new post, by bot id.
+    pub bots: Vec<String>,
+}
+
+impl DeskOpening {
+    pub fn is_empty(&self) -> bool {
+        self.threads.is_empty() && self.bots.is_empty()
+    }
 }
 
 /// What Desk's agent does with its newest tool call, in the working line's
@@ -2254,6 +2273,14 @@ pub const DESK_LIVE_ROWS: usize = 200;
 pub struct DeskLiveTurn {
     pub text: String,
     pub started_at_ms: u64,
+    /// When the operator sent the message it answers, which its working
+    /// line counts from, its wait for a seat and its process's open
+    /// included (mission-132); its start for a turn no message began.
+    pub sent_at_ms: u64,
+    /// Its seat's process still opens: the working line says `불러오는 중`
+    /// until the agent has its message (mission-132).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub loading: bool,
     pub step: Option<DeskStepKind>,
     pub lines: Arc<Vec<DeskTurnLine>>,
     pub lines_cut: u32,

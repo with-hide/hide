@@ -105,6 +105,8 @@ impl Runtime {
         let changed =
             self.expire_dormant_confirmation(now_unix_ms) | self.fail_unstarted_wakes(now_unix_ms);
         let changed = self.decide_agent_sleep(None, now_unix_ms) | changed | woke;
+        // Hide Bot's seats rest by the same setting (mission-132).
+        let changed = self.desk_sleep_seats(now_unix_ms) | changed;
         // A node at work long enough with no push warns its Conductor
         // (with-hide/hide-private#552).
         let changed = self.warn_missions(now_unix_ms) | changed;

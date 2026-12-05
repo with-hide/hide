@@ -889,7 +889,9 @@ impl Runtime {
             };
             let entry = facts.entry(thread).or_default();
             entry.seated = true;
-            let loading = seat.host.state == Some(DeskHostState::Starting);
+            // A seat opened ahead of a post with none sent yet is no work
+            // of its thread's (mission-132).
+            let loading = seat.turn.is_some() && seat.host.state == Some(DeskHostState::Starting);
             entry.turn |= seat.turn.is_some() || loading;
             entry.loading |= loading;
             entry.approval |= !seat.approvals.is_empty();
@@ -1447,20 +1449,35 @@ impl Runtime {
     }
 
     pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
-        let facts = self.desk_all_thread_facts();
-        let none = Facts::default();
         // A bot's own threads alone: another bot's are not its to recall
         // (PRD Hide Bot 2 D-06).
-        let bot = self
-            .desk
-            .threads
-            .line(thread)
-            .map(|line| self.desk.bots.owner(line.bot.as_deref()));
+        match self.desk.threads.line(thread) {
+            Some(line) => {
+                let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
+                self.desk_bot_recent_threads(&bot, Some(thread))
+            }
+            None => self.desk_recent_of(None, Some(thread)),
+        }
+    }
+
+    /// The threads a new session of bot `bot` is told of, but `except`'s own
+    /// (a new post's process opens before its thread is made, mission-132).
+    pub(super) fn desk_bot_recent_threads(
+        &self,
+        bot: &str,
+        except: Option<u64>,
+    ) -> hide_desk::Recent {
+        self.desk_recent_of(Some(bot), except)
+    }
+
+    fn desk_recent_of(&self, bot: Option<&str>, except: Option<u64>) -> hide_desk::Recent {
+        let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
         let others: Vec<&ThreadLine> = self
             .desk
             .threads
             .lines()
-            .filter(|line| line.number != thread)
+            .filter(|line| Some(line.number) != except)
             .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
             .collect();
         let threads = others
@@ -1657,12 +1674,15 @@ impl Runtime {
     /// stands before it (no turn or refusal in its seat, its line not
     /// stopped, its agent ready, Hide Bot on). A thread in a seat starts it
     /// there; one without takes a free or quiet seat, or stands in the seat
-    /// line until one is.
+    /// line until one is. A seat opened ahead of a post is kept to its box
+    /// first, and the boxes written in open theirs last, in the room the
+    /// messages left (mission-132, `preload.rs`).
     pub(super) fn desk_dispatch(&mut self) -> bool {
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
             return false;
         }
-        let mut changed = self.desk_fit_seats();
+        let mut changed = self.desk_preloads_settle();
+        changed |= self.desk_fit_seats();
         changed |= self.desk_tell_refusals();
         // A line that can no longer go (its messages taken out) leaves the
         // seat line, so its place and its waiting state never outlive what
@@ -1719,6 +1739,7 @@ impl Runtime {
             };
             changed |= self.desk_start_queued_head(seat, number);
         }
+        changed |= self.desk_preloads_open();
         changed
     }
 
@@ -1745,10 +1766,17 @@ impl Runtime {
     /// opens its own session with the recent threads and what it carried
     /// (review round 2, S1); the thread leaves the seat line.
     fn desk_seat_take(&mut self, seat: usize, number: u64) {
-        let Some(before) = self.desk.seats.get(seat).map(|held| held.thread) else {
+        let Some((before, preload)) = self
+            .desk
+            .seats
+            .get(seat)
+            .map(|held| (held.thread, held.preload.is_some()))
+        else {
             return;
         };
-        if before.is_some_and(|before| before != number) {
+        // A bot's box's seat opened ahead of a new post is another's
+        // process too (mission-132).
+        if before.is_some_and(|before| before != number) || (preload && before.is_none()) {
             self.desk_seat_close(seat, Close::IdleTaken);
         }
         let Some(taken) = self.desk.seats.get_mut(seat) else {
@@ -1795,12 +1823,13 @@ impl Runtime {
     /// thread gives the seat up without stopping, so its next message takes
     /// a seat again and loads its session (D-08, D-19).
     pub(super) fn desk_seat_close(&mut self, seat: usize, why: Close) {
-        let Some((thread, untold)) = self
-            .desk
-            .seats
-            .get(seat)
-            .map(|held| (held.thread, held.untold.is_some()))
-        else {
+        let Some((thread, untold, preload)) = self.desk.seats.get(seat).map(|held| {
+            (
+                held.thread,
+                held.untold.is_some(),
+                held.preload.as_ref().map(|preload| preload.for_box.clone()),
+            )
+        }) else {
             return;
         };
         self.end_desk_process(seat);
@@ -1808,21 +1837,29 @@ impl Runtime {
             held.thread = None;
             held.quiet_since_ms = 0;
         }
-        let Some(thread) = thread else {
+        if thread.is_none() && preload.is_none() {
             return;
-        };
+        }
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.seat_closed",
             "seat": seat,
             "thread": thread,
+            // A bot's box opened it ahead of a new post (mission-132).
+            "bot": match &preload {
+                Some(super::preload::DeskBox::Post(bot)) => Some(bot.as_str()),
+                _ => None,
+            },
+            "preloaded": preload.is_some(),
             "reason": why.as_str(),
             // Sessions the thread had not told its agent of yet are not
             // told it now (review m11).
             "untold_dropped": untold,
             "bytes": self.desk.seats.rss_total(),
         }));
-        self.desk.threads.line_changed(thread);
+        if let Some(thread) = thread {
+            self.desk.threads.line_changed(thread);
+        }
     }
 
     /// Asks every seat with a process but `except` to measure its tree, so
@@ -2025,6 +2062,16 @@ impl Runtime {
     /// The thread sitting in the seat whose open process holds `grant`.
     pub(in crate::runtime) fn desk_grant_thread(&self, grant: u64) -> Option<u64> {
         self.desk.seats.get(self.desk.seats.granted(grant)?)?.thread
+    }
+
+    /// The bot whose box opened the seat holding `grant` ahead of a new
+    /// post, which no thread sits in yet (mission-132).
+    pub(super) fn desk_grant_post(&self, grant: u64) -> Option<&str> {
+        let held = self.desk.seats.get(self.desk.seats.granted(grant)?)?;
+        match &held.preload.as_ref()?.for_box {
+            super::preload::DeskBox::Post(bot) => Some(bot),
+            super::preload::DeskBox::Thread(_) => None,
+        }
     }
 }
 

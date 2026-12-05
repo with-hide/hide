@@ -144,7 +144,8 @@ export type SnapshotSections =
   | AccessModePayload
   | AccessIdPayload
   | BotStarter
-  | GuestPaneClosePayload;
+  | GuestPaneClosePayload
+  | DeskTypingPayload;
 /**
  * The core's shared explicit interface language. Null follows each client's primary system language, with English for unsupported languages. Invalid stored values publish en with a diagnostic and remain stored until an explicit edit.
  */
@@ -1254,4 +1255,12 @@ export interface GuestPaneClosePayload {
   call: {
     pane_id: string;
   };
+}
+/**
+ * Payload of the `desk_typing` client event (mission-132): the operator started writing in a Hide Bot box (`typing` true) or cleared it or left it (false). `thread` names a thread's reply box; without it the box is bot `bot`'s for a new post, none being the default bot `hide`. The core keeps the boxes written in, at most sixteen, the oldest let go past it, in memory only, and opens each one's seat process ahead of its post while the seats leave one empty seat for a post sent meanwhile and no thread waits for a seat; a send from the box hands that seat to its message, and the box saying it stopped, a change of its thread's profile or its bot's pick, its thread or bot deleted, Hide Bot turned off, a failed open, or a rest past the agent sleep setting closes it. Refused `thread_not_found`, `desk_bot_unknown` or `invalid_request` (both `thread` and `bot`), each logged and moving nothing.
+ */
+export interface DeskTypingPayload {
+  thread?: number;
+  bot?: string;
+  typing: boolean;
 }
