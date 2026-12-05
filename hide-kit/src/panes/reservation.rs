@@ -27,6 +27,9 @@ impl Panes {
         self.check_owner(owner).map_err(StartRefusal::Failed)?;
         validate(pane, request, cwd)?;
         let _lock = self.lock().map_err(StartRefusal::Failed)?;
+        if request_guard.cancelled() {
+            return Err(StartRefusal::Cancelled);
+        }
         let path = layout::pane_record(&self.state_dir, pane);
         let existing = record::read(&path).map_err(StartRefusal::RecordUnreadable)?;
         let replaces_live = existing.as_ref().is_some_and(|record| {
@@ -103,7 +106,7 @@ impl Panes {
     }
 
     // Caller holds the records lock; allocation and installation are one
-    // decision even when cancel arrives before the original reserve.
+    // decision.
     fn new_reservation(
         &self,
         request_guard: &super::Request<'_>,
@@ -136,24 +139,27 @@ impl Panes {
         })
     }
 
-    /// Cancel the exact original intent, including an unpublished reserve
-    /// that has not reached this node yet. Its terminal record stays pinned
-    /// until this connection's workers can no longer submit a late call.
+    /// Cancel the exact original intent, including a reserve that has not
+    /// reached this node yet or never reached the pane's record. The request
+    /// number is the fence: no reserve of it writes after this, so only a
+    /// record of this exact intent is ended, and any other record is left as
+    /// it is. An ended record stays pinned until this connection's workers
+    /// can no longer submit a late call.
     pub fn cancel_reservation(
         &self,
         request_guard: &super::Request<'_>,
         pane: &str,
         digest: &str,
-        cwd: &str,
-    ) -> Result<PaneRecord, StartRefusal> {
+    ) -> Result<(), StartRefusal> {
         let owner = request_guard.owner();
         self.check_owner(owner).map_err(StartRefusal::Failed)?;
-        validate(pane, digest, cwd)?;
+        record::check_pane(pane).map_err(StartRefusal::InvalidPane)?;
         let path = layout::pane_record(&self.state_dir, pane);
-        let current = {
+        let found = {
             let _lock = self.lock().map_err(StartRefusal::Failed)?;
-            let mut current = match self.record(pane).map_err(StartRefusal::RecordUnreadable)? {
-                Some(current)
+            request_guard.cancel();
+            match self.record(pane) {
+                Ok(Some(mut current))
                     if current.owner == self.owner
                         && current.reservation.as_ref().is_some_and(|intent| {
                             intent.owner == owner.incarnation()
@@ -161,25 +167,43 @@ impl Panes {
                                 && intent.number == request_guard.number()
                         }) =>
                 {
-                    current
+                    self.prepare_close(&mut current);
+                    record::write(&path, &current)
+                        .map_err(|error| StartRefusal::Uncertain(error.to_string()))?;
+                    Ok(current)
                 }
-                Some(current) => return Err(StartRefusal::Conflict(Box::new(current))),
-                None => {
-                    let count =
-                        self.count_live_for(owner, &self.scan().map_err(StartRefusal::Failed)?);
-                    if count >= HOLDER_CAP {
-                        return Err(StartRefusal::Cap { count });
-                    }
-                    self.new_reservation(request_guard, pane, digest, cwd)?
+                // A read that failed may hide this intent's own record.
+                Err(error @ record::Unreadable::Io(_)) => {
+                    return Err(StartRefusal::RecordUnreadable(error));
                 }
-            };
-            self.prepare_close(&mut current);
-            record::write(&path, &current)
-                .map_err(|error| StartRefusal::Uncertain(error.to_string()))?;
-            current
+                // None, another start's, another folder's, or one this build
+                // cannot read: none is this intent's, and the fence keeps it so.
+                Ok(None) => Err(serde_json::json!({ "record": "none" })),
+                Ok(Some(other)) => Err(serde_json::json!({
+                    "record": if other.owner == self.owner { "another_start" } else { "another_folder" },
+                    "incarnation": other.incarnation,
+                })),
+                Err(unreadable) => Err(serde_json::json!({
+                    "record": unreadable.name(),
+                    "error": unreadable.to_string(),
+                })),
+            }
         };
-        self.finish_close(owner, current)
-            .map_err(|error| StartRefusal::Uncertain(error.to_string()))
+        match found {
+            Ok(current) => self
+                .finish_close(owner, current)
+                .map(drop)
+                .map_err(|error| StartRefusal::Uncertain(error.to_string())),
+            Err(found) => {
+                self.emit(
+                    "pane_holder.cancel_unlanded",
+                    serde_json::json!({
+                        "pane": pane, "request": request_guard.number(), "found": found,
+                    }),
+                );
+                Ok(())
+            }
+        }
     }
 
     /// Claim before expanding the command, and retain the connection's
@@ -323,39 +347,122 @@ mod tests {
         let owner = panes.acquire(Duration::ZERO).unwrap();
         let request = owner.issue("p1", DIGEST).unwrap();
         let cwd = hide_platform::path::to_wire(home.path()).unwrap();
-        let canceled = panes
-            .cancel_reservation(&request, "p1", DIGEST, &cwd)
-            .unwrap();
+        panes.cancel_reservation(&request, "p1", DIGEST).unwrap();
         assert!(matches!(
             panes.reserve(&request, "p1", DIGEST, &cwd, None),
-            Err(StartRefusal::Conflict(_))
+            Err(StartRefusal::Cancelled)
         ));
         let source = holders::Source {
             program: home.path().join("must-not-run"),
             conpty: None,
             identity: None,
         };
-        assert!(matches!(
-            panes.start_reserved(
-                &request,
-                "p1",
-                canceled.incarnation,
-                DIGEST,
-                &source,
-                || panic!("a cancelled request must not expand the shell")
-            ),
-            Err(StartRefusal::Conflict(_))
-        ));
-        assert_eq!(panes.record("p1").unwrap().unwrap(), canceled);
+        assert!(
+            panes
+                .start_reserved(&request, "p1", 1, DIGEST, &source, || panic!(
+                    "a cancelled request must not expand the shell"
+                ))
+                .is_err()
+        );
+        assert!(
+            panes.record("p1").unwrap().is_none(),
+            "the request number is the fence; nothing is written for it"
+        );
         let number = request.number();
         assert!(!owner.retire(owner.incarnation(), number).unwrap());
         drop(request);
-        panes.forget(&owner, "p1").unwrap();
+        assert!(owner.retire(owner.incarnation(), number).unwrap());
         assert!(
             owner
                 .admit(owner.incarnation(), number, "p1", DIGEST)
                 .is_err()
         );
+    }
+
+    /// The pane's record as an earlier start of it, whose request is
+    /// retired, ended it.
+    fn ended_start(panes: &Panes, owner: &super::super::Owner, cwd: &str) -> PaneRecord {
+        let first = owner.issue("p1", DIGEST).unwrap();
+        let mut earlier = panes.reserve(&first, "p1", DIGEST, cwd, None).unwrap();
+        earlier.finish(End::new(EndReason::ProgramExited, "its shell ended"));
+        {
+            let _lock = panes.lock().unwrap();
+            record::write(&layout::pane_record(&panes.state_dir, "p1"), &earlier).unwrap();
+        }
+        let number = first.number();
+        drop(first);
+        assert!(owner.retire(owner.incarnation(), number).unwrap());
+        earlier
+    }
+
+    /// with-hide/hide#3615: a restart's replacement whose reserve answered
+    /// unknown before it wrote anything left the pane's earlier record in
+    /// place, and its cancel was refused `pane_conflict` for as long as the
+    /// daemon ran. A cancel of a request that never landed fences that
+    /// request and leaves the other intent's record as it was.
+    #[test]
+    fn cancelling_a_request_whose_reserve_never_landed_fences_it_and_keeps_the_record_there() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let earlier = ended_start(&panes, &owner, &cwd);
+
+        let replacement = owner.issue("p1", DIGEST).unwrap();
+        panes
+            .cancel_reservation(&replacement, "p1", DIGEST)
+            .expect("nothing of the replacement is on disk, so its cancel is confirmed");
+        assert_eq!(panes.record("p1").unwrap().unwrap(), earlier);
+        assert!(
+            matches!(
+                panes.reserve(&replacement, "p1", DIGEST, &cwd, Some(earlier.incarnation)),
+                Err(StartRefusal::Cancelled)
+            ),
+            "a late reserve of the cancelled request is refused"
+        );
+        assert_eq!(panes.record("p1").unwrap().unwrap(), earlier);
+        let number = replacement.number();
+        drop(replacement);
+        assert!(owner.retire(owner.incarnation(), number).unwrap());
+        assert!(
+            owner
+                .admit(owner.incarnation(), number, "p1", DIGEST)
+                .is_err()
+        );
+        let next = owner.issue("p1", DIGEST).unwrap();
+        let restarted = panes
+            .reserve(&next, "p1", DIGEST, &cwd, Some(earlier.incarnation))
+            .unwrap();
+        assert!(restarted.incarnation > earlier.incarnation);
+    }
+
+    /// The fence a cancel leaves is held in memory, not in a record: once
+    /// the owner turns over, no worker of the old owner runs (`acquire`
+    /// waits for them) and the new owner admits none of its numbers, so the
+    /// late reserve of a cancelled request is refused and the record it
+    /// would have replaced stays as it was.
+    #[test]
+    fn a_cancelled_request_stays_fenced_after_the_owner_turns_over() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let earlier = ended_start(&panes, &owner, &cwd);
+        let replacement = owner.issue("p1", DIGEST).unwrap();
+        panes
+            .cancel_reservation(&replacement, "p1", DIGEST)
+            .unwrap();
+        let (previous, number) = (owner.incarnation(), replacement.number());
+        drop(replacement);
+        drop(owner);
+
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        panes.reconcile(&owner, Duration::from_secs(2));
+        assert!(
+            owner.admit(previous, number, "p1", DIGEST).is_err(),
+            "the new owner admits no number of the old one"
+        );
+        assert_eq!(panes.record("p1").unwrap().unwrap(), earlier);
     }
 
     #[test]
@@ -473,9 +580,7 @@ mod tests {
         }
         assert!(owner.issue("new", DIGEST).is_err());
         let request = owner.admit(owner.incarnation(), 1, "p0", DIGEST).unwrap();
-        panes
-            .cancel_reservation(&request, "p0", DIGEST, &cwd)
-            .unwrap();
+        panes.cancel_reservation(&request, "p0", DIGEST).unwrap();
         assert!(panes.forget(&owner, "p0").is_err());
         assert!(!owner.retire(owner.incarnation(), 1).unwrap());
         drop(request);

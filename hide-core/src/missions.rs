@@ -2611,7 +2611,7 @@ impl ConductorSettings {
 
 /// Whether `agent` takes a model at its start, by its own declaration.
 pub(crate) fn takes_model(agent: &str) -> bool {
-    hide_agent_adapter::adapter(agent)
+    hide_agent_adapter::builtin_adapter(agent)
         .and_then(|row| row.start)
         .is_some_and(|dialect| !dialect.options().model.is_empty())
 }
@@ -2621,7 +2621,7 @@ pub(crate) fn takes_model(agent: &str) -> bool {
 /// can name one while the list is unread; none for an agent that takes no
 /// model or whose own CLI keeps that default.
 pub(crate) fn cli_default_model(agent: &str) -> Option<&'static str> {
-    let adapter = hide_agent_adapter::adapter(agent)?;
+    let adapter = hide_agent_adapter::builtin_adapter(agent)?;
     takes_model(agent)
         .then(|| hide_ai::ProviderId::for_agent(adapter.id))
         .flatten()
@@ -2636,7 +2636,7 @@ pub(crate) fn check_worker(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<(), String> {
-    let Some(dialect) = hide_agent_adapter::adapter(agent).and_then(|row| row.start) else {
+    let Some(dialect) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
     let options = dialect.options();

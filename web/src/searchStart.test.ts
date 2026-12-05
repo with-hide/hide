@@ -88,7 +88,7 @@ describe("command palette start and bot matches", () => {
     expect(start(false).map((section) => section.group.id)).toEqual(["front-project", "commands"]);
     expect(start(false)[0]?.caption).toBe("Branches 5 · PRs 2");
     const projectRows = (expanded: boolean) => start(expanded)[0]!.entries.map((entry) => entry.id);
-    expect(projectRows(false)).toEqual(["pr:w1:275", "pr:w1:260", "checkout:c-main", "command:more-project"]);
+    expect(projectRows(false)).toEqual(["pr:w1:275", "pr:w1:260", "checkout:c-main", "more:front-project"]);
     expect(projectRows(true)).toEqual([...projectRows(false), "checkout:c-sand", "checkout:playground", "checkout:check-by-hand", "checkout:fix-flow"]);
     expect(filterEntries(entries, "validate").map((entry) => entry.id)).toContain("checkout:validate");
     expect(filterEntries(entries, "276").map((entry) => entry.id)).toContain("pr:w1:276");

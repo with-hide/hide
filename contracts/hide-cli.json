@@ -10125,7 +10125,6 @@
                 },
                 {
                     "conflicts": [
-                        "--profile",
                         "--worktree"
                     ],
                     "name": "--bot",
@@ -10136,9 +10135,6 @@
                     }
                 },
                 {
-                    "conflicts": [
-                        "--bot"
-                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -10405,7 +10401,6 @@
                 {
                     "conflicts": [
                         "--no-bot",
-                        "--profile",
                         "--own-folder",
                         "--no-repo",
                         "--worktree",
@@ -10430,9 +10425,6 @@
                     "value": null
                 },
                 {
-                    "conflicts": [
-                        "--bot"
-                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -12870,7 +12862,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b1a56105be2d6c7b7ce815a1817f005a380f129bdd3808418c59dcf4bcebe23a",
+    "digest": "sha256:28ec6447f1c78f4aa4b0fa83756452ca87fed7c5e7a582fe70dbc404af4cb8a6",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -825,7 +825,7 @@ it("keeps the agent's mark beside a read ask's dimmed turn mark and a starred ta
 });
 
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */
-function finishedRun(number: number, ended: number, over: { seen?: boolean; has_results?: boolean } = {}): AutomationRecord {
+function finishedRun(number: number, ended: number, over: { seen?: boolean; has_results?: boolean } = {}): Extract<AutomationRecord, { kind: "run" }> {
   return { kind: "run", number, trigger: "scheduled", started_at_unix_ms: ended - 60_000, ended_at_unix_ms: ended, state: "succeeded", attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true, ...over };
 }
 
@@ -866,6 +866,30 @@ it("rests each automation's last run looked at after it came to 내 차례 in �
   expect(fold().querySelector('[data-automation-rest="brief"] [data-automation-look-line]')?.textContent).not.toContain("한 번");
   await act(async () => fold().querySelector<HTMLButtonElement>('[data-automation-rest="brief"] [data-automation-look-open]')!.click());
   expect([useUiStore.getState().screen?.kind, useUiStore.getState().automations.selected, useUiStore.getState().automations.run]).toEqual(["automations", "brief", 2]);
+});
+
+// PRD bot-automation D-18, B14: a run that wrote its post is told in the bot alone; one with no post left nothing there.
+it("rests no bot automation's run that wrote its post, whether the automation still writes to a bot or not", async () => {
+  const posted = { ...finishedRun(2, 3_000), thread: { number: 23, bot: "hide", state: "done" as const } };
+  const toBot = (id: string, records: AutomationRecord[]): Automation => ({ ...automation(id, records, true), folder: undefined, bot: { id: "hide" } });
+  const toRepeat = (one: Automation): Automation => ({ ...one, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, done: false });
+  const agents = [row("rest")];
+  const { container } = await render(snapshot(agents, [card("rest", "resting", "hide-main")]), agents);
+  const section: AutomationsSection = {
+    unseen: 0,
+    items: [
+      // An older run by hand that wrote no post does not come back under the newer post.
+      toBot("posted", [posted, { ...finishedRun(1, 1_000), state: "failed" }]),
+      automation("moved", [posted], true),
+      // A repeating one moved to a bot: its post opened nothing, and the older agent run does not come back under it.
+      toRepeat(toBot("converted", [posted, finishedRun(1, 900, { has_results: true })])),
+      toBot("unposted", [{ ...finishedRun(1, 2_000), state: "failed" }]),
+      automation("plain", [finishedRun(1, 4_000)], true),
+    ],
+  };
+  await act(async () => useShellStore.setState({ automations: section }));
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-task-fold="rest"] button')!.click());
+  expect([...container.querySelectorAll("[data-automation-rest]")].map((element) => element.getAttribute("data-automation-rest"))).toEqual(["plain", "unposted"]);
 });
 
 it("rests an automation's run under the group outside projects in 프로젝트별", async () => {

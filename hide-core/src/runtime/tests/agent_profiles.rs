@@ -20,6 +20,7 @@ fn profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         env_keys: Vec::new(),
         empty_env_keys: Vec::new(),
         version: 1,
+        program_words: false,
         install: None,
         folder: None,
         hook: None,
@@ -1180,6 +1181,7 @@ fn a_project_default_being_removed_is_passed_over_by_the_start_and_the_screen_al
             login: None,
             account_variables: Vec::new(),
             account_key: Some(AccountKey::Folder(format!("/home/me/accounts/{name}"))),
+            program_words: false,
         };
     let list = hide_node_link::profiles::ProfileList {
         version: 4,

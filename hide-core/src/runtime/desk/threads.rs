@@ -1161,7 +1161,12 @@ impl Runtime {
             DeskAgentState::CliMissing => Some(DeskThreadBlocked::NotInstalled),
             DeskAgentState::NodeMissing => Some(DeskThreadBlocked::NodeMissing),
             DeskAgentState::InstallFailed => Some(DeskThreadBlocked::InstallFailed),
-            DeskAgentState::Ready if self.desk.sign_in_refused.contains(&agent) => {
+            DeskAgentState::Ready
+                if self
+                    .desk
+                    .sign_in_refused
+                    .contains(&(agent, line.profile.clone())) =>
+            {
                 Some(DeskThreadBlocked::SignedOut)
             }
             DeskAgentState::Ready | DeskAgentState::Checking | DeskAgentState::Preparing => None,
@@ -2194,6 +2199,8 @@ mod tests {
             agent: Some(AdapterId::CLAUDE),
             model: None,
             effort: None,
+            profile: None,
+            profile_name: None,
             session: None,
             guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),

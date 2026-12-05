@@ -205,18 +205,31 @@ export function automationLooks(section: AutomationsSection | null, ids: readonl
 }
 
 /**
+ * Whether a run is told in a bot alone (PRD bot-automation D-18, B14): its
+ * post is a thread in the bot's room, so no list makes an automation line of
+ * it. The core leaves such a run out of what it names and counts
+ * (`automation_looks`, `unseen`); a line the screen reads from the records
+ * itself asks this. A bot automation's run that ended with no post left
+ * nothing in a bot, so it is an automation's line like any other.
+ */
+function runToldInBot(run: Extract<AutomationRecord, { kind: "run" }>): boolean {
+  return run.thread !== undefined;
+}
+
+/**
  * Each automation's last run looked at after it came to Needs You, resting in
  * the 태스크 list's 쉬는 중: its newest finished run that is seen and that came
  * there, a once automation's by its end and another's by what its agent opened
  * (`has_results`, B15). A newer one looked at takes its place; the older ones
  * stay in the automation's records. A run that only asked and opened nothing
- * leaves no mark in its record, so it does not rest here.
+ * leaves no mark in its record, so it does not rest here. A run told in a bot
+ * (`runToldInBot`) takes the older runs' place too, and rests nothing.
  */
 export function automationRests(section: AutomationsSection | null, deviceId: string): OwnAsk[] {
   if (!section) return [];
   return section.items.flatMap((automation): OwnAsk[] => {
-    const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true));
-    return run ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms!, device_id: deviceId } }] : [];
+    const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && (runToldInBot(record) || (record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true))));
+    return run && !runToldInBot(run) ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms!, device_id: deviceId } }] : [];
   });
 }
 

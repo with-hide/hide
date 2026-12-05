@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
-import type { DeskSelection } from "../../desk";
+import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
 import type { BotDraft } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -69,7 +69,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   // What keeps Memory from working, said while the switch is on: one condition for the note's words and its tone.
   const memoryProblem = draft.memory ? (bot?.memory_problem ?? null) : null;
   const chars = [...draft.name].length;
-  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort };
+  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort, profile: draft.profile };
+  const usage = useShellStore((s) => s.usage);
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
@@ -119,8 +120,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
-              <DeskAgentBar agents={agents} selection={selection}
-                onAgent={(agent: DeskAgentId) => set({ agent, model: null, effort: null })}
+              <DeskAgentBar agents={agents} selection={selection} usage={usage}
+                onAgent={(agent: DeskAgentId, profile: string) => set(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
                 onModel={(model) => set({ model })}
                 onEffort={(effort) => set({ effort })}
                 onAgentSettings={onAgentSettings} />

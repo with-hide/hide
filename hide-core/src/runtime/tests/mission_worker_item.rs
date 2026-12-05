@@ -55,6 +55,7 @@ fn work_listed(runtime: &mut Runtime) {
             env_keys: Vec::new(),
             empty_env_keys: Vec::new(),
             version: 1,
+            program_words: false,
             install: None,
             folder: None,
             hook: Some(installed),

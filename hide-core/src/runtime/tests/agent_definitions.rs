@@ -117,7 +117,9 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
             text: "schema = 1\nid = ".into(),
         },
     ];
-    assert!(runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(Catalog::read(files))));
+    assert!(
+        runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(Catalog::read(files.clone())))
+    );
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
     let listed = ids(&catalog);
     assert_eq!(listed.len(), builtins().len() + 1);
@@ -161,13 +163,19 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
     let status = runtime.snapshot.status.agent_definitions.as_ref().unwrap();
     assert_eq!(status.rejected.len(), 1);
     assert_eq!(status.rejected[0].file, "broken.toml");
+    let copies: Vec<_> = status
+        .copies
+        .iter()
+        .map(|copy| (copy.id.as_str(), copy.name.as_str()))
+        .collect();
+    assert_eq!(copies, [("mypi", "My Pi")]);
 
-    // The same read again changes nothing on the screen.
-    let again = Catalog::read(vec![UserFile::Text {
-        name: "broken.toml".into(),
-        text: "schema = 1\nid = ".into(),
-    }]);
+    // The same read again changes nothing on the screen; a read without the
+    // copy takes its name off it.
+    let again = Catalog::read(files.clone());
     assert!(!runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(again)));
+    let without = Catalog::read(files[1..].to_vec());
+    assert!(runtime.settle_agent_definitions(PathBuf::from("/home"), Ok(without)));
 }
 
 #[test]

@@ -18,6 +18,9 @@ struct Pending {
     intent: Option<(String, String)>,
     workers: usize,
     retiring: bool,
+    /// Cancelled under the records lock: no reserve of this number writes
+    /// after it, whatever the pane's record holds (ADR 0011).
+    cancelled: bool,
 }
 
 /// Keeps an admitted operation alive until its last mutation and cleanup,
@@ -163,6 +166,29 @@ impl Request<'_> {
     }
     pub fn owner(&self) -> &Owner {
         self.owner
+    }
+
+    /// Fences this request against every later reserve. The caller holds
+    /// the records lock, which reserve checks [`Self::cancelled`] under, so
+    /// a reserve either wrote before this or never writes.
+    pub(super) fn cancel(&self) {
+        self.with_pending(|pending| pending.cancelled = true);
+    }
+
+    pub(super) fn cancelled(&self) -> bool {
+        self.with_pending(|pending| pending.cancelled)
+    }
+
+    fn with_pending<R>(&self, f: impl FnOnce(&mut Pending) -> R) -> R {
+        let mut requests = self
+            .owner
+            .requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        f(requests
+            .pending
+            .get_mut(&self.number)
+            .expect("an admitted request stays until its last worker leaves"))
     }
 }
 

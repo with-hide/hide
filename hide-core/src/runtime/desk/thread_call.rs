@@ -263,13 +263,24 @@ impl Runtime {
         // A reply goes on its thread's agent (thread 1 moved from a
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
-        let agent = match parts {
-            Some((line, _)) => line.agent.or(self.desk.stored.selection.agent),
-            None => self.desk_selection(&self.desk.bots.live(bot)?.id).agent,
-        }
-        .ok_or("no_agent")?;
+        let (agent, profile) = match parts {
+            Some((line, _)) => (
+                line.agent.or(self.desk.stored.selection.agent),
+                line.profile.clone(),
+            ),
+            None => {
+                let selection = self.desk_selection(&self.desk.bots.live(bot)?.id);
+                (selection.agent, selection.profile.clone())
+            }
+        };
+        let agent = agent.ok_or("no_agent")?;
         if self.desk_agent_state(agent) != crate::model::DeskAgentState::Ready {
             return Err("agent_not_ready");
+        }
+        // The one judgment of a profile a bot cannot take, as the send
+        // itself asks it (mission-132).
+        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
+            return Err(refusal.code());
         }
         let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut;
@@ -402,8 +413,8 @@ impl Runtime {
             DeskThreadCommand::Read { thread, before, .. } => {
                 let read = DeskThreadRead {
                     thread: Some(*thread),
-                    pane: None,
                     before: *before,
+                    ..Default::default()
                 };
                 serde_json::to_value(self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?)
             }
@@ -455,6 +466,15 @@ impl Runtime {
             }
             bytes += size;
             start -= 1;
+        }
+        // A find's hit before the page's bounds widens it back to that item.
+        if let Some(through) = read.through {
+            let at = items
+                .iter()
+                .position(|item| item.id() == through)
+                .filter(|at| *at < end)
+                .ok_or("item_not_found")?;
+            start = start.min(at);
         }
         let mut page_items: Vec<DeskItem> = items[start..end]
             .iter()
@@ -544,6 +564,7 @@ impl Runtime {
             agent: line.agent,
             model: line.model.clone(),
             effort: line.effort.clone(),
+            profile: line.profile.clone(),
             head: DeskThreadHeadSnapshot {
                 item: body.head.item,
                 text: body.head.text.clone(),
@@ -601,7 +622,11 @@ impl Runtime {
                 more: false,
             };
         }
-        let from = older.len().saturating_sub(DESK_THREAD_ROWS);
+        let bound = older.len().saturating_sub(DESK_THREAD_ROWS);
+        // A find's hit before the page's bound widens it back to that post.
+        let from = list.through.map_or(bound, |through| {
+            bound.min(older.partition_point(|line| line.number < through))
+        });
         let none = Facts::default();
         let facts = self.desk_all_thread_facts();
         DeskThreadListPage {
@@ -720,6 +745,164 @@ impl Runtime {
             kept: head.attachments,
         })
     }
+}
+
+/// What a find over a Hide Bot conversation reads
+/// (`runtime::session_thread::find`): the hits taken under the lock from
+/// what memory holds, or the files to read off it.
+pub(in crate::runtime) enum DeskFindRecord {
+    Hits(Vec<u64>),
+    File {
+        thread: u64,
+        dir: std::path::PathBuf,
+    },
+    /// A room some of whose posts are longer than their row holds and whose
+    /// body memory does not hold: newest first, each a hit or a thread whose
+    /// first post its file says in full.
+    Posts {
+        posts: Vec<RoomPost>,
+        dir: std::path::PathBuf,
+    },
+    /// No such thread or room on this core.
+    Missing,
+}
+
+/// A room's post in a find over the room: a hit, or one whose first post is
+/// read whole from its thread's file.
+pub(in crate::runtime) enum RoomPost {
+    Hit(u64),
+    Read(u64),
+}
+
+impl Runtime {
+    /// The project filter a room's find searches under; none for a thread.
+    pub(in crate::runtime) fn desk_find_filter(
+        &self,
+        place: &crate::model::BotConversation,
+    ) -> Option<crate::model::DeskBotFilter> {
+        match place {
+            crate::model::BotConversation::Room(bot) => {
+                self.desk.stored.lane.bot_filters.get(bot).cloned()
+            }
+            crate::model::BotConversation::Thread(_) => None,
+        }
+    }
+
+    /// The record a find over `place` searches for `needle` (lowercase):
+    /// a room's posts whole, of its bot's threads its project filter lists,
+    /// newest first, by the text its rows hold, and a post longer than
+    /// [`crate::desk::thread_store::LINE_TEXT_BYTES`] by its thread's first
+    /// post, read from its file when memory does not hold it; a thread's
+    /// replies and first post from its body, read the same way.
+    pub(in crate::runtime) fn desk_find_record(
+        &self,
+        place: &crate::model::BotConversation,
+        needle: &str,
+    ) -> DeskFindRecord {
+        match place {
+            crate::model::BotConversation::Room(bot) => {
+                if self.desk.bots.live(Some(bot)).is_err() {
+                    return DeskFindRecord::Missing;
+                }
+                let filter = self.desk.stored.lane.bot_filters.get(bot);
+                let found = |text: &str| text.to_lowercase().contains(needle);
+                let posts: Vec<RoomPost> = self
+                    .desk
+                    .threads
+                    .lines()
+                    .rev()
+                    .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+                    .filter(|line| passes_filter(line, filter))
+                    .filter_map(|line| {
+                        let whole = if line.text_cut {
+                            self.desk
+                                .threads
+                                .body(line.number)
+                                .map(|body| body.head.text.as_str())
+                        } else {
+                            Some(line.text.as_str())
+                        };
+                        match whole {
+                            Some(text) => found(text).then_some(RoomPost::Hit(line.number)),
+                            None => Some(RoomPost::Read(line.number)),
+                        }
+                    })
+                    .collect();
+                let held: Option<Vec<u64>> = posts
+                    .iter()
+                    .map(|post| match post {
+                        RoomPost::Hit(number) => Some(*number),
+                        RoomPost::Read(_) => None,
+                    })
+                    .collect();
+                if let Some(hits) = held {
+                    return DeskFindRecord::Hits(hits);
+                }
+                self.desk
+                    .threads
+                    .dir()
+                    .map_or(DeskFindRecord::Missing, |dir| DeskFindRecord::Posts {
+                        posts,
+                        dir,
+                    })
+            }
+            crate::model::BotConversation::Thread(thread) => {
+                if self.desk.threads.line(*thread).is_none() {
+                    return DeskFindRecord::Missing;
+                }
+                match self.desk.threads.body(*thread) {
+                    Some(body) => DeskFindRecord::Hits(desk_body_hits(body, needle)),
+                    None => self
+                        .desk
+                        .threads
+                        .dir()
+                        .map_or(DeskFindRecord::Missing, |dir| DeskFindRecord::File {
+                            thread: *thread,
+                            dir,
+                        }),
+                }
+            }
+        }
+    }
+}
+
+/// Whether the room's project filter lists `line`, as the room's list
+/// draws it (`roomRows` in `web/src/deskBots.ts`).
+fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>) -> bool {
+    match filter {
+        None => true,
+        Some(crate::model::DeskBotFilter::NoProject) => line.projects.is_empty(),
+        Some(crate::model::DeskBotFilter::Project { id }) => {
+            line.projects.iter().any(|project| &project.id == id)
+        }
+    }
+}
+
+/// The items of a thread whose words hold `needle` (lowercase), newest
+/// first and its first post last: the operator's words and the bot's, as
+/// the replies draw them; a letter, a card, a notice and what a turn did
+/// besides its words are not searched, as a session's find searches none.
+pub(in crate::runtime) fn desk_body_hits(
+    body: &crate::desk::thread_store::ThreadBody,
+    needle: &str,
+) -> Vec<u64> {
+    let found = |text: &str| text.to_lowercase().contains(needle);
+    let mut hits: Vec<u64> = body
+        .conversation
+        .items
+        .iter()
+        .rev()
+        .filter(|item| item.id() != body.head.item)
+        .filter(|item| match item {
+            DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => found(text),
+            _ => false,
+        })
+        .map(DeskItem::id)
+        .collect();
+    if found(&body.head.text) {
+        hits.push(body.head.item);
+    }
+    hits
 }
 
 #[cfg(test)]
@@ -1685,8 +1868,8 @@ pub(super) mod tests {
         }
         let read = |before: Option<u64>| DeskThreadRead {
             thread: Some(1),
-            pane: None,
             before,
+            ..Default::default()
         };
         let page = runtime.desk_thread_page(&read(None), 400).unwrap();
         let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
@@ -1697,6 +1880,222 @@ pub(super) mod tests {
         let page = runtime.desk_thread_page(&read(Some(ids[1])), 100).unwrap();
         let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
         assert_eq!((listed, page.more), (vec![ids[0]], false));
+    }
+
+    /// A window's `session_thread_find`, as hided hands it to the core.
+    fn find_event(runtime: &mut Runtime, payload: Value) {
+        let frame = json!({"schema_version": 2, "kind": "session_thread_find", "payload": payload});
+        runtime.dispatch_json(frame.to_string().as_bytes());
+        assert!(
+            runtime.snapshot.status.last_error.is_none(),
+            "{:?}",
+            runtime.snapshot.status.last_error
+        );
+    }
+
+    /// The find a session's conversation has reads a Hide Bot thread's
+    /// whole saved record in its place (mission-132 `find`): with the body
+    /// out of memory it is read from its file, the operator's words matched
+    /// in any case, newest first and the first post last; each step goes
+    /// older, round from the oldest; and the hit on a reply past the newest
+    /// page comes in one read that reaches back to it (`through`).
+    #[test]
+    fn a_find_over_a_bot_thread_searches_its_whole_saved_record_and_a_read_through_a_hit_brings_it_in()
+     {
+        use crate::model::{BotConversation, DESK_THREAD_PAGE_ITEMS, DeskItem};
+        use std::time::Duration;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "배포 PORT 점검"}})).unwrap();
+        sent(&received);
+        let body = runtime.desk.threads.body_mut(1).unwrap();
+        let mut ids = Vec::new();
+        for at in 0..DESK_THREAD_PAGE_ITEMS + 20 {
+            let id = body.conversation.next_id();
+            let text = if at == 0 {
+                "예전 port 8080 이야기".to_owned()
+            } else {
+                format!("다른 말 {at}")
+            };
+            body.conversation.push(DeskItem::User {
+                id,
+                text,
+                at_ms: 0,
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+            });
+            ids.push(id);
+        }
+        let head = body.head.item;
+        runtime
+            .desk
+            .threads
+            .changed_written(1)
+            .expect("a store keeps the thread")
+            .wait(Duration::from_secs(10))
+            .unwrap();
+        runtime.desk.threads.drop_body(1);
+        assert!(
+            runtime.desk.threads.body(1).is_none(),
+            "the body is on disk alone"
+        );
+        let newest = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        let shown: Vec<u64> = newest["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_u64().unwrap())
+            .collect();
+        assert!(
+            !shown.contains(&ids[0]),
+            "the old reply is past the newest page"
+        );
+
+        let find = |runtime: &mut Runtime, step: i8| {
+            find_event(
+                runtime,
+                json!({"generation": 0, "term": "Port", "step": step, "bot": {"thread": 1}}),
+            );
+            crate::model::SessionThreadFindSnapshot::clone(
+                runtime.snapshot.session_thread_find.as_ref().unwrap(),
+            )
+        };
+        let found = find(&mut runtime, 0);
+        assert_eq!(found.bot, Some(BotConversation::Thread(1)));
+        assert_eq!((found.index, found.total, found.searching), (1, 2, false));
+        assert_eq!(found.item, Some(ids[0]), "the newest hit is the old reply");
+        let found = find(&mut runtime, 1);
+        assert_eq!(
+            (found.index, found.item),
+            (2, Some(head)),
+            "older is the first post"
+        );
+        let found = find(&mut runtime, 1);
+        assert_eq!(
+            (found.index, found.item),
+            (1, Some(ids[0])),
+            "round from the oldest"
+        );
+
+        let through = call(
+            &mut runtime,
+            json!({"read": {"thread": 1, "through": ids[0]}}),
+        )
+        .unwrap();
+        let first = through["items"][0]["id"].as_u64();
+        assert_eq!(first, Some(ids[0]), "the page reaches back to the hit");
+        assert_eq!(through["items"].as_array().unwrap().len(), ids.len());
+
+        // An empty term ends it, and a session's section shows again.
+        find_event(
+            &mut runtime,
+            json!({"generation": 0, "term": "", "bot": {"thread": 1}}),
+        );
+        let ended = runtime.snapshot.session_thread_find.as_ref().unwrap();
+        assert_eq!((ended.bot.as_ref(), ended.term.as_str()), (None, ""));
+    }
+
+    /// A room's find searches its bot's posts as the room lists them, its
+    /// project filter too, newest first, and a list read through its hit
+    /// reaches back to that post past the page's bound.
+    #[test]
+    fn a_find_over_a_room_searches_its_bots_posts_whole_under_its_filter_and_a_list_through_a_hit_reaches_it()
+     {
+        use crate::desk::thread_store::{LINE_TEXT_BYTES, ThreadProject};
+        use crate::model::{BotConversation, DESK_THREAD_ROWS};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "처음 Deploy 글"}})).unwrap();
+        sent(&received);
+        let line = runtime.desk.threads.line(1).unwrap().clone();
+        let body = runtime.desk.threads.body(1).unwrap().clone();
+        // Two posts whose term stands past what their rows hold: one whose body memory holds, one on disk alone.
+        let long = |runtime: &mut Runtime| {
+            let text = format!("{} deploy", "x".repeat(LINE_TEXT_BYTES));
+            let mut line = line.clone();
+            line.text = text[..LINE_TEXT_BYTES].to_owned();
+            line.text_cut = true;
+            let mut body = body.clone();
+            body.head.text = text;
+            runtime.desk.threads.create(line, body)
+        };
+        let on_disk = long(&mut runtime);
+        runtime
+            .desk
+            .threads
+            .changed_written(on_disk)
+            .expect("a store keeps the thread")
+            .wait(std::time::Duration::from_secs(10))
+            .unwrap();
+        runtime.desk.threads.drop_body(on_disk);
+        assert!(
+            runtime.desk.threads.body(on_disk).is_none(),
+            "the body is on disk alone"
+        );
+        long(&mut runtime);
+        let mut numbers = vec![1];
+        for at in 0..DESK_THREAD_ROWS + 5 {
+            let mut line = line.clone();
+            line.text = if at == 0 {
+                "deploy 다시".to_owned()
+            } else {
+                format!("글 {at}")
+            };
+            line.projects = if at == 0 {
+                vec![ThreadProject {
+                    id: "/work/app".into(),
+                    label: "app".into(),
+                }]
+            } else {
+                Vec::new()
+            };
+            numbers.push(runtime.desk.threads.create(line, body.clone()));
+        }
+        let find = |runtime: &mut Runtime| {
+            find_event(
+                runtime,
+                json!({"generation": 0, "term": "DEPLOY", "bot": {"room": "hide"}}),
+            );
+            crate::model::SessionThreadFindSnapshot::clone(
+                runtime.snapshot.session_thread_find.as_ref().unwrap(),
+            )
+        };
+        let found = find(&mut runtime);
+        assert_eq!(found.bot, Some(BotConversation::Room("hide".into())));
+        assert_eq!(
+            (found.total, found.item, found.truncated),
+            (4, Some(numbers[1]), false)
+        );
+
+        // Filtered to a project, the post outside it is not searched.
+        runtime.desk.stored.lane.bot_filters.insert(
+            "hide".into(),
+            crate::model::DeskBotFilter::Project {
+                id: "/work/app".into(),
+            },
+        );
+        let found = find(&mut runtime);
+        assert_eq!((found.total, found.item), (1, Some(numbers[1])));
+        runtime.desk.stored.lane.bot_filters.clear();
+
+        let before = numbers.last().unwrap() + 1;
+        let bounded = call(
+            &mut runtime,
+            json!({"list": {"before": before, "bot": "hide"}}),
+        )
+        .unwrap();
+        assert_ne!(
+            bounded["rows"][0]["number"].as_u64(),
+            Some(1),
+            "past the page's bound"
+        );
+        let reached = call(
+            &mut runtime,
+            json!({"list": {"before": before, "bot": "hide", "through": 1}}),
+        )
+        .unwrap();
+        assert_eq!(reached["rows"][0]["number"].as_u64(), Some(1));
+        assert_eq!(reached["more"], false);
     }
 
     /// Review O6, D-10: a thread's agent is the one it was posted with, so

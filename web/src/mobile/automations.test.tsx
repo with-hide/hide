@@ -369,6 +369,26 @@ it("places a once automation's result in the group the core names, and in 내 �
   }
 });
 
+// PRD bot-automation D-18, B14: the computer's core names no look for a run that wrote its post, and the phone makes no line or dot of its own from the run.
+it("makes no 읽을 것 line, count or unseen dot of a bot automation's run that wrote its post", async () => {
+  const posted = automation("report", {
+    name: "Report", bot: "hide", schedule: { kind: "once", date: "2026-11-19", time: "07:56" }, next_run_at_unix_ms: null, done: true,
+    records: [{ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: NOW - 60_000, ended_at_unix_ms: NOW, state: "succeeded", attempt: 1, seen: true, thread: { number: 23, bot: "hide", state: "done" } }],
+  });
+  const { container, serve, click, unmount } = await connect(null);
+  try {
+    await serve({ type: "automations", items: [posted], zone: ZONE, looks: [], asks: [], own_groups: OWN_GROUPS });
+    expect(container.querySelector("[data-phone-automation-look]")).toBeNull();
+    expect(container.querySelector('[data-phone-group="done"]')).toBeNull();
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    await click('[data-phone-tab="automations"]');
+    expect(container.querySelector('[data-phone-automation="report"]')).not.toBeNull();
+    expect(container.querySelector("[data-phone-automation-unseen]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 it("lists a once automation by its date, a done one last, and the one whose run ended as a line of 읽을 것", async () => {
   const once = { kind: "once" as const, date: "2026-11-26", time: "09:00" };
   const waiting = automation("week", { name: "Check webhooks", schedule: once, next_run_at_unix_ms: NOW + 7 * 24 * HOUR });
