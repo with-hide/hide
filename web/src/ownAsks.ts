@@ -222,3 +222,26 @@ export function frontLooks(rest: SnapshotRest | null, section: AutomationsSectio
 function devicesLooks(devices: readonly Device[], section: AutomationsSection | null): AutomationLook[] {
   return devices.flatMap((device) => automationLooks(section, device.agent_scope.automation_looks ?? [], device.id));
 }
+
+/** An item's line as a press reads it: its kind and what it asks, whatever group it stands in. */
+export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk };
+
+/** The id a sidebar line of `own` is numbered by (⌥n, `numbering.ts`), apart from every pane id. */
+export function ownAskRowId(own: OwnAsk): string {
+  return `ask:${ownAskKey(own)}`;
+}
+
+/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, and a Hide Bot thread on its replies, the keyboard in the reply box. */
+export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread">, own: OwnAskPress): void {
+  switch (own.kind) {
+    case "mission":
+      return actions.openMission(own.ask.mission.id);
+    case "automation":
+      return actions.openAutomation(own.ask.automation.id);
+    case "automation_look":
+    case "automation_rest":
+      return actions.openAutomation(own.ask.automation.id, own.ask.run?.number ?? own.ask.automation.look_run ?? null);
+    case "desk":
+      return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
+  }
+}

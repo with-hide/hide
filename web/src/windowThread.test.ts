@@ -19,7 +19,7 @@ it("names the thread whose replies the window draws, and again to a new connecti
   room({});
   room({ session: "w1:p1" });
   room({});
-  room({ settings: { kind: "create" } });
+  room({ settings: { id: "hide" } });
   room({});
   useUiStore.setState({ remoteScreen: "mini" });
   useUiStore.setState({ remoteScreen: null });

@@ -34,12 +34,12 @@ import { checkoutAgentRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
 import { SidebarMissionRow } from "./components/sidebar-mission-row";
 import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sidebar-automation-row";
-import { ownAskKey, standOwnAsks } from "./ownAsks";
+import { ownAskKey, ownAskRowId, standOwnAsks } from "./ownAsks";
 import { SidebarDeskAskRow } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
-import { moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
+import { drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
 import { groupFoldKey, useGroupFolds, useGroupName } from "./groupTabs";
 import { recentPanes, tabSurface } from "./recent";
 import { SleepingSessionRow } from "./components/sleeping-session-row";
@@ -315,6 +315,7 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
   const threads = useShellStore((s) => s.deskThreads);
   const folded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
   const room = useUiStore((s) => s.deskRoom.bot);
+  const numbered = useUiStore((s) => s.hint === "bots");
   const tiles = useMemo(() => botTiles(bots ?? [], threads), [bots, threads]);
   const { t } = useInterfaceTranslation();
   if (!bots) return null;
@@ -327,17 +328,18 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
       leave={selected ? { label: [t("desk.leave.hint"), leaveTo ? t("desk.leave.to", { place: leaveTo }) : null].filter(Boolean).join(" · "), chord: commandLabel("recent_area_tab") || null } : null}
       folded={folded}
       off={off}
+      numbered={numbered}
       onOpen={(bot) => pressBotTile(actions, bot)}
       onFold={(next) => actions.deskBotsFold(next)}
-      onAdd={() => actions.openBotSettings({ kind: "create" })}
+      onAdd={() => actions.openBotCreate()}
       onAction={(bot, action) => {
         switch (action) {
           case "open":
             return actions.openDeskBot(bot);
           case "settings":
-            return actions.openBotSettings({ kind: "edit", id: bot });
+            return actions.openBotSettings({ id: bot });
           case "rename":
-            return actions.openBotSettings({ kind: "edit", id: bot, rename: true });
+            return actions.openBotSettings({ id: bot, rename: true });
           case "read_all":
             return actions.deskBotSeen(bot);
           case "delete":
@@ -593,9 +595,10 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   // own checkout's row; ⌥n selects by the Agents list, so the number is that list's.
   const numbered = useUiStore((s) => s.hint === "agents");
   const groupClosed = useGroupFolds((state) => state.closed);
+  const raisedFolded = useUiStore((s) => s.raisedFolded);
   const numberOfPane = useMemo(
-    () => (numbered ? sidebarAgentNumbers(useShellStore.getState(), raisedOpen, groupClosed, tool) : null),
-    [numbered, frontScope, rows, openCheckouts, workspaces, raisedOpen, groupClosed, tool],
+    () => (numbered ? sidebarAgentNumbers(useShellStore.getState(), { raisedOpen, raisedFolded }, groupClosed, tool) : null),
+    [numbered, frontScope, rows, openCheckouts, workspaces, raisedOpen, raisedFolded, groupClosed, tool],
   );
   // A tool's project on another machine names it, as the Overview's does; a device's own list is one machine's.
   const machines = useMemo(() => new Map((toolProjects ?? []).map((project) => [project.workspace, project.device] as const)), [toolProjects]);
@@ -692,7 +695,8 @@ type ListContext = {
   /** The Agents list's context line for a raised row, which no project row above names. */
   placeOf: (device: string | null, paneId: string) => string | null;
   /** The number an ⌥ hold shows on an agent's raised row (checkout null) or tree row, while one shows. */
-  numberOf: ((paneId: string, checkoutId: string | null) => Digit | null) | null;
+  /** The digit an ⌥ hold shows on a numbered line: a pane's, or an own line's by `ownAskRowId`, where it first draws. */
+  numberOf: ((id: string, checkoutId: string | null) => Digit | null) | null;
   focusedCheckoutId: string | null;
   /** The project holding the focused checkout while a Workspace is in front, or null. */
   focusedProjectId: string | null;
@@ -789,12 +793,12 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
           {lines.map((line) => ("row" in line
             ? <RaisedAgentRow key={`${line.row.device ?? ""}:${line.row.agent.id}`} listed={line.row} context={context} />
             : line.own.kind === "mission"
-              ? <SidebarMissionRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+              ? <SidebarMissionRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
               : line.own.kind === "automation"
-                ? <SidebarAutomationRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+                ? <SidebarAutomationRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
                 : line.own.kind === "desk"
-                  ? <SidebarDeskAskRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
-                  : <SidebarAutomationLookRow key={ownAskKey(line.own)} look={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} />
+                  ? <SidebarDeskAskRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
+                  : <SidebarAutomationLookRow key={ownAskKey(line.own)} look={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
           ))}
           {row.more.length > 0 ? (
             <li>
@@ -1735,32 +1739,77 @@ function NamedCollection({ checkout, deviceId, collection, first, inset, glyphCo
  */
 function CollectionRows({ checkout, deviceId, collection, inset, guideColumn, guideSize, context }: { checkout: Checkout; deviceId: string; collection: SidebarCollection; inset: string; guideColumn: string; guideSize: string; context: TreeContext }) {
   const { t } = useInterfaceTranslation();
-  const { group, segments, drafts } = collection;
+  const closed = useGroupFolds((state) => state.closed);
+  const { group, drafts } = collection;
+  const drawn = useMemo(() => drawnCollection(checkout, deviceId, collection, closed), [checkout, deviceId, collection, closed]);
   const placed = new Set(group.tabs);
+  const alone = collection.segments.filter((entry) => entry.tab).length === 1;
+  const segmentRows = (entry: DrawnSegment) => {
+    const id = entry.segment.tab!.id!;
+    // A thread tab's sessions hang one step in, their marks under its number, and a root's chevron under its head's (mission-132, final.html ⑤).
+    const rowsInset = entry.thread === null ? inset : threadSessionsInset(inset);
+    const fold = entry.thread === null ? guideCenter(guideColumn, guideSize) : guideCenter(inset, "var(--size-agent-mark)");
+    return <li key={id} className="relative" data-sidebar-tab-group={id} data-sidebar-thread-open={entry.thread === null ? undefined : String(entry.open)}>
+      <TabSegmentHead group={entry.segment} checkout={checkout} deviceId={deviceId} inset={inset} glyphColumn={guideColumn} glyphSize={guideSize} alone={alone} fold={entry.foldKey === null ? null : { open: entry.open, onToggle: () => useGroupFolds.getState().toggle(entry.foldKey!) }} context={context} />
+      {entry.open ? <AgentTreeRows checkoutId={checkout.id} deviceId={deviceId} agentRows={entry.segment.rows} inset={rowsInset} fold={fold} context={context} /> : null}
+    </li>;
+  };
   return <>
     {group.tabs.map((id) => {
       if (drafts.includes(id)) return <li key={id}><RowButton data-sidebar-tab={id} className="h-(--size-sidebar-line) rounded-sm py-0 text-caption text-subtle-foreground" style={{ paddingLeft: inset }} onClick={() => context.actions.agentGroup({ device_id: deviceId, path: checkout.path }, group.id, { action: "select", tab_id: id })}><PanelsTopLeftIcon className="size-(--size-icon-sm) shrink-0" /><span className="truncate">{t("groups.newTab")}</span></RowButton></li>;
-      const segment = segments.find((candidate) => candidate.tab?.id === id);
-      return segment ? <li key={id} className="relative" data-sidebar-tab-group={id}><TabSegmentHead group={segment} checkout={checkout} deviceId={deviceId} inset={inset} glyphColumn={guideColumn} glyphSize={guideSize} alone={segments.filter((entry) => entry.tab).length === 1} context={context} /><AgentTreeRows checkoutId={checkout.id} deviceId={deviceId} agentRows={segment.rows} inset={inset} fold={guideCenter(guideColumn, guideSize)} context={context} /></li> : null;
+      const entry = drawn.segments.find((candidate) => candidate.segment.tab?.id === id);
+      return entry ? segmentRows(entry) : null;
     })}
-    {segments.filter((segment) => segment.tab === null || !placed.has(segment.tab.id!)).map((segment) => <li key={segment.tab?.id ?? "unplaced"}><AgentTreeRows checkoutId={checkout.id} deviceId={deviceId} agentRows={segment.rows} inset={inset} fold={guideCenter(guideColumn, guideSize)} context={context} /></li>)}
+    {drawn.segments.filter((entry) => entry.segment.tab === null || !placed.has(entry.segment.tab.id!)).map((entry) => <li key={entry.segment.tab?.id ?? "unplaced"}><AgentTreeRows checkoutId={checkout.id} deviceId={deviceId} agentRows={entry.segment.rows} inset={inset} fold={guideCenter(guideColumn, guideSize)} context={context} /></li>)}
+    {drawn.asleep ? <>
+      <AsleepThreadsLine count={drawn.asleep.segments.length} open={drawn.asleep.open} inset={inset} onToggle={() => useGroupFolds.getState().toggle(drawn.asleep!.key)} />
+      {drawn.asleep.open ? drawn.asleep.segments.map(segmentRows) : null}
+    </> : null}
   </>;
+}
+
+/** Where a thread tab's sessions start: one step in from its head, their marks under the thread's number. */
+function threadSessionsInset(inset: string): string {
+  return `calc(${inset} + var(--size-agent-mark) + var(--spacing-xs))`;
+}
+
+/**
+ * A bot group's thread tabs whose sessions all sleep, folded into one line at the group's end (mission-132, final.html
+ * ⑧): its chevron on the heads' chevron column, a moon and `잠든 스레드 n`. It opens them below itself, where a session
+ * pressed wakes in its own tab.
+ */
+function AsleepThreadsLine({ count, open, inset, onToggle }: { count: number; open: boolean; inset: string; onToggle: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return <li>
+    <RowButton aria-expanded={open} data-sidebar-asleep-threads={count} className="gap-xs rounded-sm py-0 pr-xs text-body text-muted-foreground hover:text-foreground" style={{ paddingLeft: inset, height: TAB_LINE }} onClick={onToggle}>
+      <span className="flex w-(--size-agent-mark) shrink-0 justify-center"><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+      <StatusMark mark="asleep" />
+      <span className="min-w-0 truncate">{t("groups.asleepThreads", { count })}</span>
+    </RowButton>
+  </li>;
 }
 
 /**
  * A thread tab's own line (operator 2026-12-04): drawn whatever the tab holds, since its sessions do not tell which
- * thread they work for. The thread's number muted, its first line, and at the right the thread's mark as Hide Bot
- * draws it (`desk_threads.rows[].mark`), the one place a session it started asks the operator from; it wears the
- * selected fill while the row in front is one of its sessions, and a press opens the tab.
+ * thread they work for. Its fold chevron, the thread's number muted, its first line, and at the right the thread's mark
+ * as Hide Bot draws it (`desk_threads.rows[].mark`), the one place a session it started asks the operator from; it
+ * wears the selected fill while the row in front is one of its sessions, a press opens the tab, and the chevron folds
+ * its sessions under it (mission-132, final.html ⑤).
  */
-function ThreadTabLine({ tabId, thread, front, inset, disabled, onOpen }: { tabId: string; thread: NonNullable<ReturnType<typeof useThreadTab>>; front: boolean; inset: string; disabled: boolean; onOpen: () => void }) {
+function ThreadTabLine({ tabId, thread, front, inset, disabled, fold, onOpen }: { tabId: string; thread: NonNullable<ReturnType<typeof useThreadTab>>; front: boolean; inset: string; disabled: boolean; fold: { open: boolean; onToggle: () => void } | null; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
   const number = thread.tab.thread;
   const label = threadTabName(number, thread.title);
+  const Chevron = fold?.open === false ? ChevronRightIcon : ChevronDownIcon;
   return <div data-sidebar-tab-line={tabId} data-sidebar-thread-tab={number} className={cn("group/row relative rounded-sm", front ? "bg-secondary" : "hover:bg-accent")} style={{ height: TAB_LINE }}>
     <Hint label={label} reveals>
       <RowOverlayButton hover={false} data-sidebar-tab={tabId} disabled={disabled} aria-label={label} aria-current={front ? "true" : undefined} className="rounded-sm" onClick={onOpen} />
     </Hint>
-    <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs" style={{ left: inset }}>
+    {fold ? <span className="pointer-events-none absolute inset-y-0 flex w-(--size-agent-mark) items-center justify-center" style={{ left: inset }}>
+      <Button variant="text" size="inline" className="pointer-events-auto text-muted-foreground" aria-label={t(fold.open ? "groups.fold" : "groups.unfold", { name: label })} aria-expanded={fold.open} data-sidebar-thread-fold={number} onClick={fold.onToggle}><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
+    </span> : null}
+    <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs" style={{ left: fold ? threadSessionsInset(inset) : inset }}>
       <span className="shrink-0 text-caption text-muted-foreground tabular-nums">#{number}</span>
       <span data-sidebar-tab-name="true" className="min-w-0 flex-1 truncate text-body text-foreground">{thread.title ?? ""}</span>
       <StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} data-sidebar-thread-mark={thread.row?.mark ?? undefined} />
@@ -1783,7 +1832,7 @@ const TAB_LINE = "calc(var(--size-sidebar-line) + var(--spacing-xxs))";
  * holding one agent, opens with one quiet line inside the guide, the tab glyph on the status-mark column and its name (the manual one, else `Tab N`) on the title column, so it reads as part of
  * the checkout rather than beside it. The line opens the real tab, and the hint says its name and agent count, or only its name with no agent.
  */
-function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSize = "var(--size-checkout-icon)", alone, context }: { group: SidebarTabGroup; checkout: Checkout; deviceId: string; inset: string; glyphColumn: string; glyphSize?: string; alone: boolean; context: TreeContext }) {
+function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSize = "var(--size-checkout-icon)", alone, fold = null, context }: { group: SidebarTabGroup; checkout: Checkout; deviceId: string; inset: string; glyphColumn: string; glyphSize?: string; alone: boolean; /** A thread tab's fold of its sessions; a thread tab with one draws its chevron and no guide, its head and indent gathering its sessions. */ fold?: { open: boolean; onToggle: () => void } | null; context: TreeContext }) {
   const { t } = useInterfaceTranslation();
   const removing = useShellStore((s) => checkoutRemoving(s.rest?.worktree_removal, deviceId, checkout.path, localDeviceId(s.rest)));
   const tab = group.tab;
@@ -1810,13 +1859,13 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
     const observer = new ResizeObserver(measure);
     observer.observe(segment);
     return () => observer.disconnect();
-  }, [group.glyph, alone]);
+  }, [group.glyph, alone, thread !== null]);
   if (!group.glyph) return null;
   return (
     <>
       {/* It stands above a selected or hovered row's fill, so only a tab boundary breaks it; the list isolates its stacking so it never rises over the sticky section header. */}
-      {alone ? null : <span ref={guide} aria-hidden="true" data-sidebar-tab-guide={tab!.id!} className={cn("pointer-events-none absolute top-xs z-10", RAIL_ELBOW)} style={{ left: `calc(${center} - var(--size-hairline) / 2)`, width: `calc(${inset} - ${center} - var(--spacing-xxs))`, height: guideEnd === null ? 0 : `calc(${guideEnd}px + var(--size-lineage-elbow-y) - var(--spacing-xs))`, visibility: guideEnd === null ? "hidden" : undefined }} />}
-      {thread ? <ThreadTabLine tabId={tab!.id!} thread={thread} front={tab!.panes.some((pane) => pane.id === context.focusRowPane)} inset={inset} disabled={removing} onOpen={open} /> : group.line ? <div data-sidebar-tab-line={tab!.id!} className="group/row relative rounded-sm hover:bg-accent" style={{ height: TAB_LINE }}>
+      {alone || thread ? null : <span ref={guide} aria-hidden="true" data-sidebar-tab-guide={tab!.id!} className={cn("pointer-events-none absolute top-xs z-10", RAIL_ELBOW)} style={{ left: `calc(${center} - var(--size-hairline) / 2)`, width: `calc(${inset} - ${center} - var(--spacing-xxs))`, height: guideEnd === null ? 0 : `calc(${guideEnd}px + var(--size-lineage-elbow-y) - var(--spacing-xs))`, visibility: guideEnd === null ? "hidden" : undefined }} />}
+      {thread ? <ThreadTabLine tabId={tab!.id!} thread={thread} front={tab!.panes.some((pane) => pane.id === context.focusRowPane)} inset={inset} disabled={removing} fold={fold} onOpen={open} /> : group.line ? <div data-sidebar-tab-line={tab!.id!} className="group/row relative rounded-sm hover:bg-accent" style={{ height: TAB_LINE }}>
           <Hint label={label} reveals>
             <RowOverlayButton hover={false} data-sidebar-tab={tab!.id!} disabled={removing} aria-label={label} className="rounded-sm" onClick={open} />
           </Hint>

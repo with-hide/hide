@@ -7,6 +7,8 @@ import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
+import { Keycap } from "./ui/keycap";
+import { DIGITS } from "../shortcuts";
 
 /** One bot's tile: the bot, and what its one dot reads (B2; operator 2026-12-04), 내 차례 before unread before at work. */
 export type BotTile<Bot = DeskBot> = { bot: Bot; unread: boolean; turn: boolean; working: boolean };
@@ -20,13 +22,15 @@ export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delet
  * state words, only its dot; the one in front is selected, and pressing it again leaves Hide Bot. `off` is why the device in front has no bots here (an
  * SSH device's sidebar), drawn dimmed with that reason. Drawn from props, so a test renders it without the stores.
  */
-export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen, onFold, onAdd, onAction }: {
+export function SidebarBots({ tiles, selected, leave = null, folded, off, numbered = false, onOpen, onFold, onAdd, onAction }: {
   tiles: readonly BotTile[];
   selected: string | null;
   /** The selected tile's hint, where pressing it again goes, with its chord (PRD desk-2-ui D-32). */
   leave?: { label: string; chord: string | null } | null;
   folded: boolean;
   off?: readonly string[] | null;
+  /** An ⌥⇧ hold shows each tile's number, the order ⌥⇧n opens them in (`numberedBots`). */
+  numbered?: boolean;
   onOpen: (bot: string) => void;
   onFold: (folded: boolean) => void;
   onAdd: () => void;
@@ -58,7 +62,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
         </Hint>
       </div>
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
-        {tiles.map((tile) => {
+        {tiles.map((tile, index) => {
           const { bot } = tile;
           const dot = botTileDot(tile);
           const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : dot === "working" ? t("deskBots.working", { name: bot.name }) : bot.name;
@@ -76,6 +80,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                           : null
                     } />
                     <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
+                    {numbered && !reason && index < DIGITS.length ? <Keycap number={DIGITS[index]!} /> : null}
                   </Button>
                 </Hint>
               </span>

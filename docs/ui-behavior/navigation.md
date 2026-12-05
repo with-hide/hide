@@ -202,6 +202,7 @@ Each exception has a dominant convention on Windows and Linux, or a chord the sy
 - Inside a text field, a palette, a board or a document, no terminal holds the keyboard, so the system's own command key applies: ⌘↵ is Ctrl+Enter (send a form, open a ⌘P result to the side, open a pull request on GitHub), ⌘-click is Ctrl-click (a link, a pull request, an issue), and Ctrl+S saves the document in front as well as Ctrl+Shift+S.
   A file or diff View's comment chord ⇧⌘. is Ctrl+Shift+. there for the same reason ([View openers and comments](views.md#view-openers-and-comments)).
 - The digits follow the rule: a tab is ⌘1-9, so it is Ctrl+Shift+1-9 there, a device is ⌥⌘1-9, so it is Alt+Shift+1-9, and an agent row stays ⌥1-9, Alt+1-9.
+  A bot is ⌥⇧1-9 on a Mac and Ctrl+Alt+Shift+1-9 there (mission-132): the rule would leave it Alt+Shift+1-9, the devices' keys, Windows Terminal switches its tabs with Ctrl+Alt+1-9, and no system, shell, agent CLI or browser keeps the four-key layer, which Previous recent project already uses.
   No digit is on plain Ctrl: ⌃1-9 would take the control bytes ⌃2 to ⌃8 send a terminal (NUL, Escape, ^\ to ^_).
 
 ### In a terminal
@@ -255,6 +256,7 @@ From a desktop app that sends no set, that page is its own editor as before.
 | Select agent 1-9 | `⌥1 … ⌥9` | `Alt+1 … Alt+9` | none | none |
 | Select tab 1-9 | `⌘1 … ⌘9` | `Ctrl+Shift+1 … Ctrl+Shift+9` | none | none |
 | Select device 1-9 | `⌥⌘1 … ⌥⌘9` | `Alt+Shift+1 … Alt+Shift+9` | none | none |
+| Select bot 1-9 | `⌥⇧1 … ⌥⇧9` | `Ctrl+Alt+Shift+1 … Ctrl+Alt+Shift+9` | none | none |
 | Search | `⌘K` | `Ctrl+Shift+K` | `⌘K` | `Ctrl+Shift+K` |
 | Open file | `⌘P` | `Ctrl+Shift+P` | `⌘P` | `Ctrl+Shift+P` |
 | Overview | `⇧⌘O` | `Alt+Shift+O` | `⇧⌘O` | `Alt+Shift+O` |
@@ -318,8 +320,10 @@ In the desktop app, holding ⌘ alone (Ctrl+Shift on Windows and Linux) floats e
 The number is the screen order at that moment, first to ninth, top to bottom for the rows the Agents list draws (a folded parent's descendants are not rows) and for the rail's tiles, and an item past the ninth carries none.
 A tab is the exception, as in a browser: ⌘1-8 select the first eight tabs of the Agent area in use, left to right, and ⌘9 its last, so with ten or more tabs the last one carries 9 and the ninth to the second-to-last carry none, and with fewer the last tab carries its own place and ⌘9 reaches it too.
 Adding ⌥ to a revealed ⌘ hold turns the numbers to the devices at once, and releasing it turns them back.
+Holding ⌥⇧ alone (Ctrl+Alt+Shift on Windows and Linux) floats each bot tile's number at its top right in the sidebar's bot section, in tile order, and ⌥⇧n opens that bot's room as pressing its tile does when its room is not in front (mission-132); with the section folded no tile shows a number and ⌥⇧n still opens the nth bot, and a device in front whose tiles are off (one reached over SSH or WSL alone) or not connected numbers none.
 A chord an earlier version let the operator bind that a numbered chord now holds (⌥⌘1-9 went to the devices) is dropped from the stored set with a diagnostic, the command keeping its default, and the rest of the set stays.
 While Projects is on screen the same hold shows those Agents-list numbers, since ⌥n still selects by them, each once: on the agent's raised row, else on its row under the checkout that owns its pane.
+The numbers follow every line the list draws, in drawn order after its folds (mission-132): in 내 차례 and 읽을 것 a mission's, an automation's and a Hide Bot thread's own line take theirs where they stand among the sessions, and ⌥n on one does what pressing it does (`pressOwnAsk`, `web/src/ownAsks.ts`); a folded section, a folded thread tab and the folded `잠든 스레드` line number nothing.
 The hint appears only after a short hold of the exact modifier; releasing it before then shows nothing, so a ⌘C never flashes numbers.
 Releasing the modifier, adding another, pressing any key during the hold (including the numbered chord itself), losing the window, hiding the page, or opening a sheet, menu, dialog, palette, or cycle clears the numbers at once; the same modifiers still held after that show nothing until they are released and held again.
 The keycaps and the hover tooltip never share space: a tooltip hangs beside its trigger and a keycap sits inside the trigger's own box.

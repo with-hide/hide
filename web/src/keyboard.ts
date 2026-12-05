@@ -24,7 +24,11 @@ import { advanceHint, clearHint, holdModifiers, idleHint, modifiersOf, NO_MODIFI
 import { browserBridge, CHECK_UPDATES_COMMAND, hostBridge, keySystem, SETUP_COMMAND } from "./host";
 import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
-import { numberedTabs, sidebarNumbers } from "./numbering";
+import { numberedTabs, sidebarNumbers, type NumberedState } from "./numbering";
+import { numberedBots } from "./deskBots";
+import { frontDeviceId } from "./devices";
+import { ownAskRowId, pressOwnAsk } from "./ownAsks";
+import { frontOwnAsks } from "./useSidebarAsks";
 import { computerTiles, numberedComputers } from "./computers";
 import { areaFrame } from "./areaFrames";
 import { adjacentDisplay } from "./areaLayout";
@@ -34,7 +38,7 @@ import { adjacentPane } from "./paneNavigation";
 import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
 import { remoteContext } from "./remote";
 import { hostChord, isNumberedCommand, isPaneFocusCommand, pageKeepsKeyboard, releaseModifier, matchHost, numberedCommand, REGISTRY, storedBindings, type CommandId, type Digit, type NumberedFamily } from "./shortcuts";
-import { editorFor, listedWorkspaces, type AgentRow, type SnapshotRest, type Workspace } from "./snapshot";
+import { editorFor, listedWorkspaces, type DeskSection, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { screenShortcuts } from "./shortcutLabels";
 import { coveringLayer, useUiStore, type Cycle } from "./ui";
@@ -110,14 +114,25 @@ export function reconcileHeldCycle(cycle: Cycle, rest: SnapshotRest | null): Cyc
   return kept.items.length >= fewest ? { ...cycle, ...kept } : null;
 }
 
-/** What ⌘n, ⌥n or ⌥⌘n selects now, or null when nothing holds that number. */
-export function numberedTarget(family: NumberedFamily, number: Digit, state: { rest: SnapshotRest | null; agents: AgentRow[] }): string | null {
+/** What ⌘n, ⌥n, ⌥⌘n or ⌥⇧n selects now, or null when nothing holds that number. */
+export function numberedTarget(family: NumberedFamily, number: Digit, state: NumberedState & { desk?: DeskSection | null }): string | null {
   if (family === "tabs") {
     const frame = areaFrame("agent");
     return frame ? numberedTabs(frame.layout).get(number) ?? null : null;
   }
   if (family === "devices") return numberedComputers(computerTiles(state.rest)).get(number) ?? null;
+  if (family === "bots") return numberedBots({ rest: state.rest, desk: state.desk ?? null }).get(number) ?? null;
   return sidebarNumbers(state, useUiStore.getState()).get(number) ?? null;
+}
+
+/**
+ * ⌥n on a numbered line does what pressing it does: a session row opens its pane, and a mission's, an automation's or
+ * a Hide Bot thread's own line in 내 차례 or 읽을 것 goes where its row goes (`pressOwnAsk`).
+ */
+function openNumberedLine(actions: Actions, target: string, state: NumberedState): void {
+  const own = frontOwnAsks({ rest: state.rest, automations: state.automations ?? null, deskThreads: state.deskThreads ?? null }, frontDeviceId(state.rest)).find((item) => ownAskRowId(item) === target);
+  if (own) pressOwnAsk(actions, own);
+  else actions.openListedAgent(target);
 }
 
 /**
@@ -297,7 +312,8 @@ export function installKeyboard(actions: Actions): () => void {
       if (!target) return;
       if (numbered.family === "tabs") actions.selectAgentTab(target);
       else if (numbered.family === "devices") actions.selectComputer(target);
-      else actions.openListedAgent(target);
+      else if (numbered.family === "bots") actions.openDeskBot(target);
+      else openNumberedLine(actions, target, useShellStore.getState());
       return;
     }
     // Over another machine's pane a window reads, types, sizes and closes

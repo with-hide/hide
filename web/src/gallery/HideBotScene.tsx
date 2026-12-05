@@ -303,7 +303,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
-      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { kind: "edit", id: shown.bot.id }) : front } as never);
+      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : front } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
       return undefined;

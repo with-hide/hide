@@ -12,6 +12,9 @@ import { MissionTakeOver } from "../MissionTakeOver";
 import { cn } from "../lib/utils";
 import { missionAsks, projectAsks, type MissionAsk } from "../missions";
 import { missionAskMore, missionAskText } from "../missionList";
+import { pressOwnAsk } from "../ownAsks";
+import type { Digit } from "../shortcuts";
+import { Keycap } from "./ui/keycap";
 import { catalogWorkspaces, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { DeviceChip } from "./device-chip";
@@ -132,7 +135,7 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * lands on the row's open button, such as the 태스크 list's arrow-key mark.
  */
 /** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
-export function SidebarMissionRow({ ask, inset, actions, place: placed = true, motionKey, ...data }: { ask: MissionAsk; inset: string; actions: Actions; place?: boolean; motionKey?: string } & Record<`data-${string}`, string>) {
+export function SidebarMissionRow({ ask, inset, actions, place: placed = true, motionKey, number = null, ...data }: { ask: MissionAsk; inset: string; actions: Actions; place?: boolean; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const logos = useAgentLogosShown();
   const project = useMissionPlace(ask);
@@ -154,7 +157,7 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
           data-mission-ask-open={ask.mission.id}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openMission(ask.mission.id)}
+          onClick={() => pressOwnAsk(actions, { kind: "mission", ask })}
         />
       </Hint>
       <SessionRowBody
@@ -176,6 +179,7 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
       >
         <MissionAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
     </EntryContextMenu>
   );

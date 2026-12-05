@@ -10,6 +10,7 @@ import { clearPreviews } from "./filePreview";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { DeskAgent, DeskItem, DeskJob, DeskOption, DeskOutput } from "./desk";
 import { DeskScreen, DeskSettingsPage } from "./DeskScreen";
+import { BotWindows } from "./BotWindows";
 import { clientI18n } from "./i18n/translator";
 import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, DeskMention, DeskMentions, DeskQueuedMessage, DeskRecord, DeskSection, DeskThreadBlocked, DeskThreadPage, DeskThreadRow, DeskThreadsSection, DeskThreadState, InputQueueCleared, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
@@ -186,7 +187,7 @@ describe("Hide Bot's room", () => {
     await act(async () => {
       useShellStore.setState({ connection: "live", rest, desk: section, deskThreads: threadsOf(body, rev), deskLive: null, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE }, deskMentions: mentions });
       if (opened) useUiStore.getState().setDeskRoom((now) => openThread(now, 1));
-      root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>);
+      root.render(<TooltipProvider><DeskScreen actions={actions} /><BotWindows actions={actions} /></TooltipProvider>);
     });
     await settle();
   }
@@ -452,7 +453,7 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-glance-project-files='w-repo']");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, desk: true, explorer: true, folder: "w-repo" });
     await press("[data-desk-head-settings]");
-    expect(useUiStore.getState().deskRoom.settings).toEqual({ kind: "edit", id: "hide" });
+    expect(useUiStore.getState().deskRoom.settings).toEqual({ id: "hide" });
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
     await press("[data-desk-glance-back]");
     expect(useUiStore.getState().deskRoom.settings).toBeNull();
@@ -520,21 +521,43 @@ describe("Hide Bot's room", () => {
     expect([useUiStore.getState().deskRoom.settings, unfolds()]).toEqual([null, 2]);
   });
 
-  // Review round 1, S3: the settings cover nothing, so the operator can leave them while a new bot's save waits; its
-  // answer then moves nothing, and the made bot waits in the sidebar.
-  it("leaves the thread the operator opened in front when a new bot's save is answered after they left the settings", async () => {
+  // Mission-132 (operator 2026-12-05): the sidebar's `+` makes a bot in a window over the screen in front, the room's
+  // right left as it was, with the same form; a save the core took closes it and brings the made bot's room forward.
+  it("makes a new bot in a window over the screen in front, whose save brings the made bot's room forward", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(withBots({ bot_sides: { hide: { glance_folded: true } } }));
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
-    let give: (answer: unknown) => void = () => undefined;
-    threadCalls.answer = (call) => ("bot_create" in (call as DeskThreadCall) ? new Promise((resolve) => { give = resolve; }) : call);
-    await act(async () => actions.openBotSettings({ kind: "create" }));
+    await render(withBots({ bot_sides: { hide: { glance_folded: false } } }));
+    threadCalls.answer = (call) => ("bot_create" in (call as DeskThreadCall) ? { ok: true, value: { bot: "b-new" } } : call);
+    await act(async () => actions.openBotCreate());
+    expect(document.body.querySelector("[data-bot-create] [data-bot-settings='create']")).not.toBeNull();
+    expect(useUiStore.getState().deskRoom.settings, "nothing stands at the room's right").toBeNull();
     await act(async () => {
       const name = document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "크리에이터");
       name.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await press("[data-bot-settings-save]");
+    await settle();
+    expect(document.body.querySelector("[data-bot-create]")).toBeNull();
+    expect(useUiStore.getState().deskRoom.bot).toBe("b-new");
+  });
+
+  // Review round 1, S3: a new bot's save answered after the operator closed its window moves nothing; the made bot
+  // waits in the sidebar.
+  it("leaves the room in front when a new bot's save is answered after its window closed", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(withBots({ bot_sides: { hide: { glance_folded: true } } }));
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
+    let give: (answer: unknown) => void = () => undefined;
+    threadCalls.answer = (call) => ("bot_create" in (call as DeskThreadCall) ? new Promise((resolve) => { give = resolve; }) : call);
+    await act(async () => actions.openBotCreate());
+    await act(async () => {
+      const name = document.body.querySelector<HTMLInputElement>("[data-bot-settings-name]")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "크리에이터");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("[data-bot-settings-save]");
+    await press("[data-bot-create] [data-slot='dialog-close']");
+    expect(document.body.querySelector("[data-bot-create]")).toBeNull();
     await press("[data-desk-thread-open='1']");
     expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 1, settings: null });
     const before = sent("desk_lane").length;

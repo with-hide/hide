@@ -7,7 +7,11 @@
 
 import type { BotTile } from "./components/sidebar-bots";
 import { DEFAULT_BOT } from "./deskRoom";
+import { deskOn } from "./desk";
+import { directDevice, frontDeviceId, sidebarBody } from "./devices";
+import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
+import type { SnapshotRest } from "./snapshot";
 import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskPartThread, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
@@ -236,4 +240,16 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
 
 function sameLook(a: DeskBotLook | null, b: DeskBotLook | null): boolean {
   return a === b || (a !== null && b !== null && a.animal === b.animal && a.color === b.color);
+}
+
+/**
+ * The bots ⌥⇧n opens (Ctrl+Alt+Shift+n off macOS), first to ninth in the order of the sidebar's bot tiles, whether the
+ * section is folded or not (mission-132): none while Hide Bot is off, while the device in front is not connected, or
+ * while it is one reached over SSH or WSL alone, whose tiles are drawn off.
+ */
+export function numberedBots(state: { rest: SnapshotRest | null; desk: DeskSection | null }): Map<Digit, string> {
+  const numbered = new Map<Digit, string>();
+  if (!deskOn(state.desk) || sidebarBody(state.rest) === "disconnected" || directDevice(state.rest?.navigator?.devices, frontDeviceId(state.rest))) return numbered;
+  (state.desk?.bots ?? []).slice(0, DIGITS.length).forEach((bot, index) => numbered.set(DIGITS[index]!, bot.id));
+  return numbered;
 }

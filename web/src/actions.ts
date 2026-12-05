@@ -3160,13 +3160,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The bot settings at the room's right (drawing ⑪): `⚙` in the room's head, a tile's `봇 설정` or `이름 바꾸기`, the
-     * sidebar's `+`, from any screen; the room of the bot they edit comes forward, the room in front for a new bot.
+     * The bot settings at the room's right (drawing ⑪): `⚙` in the room's head, a tile's `봇 설정` or `이름 바꾸기`, from
+     * any screen; the room of the bot they edit comes forward.
      */
     openBotSettings(open: BotSettingsOpen) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom((room) => openDeskSettings(room, open));
+    },
+
+    /**
+     * The sidebar's `+` (mission-132): a new bot's settings in a window over the screen in front, which Escape and a
+     * press outside close; the bot it makes has its room come forward (`BotSettingsPanel`).
+     */
+    openBotCreate() {
+      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      ui().setBotCreate(true);
     },
 
     /**

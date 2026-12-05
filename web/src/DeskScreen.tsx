@@ -524,7 +524,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       bot={named ? bot : null}
       counts={own?.counts ?? threads?.counts ?? NO_COUNTS}
       picked={named && picked ? { ...picked, onClear: () => actions.deskBotFilter(botId, null) } : null}
-      settings={named ? { open: settingsOpen, onOpen: () => (settingsOpen ? actions.deskCloseSession() : actions.openBotSettings({ kind: "edit", id: botId })) } : null}
+      settings={named ? { open: settingsOpen, onOpen: () => (settingsOpen ? actions.deskCloseSession() : actions.openBotSettings({ id: botId })) } : null}
       onActive={() => openNext(actions, named ? botNumbers(threads?.active, botId, rowOf) : (threads?.active ?? []), place.thread)}
       onAsking={() => openNext(actions, named ? botNumbers(threads?.asking, botId, rowOf) : (threads?.asking ?? []), place.thread)}
       onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null}
@@ -704,7 +704,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       widths={lane}
       expanded={place.expanded}
       glance={side === "glance"}
-      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.kind === "edit" ? place.settings.id : "create"} open={place.settings} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}

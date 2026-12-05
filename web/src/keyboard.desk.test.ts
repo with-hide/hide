@@ -114,11 +114,11 @@ describe("Desk with a session open beside it", () => {
   it("leaves the bot settings open on Escape, from a field holding words or from none", () => {
     sentEvents.length = 0;
     useShellStore.setState({ desk: { settings: { enabled: true }, lane: { glance_folded: true } } as unknown as DeskSection });
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, settings: { kind: "edit", id: "hide" } } });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, settings: { id: "hide" } } });
     const field = Object.assign(new HTMLInputElement(), { value: "크리에이터", closest: (selector: string) => (selector === "[data-bot-settings]" ? {} : null) });
     emit("keydown", "Escape", {}, field);
     emit("keydown", "Escape");
-    expect(useUiStore.getState().deskRoom.settings).toEqual({ kind: "edit", id: "hide" });
+    expect(useUiStore.getState().deskRoom.settings).toEqual({ id: "hide" });
     expect(sentEvents).toEqual([]);
   });
 

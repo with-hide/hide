@@ -1,6 +1,7 @@
 import type { BoardRow } from "./projectBoard";
 import type { AgentRow, Checkout, Tab } from "./snapshot";
 import type { AgentGroup } from "./agentLayout";
+import { isBotGroup, threadTabOf } from "./threadTabs";
 
 /**
  * One tab's segment of a checkout's agent list. `glyph` is set for every real tab, which draws its guide whatever it holds or is named;
@@ -57,6 +58,56 @@ export function sidebarNamedGroups(checkout: Checkout, segments: readonly Sideba
     if (group.id === null) selected.push(...segments.filter((segment) => segment.tab === null || (!collections.groups.some((candidate) => candidate.tabs.includes(segment.tab!.id!)) && !owned.has(segment.tab!.id!))));
     return { group, segments: selected, drafts: group.tabs.filter((id) => collections.drafts.includes(id)) };
   });
+}
+
+/**
+ * One tab segment as the tree draws it: a thread tab carries its thread's number and its own fold (`foldKey`, open
+ * unless the page folded it), and its sessions hang under its head while it is open; any other tab has neither.
+ */
+export type DrawnSegment = { segment: SidebarTabGroup; thread: number | null; foldKey: string | null; open: boolean };
+
+/**
+ * A collection after its folds, the one order the tree draws and ⌥n numbers (`numbering.ts`): its segments in the
+ * core's order, and in a bot's group the thread tabs whose sessions all sleep taken out of their places into one
+ * `잠든 스레드 n` line at the group's end (`asleep`, mission-132 final.html ⑧). That is the rule a project whose agents
+ * all sleep folds by (docs/ui-behavior/sidebar.md, D-03, D-19): it starts folded each time, and once opened stays open
+ * until one of them wakes, because its key names the threads asleep and a wake changes them.
+ */
+export type DrawnCollection = { segments: DrawnSegment[]; asleep: { key: string; open: boolean; segments: DrawnSegment[] } | null };
+
+/** The page's fold of one thread tab's sessions under its head. */
+export function threadFoldKey(device: string, checkout: string, tab: string): string {
+  return JSON.stringify([device, checkout, "thread", tab]);
+}
+
+/** The `잠든 스레드 n` line's fold, named by the threads in it, so it folds again once one wakes or another falls asleep. */
+export function asleepThreadsKey(device: string, checkout: string, group: string | null, threads: readonly number[]): string {
+  return JSON.stringify([device, checkout, group, "asleep", ...[...threads].sort((a, b) => a - b)]);
+}
+
+/** A tab whose every session sleeps: it holds a session and Hide holds each of them asleep (`sleep`), the fact a project's `agent_presence.asleep` reads. */
+export function segmentAsleep(segment: SidebarTabGroup): boolean {
+  return segment.rows.length > 0 && segment.rows.every((row) => !!row.agent.sleep);
+}
+
+/** `closed` is the page's fold set (`useGroupFolds`): a thread tab's key there is folded, the `잠든 스레드` line's key opened. */
+export function drawnCollection(checkout: Pick<Checkout, "id" | "agent_groups">, device: string, collection: SidebarCollection, closed: ReadonlySet<string>): DrawnCollection {
+  const drawn = collection.segments.map((segment): DrawnSegment => {
+    const id = segment.tab?.id ?? null;
+    const thread = id === null ? null : (threadTabOf(checkout, id)?.thread ?? null);
+    const foldKey = thread === null ? null : threadFoldKey(device, checkout.id, id!);
+    return { segment, thread, foldKey, open: foldKey === null || !closed.has(foldKey) };
+  });
+  const sleeping = isBotGroup(collection.group) ? drawn.filter((entry) => entry.thread !== null && segmentAsleep(entry.segment)) : [];
+  if (sleeping.length === 0) return { segments: drawn, asleep: null };
+  const key = asleepThreadsKey(device, checkout.id, collection.group.id, sleeping.map((entry) => entry.thread!));
+  return { segments: drawn.filter((entry) => !sleeping.includes(entry)), asleep: { key, open: closed.has(key), segments: sleeping } };
+}
+
+/** The segments whose sessions the tree draws now, in its order: the open ones in place, then those of an opened `잠든 스레드` line. */
+export function drawnSegments(collection: DrawnCollection): SidebarTabGroup[] {
+  const shown = [...collection.segments, ...(collection.asleep?.open ? collection.asleep.segments : [])];
+  return shown.filter((entry) => entry.open).map((entry) => entry.segment);
 }
 
 /** Up/Down/Home/End traverse only the visible main row controls. */
