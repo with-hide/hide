@@ -103,8 +103,13 @@ test("⌥ numbers a bot thread's 내 차례 line with the sessions and ⌥1 open
   await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
   await expect(page.locator("[data-desk-head-bot]")).toHaveAttribute("data-desk-head-bot", "hide");
 
-  // ⌥⇧ numbers the tiles in their order and nothing else; ⌥⇧2 opens 리뷰 봇's room.
+  // ⌥⇧ numbers the tiles in their order and nothing else, and moves no tile; ⌥⇧2 opens 리뷰 봇's room.
+  const tiles = page.locator("[data-sidebar-bot]");
+  const places = () => tiles.evaluateAll((items) => items.map((item) => { const box = item.getBoundingClientRect(); return [box.x, box.y, box.width, box.height].map(Math.round).join(","); }));
+  const before = await places();
   await holding(page, "select_bot_1", async () => {
+    await expect(page.locator("[data-sidebar-bots] [data-keycap]")).toHaveCount(2);
+    expect(await places()).toEqual(before);
     await expect(page.locator('[data-sidebar-bot="hide"] [data-keycap]')).toHaveText("1");
     await expect(page.locator('[data-sidebar-bot="b1"] [data-keycap]')).toHaveText("2");
     await expect(page.locator("[data-keycap]")).toHaveCount(2);
