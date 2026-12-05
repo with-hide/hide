@@ -243,9 +243,19 @@ pub struct SessionThreadHistorySnapshot {
     pub pages: Vec<Arc<ThreadPageSnapshot>>,
 }
 
-/// A find over the open thread's whole record (`session_thread_find`):
-/// what it found, counted from the newest hit, and which one the screen
-/// shows. An empty `term` is no find.
+/// A Hide Bot conversation a find reads in place of the open session's
+/// (`session_thread_find` with `bot`): one thread's replies, `{"thread": n}`,
+/// or one bot's room of posts, `{"room": "<bot>"}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum BotConversation {
+    Thread(u64),
+    Room(String),
+}
+
+/// A find over the open thread's whole record (`session_thread_find`), or
+/// over a Hide Bot conversation's (`bot`): what it found, counted from the
+/// newest hit, and which one the screen shows. An empty `term` is no find.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SessionThreadFindSnapshot {
     pub generation: u64,
@@ -263,6 +273,13 @@ pub struct SessionThreadFindSnapshot {
     pub unavailable_reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<ThreadFindHit>,
+    /// The bot conversation searched; none for the open session's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotConversation>,
+    /// A bot conversation's hit shown: a thread's item id (its first post's
+    /// too), or a room's thread number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// Where a hit stands: the page it is on, named as the screen names a page

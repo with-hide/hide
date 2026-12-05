@@ -791,10 +791,13 @@ pub fn project_lineage_path(
 /// starts by their product names, any other kind exactly as the engine reports it.
 pub(crate) fn provider_name(kind: Option<&str>) -> String {
     match non_empty(kind) {
-        Some(kind) => hide_agent_adapter::adapter(kind)
-            .map(|row| row.sidebar_label.unwrap_or(row.engine_kind))
-            .unwrap_or(kind)
-            .to_owned(),
+        // A copy is named by its own definition, never by its base.
+        Some(kind) => hide_agent_adapter::copy_name(kind).unwrap_or_else(|| {
+            hide_agent_adapter::builtin_adapter(kind)
+                .map(|row| row.sidebar_label.unwrap_or(row.engine_kind))
+                .unwrap_or(kind)
+                .to_owned()
+        }),
         None => "Agent".to_owned(),
     }
 }

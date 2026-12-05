@@ -66,8 +66,8 @@ function profileUsageLeft(usage: AgentUsage | null, id: string, now: number): Pr
   return row.shared ? "shared" : weeklyLeft(row.limits, now);
 }
 
-/** The weekly percent left of the account an item runs in (D-11): a profile of the agent's default account reads the agent's own row, a profile of another account its own, which every profile of that account carries. */
-function itemLeft(usage: AgentUsage | null, id: string, now: number): number | null {
+/** The weekly percent left of the account an item runs in (D-11): a profile of the agent's default account reads the agent's own row, a profile of another account its own, which every profile of that account carries. A bot's box reads it too (mission-132). */
+export function itemLeft(usage: AgentUsage | null, id: string, now: number): number | null {
   if (!usage) return null;
   if (id === BUILT_IN_PROFILE) return weeklyLeft(usage.limits, now);
   const row = usage.profiles?.find((profile) => profile.id === id);

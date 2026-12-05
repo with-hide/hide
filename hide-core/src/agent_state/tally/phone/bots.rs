@@ -367,6 +367,7 @@ mod tests {
             agent: Some(AdapterId::CLAUDE),
             model: Some("opus".into()),
             effort: Some("high".into()),
+            profile: None,
             selection: DeskSelection::default(),
             project: Some(DeskBotProject {
                 id: "/secret/project".into(),
@@ -399,6 +400,7 @@ mod tests {
                     id: "high".into(),
                     label: "High".into(),
                 }],
+                profiles: Some(Vec::new()),
             }],
             settings: DeskSettings {
                 enabled,

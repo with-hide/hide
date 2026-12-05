@@ -290,7 +290,7 @@ impl Thread {
         if open {
             return;
         }
-        let (launch, cli) = match launch_for(agent, &self.places, None) {
+        let (launch, cli) = match launch_for(agent, &self.places, None, None) {
             Ok(found) => found,
             Err(why) => {
                 // Gone since the worker looked (its next look says so), or

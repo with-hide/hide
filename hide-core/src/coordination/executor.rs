@@ -3141,7 +3141,7 @@ fn with_permission(
 /// the later one winning: Codex's `-c` configuration override.
 fn overridden_later(kind: &str, name: &str) -> bool {
     name == "-c"
-        && hide_agent_adapter::adapter(kind).and_then(|row| row.start)
+        && hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start)
             == Some(hide_agent_adapter::LaunchDialect::Codex)
 }
 

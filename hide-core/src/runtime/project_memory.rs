@@ -1765,6 +1765,9 @@ pub(crate) fn card_kind(kind: hide_memory::CandidateKind) -> MemoryCardKind {
 /// A source's runtime as the screens name it; a card `hide memory add`
 /// wrote names the agent that added it only by Hide.
 fn provider_label(provider: &str) -> String {
+    if let Some(name) = hide_agent_adapter::copy_name(provider) {
+        return name;
+    }
     match hide_session::Agent::from_kind(provider) {
         Some(agent) => {
             let descriptor = agent.format().adapter();

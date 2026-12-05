@@ -7,6 +7,8 @@ import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { botsOf } from "./deskBots";
+import { keptProfile } from "./desk";
+import { useShellStore } from "./store";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import type { DeskAgent, DeskBot, DeskSection, Workspace } from "./snapshot";
@@ -30,8 +32,8 @@ export function deskAgentText(agents: readonly DeskAgent[], agent: string | null
 }
 
 /** The agent a bot's posts take of its own: its own pick, else the room's. */
-function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | null; model: string | null; effort: string | null } {
-  return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort } : desk.selection;
+function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | null; model: string | null; effort: string | null; profile?: string | null } {
+  return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : desk.selection;
 }
 
 export function BotRunnerFields({ desk, bot, folders, change, actions, field }: {
@@ -50,6 +52,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
   const own = chosen ? ownPick(desk, chosen) : desk.selection;
   const selection = bot.pick ?? own;
   const ownText = deskAgentText(desk.agents, own.agent, own.model);
+  const usage = useShellStore((s) => s.usage);
   const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.path === bot.project) ?? null), [bot.project, folders]);
   return (
     <>
@@ -80,9 +83,10 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
               <DeskAgentBar
                 agents={desk.agents}
                 selection={selection}
-                onAgent={(agent) => change({ ...bot, pick: { agent, model: null, effort: null } })}
-                onModel={(model) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model, effort: selection.effort } })}
-                onEffort={(effort) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model: selection.model, effort } })}
+                usage={usage}
+                onAgent={(agent, profile) => change({ ...bot, pick: agent === selection.agent ? { agent, model: selection.model, effort: selection.effort, profile: keptProfile(profile) } : { agent, model: null, effort: null, profile: keptProfile(profile) } })}
+                onModel={(model) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model, effort: selection.effort, profile: selection.profile ?? null } })}
+                onEffort={(effort) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model: selection.model, effort, profile: selection.profile ?? null } })}
                 onAgentSettings={() => actions.openSettings("agents")}
               />
             ) : null}

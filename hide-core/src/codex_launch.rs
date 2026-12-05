@@ -56,7 +56,7 @@ impl CodexDaemon {
 /// Whether a start of `kind` needs the machine's kit answer first: only a
 /// start this module may put the flag on does.
 pub(crate) fn needs_kit_answer(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).and_then(|row| row.start)
+    hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start)
         == Some(hide_agent_adapter::LaunchDialect::Codex)
 }
 
