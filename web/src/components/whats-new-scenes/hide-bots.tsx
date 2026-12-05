@@ -121,8 +121,8 @@ export function HideBotsScene({ at }: SceneProps) {
         <div className="flex-1" />
       )}
       {opened ? (
-        <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance={glance.missions.length + glance.sessions.length + glance.files.length}>
-          <GlancePanel glance={glance} projects={sceneProjects(glance)} threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
+        <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance={glance.missions.length + glance.files.length}>
+          <GlancePanel glance={glance} week={null} projects={sceneProjects(glance)} automations={null} threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`} onMission={noop} onFile={noop} onFold={noop} />
         </div>
       ) : null}
       <ScenePointer {...pointer} />
@@ -145,6 +145,6 @@ function postsAt(at: number, told: Story): DeskThreadRow[] {
 /** What 개요 gathers at `at`: nothing before the work starts, then the mission and the session, then the file. */
 function sceneGlance(at: number, told: Story) {
   const working = at >= WORKING;
-  const glance: DeskGlance = { sessions: working ? [told.install.pane_id!, told.conductor.pane_id!] : [], files: at >= FILED ? [told.notes] : [] };
+  const glance: Pick<DeskGlance, "files"> = { files: at >= FILED ? [told.notes] : [] };
   return botGlance(glance, working ? [told.conductor, told.install] : [], DEPLOY_ID);
 }

@@ -310,9 +310,8 @@ fn a_usage_store_that_cannot_open_reports_the_costs_failed() {
     assert_eq!(
         report.projects,
         ProjectCosts {
-            built: None,
             failed: true,
-            hide_ai_micro_usd: None,
+            ..ProjectCosts::default()
         }
     );
     drop(worker);
@@ -444,10 +443,23 @@ fn the_report_carries_the_named_projects_costs() {
             roots: vec!["/work/quiet".into()],
         },
     ]);
+    let unnamed = engine.report(true, &Arc::default()).projects;
     assert_eq!(
-        engine.report(true, &Arc::default()).projects,
-        ProjectCosts::default(),
-        "no project named yet: no cost is known, not zero (B33)"
+        (unnamed.built, unnamed.failed),
+        (None, false),
+        "no project named yet: no project's cost is known, not zero (B33)"
+    );
+    // mission-134: the sessions' weeks need no project, so a bot's week is
+    // read before any project is named.
+    assert_eq!(
+        unnamed
+            .sessions
+            .unwrap()
+            .weeks
+            .iter()
+            .map(|week| week.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture"]
     );
     let report = engine.report(true, &projects);
     let built = report.projects.built.clone().unwrap();

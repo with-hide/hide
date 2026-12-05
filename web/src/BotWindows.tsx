@@ -64,7 +64,8 @@ function BotCreateWindow({ actions }: { actions: Actions }) {
   );
 }
 
-function useRefusalWords(): (code: string) => string {
+/** The words a bot edit the core refused says, under the fields or wherever the edit was asked. */
+export function useRefusalWords(): (code: string) => string {
   const { t } = useInterfaceTranslation();
   return (code) => {
     // A profile the bot cannot take says why, as its line in the agent menu does (mission-132).

@@ -1,4 +1,4 @@
-import { PanelRightIcon, SettingsIcon, XIcon } from "lucide-react";
+import { PanelRightIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -21,19 +21,17 @@ const EDGE_STEP = 32;
 /**
  * The room's head (PRD hide-bot-threads B4, B9; Hide Bot 2 B7, B11; drawing ⑪ ①): the bot's face and name, the project
  * the room is filtered to as a chip whose `✕` shows every thread again, and at the right the threads at work and the
- * threads that ask, each a press that opens the next of them oldest first (a count of zero is not drawn), then `⚙`,
- * the bot's settings in the room's right side. The agent a new post goes to is the box's agent bar's, and the
- * projects are 개요's. 개요's unfold stands at the end while it is folded and nothing is open at the right. Leaving is
+ * threads that ask, each a press that opens the next of them oldest first (a count of zero is not drawn). The bot's
+ * settings are `⚙` in 개요's head (mission-134 decision 7), and with 개요 folded the sidebar tile's `봇 설정`. The agent a
+ * new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at the end while it is folded and nothing is open at the right. Leaving is
  * the bot's tile in the sidebar and the recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, counts = { asking: 0, active: 0 }, picked = null, settings = null, onActive, onAsking, onGlance = null }: {
+export function DeskChatHead({ bot = null, counts = { asking: 0, active: 0 }, picked = null, onActive, onAsking, onGlance = null }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
   counts?: { asking: number; active: number };
   /** The room's project filter (B11): the name it shows, and the press that lifts it; null while every thread shows. */
   picked?: { label: string; gone: boolean; onClear: () => void } | null;
-  /** `⚙`: whether the bot's settings stand at the right, and the press that opens them; null on a core before many bots. */
-  settings?: { open: boolean; onOpen: () => void } | null;
   onActive?: () => void;
   onAsking?: () => void;
   /** 개요 is folded with nothing at the right: this unfolds it. */
@@ -66,11 +64,6 @@ export function DeskChatHead({ bot = null, counts = { asking: 0, active: 0 }, pi
           <Button variant="ghost" size="sm" aria-label={t("desk.head.asking", { count: counts.asking })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-asking={counts.asking} onClick={onAsking}>
             <StatusMark mark="turn" />{counts.asking}
           </Button>
-        </Hint>
-      ) : null}
-      {settings ? (
-        <Hint label={t("deskBots.menu.settings")}>
-          <Button variant="outline" size="icon-sm" className={cn("text-muted-foreground", settings.open && "bg-secondary text-foreground")} aria-label={t("deskBots.menu.settings")} aria-pressed={settings.open} data-desk-head-settings="true" onClick={settings.onOpen}><SettingsIcon /></Button>
         </Hint>
       ) : null}
       {onGlance ? (

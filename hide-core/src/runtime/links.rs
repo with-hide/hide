@@ -1320,8 +1320,10 @@ impl Runtime {
             self.sync_session_state();
         }
         self.refresh_agent_scopes();
-        // The tasks read the record's sessions, parents and pull requests.
+        // The tasks read the record's sessions, parents and pull requests,
+        // and a bot's week the parents.
         self.publish_project_tasks();
+        self.publish_bot_weeks();
         true
     }
 

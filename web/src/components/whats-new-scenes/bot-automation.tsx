@@ -70,7 +70,7 @@ export function BotAutomationScene({ at }: SceneProps) {
   const told = useMemo(() => story(t), [t]);
   const posts = useMemo(() => postsAt(at, told), [at, told]);
   const automations = useMemo(() => [automationAt(at, told)], [at, told]);
-  const glance = useMemo(() => botGlance({ sessions: [], files: [] }, [], BOT_ID), []);
+  const glance = useMemo(() => botGlance({ files: [] }, [], BOT_ID), []);
   return (
     <div className="relative flex aspect-[2/1] overflow-hidden bg-background text-foreground" data-whats-new-scene="bot-automation" data-scene-beat={at >= DONE ? "done" : at >= ANSWERED ? "answered" : at >= POSTED ? "posted" : "waiting"} aria-hidden>
       <style>{SCENE_CSS}</style>
@@ -88,7 +88,7 @@ export function BotAutomationScene({ at }: SceneProps) {
         </ol>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel glance={glance} projects={sceneProjects(glance)} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} onNew={noop} />} threadLabel={(thread) => `#${thread}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
+        <GlancePanel glance={glance} week={null} projects={sceneProjects(glance)} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} onNew={noop} onAction={noop} />} threadLabel={(thread) => `#${thread}`} onMission={noop} onFile={noop} onFold={noop} />
       </div>
     </div>
   );

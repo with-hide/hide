@@ -2,7 +2,9 @@
 //! prepared on the ledger worker from the 45-day `calls` table: the calls
 //! whose session ran inside one of the project's checkouts, priced the way a
 //! day is (`prices::cost`). The daily totals and the Overview's Usage are
-//! untouched; a call outside every checkout counts for no project.
+//! untouched; a call outside every checkout counts for no project. The same
+//! read also prices each session's seven days wherever it ran
+//! ([`SessionWeek`]), which a bot's week adds up (`runtime::bot_week`).
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hide_session::usage::Event;
@@ -45,6 +47,54 @@ pub struct ProjectCosts {
     /// project and no task (PRD project-panel-results D-10, B24); absent
     /// until a build succeeded.
     pub hide_ai_micro_usd: Option<u64>,
+    /// Every session's seven days, in a project or none, built with
+    /// `built`; absent until a build succeeded.
+    pub sessions: Option<std::sync::Arc<SessionWeeks>>,
+}
+
+/// Every session's seven days from one build; `limited` says the store
+/// held more calls than were read, as a project's cost says.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SessionWeeks {
+    /// The seven days' dates, oldest first, today last: what each week's
+    /// `days` are indexed by.
+    pub days: Vec<String>,
+    pub weeks: Vec<SessionWeek>,
+    pub limited: bool,
+}
+
+/// One session's seven days on this machine wherever it ran, in a project
+/// or outside every checkout (mission-134): its calls priced the way a
+/// project's are, by day, model and project, its new tokens and its working
+/// time. What a bot's week adds up from the sessions its threads started.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SessionWeek {
+    pub agent: String,
+    pub session_id: String,
+    pub micro_usd: u64,
+    pub tokens: u64,
+    /// The gaps between its calls up to `WORK_GAP_MS`, added up.
+    pub worked_ms: u64,
+    /// The priced amount of each of the seven days, oldest first.
+    pub days: Vec<u64>,
+    /// The priced amount of each model it ran, nonzero ones only.
+    pub models: Vec<(String, u64)>,
+    /// The priced amount of each project its calls ran in, none for calls
+    /// outside every checkout; nonzero ones only.
+    pub projects: Vec<(Option<String>, u64)>,
+    /// A call of it had no price.
+    pub unpriced: bool,
+    /// A group with a priced amount also had calls with none.
+    pub partial: bool,
+    pub waiting: bool,
+    pub stale: bool,
+}
+
+/// What one preparation made: the projects' costs and every session's week.
+#[derive(Debug, Default)]
+pub struct Prepared {
+    pub projects: Vec<ProjectCost>,
+    pub sessions: SessionWeeks,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -142,6 +192,15 @@ struct Groups {
     calls: BTreeMap<(String, String), (u64, Vec<u64>)>,
 }
 
+/// One session's calls wherever they ran: (day, model, project) totals,
+/// its new tokens and every call's time.
+#[derive(Default)]
+struct WeekGroups<'a> {
+    totals: BTreeMap<(String, String, Option<&'a str>), Totals>,
+    tokens: u64,
+    stamps: Vec<u64>,
+}
+
 /// Every project's cost over the seven days ending `today`, prepared from
 /// calls as the store reads them: each call goes into its project's group
 /// totals and is dropped, so what is held grows with the (agent, day,
@@ -151,6 +210,8 @@ pub struct Preparation<'a> {
     first: Date,
     first_text: String,
     groups: BTreeMap<&'a str, Groups>,
+    /// Every session's calls, in a project or none, keyed (agent, session).
+    weeks: BTreeMap<(String, String), WeekGroups<'a>>,
     /// Each session folder's project, decided once: a session's calls
     /// share its folder, so this grows with the sessions as `groups` does.
     owners: HashMap<String, Option<&'a str>>,
@@ -164,6 +225,7 @@ impl<'a> Preparation<'a> {
             first,
             first_text: first.to_string(),
             groups: BTreeMap::new(),
+            weeks: BTreeMap::new(),
             owners: HashMap::new(),
         })
     }
@@ -173,22 +235,44 @@ impl<'a> Preparation<'a> {
         if day < self.first_text.as_str() {
             return Ok(());
         }
-        let Some(cwd) = event.cwd.as_deref() else {
-            return Ok(());
+        let project = match event.cwd.as_deref() {
+            Some(cwd) => match self.owners.get(cwd) {
+                Some(project) => *project,
+                None => {
+                    let project = owner(self.projects, cwd);
+                    self.owners.insert(cwd.to_owned(), project);
+                    project
+                }
+            },
+            None => None,
         };
-        let project = match self.owners.get(cwd) {
-            Some(project) => *project,
-            None => {
-                let project = owner(self.projects, cwd);
-                self.owners.insert(cwd.to_owned(), project);
-                project
-            }
-        };
+        let tokens = &event.tokens;
+        let week = self
+            .weeks
+            .entry((agent.to_owned(), event.session.clone()))
+            .or_default();
+        for part in [
+            tokens.input,
+            tokens.output,
+            tokens.cache_write,
+            tokens.cache_write_1h,
+        ] {
+            add(&mut week.tokens, part)?;
+        }
+        week.stamps.push(event.at_ms);
+        week.totals
+            .entry((day.to_owned(), event.model.clone(), project))
+            .or_default()
+            .add_call(
+                &event.tokens,
+                event.recorded_cost_micro_usd,
+                event.incomplete,
+                event.provider.as_deref(),
+            )?;
         let Some(project) = project else {
             return Ok(());
         };
         let into = self.groups.entry(project).or_default();
-        let tokens = &event.tokens;
         let (sum, stamps) = into
             .calls
             .entry((agent.to_owned(), event.session.clone()))
@@ -220,22 +304,41 @@ impl<'a> Preparation<'a> {
         Ok(())
     }
 
-    /// The projects' costs from the calls added. `limited` says the store
-    /// held more calls than were read.
+    /// The projects' costs and every session's week from the calls added.
+    /// `limited` says the store held more calls than were read.
     pub fn finish(
         self,
         limited: bool,
         table: Option<&Table>,
         now: u64,
-    ) -> Result<Vec<ProjectCost>, &'static str> {
+    ) -> Result<Prepared, &'static str> {
         let Self {
             projects,
             first,
             first_text,
             groups,
+            weeks,
             ..
         } = self;
-        projects
+        let day_names: Vec<String> = (0..DAYS)
+            .map(|offset| {
+                first
+                    .checked_add(offset.days())
+                    .map(|date| date.to_string())
+                    .map_err(|_| "usage_date_invalid")
+            })
+            .collect::<Result<_, _>>()?;
+        let sessions = SessionWeeks {
+            weeks: weeks
+                .into_iter()
+                .map(|((agent, session_id), week)| {
+                    session_week(agent, session_id, &week, &day_names, table, now)
+                })
+                .collect::<Result<_, _>>()?,
+            days: day_names,
+            limited,
+        };
+        let projects = projects
             .iter()
             .filter_map(|project| {
                 groups
@@ -311,14 +414,69 @@ impl<'a> Preparation<'a> {
                     agent,
                     micro_usd,
                 });
-                // An agent with a priced amount and an unpriced call leaves the
-                // total short, as a partly priced call does.
-                cost.partial |= unpriced.iter().any(|agent| agents_priced.contains(agent));
+                cost.partial |= left_short(unpriced.iter().map(String::as_str), |agent| {
+                    agents_priced.contains(agent)
+                });
                 cost.unpriced_agents = unpriced.into_iter().collect();
                 Ok(cost)
             })
-            .collect()
+            .collect::<Result<_, &'static str>>()?;
+        Ok(Prepared { projects, sessions })
     }
+}
+
+/// One session's week from its groups, priced as a project's days are.
+fn session_week(
+    agent: String,
+    session_id: String,
+    week: &WeekGroups<'_>,
+    day_names: &[String],
+    table: Option<&Table>,
+    now: u64,
+) -> Result<SessionWeek, &'static str> {
+    let mut sorted = week.stamps.clone();
+    sorted.sort_unstable();
+    let mut out = SessionWeek {
+        tokens: week.tokens,
+        worked_ms: worked_ms(&sorted),
+        days: vec![0; day_names.len()],
+        ..SessionWeek::default()
+    };
+    let mut models: BTreeMap<String, u64> = BTreeMap::new();
+    let mut projects: BTreeMap<Option<String>, u64> = BTreeMap::new();
+    for ((day, model, project), totals) in &week.totals {
+        let priced = price(&agent, day, model, totals, table, now)?;
+        out.partial |= priced.unpriced && priced.micro_usd > 0;
+        out.unpriced |= priced.unpriced;
+        out.waiting |= priced.waiting;
+        out.stale |= priced.stale;
+        if priced.micro_usd == 0 {
+            continue;
+        }
+        add(&mut out.micro_usd, priced.micro_usd)?;
+        if let Some(index) = day_names.iter().position(|name| name == day) {
+            add(&mut out.days[index], priced.micro_usd)?;
+        }
+        add(models.entry(model.clone()).or_default(), priced.micro_usd)?;
+        add(
+            projects.entry(project.map(str::to_owned)).or_default(),
+            priced.micro_usd,
+        )?;
+    }
+    out.models = models.into_iter().collect();
+    out.projects = projects.into_iter().collect();
+    out.agent = agent;
+    out.session_id = session_id;
+    Ok(out)
+}
+
+/// Every gap up to `WORK_GAP_MS` between calls at `sorted` times, added up.
+fn worked_ms(sorted: &[u64]) -> u64 {
+    sorted
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .filter(|gap| *gap <= WORK_GAP_MS)
+        .sum()
 }
 
 /// A session's spend from its calls' times: the first and last call, and
@@ -333,11 +491,7 @@ fn spend(
 ) -> SessionSpend {
     let mut sorted = stamps.to_vec();
     sorted.sort_unstable();
-    let worked_ms = sorted
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .filter(|gap| *gap <= WORK_GAP_MS)
-        .sum();
+    let worked_ms = worked_ms(&sorted);
     SessionSpend {
         agent: agent.to_owned(),
         session_id: session_id.to_owned(),
@@ -407,8 +561,17 @@ fn add(sum: &mut u64, value: u64) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether an agent with a priced amount also made a call with no price,
+/// which leaves the total short, as a partly priced call does.
+pub(crate) fn left_short<'a>(
+    unpriced: impl IntoIterator<Item = &'a str>,
+    priced: impl Fn(&str) -> bool,
+) -> bool {
+    unpriced.into_iter().any(priced)
+}
+
 /// The `limit` largest nonzero amounts, largest first, ties by key.
-fn largest<K: Ord + Clone, T>(
+pub(crate) fn largest<K: Ord + Clone, T>(
     amounts: BTreeMap<K, u64>,
     limit: usize,
     make: impl Fn(K, u64) -> T,
