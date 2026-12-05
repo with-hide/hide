@@ -811,6 +811,15 @@ it("starts an automation run's lines under its title, past the mark that stands 
   expect(text!.querySelector("[data-task-project]")).toBeNull();
 });
 
+// A read ask and a starred task keep the mark in the logo's place beside their turn mark or ★, as every other row does (agent-rows.md, Agent logos).
+it("keeps the agent's mark beside a read ask's dimmed turn mark and a starred task's ★", async () => {
+  const run = { hide_ai: { task: { kind: "automation", target: "brief" }, home: "automations" }, mark: "quiet", group: "seen", activity: "idle" } as Partial<AgentRow>;
+  const agents = [row("asked", { ...run, demand: "question", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>), row("kept", { ...run, revisit: { starred: true, read_ask: false, since_unix_ms: 1 } } as Partial<AgentRow>)];
+  const { container } = await render(snapshot(agents, [{ ...card("asked", "resting", "hide-main"), read: true }, card("kept", "revisit", "hide-main")]), agents);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
+  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark="repeat"]`)).not.toBeNull();
+});
+
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */
 function finishedRun(number: number, ended: number, over: { seen?: boolean; has_results?: boolean } = {}): AutomationRecord {
   return { kind: "run", number, trigger: "scheduled", started_at_unix_ms: ended - 60_000, ended_at_unix_ms: ended, state: "succeeded", attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true, ...over };

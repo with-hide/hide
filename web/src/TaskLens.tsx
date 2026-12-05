@@ -579,8 +579,8 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
       <TreeChevron name={agent.identity_label} open={open} onToggle={toggle} hangs={false} disabled={disabled} data-task-chevron={agent.pane_id} />
       <SessionRowBody
         className="pl-xs"
-        mark={starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <>
-          <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />
+        mark={<>
+          {starMark ? <RevisitStar slot /> : read ? <StatusMark mark="turn" read human={agent.human_turn !== undefined} /> : <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} />}
           <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !automationRun(agent) ? "card" : null} bot={botStarter(agent)} profile={agent.profile} />
         </>}
         head={<>
