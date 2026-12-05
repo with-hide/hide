@@ -5310,7 +5310,7 @@ mod tests {
     }
 
     /// A report of a runtime that is neither the pane's agent nor its base
-    /// names no session for it.
+    /// names no session for it, and is logged with the pane and both kinds.
     #[test]
     fn a_report_of_another_runtime_names_no_session_for_a_copy() {
         use hide_node_link::holders::ScreenState;
@@ -5322,9 +5322,24 @@ mod tests {
             .create_workspace(WAIT, "/w", "w", true, Env::new())
             .unwrap();
         holders.say(&pane, &running("myclaude", ScreenState::Working));
-        engine.hook_session(&pane, "codex", "other", None).unwrap();
+        let (reported, logged) =
+            crate::diagnostics::capture(|| engine.hook_session(&pane, "codex", "other", None));
+        reported.unwrap();
         let agents = engine.agents(WAIT).unwrap();
         assert!(agents[0].agent_session.is_none());
+        let other: Vec<&serde_json::Value> = logged
+            .iter()
+            .filter(|record| record["kind"] == "hook_session.other_runtime")
+            .collect();
+        assert_eq!(other.len(), 1, "{logged:?}");
+        assert_eq!(
+            (&other[0]["pane"], &other[0]["reported"], &other[0]["held"]),
+            (
+                &serde_json::json!(pane),
+                &serde_json::json!("codex"),
+                &serde_json::json!("myclaude")
+            )
+        );
     }
 
     fn launch(pane: &str, name: &str, kind: &str, args: &[&str]) -> AgentLaunch {
