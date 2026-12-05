@@ -837,6 +837,10 @@ pub mod phone {
         /// the phone draws the operator's palette (hide-color-theme D-12);
         /// the phone reads anything but `neutral` as Hide.
         pub color_theme: Option<String>,
+        /// The operator's copies of built-in agents
+        /// (`status.agent_definitions.copies`), so the phone draws a copy's
+        /// row with its base's mark under its own name (ADR 0018).
+        pub agent_copies: Vec<crate::CopiedDefinitionSnapshot>,
     }
 
     impl Projection {
@@ -898,7 +902,8 @@ pub mod phone {
         pub fn wire(&self) -> WireGroups<'_> {
             let beside = wire_len(&self.devices)
                 + wire_len(&self.interface_language)
-                + wire_len(&self.color_theme);
+                + wire_len(&self.color_theme)
+                + wire_len(&self.agent_copies);
             fit_groups(&self.groups, LIST_BUDGET.saturating_sub(beside))
         }
     }
@@ -1485,12 +1490,22 @@ pub mod phone {
             .pointer("/ui_state/color_theme")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let agent_copies = match rest.pointer("/status/agent_definitions/copies") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(copies) => serde_json::from_value(copies.clone()).unwrap_or_else(|_| {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "mobile_phone", "kind": "agent_copies.projection_invalid",
+                }));
+                Vec::new()
+            }),
+        };
         Projection {
             groups,
             off_list,
             devices: machines,
             interface_language,
             color_theme,
+            agent_copies,
         }
     }
 

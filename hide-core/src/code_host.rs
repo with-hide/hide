@@ -86,31 +86,22 @@ pub(crate) fn change_request(
 }
 
 /// An issue as its host names it, made by the host's unit: what a mission
-/// node's issue line shows and opens, compared by `key` alone.
+/// node's issue line shows and opens.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 pub struct IssueRef {
     pub repository: RepositoryRef,
     pub number: u32,
-    /// The name every reference to this issue shares, folded the way its
-    /// host folds names ([`CodeHost::repository_key`]).
-    pub key: String,
     /// How the host writes its number (`#12`).
     pub label: String,
-    /// The repository's name as its host stores it (`acme/app`,
-    /// `gitlab.com/acme/billing`), which a reference to another
-    /// repository than the project's is read by.
-    pub name: String,
     /// Its own page.
     pub url: String,
 }
 
-/// Issue `number` of `repository`, with the label, name and page `unit`,
-/// the repository's host, makes for it.
+/// Issue `number` of `repository`, with the label and page `unit`, the
+/// repository's host, makes for it.
 pub(crate) fn issue(unit: &dyn CodeHost, repository: RepositoryRef, number: u32) -> IssueRef {
     IssueRef {
-        key: format!("{}#{number}", unit.repository_key(&repository)),
         label: unit.issue_label(number),
-        name: unit.stored_name(&repository),
         url: unit.issue_url(&repository, number),
         repository,
         number,

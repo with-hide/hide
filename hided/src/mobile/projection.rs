@@ -77,6 +77,8 @@ pub fn update_inputs(
     field!("status", "remote", rest.status.remote);
     field!("status", "background_ai", rest.status.background_ai);
     field!("status", "last_error", rest.status.last_error);
+    // The copies of built-in agents name the phone's rows (`Projection::agent_copies`).
+    field!("status", "agent_definitions", rest.status.agent_definitions);
     if rest.missions.revision > have {
         kept["missions"] = serde_json::to_value(rest.missions.value.as_ref())?;
         changed = true;
@@ -532,5 +534,38 @@ mod tests {
         let projected = project(&kept, "local");
         assert_eq!(projected.color_theme.as_deref(), Some("neutral"));
         assert_ne!(projected, hide, "the watch channel must republish");
+    }
+
+    /// A copy (`based_on`) reaches the phone with its name and its base, so
+    /// the phone draws its base's mark under its own name (ADR 0018).
+    #[test]
+    fn the_copies_of_built_in_agents_reach_the_phone_with_their_base() {
+        let options: hide_core::CoreOptions = serde_json::from_value(json!({
+            "schema_version": 2, "node_id": "test-node", "app_state_path": ""
+        }))
+        .unwrap();
+        let mut snapshot = hide_core::Snapshot::initial(&options);
+        let first = hide_core::RestSections::capture(&snapshot, None, 1);
+        let mut kept = Value::Null;
+        assert!(update_inputs(&mut kept, &first, 0).unwrap());
+        let none = project(&kept, "local");
+        assert!(none.agent_copies.is_empty(), "before a read");
+        let mut read = snapshot.status.agent_definitions.take().unwrap_or_default();
+        read.copies = vec![hide_core::CopiedDefinitionSnapshot {
+            id: "gjc".to_owned(),
+            name: "GJC".to_owned(),
+            based_on: "codex".to_owned(),
+        }];
+        snapshot.status.agent_definitions = Some(read);
+        let read = hide_core::RestSections::capture(&snapshot, Some(&first), 2);
+        assert!(update_inputs(&mut kept, &read, 1).unwrap());
+        let projected = project(&kept, "local");
+        let copies: Vec<_> = projected
+            .agent_copies
+            .iter()
+            .map(|copy| (copy.id.as_str(), copy.name.as_str(), copy.based_on.as_str()))
+            .collect();
+        assert_eq!(copies, [("gjc", "GJC", "codex")]);
+        assert_ne!(projected, none, "the watch channel must republish");
     }
 }

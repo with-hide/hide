@@ -318,6 +318,15 @@ jobs:
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         timeout-minutes: 10
         run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E '(package(hide-agent-adapter) & kind(lib) & test(/^home::/)) | (package(hide-core) & kind(lib) & test(/^environment::/)) | (package(hide-desk) & kind(lib) & test(/^codex::/))'
+      - name: Hide Bot's start of an agent's CLI and of a profile's own program
+        # A batch file Hide cannot read as npm's launcher, found on the PATH
+        # or named as a profile's own program, is refused where the vendor's
+        # adapter cannot start one (Claude Code's) and given as it is where
+        # it can (Codex CLI's, Pi's): a refusal only a Windows start makes.
+        # It stands on its own, so it runs whatever the step above answered.
+        if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
+        timeout-minutes: 5
+        run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-desk) & kind(lib) & test(/^adapter::/)'
       - name: Install kit, its Windows command shim and its pieces in profile accounts
         # hide-kit/src/tests/profile_cases.rs runs here too: a profile
         # account's folder made private, its hook, skills and trust put in
