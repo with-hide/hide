@@ -17,7 +17,7 @@ A page has its title and no description line (B4); Skills & MCP is the one excep
 While another machine than the window's is selected, a small device chip beside the page title names it and says that selecting it changes where files, Git and panes run, not where Settings are kept; with This Mac selected the chip is absent and no sentence about ownership is shown, and on a window of a machine whose core runs elsewhere This Mac is that machine and the core's machine has the chip.
 Esc and the close button close Settings and leave the screen under it as it was (B14).
 Labs holds the features still being tried, each off by default and switched on on its own page section; Desk is the first, and its page (the `Desk 사용` switch and its settings) lives there, not in a page of its own, so every `openSettings` and test that named the Desk page names Labs (operator decision 2026-11-09).
-Settings opens on General unless the way in names a page: Explorer's and a device row's Add device open Devices with its Add dialog in front, Memory's and Factory's Hide AI links open Hide AI, and the first-run wizard's phone link opens Devices with its phone group in view (B11; operator review 2026-11-23).
+Settings opens on General unless the way in names a page: Explorer's and a device row's Add device open Devices with its Add dialog in front, Memory's and Factory's Hide AI links open Hide AI, and the first-run wizard's phone link opens Devices with its phone group in view (B11; operator review 2026-11-23); a link inside a page, such as Mission's `용도별 모델 열기`, moves the open sheet to the page it names the same way, since the page shown is the shell's one `settingsTab` (`web/src/ui.ts`).
 
 ### Copying settings from the window's computer
 
