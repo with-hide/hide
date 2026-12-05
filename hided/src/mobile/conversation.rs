@@ -3428,7 +3428,9 @@ mod tests {
 
     /// Hide's ring for a delegated session's end reaches the phone as that
     /// end, which it draws on the rail as the desktop does, not as a letter
-    /// from Hide.
+    /// from Hide. The end is a mark added beside the letter's own, which come
+    /// as before, so an older phone that knows no end still draws the ring as
+    /// Hide's letter and `PHONE_PROTOCOL` stays.
     #[test]
     fn a_delegated_sessions_end_reaches_the_phone_as_its_end() {
         let session = Session::new(&[]);
@@ -3447,6 +3449,10 @@ mod tests {
             notice(1),
             json!({"name": "deploy", "stopped": true, "reason": "error"})
         );
+        let hide = &fields["updates"][0]["update"]["_meta"]["hide"];
+        assert_eq!(hide["origin"], "letter");
+        assert_eq!(hide["from"], "Hide");
+        assert_eq!(hide["summary"], "✓ agent-two");
     }
 
     /// Where background work ended reaches a phone only when it failed, as
