@@ -1,3 +1,4 @@
+import Security
 import UserNotifications
 import XCTest
 import HidePushCore
@@ -114,7 +115,7 @@ final class NotificationServiceTests: XCTestCase {
         let key = try keychain.create(room: room)
         _ = try keychain.create(room: other)
         let counts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup())
-        try counts.set(room: other, count: 2)
+        try counts.set(room: other, count: 2, keeping: [room, other])
         var notice = NoticeSealer.notice(room: room)
         notice["needs_you_lines"] = 3
         XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 5)
@@ -127,26 +128,78 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(try deliver(userInfo: ["hide": NoticeSealer.seal(notice, to: key)]).badge?.intValue, 1, "a removed computer adds nothing")
     }
 
-    /// A count outlives its computer only until the next count is written, and however many such records there are, every
-    /// paired computer's count is read whole and the arriving notice's badge is right: a late write after a computer's
-    /// removal adds nothing and goes with the next write (mission-126).
-    func testCountsOfComputersNoLongerPairedGoWithTheNextWriteAndNeverHideAPairedOne() throws {
-        let counts = NoticeCounts(accessGroup: PushKeychain.sharedAccessGroup(), service: "me.grab.hide.ios.notice-count.test")
+    /// The count records stop at `NoticeCounts.maxRecords`: a write past it that a prune cannot make room for is refused
+    /// and the number stays; a store a cut-short cleanup left too full is walked at most `maxRecords` names a pass; and
+    /// through all of it, and a late write for a removed computer, every paired computer's count is read whole
+    /// (mission-126, phone-clear review F7).
+    func testCountRecordsStopAtTheirCapAndNoPassWalksPastIt() throws {
+        let service = "me.grab.hide.ios.notice-count.test"
+        let group = PushKeychain.sharedAccessGroup()
+        let counts = NoticeCounts(accessGroup: group, service: service)
+        let cap = NoticeCounts.maxRecords
         let name = { (index: Int) in String(("r\(index)" + String(repeating: "q", count: 43)).prefix(43)) }
-        let gone = (2..<(PushKeychain.maxItems * 8)).map(name)
-        defer { _ = try? counts.prune(keeping: []) }
-        // Records left behind first, so a read that stopped at a bound would miss the paired computers written after them.
-        for one in gone { try counts.set(room: one, count: 7) }
-        try counts.set(room: name(0), count: 2)
-        XCTAssertEqual(try counts.total(rooms: [name(0), name(1)]), 2, "a paired computer's count past every left-behind record")
-        var notice = NoticeSealer.notice(room: name(1))
-        notice["needs_you_lines"] = 3
-        let arriving = try XCTUnwrap(Notice(json: JSONSerialization.data(withJSONObject: notice)))
-        XCTAssertEqual(NotificationService.badge(after: arriving, rooms: [name(0), name(1)], counts: counts), 5)
-        XCTAssertEqual(try counts.rooms().sorted(), [name(0), name(1)], "the write took what removed computers left")
-        try counts.set(room: gone[0], count: 7)
-        XCTAssertEqual(try counts.total(rooms: [name(0), name(1)]), 5, "a late write for a removed computer adds nothing")
-        XCTAssertEqual(try counts.prune(keeping: [name(0), name(1)]), 1)
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let group { query[kSecAttrAccessGroup as String] = group }
+        let clear = { _ = SecItemDelete(query as CFDictionary) }
+        let stored = { () -> Int in
+            var all = query
+            all[kSecReturnAttributes as String] = true
+            all[kSecMatchLimit as String] = kSecMatchLimitAll
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(all as CFDictionary, &result)
+            return status == errSecItemNotFound ? 0 : (result as? [[String: Any]])?.count ?? -1
+        }
+        clear()
+        defer { clear() }
+
+        // A store past the cap, as only an older build could leave it: a paired count is read whole, and one pass reads
+        // and removes at most `maxRecords` names, never a paired computer's.
+        let paired = [name(0), name(1)]
+        try counts.set(room: name(0), count: 2, keeping: paired)
+        for index in 2..<(cap * 3) {
+            var add = query
+            add[kSecAttrAccount as String] = name(index)
+            add[kSecValueData as String] = Data("7".utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            XCTAssertEqual(SecItemAdd(add as CFDictionary, nil), errSecSuccess)
+        }
+        XCTAssertEqual(try counts.total(rooms: paired), 2)
+        XCTAssertLessThanOrEqual(try counts.rooms().count, cap, "a read of names stops at the cap")
+        let removed = try counts.prune(keeping: paired)
+        XCTAssertGreaterThan(removed, 0)
+        XCTAssertLessThanOrEqual(removed, cap, "one pass removes at most the cap")
+        XCTAssertEqual(stored(), cap * 3 - 1 - removed)
+        XCTAssertEqual(try counts.count(room: name(0)), 2)
+        clear()
+
+        // At the cap with every record a paired computer's, nothing can go (as when every delete fails): the new record
+        // is refused, the stored counts and the number stay.
+        let full = (0..<cap).map(name)
+        for (index, one) in full.enumerated() { try counts.set(room: one, count: index == 0 ? 2 : 1, keeping: full) }
+        XCTAssertEqual(stored(), cap)
+        XCTAssertThrowsError(try counts.set(room: name(cap), count: 9, keeping: full + [name(cap)])) {
+            XCTAssertEqual($0 as? PushKeychainError, .tooMany)
+        }
+        var notice = NoticeSealer.notice(room: name(cap))
+        notice["needs_you_lines"] = 9
+        let refused = try XCTUnwrap(Notice(json: JSONSerialization.data(withJSONObject: notice)))
+        XCTAssertNil(NotificationService.badge(after: refused, rooms: full + [name(cap)], counts: counts), "a refused count leaves the number")
+        XCTAssertEqual(stored(), cap)
+        XCTAssertNil(try counts.count(room: name(cap)))
+        XCTAssertEqual(try counts.total(rooms: full), 2 + cap - 1)
+
+        // Computers 2 and up are removed while their counts stay behind (the cleanup was cut short): the next new
+        // computer's count makes room among them, and late writes for removed computers never pass the cap nor reach
+        // the number.
+        let now = [name(0), name(1), name(cap)]
+        XCTAssertEqual(NotificationService.badge(after: refused, rooms: now, counts: counts), 2 + 1 + 9)
+        XCTAssertLessThanOrEqual(stored(), cap)
+        for index in 2..<(cap * 3) where index != cap {
+            try counts.set(room: name(index), count: 7, keeping: now)
+            XCTAssertLessThanOrEqual(stored(), cap)
+        }
+        XCTAssertEqual(try counts.total(rooms: now), 2 + 1 + 9, "late writes for removed computers add nothing")
+        XCTAssertEqual(try counts.count(room: name(cap)), 9)
     }
 
     /// Several lines at once are one notice worded as the desktop words it, and a tap opens 내 차례.

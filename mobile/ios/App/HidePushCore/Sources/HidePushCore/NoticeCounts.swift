@@ -6,10 +6,16 @@ import Security
 /// computers whose notices this phone opens, so one computer's count never replaces another's. One Keychain item per
 /// computer, in the group the app and its notification extension share (they share no other storage), readable after
 /// the first unlock since boot, never synchronized.
+/// The records are capped at `maxRecords`, and no pass over them reads or removes more names than that, so the
+/// notification extension's work stays bounded whatever cleanup failed or was cut short before it.
 public final class NoticeCounts {
     public static let service = "me.grab.hide.ios.notice-count"
     /// Above any count a person can read on an icon; a larger one from a computer is kept as this.
     static let maxCount = 9999
+    /// Room for every computer a phone can pair (`PushKeychain.maxItems`) and as many records again that a computer
+    /// left behind (a count written while it was being removed, a delete that failed), before a new record is refused.
+    /// It is also the most names one cleanup pass reads and removes.
+    public static let maxRecords = PushKeychain.maxItems * 2
     private let accessGroup: String?
     private let itemService: String
 
@@ -29,12 +35,20 @@ public final class NoticeCounts {
         return query
     }
 
-    public func set(room: String, count: Int) throws {
+    /// Keeps `room`'s count. A computer that has none yet adds a record; at `maxRecords` the counts of computers not in
+    /// `keeping` (those whose notices this phone opens) go first, and when the records are still at the cap the write is
+    /// refused (`PushKeychainError.tooMany`) and every count stays as it was.
+    public func set(room: String, count: Int, keeping rooms: [String]) throws {
         guard PushKeychain.isRoom(room) else { throw PushKeychainError.invalidRoom }
         let data = Data(String(min(max(0, count), Self.maxCount)).utf8)
         let updated = SecItemUpdate(base(room) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if updated == errSecSuccess { return }
         guard updated == errSecItemNotFound else { throw PushKeychainError.status(updated) }
+        if try self.rooms().count >= Self.maxRecords {
+            // A prune that fails partway has removed only counts of computers not kept; the count below decides.
+            _ = try? prune(keeping: rooms + [room])
+            if try self.rooms().count >= Self.maxRecords { throw PushKeychainError.tooMany }
+        }
         var add = base(room)
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -68,11 +82,11 @@ public final class NoticeCounts {
         return Self.total(counts, rooms: rooms)
     }
 
-    /// The rooms that have a count kept, read by name only.
+    /// The rooms that have a count kept, read by name only and at most `maxRecords` of them.
     public func rooms() throws -> [String] {
         var query = base(nil)
         query[kSecReturnAttributes as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        query[kSecMatchLimit as String] = Self.maxRecords
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return [] }
@@ -80,10 +94,9 @@ public final class NoticeCounts {
         return rows.compactMap { $0[kSecAttrAccount as String] as? String }
     }
 
-    /// Removes the counts of computers not in `rooms`, those whose notices this phone opens. Every writer calls it after its
-    /// write, so the records stay the paired computers' and those a write racing a computer's removal, or a failed delete,
-    /// left since the last write; a failed prune leaves them to the next one, and no count of a paired computer depends on
-    /// it. Returns how many went.
+    /// Removes the counts of computers not in `rooms`, those whose notices this phone opens, among the at most
+    /// `maxRecords` names one read returns; what a pass leaves, or a failed or interrupted one, goes with a later pass, and
+    /// no count of a paired computer depends on it. Returns how many went.
     @discardableResult
     public func prune(keeping rooms: [String]) throws -> Int {
         let kept = Set(rooms)
