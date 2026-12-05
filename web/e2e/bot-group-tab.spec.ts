@@ -172,11 +172,11 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   await page.getByRole("menuitem", { name: "스레드 열기", exact: true }).click();
   await expect(opened).toBeVisible();
 
-  // And into the tab again (Doop ④): 작업공간 ↗ on the thread's strip, led by a mark per session standing in the tab,
-  // brings its tab to the front, and the chip of a session the thread started opens on that session's own pane there,
-  // with no tab of its own.
+  // And into the tab again (final.html ⑥⑦): 작업공간 ↗ on the thread's head, led by a mark per session standing in the
+  // tab, brings its tab to the front, and the chip of a session the thread started opens on that session's own pane
+  // there, with no tab of its own; that pane's head leads back to the thread by its `#n` (final.html ⑤).
   await expect(page.locator("[data-desk-thread-workspace] [data-desk-thread-workspace-mark]")).toHaveCount(started.length);
-  await page.locator("[data-desk-thread-workspace]").click();
+  await page.locator("[data-desk-thread-workspace-open]").click();
   await expect(crumb).toBeVisible();
   await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);
   const tabs = await page.locator("[data-tab-bar] [data-tab]").count();
@@ -187,6 +187,8 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   await expect.poll(() => page.evaluate(() => window.__hideProbe?.paneId() ?? null)).toBe(started[1]!.pane);
   await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);
   await expect(page.locator("[data-tab-bar] [data-tab]")).toHaveCount(tabs);
+  await page.locator(`[data-pane-view="${started[1]!.pane}"] [data-pane-thread="${THREAD}"]`).click();
+  await expect(opened).toBeVisible();
 });
 
 /** Threads of 리뷰 봇, each one post that started `sessions` sessions and no reply yet, written as the index and their files. */

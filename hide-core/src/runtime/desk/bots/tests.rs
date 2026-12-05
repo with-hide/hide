@@ -86,6 +86,7 @@ fn agent_only(agent: Option<AdapterId>) -> DeskSelection {
         agent,
         model: None,
         effort: None,
+        profile: None,
     }
 }
 
@@ -352,6 +353,7 @@ fn a_post_goes_on_the_box_s_pick_and_the_box_returns_to_the_bot_s_own() {
             agent: Some(AdapterId::CODEX),
             model: Some("gpt-5".into()),
             effort: None,
+            profile: None,
         }
     );
     assert_eq!(rows(&runtime)[0]["bot"], "b1");
@@ -392,6 +394,7 @@ fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick
         agent: Some(AdapterId::CODEX),
         model: Some("gpt-5".into()),
         effort: Some("high".into()),
+        profile: None,
     };
     assert_eq!(runtime.lock().unwrap().desk_bot_own("hide"), own);
     copied(&runtime, Some(AdapterId::CODEX));
@@ -472,6 +475,7 @@ fn a_start_tells_a_cut_copy_from_an_older_hide_s_change() {
         agent: codex,
         model: Some("gpt-5".into()),
         effort: Some("high".into()),
+        profile: None,
     };
     // Each case: what the record, the copy, `copied` and `copying` were
     // when a stop came, and what the default bot's own is after a start.
@@ -653,6 +657,7 @@ fn a_late_default_agent_copy_keeps_the_newer_bundle_on_restart() {
             agent: Some(AdapterId::ANTIGRAVITY),
             model: Some("next-model".into()),
             effort: Some("high".into()),
+            profile: None,
         }
     );
     assert_eq!(

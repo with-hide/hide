@@ -12,6 +12,7 @@ import { PRACTICE_COPY, type CoreEvent } from "./world";
 export function practiceClipboard(send: (event: CoreEvent) => void): Clipboard {
   let copied: string | null = null;
   return {
+    reads: true,
     async write(text, what) {
       copied = text;
       send({ kind: PRACTICE_COPY, payload: { text, what } });

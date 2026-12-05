@@ -21,8 +21,9 @@ describe("a bot's room", () => {
     expect(open).toMatchObject({ bot: "b1", thread: 4, session: null });
     expect(openBot(open, "b1")).toBe(open);
     expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, session: null });
-    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, session: "w1:p9", from: null, desk: false });
-    expect(openSession(open, "w1:p2", { thread: 5, bot: "hide" })).toMatchObject({ bot: "hide", thread: 5, session: "w1:p2" });
+    // A side an older Hide kept on a thread's session tab comes back on that thread: the session lives in the Workspace.
+    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, session: null, from: null, desk: false });
+    expect(openBot(open, "hide", { session: "w1:p9" })).toMatchObject({ bot: "hide", thread: null, session: "w1:p9" });
     expect(openSession(open, "w1:p3")).toMatchObject({ bot: "b1", thread: null, session: "w1:p3" });
   });
 });
@@ -36,7 +37,7 @@ const BOT: DeskBot = {
 describe("a bot's settings as a save sends them", () => {
   it("sends every field of a new bot, its face only when one was picked", () => {
     const draft = { ...botDraft(null, { agent: "codex", model: null, effort: null }), name: "  리뷰  " };
-    expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, project: null, words: "", memory: true });
+    expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, profile: null, project: null, words: "", memory: true });
     const picked = { ...draft, look: { animal: "fox", color: "sage" } as const };
     expect(botEditOf(null, picked, null)).toMatchObject({ look: { animal: "fox", color: "sage" } });
     expect(botEditOf(null, { ...draft, photo: { kind: "new", url: "blob:x" } }, "stage-0")).toMatchObject({ photo: "stage-0" });
@@ -46,6 +47,8 @@ describe("a bot's settings as a save sends them", () => {
     const draft = botDraft(BOT, { agent: null, model: null, effort: null });
     expect(botEditOf(BOT, draft, null)).toEqual({});
     expect(botEditOf(BOT, { ...draft, words: "두 줄로", project: null }, null)).toEqual({ words: "두 줄로", project: null });
+    // mission-132: a profile picked for the bot goes as its model does.
+    expect(botEditOf(BOT, { ...draft, profile: "p-work" }, null)).toEqual({ profile: "p-work" });
   });
 
   it("takes the picture away with a picked look or the name's, and keeps it while only the name changes", () => {
@@ -59,24 +62,20 @@ describe("a bot's settings as a save sends them", () => {
 describe("the bot that handed a session its task", () => {
   const card = (pane: string, bot: string | null, thread: number | null = null) => ({ id: `job-${pane}`, pane_id: pane, bot, thread }) as unknown as DeskJob;
   const jobs = (one: DeskJob[], named: DeskJob[] = []) => ({ jobs: one, named });
-  it("is named by the session's card, the snapshot's before its thread page's, else by its thread's row, and by nothing else", () => {
-    const thread = { cards: [card("p1", "b2"), card("p2", "b3")], row: row(9, "b4") };
-    expect(handingCard("p1", jobs([card("p1", "b1")]), thread)?.bot).toBe("b1");
-    // Past the snapshot's newest cards, the thread page still carries it; an ended session's tab reads its thread's row.
-    expect(handingCard("p2", jobs([]), thread)?.bot).toBe("b3");
-    expect(handingCard("p3", jobs([]), thread)?.bot).toBe("b4");
-    // Outside any thread, a session no card names was handed by no bot this window can name.
-    expect(handingCard("p3", jobs([card("p1", "b1")]), null)).toBeNull();
-    expect(handingCard(null, jobs([card("p1", "b1")]), thread)).toBeNull();
+  it("is named by the session's card, and by nothing else", () => {
+    expect(handingCard("p1", jobs([card("p1", "b1")]))?.bot).toBe("b1");
+    // A session no card names was handed by no bot this window can name.
+    expect(handingCard("p3", jobs([card("p1", "b1")]))).toBeNull();
+    expect(handingCard(null, jobs([card("p1", "b1")]))).toBeNull();
   });
 
   it("past every cap and outside its thread, is the open session's card when the core names the thread that started it, never an ordinary session's", () => {
     // The core reads the thread from its line for the open conversation's session, past the cards and the thread rows.
-    expect(handingCard("p4", jobs([card("p1", "b1")], [card("p4", "b4", 9)]), null)?.bot).toBe("b4");
+    expect(handingCard("p4", jobs([card("p1", "b1")], [card("p4", "b4", 9)]))?.bot).toBe("b4");
     // A thread of Hide's own bot names no bot id: the default bot's.
-    expect(handingCard("p4", jobs([], [card("p4", null, 9)]), null)).toEqual(expect.objectContaining({ bot: null, thread: 9 }));
+    expect(handingCard("p4", jobs([], [card("p4", null, 9)]))).toEqual(expect.objectContaining({ bot: null, thread: 9 }));
     // An ordinary session's card names no thread: no bot, never Hide's by default.
-    expect(handingCard("p5", jobs([], [card("p5", null)]), null)).toBeNull();
+    expect(handingCard("p5", jobs([], [card("p5", null)]))).toBeNull();
   });
 });
 

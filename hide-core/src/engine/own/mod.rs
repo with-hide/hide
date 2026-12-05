@@ -1069,7 +1069,7 @@ impl OwnEngine<'_> {
         select: impl FnOnce(&Topology) -> Result<Vec<String>, EngineError>,
         remove: impl FnOnce(&mut Topology) -> R,
     ) -> Result<R, EngineError> {
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let panes = {
             let mut topology = self.topology();
             let panes = select(&topology)?;
@@ -1111,7 +1111,7 @@ impl OwnEngine<'_> {
         program: Option<&[String]>,
     ) -> Answer<(String, String)> {
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let reserved = {
             let mut topology = self.topology();
             if let Some(replace) = replace
@@ -1169,7 +1169,7 @@ impl OwnEngine<'_> {
         focus: bool,
     ) -> Answer<String> {
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let (pane, cwd) = {
             let mut topology = self.topology();
             let cwd = match cwd.filter(|cwd| !cwd.trim().is_empty()) {
@@ -1221,7 +1221,7 @@ impl OwnEngine<'_> {
         root: &ClosedLayoutNode,
     ) -> Answer<ClosedLayout> {
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let planned = self
             .topology()
             .plan_layout(workspace, replace, label, root)?;
@@ -2013,7 +2013,7 @@ impl<'g> Engine for OwnEngine<'g> {
     ) -> Answer<(String, String, String)> {
         self.check()?;
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let reserved = self.topology().reserve_workspace();
         self.start_placed(&reserved.pane, None, cwd, env.clone())?;
         self.topology().add_workspace(
@@ -3099,6 +3099,16 @@ mod tests {
             )>,
         >,
         lose_cancel: AtomicBool,
+        /// A pane whose every reserve is lost before it reaches the pane's
+        /// record, as a 1.3.2 node answered one it refused `Uncertain`
+        /// before writing; its cancel is refused `pane_conflict`, as that
+        /// node refused it while the record was still the earlier start's.
+        unlanded: Mutex<Option<String>>,
+        /// While set, every start runs and its answer is lost; the cancel of
+        /// a pane started so cannot confirm its end, as a node answers while
+        /// a process its holder's end left still runs.
+        lose_starts: AtomicBool,
+        left_running: Mutex<BTreeSet<String>>,
         cancel_notice: Mutex<Option<std::sync::mpsc::Sender<String>>>,
         terminate_hold: Mutex<Option<TerminateHold>>,
         lose_retire: AtomicBool,
@@ -3280,6 +3290,11 @@ mod tests {
             previous: Option<u64>,
             _: hide_node_link::holders::HolderRequest,
         ) -> Result<hide_node_link::holders::HolderReservation, HolderError> {
+            if self.unlanded.lock().unwrap().as_deref() == Some(start.pane.as_str()) {
+                return Err(HolderError::Unreachable {
+                    message: format!("the pane's outcome is unknown: pane {}", start.pane),
+                });
+            }
             if previous.is_some() {
                 self.ended
                     .lock()
@@ -3323,6 +3338,12 @@ mod tests {
                     .any(|reserved| reserved == start),
                 "a start must have its original reservation"
             );
+            if self.lose_starts.load(Ordering::Acquire) {
+                self.left_running.lock().unwrap().insert(start.pane.clone());
+                return Err(HolderError::Unreachable {
+                    message: "start answer lost".to_owned(),
+                });
+            }
             self.counted_start(start)
         }
 
@@ -3331,6 +3352,22 @@ mod tests {
             intent: &hide_node_link::holders::HolderIntent,
             _: hide_node_link::holders::HolderRequest,
         ) -> Result<(), HolderError> {
+            if self.unlanded.lock().unwrap().as_deref() == Some(intent.pane.as_str()) {
+                return Err(HolderError::Refused {
+                    code: "pane_conflict".to_owned(),
+                    message: format!(
+                        "pane {} is already started with another command",
+                        intent.pane
+                    ),
+                });
+            }
+            if self.left_running.lock().unwrap().contains(&intent.pane) {
+                return Err(HolderError::Unreachable {
+                    message:
+                        "the pane's outcome is unknown: its holder is gone and left [4242] running"
+                            .to_owned(),
+                });
+            }
             self.terminate(&intent.pane)?;
             if let Some(notice) = self.cancel_notice.lock().unwrap().take() {
                 notice.send(intent.pane.clone()).unwrap();
@@ -3732,11 +3769,11 @@ mod tests {
             "unknown does not withdraw a placement"
         );
         holders.lose_cancel.store(true, Ordering::Release);
-        assert!(engine.resolve_unpublished().unwrap_err().reply_unknown());
+        engine.resolve_unpublished();
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert!(engine.shared.pending.lock().unwrap().contains_key(&pane));
         holders.lose_retire.store(true, Ordering::Release);
-        assert!(engine.resolve_unpublished().unwrap_err().reply_unknown());
+        engine.resolve_unpublished();
         assert_eq!(
             seen.lock().unwrap().len(),
             2,
@@ -3744,7 +3781,7 @@ mod tests {
         );
         assert!(engine.shared.pending.lock().unwrap().contains_key(&pane));
         let retired = *holders.retired.lock().unwrap().last().unwrap();
-        engine.resolve_unpublished().unwrap();
+        engine.resolve_unpublished();
         assert!(engine.shared.pending.lock().unwrap().is_empty());
         assert_eq!(*holders.retired.lock().unwrap().last().unwrap(), retired);
         assert_eq!(seen.lock().unwrap().len(), 2);
@@ -4273,6 +4310,162 @@ mod tests {
             holders.wait_typed(&pane),
             "claude --resume s-1 || printf 'hide: %s ended with a failure after its resume; this pane is a shell now.\\n' 'Claude Code'\r"
         );
+    }
+
+    /// with-hide/hide#3615: a pane whose restart's reserve answered unknown
+    /// before it reached the pane's record left its creation pending, the
+    /// node refused its cancel `pane_conflict` because the record was still
+    /// the earlier start's, and every new tab and every close tried that
+    /// cancel first and failed with it until the daemon ended. The pane
+    /// whose restart failed stays failed and closes; nothing else waits on it.
+    #[test]
+    fn a_restart_whose_reserve_never_landed_holds_back_no_new_tab_and_no_close() {
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let first_holders = Holders::found(HolderRecovery::default());
+        let first = OwnEngine::open(
+            Arc::clone(&first_holders) as Arc<dyn PaneHolders>,
+            place.clone(),
+        )
+        .unwrap();
+        let (workspace, stuck_tab, stuck) = first
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        let (_, kept) = first
+            .create_tab(WAIT, &workspace, &wire(&folder), "t", false, Env::new())
+            .unwrap();
+        drop(first);
+
+        // After the restart the stuck pane's reserve never lands.
+        let holders = Arc::new(Holders::default());
+        *holders.unlanded.lock().unwrap() = Some(stuck.clone());
+        let next =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        holders.hand(HolderRecovery {
+            owner: 1,
+            ended: vec![stuck.clone(), kept.clone()],
+            ..HolderRecovery::default()
+        });
+        next.restored().unwrap();
+        assert!(
+            holders.started().iter().all(|start| start.pane != stuck),
+            "the pane whose reserve never landed does not start"
+        );
+
+        let (_, opened) = next
+            .create_tab(WAIT, &workspace, &wire(&folder), "new", true, Env::new())
+            .expect("a new tab opens beside the pane whose restart never landed");
+        next.close_tab(WAIT, &stuck_tab)
+            .expect("the tab of the pane whose restart failed closes");
+        let mut panes = listed(&next);
+        panes.sort();
+        let mut expected = vec![kept.clone(), opened.clone()];
+        expected.sort();
+        assert_eq!(panes, expected);
+        // The new tab's holder starts after its answer.
+        settles("every creation settled", || {
+            next.shared.pending.lock().unwrap().is_empty()
+        });
+    }
+
+    /// with-hide/hide#3615: a creation whose start answer was lost and whose
+    /// cleanup cannot confirm its end, while a process of it still runs,
+    /// stays unresolved for as long as that process runs. It says why once,
+    /// every other create and close goes on, and when such creations fill
+    /// the start admission the refusal names them and why.
+    #[test]
+    fn a_creation_whose_cleanup_cannot_end_holds_back_only_its_own_pane() {
+        let holders = Arc::new(Holders::default());
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        let (workspace, _, _) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        let stuck_workspace = |engine: &OwnEngine| {
+            holders.lose_starts.store(true, Ordering::Release);
+            assert!(
+                engine
+                    .create_workspace(WAIT, "/s", "s", false, Env::new())
+                    .unwrap_err()
+                    .reply_unknown()
+            );
+            holders.lose_starts.store(false, Ordering::Release);
+        };
+        stuck_workspace(&engine);
+        let stuck = engine
+            .shared
+            .pending
+            .lock()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+
+        let ((), logged) = crate::diagnostics::capture(|| {
+            let (opened, _) = engine
+                .create_tab(WAIT, &workspace, "/w", "t", true, Env::new())
+                .expect("a new tab opens beside the creation that cannot end");
+            engine
+                .close_tab(WAIT, &opened)
+                .expect("an unrelated tab closes");
+            engine
+                .create_tab(WAIT, &workspace, "/w", "u", true, Env::new())
+                .unwrap();
+        });
+        let unresolved: Vec<&serde_json::Value> = logged
+            .iter()
+            .filter(|record| record["kind"] == "engine.creation_unresolved")
+            .collect();
+        assert_eq!(
+            unresolved.len(),
+            1,
+            "said once, not at every create and close: {logged:?}"
+        );
+        assert_eq!(unresolved[0]["pane_id"], stuck.as_str());
+        // The new tabs' holders start after their answers.
+        settles("only the creation that cannot end is left", || {
+            engine.shared.pending.lock().unwrap().len() == 1
+        });
+        assert!(engine.shared.pending.lock().unwrap().contains_key(&stuck));
+
+        // Such creations fill the starts that run at once, then the line.
+        for _ in 1..starts::STARTS_AT_ONCE {
+            stuck_workspace(&engine);
+        }
+        let mut waiting = Vec::new();
+        while let Ok(turn) = engine.shared.starts.reserve() {
+            waiting.push(turn);
+        }
+        let held: Vec<String> = engine
+            .shared
+            .pending
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(held.len(), starts::STARTS_AT_ONCE);
+        match engine.create_tab(WAIT, &workspace, "/w", "v", true, Env::new()) {
+            Err(EngineError::Refused { code, message }) => {
+                assert_eq!(code, "holder_start_queue_full");
+                for pane in &held {
+                    assert!(
+                        message.contains(&format!("pane {pane} (")),
+                        "the refusal names {pane}: {message}"
+                    );
+                }
+                assert!(
+                    message.contains("left [4242] running"),
+                    "and why: {message}"
+                );
+            }
+            other => panic!("expected the admission's refusal, got {other:?}"),
+        }
+        drop(waiting);
     }
 
     /// 2026-12-04 (#3505): Windows' `hide stop` ends the daemon at once, and

@@ -291,7 +291,7 @@ impl Thread {
         if open {
             return;
         }
-        let (launch, cli) = match launch_for(agent, &self.places, None) {
+        let (launch, cli) = match launch_for(agent, &self.places, None, None) {
             Ok(found) => found,
             Err(error) => {
                 let why = match error {
@@ -308,7 +308,7 @@ impl Thread {
         let skills = skills_folder(agent);
         let facts = self.schedule.facts(
             agent,
-            read_ahead::mark(agent, Some(&cli), skills.as_deref()),
+            read_ahead::mark(agent, cli.as_deref(), skills.as_deref()),
         );
         let mark = ReadMark::of(&facts, crate::observed::now_unix_ms());
         if !self.schedule.due(agent, &mark) {

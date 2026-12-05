@@ -16,7 +16,8 @@ import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
 import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card";
-import { DeskPaneReturn } from "../components/desk/desk-entry";
+import { PaneThreadChipView } from "../PaneThreadChip";
+import { HideBotFace } from "../components/bot-mark";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
@@ -55,7 +56,7 @@ import { useShellStore } from "../store";
 import type { DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { missionFixture } from "./MissionScene";
 import {
-  AGENTS, AGENTS_PREPARING, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
+  AGENTS, AGENTS_PREPARING, AGENTS_PROFILED, AGENTS_LONG_MODEL, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
   mentionItems, missionItems, missionLayoutScene, OUTPUTS, PICTURES, RECORD_THREAD, SESSION_VIEWS, SESSIONS, stateItems, statusItems, storyJobs, switchedItems, WORKER_THREAD,
 } from "./deskSceneData";
 
@@ -76,6 +77,8 @@ export const DESK_SCENES = [
   { state: "s8-focus", label: "8 일하는 중, 입력창에 focus: 한 단계 밝은 테두리와 ■ 옆 esc" },
   { state: "agent", label: "에이전트 고르기 · 바꿈 (B4, B8, B9, B44)" },
   { state: "agent-preparing", label: "Desk를 켠 직후 · 어댑터 받는 중 (B44, D-80)" },
+  { state: "agent-bar-long", label: "긴 모델 이름과 프로필: 바가 좁으면 에이전트·모델이 …로 줄고 권한은 그대로 (mission-132)" },
+  { state: "agent-profiles", label: "에이전트 · 프로필 한 줄씩, 봇에서 못 쓰는 프로필은 이유와 함께 (mission-132)" },
   { state: "permissions", label: "권한: 다 허용 ⌄ 메뉴를 연 모습 (피드백 1, A2)" },
   { state: "permissions-agent", label: "권한: 에이전트대로를 고른 뒤 (피드백 1, A2)" },
   { state: "mention", label: "@ 메뉴: 부모만, 물어보는 자식은 펼침 (B18, B48)" },
@@ -456,6 +459,12 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "agent":
       body = <Room chat={chat(switchedItems(now), <ChatComposer selection={CODEX} menuOpen="agent" />)} />;
       break;
+    case "agent-bar-long":
+      body = <Room chat={chat(switchedItems(now), <ChatComposer agents={AGENTS_LONG_MODEL} selection={{ agent: "claude", model: "default", effort: null, profile: "p-work" }} />)} />;
+      break;
+    case "agent-profiles":
+      body = <Room chat={chat(switchedItems(now), <ChatComposer agents={AGENTS_PROFILED} selection={{ ...CLAUDE, profile: "p-work" }} menuOpen="agent" />)} />;
+      break;
     case "agent-preparing":
       body = <Room chat={chat([], <ChatComposer agents={AGENTS_PREPARING} selection={CLAUDE} menuOpen="agent" />)} />;
       break;
@@ -539,7 +548,11 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
             <StatusMark mark="going" />
             <AgentMark kind="claude" />
             <span className="min-w-0 flex-1 truncate text-foreground">mention 버튼 정리</span>
-            <DeskPaneReturn joined onDesk={noop} />
+          </div>
+          {/* final.html ⑤: the turn row under the head starts with `#n`, back to the thread that started the session. */}
+          <div className="flex h-(--size-pane-header) shrink-0 items-center gap-xs border-b border-border bg-card px-sm text-caption text-muted-foreground" data-desk-scene-pane-turn="true">
+            <PaneThreadChipView thread={17} name="#17 mention 버튼 정리" face={<HideBotFace className="size-(--size-hide-badge)" />} onOpen={noop} />
+            <span className="min-w-0 truncate">@ 버튼을 hover에서만 보이게 바꾸는 중</span>
           </div>
           <pre className="min-h-0 flex-1 overflow-hidden bg-background p-md font-mono text-caption text-subtle-foreground">{"⏺ PaneHeader의 @ 버튼을 hover에서만 보이게 바꿀게요.\n  Edit web/src/PaneHeader.tsx\n  Ran bash scripts/verify-web.sh --filter PaneHeader\n\n❯ 아이콘 크기도 14로 줄여 주세요\n\n⏺ 14로 줄일게요…"}</pre>
         </div>

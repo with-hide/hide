@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-08
-- Code: `hide-agent-adapter/src/account.rs`, `hide-core/src/agent_profiles.rs`, `hide-core/src/agent_profiles/`, `hide-node-link/src/profiles.rs`, `hide-host/src/profiles.rs`, `hide-core/src/launch.rs`, `scripts/check-agent-folders.sh`
+- Code: `hide-agent-adapter/src/account.rs`, `hide-core/src/agent_profiles.rs`, `hide-core/src/agent_profiles/`, `hide-node-link/src/profiles.rs`, `hide-host/src/profiles.rs`, `hide-core/src/launch.rs`, `hide-core/src/runtime/desk/profiles.rs`, `scripts/check-agent-folders.sh`
 
 ## Decision
 
@@ -226,6 +226,26 @@ What started is kept as `launch::LaunchProfile` (the id, the name then, and the 
 None, which every record a build before profiles saved holds, is the built-in default, and the field is left out of what is saved, so a record of the built-in default reads as it always did (`node_migration::upgrade_tests` loads each released state folder and checks that every agent it holds restarts with the built-in default's line).
 A Desk job waiting in its queue keeps the profile its spawn names beside the spawn rather than in it (`desk::QueuedJob`), since Desk 1.2.4 reads a spawn that names no field it does not know and starts empty on a store it cannot read.
 A restart asks again by id, so a renamed profile still starts and a removed one refuses the restart rather than starting the agent in another account.
+
+#### A bot's seat
+
+A Hide Bot thread runs in an agent process hided starts itself (a seat, [ADR 0066](0066-hide-bot-threads.md#seats)), not in a pane, and it takes a profile through the same reading a pane's start does (mission-132).
+
+| Step | A pane's start | A bot's seat |
+| --- | --- | --- |
+| Which profile | `launch::pick`: the start's choice, its parent's, the project's, the machine's default | The thread's (`ThreadLine::profile`), which its post took from the bot's box (`DeskSelection::profile`, the bot's own after a post, D-10) and which only the thread's box changes; none is the built-in default |
+| Whether it may | `ProfilesSnapshot::startable` and the machine's answer | The same, plus `Runtime::desk_profile_refusal` (`hide-core/src/runtime/desk/profiles.rs`): a profile signed out, being removed, gone, or with a program the agent's bot process has no place for is refused by its code on a pick, a bot's edit and a post, and the box lists it with that reason |
+| Ask the machine | `launch::resolve` (`ProfileLaunch`) | The same `launch::resolve`, from the seat's runner off the lock, just before the process starts (`seat::SeatWorker::open`); a refusal stops the turn with its sentence |
+| Apply | A typed `hide agent exec --attempt` line; the executor asks `exec_start` again at the checked version and sets the variables on the agent's process alone | `Launch::desk_run` hands the answered variables and program to `hide_desk::adapter::launch`, which sets them on the process it starts: no shell or history sees them, so no attempt or second ask is needed |
+
+The profile's variables lie over the account's environment and under Desk's own (`HIDE_CAP_REF`, the adapter's own settings); a profile's `PATH` is searched where the account's would be, after Desk's own folder, for the agent's CLI and the process alike, as a pane's start of it takes it.
+A profile's own program takes the agent's place where the agent's bot process has one (`AdapterId::program_slot`): the process itself for an agent spoken to through its own CLI (omp, agy, Grok), its leading words before the CLI's ACP arguments; `CLAUDE_CODE_EXECUTABLE` for Claude Code's adapter and `PI_ACP_PI_COMMAND` for Pi's, each one file, so a program that needs leading words (npm's launcher read through on Windows) is refused there; and none for Codex, whose adapter Hide gives no profile's program, so a Codex profile with a program is refused for a bot.
+A seat's process runs one thread in one profile: a thread switched to another profile drops its session and says so in its conversation, and its next turn opens a new process in that profile's account, the seat's runner ending the one it held, with the conversation carried as a session that could not be loaded again carries it.
+A profile is never replaced by another, the built-in default included.
+Each profile is its own account: a sign-in refused in a seat holds only the threads in that agent's account and profile (`DeskNotice::ProfileLoginNeeded` names the profile, signed in from Settings › Agents), and a turn answered or a restart in it frees only them; an automation is paused only when its pick names that account.
+Before this machine's profile list is read, nothing is judged: the box names no profile yet and the seat's start asks the machine itself, so an unread list never reads as gone.
+A thread keeps the name its profile was picked under (`ThreadLine::profile_name`), so a profile removed since is named by it.
+Removing a profile does not count a bot thread running in it as in use (operator decision 2026-12-05, mission-132): a thread that names a removed profile refuses its next turn by the profile's name, never switching to another; counting bot threads in the removal dialog is a follow-up of mission-132.
 
 #### A profile account's usage, sign-in and the account a hook reports
 

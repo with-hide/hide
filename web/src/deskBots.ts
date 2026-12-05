@@ -44,20 +44,14 @@ export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection,
  * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
  * conversation opens, beside Desk and over its pane: its card in the snapshot's newest cards (`desk_jobs.jobs`); else
  * the card the core sends for the open conversation's session (`desk_jobs.named`) when it names the thread that
- * started it, which the core reads from that thread's line past every cap; else its thread page's card; else, in a
- * thread's session tab, that thread's row. None when nothing names one, never a bot by default: a named card of an
- * ordinary session names no thread, and a record's card the app draws for an ended session is never asked.
+ * started it, which the core reads from that thread's line past every cap. None when nothing names one, never a bot by
+ * default: a named card of an ordinary session names no thread, and a record's card the app draws for an ended session
+ * is never asked.
  */
-export function handingCard(
-  paneId: string | null,
-  jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined,
-  thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null,
-): Pick<DeskJob, "bot"> | null {
+export function handingCard(paneId: string | null, jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined): Pick<DeskJob, "bot" | "thread"> | null {
   if (paneId === null) return null;
   return jobs?.jobs.find((one) => one.pane_id === paneId)
     ?? jobs?.named.find((one) => one.pane_id === paneId && one.thread != null)
-    ?? thread?.cards.find((one) => one.pane_id === paneId)
-    ?? thread?.row
     ?? null;
 }
 
@@ -195,14 +189,16 @@ export type BotDraft = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The agent's profile by id; null for its built-in one (mission-132). */
+  profile: string | null;
   project: string | null;
   words: string;
   memory: boolean;
 };
 
 /** A draft as the window first shows it: the bot's own settings, or a new bot's, which starts from the default bot's agent. */
-export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null }): BotDraft {
-  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, project: null, words: "", memory: true };
+export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null }): BotDraft {
+  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", memory: true };
   return {
     name: bot.name,
     look: bot.look_picked ? bot.look : null,
@@ -210,6 +206,7 @@ export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null
     agent: bot.agent,
     model: bot.model,
     effort: bot.effort,
+    profile: bot.profile ?? null,
     project: bot.project?.id ?? null,
     words: bot.words,
     memory: bot.memory,
@@ -232,6 +229,7 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
   if (!before || draft.agent !== before.agent) edit.agent = draft.agent;
   if (!before || draft.model !== before.model) edit.model = draft.model;
   if (!before || draft.effort !== before.effort) edit.effort = draft.effort;
+  if (!before || draft.profile !== before.profile) edit.profile = draft.profile;
   if (!before || draft.project !== before.project) edit.project = draft.project;
   if (!before || draft.words !== before.words) edit.words = draft.words;
   if (!before || draft.memory !== before.memory) edit.memory = draft.memory;

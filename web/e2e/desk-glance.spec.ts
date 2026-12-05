@@ -81,8 +81,12 @@ test("개요 lists the session the bot's thread started and the file it opened w
     // A bot's room has no edge tab for its folded desk (operator 2026-12-03): the reply chips and 개요 open what it holds.
     await expect(page.locator("[data-desk-opener]")).toHaveCount(0);
 
-    // The session's row opens the thread that started it on that session's tab (B21).
+    // The session's row opens it on its own pane in the Workspace, a thread's session having no tab in the room
+    // (final.html ⑥), and the pane's head leads back to the thread that started it by `#1` (final.html ⑤).
     await page.locator(`[data-desk-glance-session="${live}"]`).click();
+    const pane = page.locator(`[data-pane-view="${live}"]`);
+    await expect(pane).toHaveAttribute("data-focused", "true");
+    await pane.locator('[data-pane-thread="1"]').click();
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
   } finally {
     daemon.stop();

@@ -12,7 +12,7 @@
 // `deskSides.ts`).
 
 import { livePane } from "./desk";
-import type { DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
+import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 export type DeskRoomWindow = {
@@ -23,11 +23,11 @@ export type DeskRoomWindow = {
    */
   bot: string;
   /**
-   * The Hide Bot thread open at the right (PRD hide-bot-threads D-15, B11-B14): its replies tab while `session` is
-   * null, else the session tab of `session`, one the thread started. Null while no thread is open.
+   * The Hide Bot thread open at the right (PRD hide-bot-threads D-15, B11-B14), its replies and its box; null while no
+   * thread is open. A session it started lives in the Workspace (final.html ⑥), so `session` is null while it is set.
    */
   thread: number | null;
-  /** The pane whose session is open beside Hide Bot, null while the right side is closed (B1, B2); inside a thread, its session tab. */
+  /** The pane whose session is open beside Hide Bot, null while the right side is closed (B1, B2). */
   session: string | null;
   /**
    * The thread whose replies opened `session` as a quick view (PRD Hide Bot 2 D-28, B23, B24): a session chip there that
@@ -94,8 +94,8 @@ export const DEFAULT_BOT = "hide";
 export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, session: null, from: null, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [], settings: null };
 
 /**
- * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, on its replies or a
- * session tab, or the one a quick view came out of; null for the room's own desk, behind 개요 and a session opened
+ * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, or the one a quick
+ * view came out of; null for the room's own desk, behind 개요 and a session opened
  * from it. The window names its room to the core, which brings this thread's desk in front (`desk_front`,
  * `deskSides.ts`), and an open in the room lands on it.
  */
@@ -106,8 +106,8 @@ export function deskThread(room: Pick<DeskRoomWindow, "thread" | "from">): numbe
 /**
  * `next`, a move of the room from `room`, with each desk as it was left (operator decision 2026-12-04): a move to
  * another thread's desk keeps whether this one showed and covered the chat, and shows the other as this window left
- * it, folded when it never showed; a move within one desk, such as between a thread's replies and its session tabs,
- * leaves it as it is.
+ * it, folded when it never showed; a move within one desk, such as from a thread to a quick view out of it, leaves it
+ * as it is.
  */
 function withDesk(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
   const from = deskThread(room);
@@ -121,11 +121,14 @@ function withDesk(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 
 /**
  * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
- * was open, with the desk of that side as this window left it. The same bot's room stays as it is.
+ * was open, with the desk of that side as this window left it. A side kept by an older Hide on a thread's session tab
+ * comes back on that thread, since a thread's session lives in the Workspace (final.html ⑥). The same bot's room
+ * stays as it is.
  */
 export function openBot(room: DeskRoomWindow, bot: string, side?: DeskBotSide): DeskRoomWindow {
   if (room.bot === bot) return room;
-  return withDesk(room, { ...room, bot, thread: side?.thread ?? null, session: side?.session ?? null, from: side?.from ?? null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
+  const thread = side?.thread ?? null;
+  return withDesk(room, { ...room, bot, thread, session: thread === null ? (side?.session ?? null) : null, from: side?.from ?? null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
 }
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
@@ -141,23 +144,18 @@ export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
 }
 
 /**
- * A session opened beside Hide Bot (B2, B3, B13, B36): Hide Bot's desk is no
+ * A session opened beside Hide Bot (B2, B3, B36): Hide Bot's desk is no
  * session's, so the desk of its thread stays as it was (PRD desk-own-desk
  * D-03, D-14); another session's checkout is not the Explorer's, so that
- * column closes. With `thread` it opens as that thread's session tab (PRD
- * hide-bot-threads B13, B15); without, as a session no thread holds, and an
- * open thread closes; with `from`, as a quick view out of that thread (PRD
- * Hide Bot 2 B23), whose desk it keeps.
+ * column closes. An open thread closes; with `from` the session is a quick
+ * view out of that thread (PRD Hide Bot 2 B23), whose desk it keeps.
  */
-export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; thread?: number; bot?: string; from?: number } = {}): DeskRoomWindow {
+export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; from?: number } = {}): DeskRoomWindow {
   const answer = options.answer ? pane : null;
-  const thread = options.thread ?? null;
-  const from = thread === null ? (options.from ?? null) : null;
-  // A thread's session opens in its bot's room (PRD Hide Bot 2 B21); a session no thread holds stays in this one.
-  const bot = options.bot ?? room.bot;
+  const from = options.from ?? null;
   // A `답하기` press asks for the box, which only the conversation has.
-  if (room.session === pane && room.thread === thread && room.from === from && room.bot === bot) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
-  return withDesk(room, { ...room, bot, thread, session: pane, from, explorer: false, folder: null, answer, reply: null, terminal: false, settings: null });
+  if (room.session === pane && room.thread === null && room.from === from) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
+  return withDesk(room, { ...room, thread: null, session: pane, from, explorer: false, folder: null, answer, reply: null, terminal: false, settings: null });
 }
 
 /**
@@ -219,6 +217,36 @@ export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
   if (room.thread !== null) return "thread";
   if (room.session !== null) return "session";
   return folded ? null : "glance";
+}
+
+/**
+ * The conversation ⌘F finds in on Hide Bot's screen (mission-132 `find`): with the keyboard in the room's right side
+ * (`focusedPlace`), what `rightSide` stands there, a thread's replies or the session beside the room; anywhere else,
+ * and while the bot settings stand at the right, the room's posts.
+ */
+export type DeskFind = { bot: BotConversation } | { session: string };
+
+export function deskFindPlace(room: DeskRoomWindow, inRightSide: boolean): DeskFind {
+  const side = inRightSide ? rightSide(room, true) : null;
+  if (side === "thread" && room.thread !== null) return { bot: { thread: room.thread } };
+  if (side === "session" && room.session !== null) return { session: room.session };
+  return { bot: { room: room.bot } };
+}
+
+/** A find's conversation by name, as its bar's test mark names it: `room:<bot>`, `thread:<n>` or `session:<pane>`. */
+export function deskFindName(place: DeskFind): string {
+  if ("session" in place) return `session:${place.session}`;
+  return "thread" in place.bot ? `thread:${place.bot.thread}` : `room:${place.bot.room}`;
+}
+
+/** Whether two finds are over the same conversation. */
+export function sameDeskFind(a: DeskFind | null, b: DeskFind | null): boolean {
+  return a !== null && b !== null && deskFindName(a) === deskFindName(b);
+}
+
+/** Whether the find section is a find over `bot`. */
+export function findsIn(find: { bot?: BotConversation } | null | undefined, bot: BotConversation): boolean {
+  return find?.bot !== undefined && deskFindName({ bot: find.bot }) === deskFindName({ bot });
 }
 
 /** Something opened on Desk's desk: the desk shows with every tab it holds (B9-B11, B14). */
