@@ -7,7 +7,7 @@
 // its own frame document, because those layers are fixed-position and modal:
 // in the page they would cover and lock every other cell.
 
-import { ArrowRightIcon, CopyIcon, FolderIcon, Loader2Icon, PlusIcon, SettingsIcon, TrashIcon } from "lucide-react";
+import { ArrowRightIcon, CopyIcon, FolderIcon, FolderOpenIcon, Loader2Icon, PlusIcon, SearchIcon, SettingsIcon, TrashIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { DESK_SCENES } from "./DeskScene";
 import { DESK_THREAD_SCENES } from "./DeskThreadScene";
@@ -178,6 +178,8 @@ const renderers: Renderers = {
     "Focus": () => <Input aria-label="Purpose" defaultValue="결제 모듈 리팩터링" data-gallery-state="focus" className="w-(--size-settings-control-w)" />,
     "Invalid": () => <Input aria-label="Branch" defaultValue="main" aria-invalid className="w-(--size-settings-control-w)" mono />,
     "Disabled": () => <Input aria-label="Branch" defaultValue="feature/login" disabled className="w-(--size-settings-control-w)" mono />,
+    "Start mark": () => <div className="w-(--size-settings-control-w)"><Input aria-label="Filter" placeholder="거르기, 또는 ~/ 로 경로 입력" start={<SearchIcon />} /></div>,
+    "End control": () => <div className="w-(--size-settings-control-w)"><Input aria-label="Location" defaultValue="~/projects" mono end={<Button variant="ghost" size="icon-xs" aria-label="Choose location"><FolderOpenIcon /></Button>} /></div>,
     "Mono": () => <Input aria-label="Path" defaultValue="~/projects/hide" className="w-(--size-settings-control-w)" mono />,
   },
   "Select": {
@@ -216,6 +218,7 @@ const renderers: Renderers = {
     "Disabled": () => <GalleryToggle disabled />,
     "Extra Small": () => <GalleryToggle size="xs" />,
     "Swatch": () => <GallerySwatch />,
+    "Chip": () => <GalleryChips />,
     "Swatch Hover": () => <GallerySwatch state="hover" />,
     "Swatch Focus": () => <GallerySwatch state="focus" />,
   },
@@ -425,6 +428,20 @@ function GalleryToggle({ disabled, state, size }: { disabled?: boolean; state?: 
         Together
       </ToggleGroupItem>
       <ToggleGroupItem value="views" size={size}>Views</ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
+/** The chips Add a project filters its projects to import by: the picked one in the light fill and an edge, the dialog's lime left to its one primary button. */
+function GalleryChips() {
+  return (
+    <ToggleGroup type="single" variant="chip" defaultValue="all" aria-label="Source">
+      {[["all", "전체", 5], ["claude", "Claude", 3], ["herdr", "Herdr", 1]].map(([value, label, count]) => (
+        <ToggleGroupItem key={value} value={String(value)} variant="chip" className="text-caption">
+          {label}
+          <span className="opacity-(--opacity-secondary)">{count}</span>
+        </ToggleGroupItem>
+      ))}
     </ToggleGroup>
   );
 }
