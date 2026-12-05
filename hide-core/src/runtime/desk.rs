@@ -4296,6 +4296,7 @@ impl Runtime {
             answer: hide_desk::Answer::default(),
             cut: false,
             started_at_ms: 0,
+            sent_at_ms: 0,
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
