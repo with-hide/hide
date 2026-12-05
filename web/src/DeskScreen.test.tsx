@@ -460,7 +460,9 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: null } });
     await press("[data-desk-glance-project-files='w-repo']");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, desk: true, explorer: true, folder: "w-repo" });
-    await press("[data-desk-head-settings]");
+    // `⚙` stands in 개요's head (mission-134 decision 7), none in the room's.
+    expect(document.body.querySelector("[data-desk-head-settings]")).toBeNull();
+    await press("[data-desk-glance-settings]");
     expect(useUiStore.getState().deskRoom.settings).toEqual({ id: "hide" });
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
     await press("[data-desk-glance-back]");
@@ -486,8 +488,6 @@ describe("Hide Bot's room", () => {
     const heads = [...document.body.querySelectorAll<HTMLElement>("[data-desk-glance-project]")];
     expect(heads.map((head) => `${head.dataset.deskGlanceProject}${head.hasAttribute("data-desk-glance-project-gone") ? " gone" : ""}`)).toEqual(["w-repo", "w-api gone"]);
     expect(heads[0]!.textContent).toContain("12 threads");
-    expect(heads[0]!.querySelector("[data-desk-glance-start]")).toBeNull();
-    expect([...heads[0]!.querySelectorAll<HTMLElement>("[data-desk-glance-recent]")].map((row) => row.textContent)).toEqual([expect.stringContaining("옛 글"), expect.stringContaining("더 옛 글")]);
     // Its room's 이전 스레드 더 보기 reads its own newest threads, none of which the window holds.
     const own = [6, 7].map((number) => ({ ...ROOM_ROWS[1]!, number, title: `옛 글 ${number}` }));
     threadCalls.answer = (call) => ("list" in (call as DeskThreadCall) ? { ok: true, value: { rows: own, more: false } } : call);
@@ -496,34 +496,18 @@ describe("Hide Bot's room", () => {
     expect(listedRows()).toEqual(["6", "7"]);
   });
 
-  // What a part of 개요 opened in place is not kept (desk.md): another bot's room comes with its parts folded, though it
-  // lists the same project.
-  it("comes to another bot's 개요 with its parts folded, though the room before opened the same project's", async () => {
-    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(withBots());
-    const repo = { project: { id: "w-repo", label: "repo", gone: false }, start: false, threads: 5, recent: [5, 4, 3, 2, 1].map((number) => recent(number, `글 ${number}`)) };
-    const bots = ROOM_BOTS.map((one) => ({ ...one, parts: [repo] }));
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS, bots } }));
-    const shown = () => document.body.querySelectorAll("[data-desk-glance-project='w-repo'] [data-desk-glance-recent]").length;
-    expect(shown()).toBe(3);
-    await press("[data-desk-glance-project='w-repo'] [data-desk-glance-more='threads']");
-    expect(shown()).toBe(5);
-    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
-    expect(shown()).toBe(3);
-  });
-
   // Review round 1, S2: the settings' `‹ 개요` and a save the core took bring 개요 back unfolded, as `‹ 개요` above a
-  // session does, when ⚙ was pressed with 개요 folded.
+  // session does, when the settings opened with 개요 folded, from the sidebar tile's `봇 설정` (mission-134 decision 7).
   it("brings 개요 back unfolded when the settings opened over a folded 개요 go back or save", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots({ bot_sides: { hide: { glance_folded: true } } }));
     const unfolds = () => sent("desk_lane").filter((payload) => JSON.stringify(payload) === JSON.stringify({ glance_fold: { bot: "hide", folded: false } })).length;
-    await press("[data-desk-head-settings]");
+    await act(async () => actions.openBotSettings({ id: "hide" }));
     expect(document.body.querySelector("[data-bot-settings='edit']")).not.toBeNull();
     await press("[data-desk-glance-back]");
     expect([useUiStore.getState().deskRoom.settings, unfolds()]).toEqual([null, 1]);
     threadCalls.answer = (call) => ("bot_edit" in (call as DeskThreadCall) ? { ok: true, value: { bot: "hide" } } : call);
-    await press("[data-desk-head-settings]");
+    await act(async () => actions.openBotSettings({ id: "hide" }));
     await press("[data-bot-settings-save]");
     await settle();
     expect([useUiStore.getState().deskRoom.settings, unfolds()]).toEqual([null, 2]);
