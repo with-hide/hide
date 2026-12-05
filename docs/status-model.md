@@ -9,7 +9,7 @@ What it needs from the operator, whether it is running, whether it has reported 
 - Activity: working, stopped, unknown.
 - Completion: reported, not reported.
 - Read: read, unread.
-- Ownership: operator, delegated, Hide AI's, for work a Hide-started agent does for a screen that owns it, a bot's, for work a bot the operator made or approved in own mode started and keeps, or a Hide Bot thread's, for a session a thread started under itself.
+- Ownership: operator, delegated, Hide AI's, for work a Hide-started agent does for a screen that owns it, or a Hide Bot thread's, for a session a thread started under itself; a bot's (`Tool`) stays in the types and nothing sets it since PRD external-connections D-13.
 
 `hide-core/src/agent_state/axes.rs` is the single owner of all five.
 `agent_state/turn.rs` derives the group, request verb, close and rest gates from them; `sidebar.rs` assembles the snapshot rows.
