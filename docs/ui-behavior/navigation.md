@@ -212,12 +212,14 @@ Each exception has a dominant convention on Windows and Linux, or a chord the sy
 | Copy the selection | `⌘C` | `Ctrl+Shift+C` (the terminal's even with nothing selected, so Chrome's element inspector never opens), or `Ctrl+C` while text is selected |
 | Interrupt the program | `⌃C` | `Ctrl+C` with nothing selected |
 | Paste | `⌘V` | `Ctrl+Shift+V` |
+| Paste from this computer's clipboard using the browser, including in another computer's screen | `⌘V` | `Shift+Insert` |
 | Delete to the line start, go to the line start or end | `⌘⌫`, `⌘←`, `⌘→` (sent as ^U, ^A, ^E) | `Ctrl+U`, `Home` and `End`, which the terminal sends as typed |
 | A newline the agent keeps in its prompt | `⇧↩` | `Shift+Enter` |
 
 Ctrl+C copies only while text is selected and clears the selection as it copies, as Windows Terminal does, so the next Ctrl+C interrupts; with nothing selected it reaches the program.
 Every other plain Ctrl key reaches the program, apart from text size (Ctrl+=, Ctrl+- and Ctrl+0) and the tab beside (Ctrl+PageDown and Ctrl+PageUp).
 Settings, Shortcuts refuses a binding on the terminal's copy or paste chord.
+On Windows and Linux, Ctrl+Shift+V in another computer's screen uses the browser's paste to send text from this computer's clipboard. This view cannot paste images (`web/src/keys.ts`).
 
 While an input method composes (Hangul, kana, pinyin), the keys in this table are the input method's and none is sent; a ⇧↩ that ends a syllable reaches the program after that syllable, never before it (`web/src/terminals.ts`).
 The syllable being composed is drawn in the terminal's own colours, underlined.
