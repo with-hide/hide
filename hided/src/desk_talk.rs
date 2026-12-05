@@ -275,18 +275,31 @@ fn copy_from_device(
     file: &hide_core::DeskReplyFile,
     name: &str,
 ) -> Result<String, &'static str> {
-    const UNAVAILABLE: &str = "device_file_unavailable";
-    let relative = hide_platform::path::wire_relative(&file.root, &file.path)
-        .map_err(|_| UNAVAILABLE)?
-        .to_string();
     let link = core
         .node_link(&file.device)
         .map_err(|_| "device_unavailable")?;
+    let in_use = core.desk_files_in_use().map_err(|_| DEVICE_FILE)?;
+    copy_from_link(link.as_ref(), attachments, file, name, &in_use)
+}
+
+/// A reply's file another machine could not hand over whole.
+const DEVICE_FILE: &str = "device_file_unavailable";
+
+fn copy_from_link(
+    link: &dyn hide_core::node_access::NodeLink,
+    attachments: &Attachments,
+    file: &hide_core::DeskReplyFile,
+    name: &str,
+    in_use: &[String],
+) -> Result<String, &'static str> {
+    let relative = hide_platform::path::wire_relative(&file.root, &file.path)
+        .map_err(|_| DEVICE_FILE)?
+        .to_string();
     let mut bytes = Vec::new();
     let mut stamp = None;
     loop {
         let range = hide_core::node_access::read_bytes(
-            link.as_ref(),
+            link,
             &file.root,
             &relative,
             bytes.len() as u64,
@@ -300,9 +313,9 @@ fn copy_from_device(
             return Err("device_file_changed");
         }
         stamp = Some(range.file.clone());
-        let chunk = range.bytes().map_err(|_| UNAVAILABLE)?;
+        let chunk = range.bytes().map_err(|_| DEVICE_FILE)?;
         if chunk.is_empty() && (bytes.len() as u64) < range.total {
-            return Err(UNAVAILABLE);
+            return Err(DEVICE_FILE);
         }
         bytes.extend_from_slice(&chunk);
         if bytes.len() as u64 >= range.total {
@@ -310,8 +323,7 @@ fn copy_from_device(
         }
     }
     let stage = attachments.stage_bytes(name, &bytes)?;
-    let in_use = core.desk_files_in_use().map_err(|_| UNAVAILABLE)?;
-    let kept = attachments.commit_named(&[stage.clone()], &in_use);
+    let kept = attachments.commit_named(std::slice::from_ref(&stage), in_use);
     if kept.is_err() {
         attachments.discard(&stage);
     }
@@ -319,7 +331,7 @@ fn copy_from_device(
         .into_iter()
         .next()
         .map(|kept| kept.path)
-        .ok_or(UNAVAILABLE)
+        .ok_or(DEVICE_FILE)
 }
 
 /// What a refusal of a connection's talk says to do next.
@@ -346,5 +358,92 @@ pub fn next_action(code: &str) -> &'static str {
         "message_size" => "Send words of at most 64 KiB, or a file",
         code if code.starts_with("access_") => crate::pane_auth::refusal_next_action(code),
         code => crate::thread_cli::next_action(code),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use base64::Engine;
+    use hide_core::node_access::{LinkAnswer, LinkError, NodeLink};
+    use hide_node_link::RootIdentity;
+    use hide_node_link::bytes::{FileStamp, Range};
+    use hide_node_link::protocol::Call;
+    use serde_json::json;
+
+    use super::*;
+
+    /// A device that holds one file of `size` bytes, handed in ranges.
+    struct Device {
+        bytes: Vec<u8>,
+        size: u64,
+    }
+
+    impl NodeLink for Device {
+        fn call(&self, call: Call, _timeout: Duration) -> Result<LinkAnswer, LinkError> {
+            let Call::Bytes { offset, length, .. } = call else {
+                return Ok(json!(null).into());
+            };
+            let start = (offset as usize).min(self.bytes.len());
+            let end = (start + length as usize)
+                .min(self.bytes.len())
+                .min(start + 4);
+            let range = Range {
+                total: self.size,
+                offset,
+                data: base64::engine::general_purpose::STANDARD.encode(&self.bytes[start..end]),
+                file: FileStamp {
+                    device: 1,
+                    inode: 2,
+                    modified_ns: 3,
+                },
+            };
+            Ok(serde_json::to_value(range).unwrap().into())
+        }
+
+        fn pinned(&self, _root: &str) -> Option<RootIdentity> {
+            Some(RootIdentity {
+                device: 1,
+                inode: 1,
+            })
+        }
+    }
+
+    fn carried() -> hide_core::DeskReplyFile {
+        hide_core::DeskReplyFile {
+            device: "mini".into(),
+            root: "/work/app".into(),
+            path: "/work/app/docs/report.md".into(),
+        }
+    }
+
+    /// PRD external-connections B15: a reply's file on another device comes
+    /// as a path in Hide Bot's files on this machine, read whole; one past a
+    /// message's size cap says why instead.
+    #[test]
+    fn a_devices_reply_file_comes_as_a_path_of_this_machine_or_says_why_not() {
+        let state = tempfile::tempdir().unwrap();
+        let attachments = Attachments::new(state.path());
+        let device = Device {
+            bytes: b"the report, read in ranges".to_vec(),
+            size: 26,
+        };
+        let path = copy_from_link(&device, &attachments, &carried(), "report.md", &[]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), device.bytes);
+        assert!(path.ends_with("report.md"), "{path}");
+        assert!(
+            std::path::Path::new(&path).starts_with(state.path()),
+            "kept in Hide's own files: {path}"
+        );
+
+        let huge = Device {
+            bytes: Vec::new(),
+            size: crate::attachments::MAX_FILE_BYTES + 1,
+        };
+        assert_eq!(
+            copy_from_link(&huge, &attachments, &carried(), "report.md", &[]),
+            Err("too_large")
+        );
     }
 }
