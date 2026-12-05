@@ -697,7 +697,13 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|issue| format!("{}{}", issue["repository"].as_str().unwrap_or(""), text(issue, "label")))
+        .map(|issue| {
+            format!(
+                "{}{}",
+                issue["repository"].as_str().unwrap_or(""),
+                text(issue, "label")
+            )
+        })
         .collect();
     if !issues.is_empty() {
         let _ = writeln!(out, "issues {}", issues.join(" · "));
@@ -1236,9 +1242,18 @@ mod tests {
         value["mission"]["nodes"][0]["title"] = json!("Retry");
         value["mission"]["nodes"][0]["planned_title"] = json!("Fix it");
         let text = draw(&value, NOW).unwrap();
-        assert!(text.lines().next().unwrap().contains(" · Payments · "), "{text}");
-        assert!(text.contains("\nnamed by a person · the plan's title Billing\n"), "{text}");
-        assert!(text.contains(" · named Retry by a person, the plan's Fix it"), "{text}");
+        assert!(
+            text.lines().next().unwrap().contains(" · Payments · "),
+            "{text}"
+        );
+        assert!(
+            text.contains("\nnamed by a person · the plan's title Billing\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(" · named Retry by a person, the plan's Fix it"),
+            "{text}"
+        );
 
         let mut node = mission()["mission"]["nodes"][0].clone();
         node["title"] = json!("Retry");
@@ -1248,7 +1263,10 @@ mod tests {
             {"label": "#4", "repository": "with-hide/ui"}]);
         let answer = json!({"mission_id": "mission-33", "node": node, "letters": []});
         let text = draw(&answer, NOW).unwrap();
-        assert!(text.contains("\nnamed by a person · the plan's title Fix it\n"), "{text}");
+        assert!(
+            text.contains("\nnamed by a person · the plan's title Fix it\n"),
+            "{text}"
+        );
         assert!(text.contains("\nissues #12 · with-hide/ui#4\n"), "{text}");
     }
 

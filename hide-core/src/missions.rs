@@ -3673,7 +3673,10 @@ pub(crate) fn rename(
                 .iter()
                 .position(|node| node.key == key)
                 .ok_or("mission_node_unknown")?;
-            (&mission.blueprint.nodes[at].title, &mut mission.nodes[at].given_title)
+            (
+                &mission.blueprint.nodes[at].title,
+                &mut mission.nodes[at].given_title,
+            )
         }
         None => (&mission.blueprint.title, &mut mission.given_title),
     };

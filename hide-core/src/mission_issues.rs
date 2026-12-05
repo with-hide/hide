@@ -212,12 +212,31 @@ mod tests {
     #[test]
     fn a_number_or_hash_number_is_the_projects_own_issue_with_or_without_its_repository() {
         let github = home("acme/app");
-        for written in [WrittenIssue::Number(12), text("12"), text("#12"), text(" #12 ")] {
-            assert_eq!(admitted(written.clone(), Some(&github)), Some(WrittenIssue::Number(12)));
+        for written in [
+            WrittenIssue::Number(12),
+            text("12"),
+            text("#12"),
+            text(" #12 "),
+        ] {
+            assert_eq!(
+                admitted(written.clone(), Some(&github)),
+                Some(WrittenIssue::Number(12))
+            );
             assert_eq!(admitted(written, None), Some(WrittenIssue::Number(12)));
         }
-        for refused in [WrittenIssue::Number(0), text("#0"), text("#"), text("#12a"), text("issue 12"), text("")] {
-            assert_eq!(admitted(refused.clone(), Some(&github)), None, "{refused:?}");
+        for refused in [
+            WrittenIssue::Number(0),
+            text("#0"),
+            text("#"),
+            text("#12a"),
+            text("issue 12"),
+            text(""),
+        ] {
+            assert_eq!(
+                admitted(refused.clone(), Some(&github)),
+                None,
+                "{refused:?}"
+            );
         }
     }
 
@@ -230,7 +249,10 @@ mod tests {
         );
         // The project's own repository written in full is its own number,
         // in any letter case its host folds.
-        assert_eq!(admitted(text("Acme/App#12"), Some(&github)), Some(WrittenIssue::Number(12)));
+        assert_eq!(
+            admitted(text("Acme/App#12"), Some(&github)),
+            Some(WrittenIssue::Number(12))
+        );
         // GitHub names a repository by owner and name alone.
         assert_eq!(admitted(text("group/sub/repo#12"), Some(&github)), None);
         let enterprise = home("ghe.example.com/acme/app");
@@ -251,15 +273,30 @@ mod tests {
     fn an_address_is_placed_by_the_host_that_reads_it_and_one_none_reads_is_refused() {
         let github = home("acme/app");
         assert_eq!(
-            admitted(text("https://gitlab.com/acme/billing/-/issues/7"), Some(&github)),
+            admitted(
+                text("https://gitlab.com/acme/billing/-/issues/7"),
+                Some(&github)
+            ),
             Some(text("https://gitlab.com/acme/billing/-/issues/7"))
         );
         assert_eq!(
-            admitted(text("https://github.com/acme/app/issues/12#issuecomment-1"), Some(&github)),
+            admitted(
+                text("https://github.com/acme/app/issues/12#issuecomment-1"),
+                Some(&github)
+            ),
             Some(WrittenIssue::Number(12))
         );
-        assert_eq!(admitted(text("https://git.acme.dev/acme/app/-/issues/3"), Some(&github)), None);
-        assert_eq!(admitted(text("https://github.com/acme/app/pull/12"), Some(&github)), None);
+        assert_eq!(
+            admitted(
+                text("https://git.acme.dev/acme/app/-/issues/3"),
+                Some(&github)
+            ),
+            None
+        );
+        assert_eq!(
+            admitted(text("https://github.com/acme/app/pull/12"), Some(&github)),
+            None
+        );
     }
 
     #[test]
@@ -280,7 +317,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("with-hide/ui", 4)]
         );
-        assert_eq!(placed(&[text("#12")], HOSTS), None, "a text the runtime did not place");
+        assert_eq!(
+            placed(&[text("#12")], HOSTS),
+            None,
+            "a text the runtime did not place"
+        );
         assert_eq!(placed(&[WrittenIssue::Number(0)], HOSTS), None);
     }
 

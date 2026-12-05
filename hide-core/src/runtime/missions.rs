@@ -1236,7 +1236,10 @@ pub(super) fn wake_words(
     let news = |what: String, act: &str| {
         format!(
             "{what} (mission {} \"{}\", node {}).\nRead the mission with `hide mission show {}` and act on it: {act}.",
-            mission.id, mission.title(), wake.node, mission.id
+            mission.id,
+            mission.title(),
+            wake.node,
+            mission.id
         )
     };
     // A wake about a node's review round or the plan rides `new_head`,
@@ -1296,11 +1299,14 @@ pub(super) fn wake_words(
         WakeEvent::OutsideDone => news(met(), "start the nodes that waited on it"),
         WakeEvent::Resumed => format!(
             "You conduct mission {} \"{}\" again: your pane had closed, and the operator brought your conversation back.\nRead `hide mission show {}` and `hide inbox`, check each worker's state, and go on from there.",
-            mission.id, mission.title(), mission.id
+            mission.id,
+            mission.title(),
+            mission.id
         ),
         WakeEvent::EndAsked => format!(
             "The operator asked from the map to end mission {} \"{}\".\nTreat it as the operator saying \"cancel\" and follow that item of `hide mission help`: ask about the open pull requests with `hide mission decide`, end the workers, then `hide mission close --as cancelled`.",
-            mission.id, mission.title()
+            mission.id,
+            mission.title()
         ),
         WakeEvent::MaterialAsked => format!(
             "The operator asks for something to look at before answering your decision on mission {} \"{}\": {}\nMake one page that starts with three lines (what changed, the 2-3 things to check, what good looks like), then ask again with `hide mission decide ... --show <page>`: Hide opens the page as a View and lists it on the decision.",
@@ -1328,15 +1334,25 @@ pub(super) fn wake_words(
             match &wake.to {
                 Some(_) => format!(
                     "The operator looked at your node {} of mission {} \"{}\" and asked for a fix: \"{words}\".\nIt is line {defect} of your node: fix it, record it with `hide mission record {} {defect} --pass --evidence <what shows it>`, and report to your Conductor as before.",
-                    wake.node, mission.id, mission.title(), wake.node
+                    wake.node,
+                    mission.id,
+                    mission.title(),
+                    wake.node
                 ),
                 None if node.is_some_and(|node| node.waits_to_start()) => format!(
                     "The operator answered the start gate on node {} of mission {} \"{}\" with a fix: \"{words}\".\nHide added it as line {defect}; the node has not started, so make the fix and record it with `hide mission record {} {defect} --pass --evidence <what shows it>`, and the start gate asks again.",
-                    wake.node, mission.id, mission.title(), wake.node
+                    wake.node,
+                    mission.id,
+                    mission.title(),
+                    wake.node
                 ),
                 None => format!(
                     "The operator answered the gate on node {} of mission {} \"{}\" with a fix: \"{words}\".\nHide added it as line {defect}, set the node to work and sent the words to its worker; the gate asks again once its lines are met. Read `hide mission show {} --mission {}`, and brief a worker if the node has none.",
-                    wake.node, mission.id, mission.title(), wake.node, mission.id
+                    wake.node,
+                    mission.id,
+                    mission.title(),
+                    wake.node,
+                    mission.id
                 ),
             }
         }
@@ -1412,7 +1428,10 @@ pub(super) fn wake_words(
             };
             format!(
                 "The operator settled what waited on node {} of mission {} \"{}\": they {how}.\nRead `hide mission show {}` and go on from there.",
-                wake.node, mission.id, mission.title(), mission.id
+                wake.node,
+                mission.id,
+                mission.title(),
+                mission.id
             )
         }
         WakeEvent::Closed => format!(
@@ -1427,7 +1446,9 @@ pub(super) fn wake_words(
         ),
         WakeEvent::Reopened => format!(
             "The operator opened mission {} \"{}\" again from the map.\nRead `hide mission show {}` and `hide inbox`, and go on with what is left.",
-            mission.id, mission.title(), mission.id
+            mission.id,
+            mission.title(),
+            mission.id
         ),
         WakeEvent::Fix => {
             let what = match wake.why {
@@ -1448,7 +1469,9 @@ pub(super) fn wake_words(
             };
             format!(
                 "{pr} {what} (mission {} \"{}\", node {}).\n{act}.",
-                mission.id, mission.title(), wake.node
+                mission.id,
+                mission.title(),
+                wake.node
             )
         }
         WakeEvent::Warning if wake.warning == Some(WarningKind::ReviewFails) && node.is_some() => {
@@ -1513,7 +1536,9 @@ pub(super) fn wake_words(
             };
             format!(
                 "Node {} {what} (mission {} \"{}\").\n{read} and {ask}{stood}.",
-                wake.node, mission.id, mission.title()
+                wake.node,
+                mission.id,
+                mission.title()
             )
         }
     };
@@ -1720,7 +1745,9 @@ fn round_body(
     let short = |commit: &str| commit.get(..7).unwrap_or(commit).to_owned();
     let place = format!(
         "Node {} of mission {} \"{}\"",
-        wake.node, mission.id, mission.title()
+        wake.node,
+        mission.id,
+        mission.title()
     );
     let show = format!("`hide mission show {} --mission {}`", wake.node, mission.id);
     match (round, node) {
@@ -1806,7 +1833,9 @@ fn round_body(
             };
             format!(
                 "Your node {} of mission {} \"{}\": {line}.\nRead the findings in {show}. {act}",
-                wake.node, mission.id, mission.title()
+                wake.node,
+                mission.id,
+                mission.title()
             )
         }
         (RoundWake::WholeNodeWait, _) => {
@@ -4864,9 +4893,10 @@ impl Runtime {
             .map(|(host, repository)| crate::mission_issues::Home { host, repository });
         for node in &mut plan.nodes {
             for issue in &mut node.issues {
-                *issue = crate::mission_issues::admissible(issue, home, self.code_hosts).ok_or_else(
-                    || crate::coordination::refusal("mission_issue_invalid", &node.key),
-                )?;
+                *issue = crate::mission_issues::admissible(issue, home, self.code_hosts)
+                    .ok_or_else(|| {
+                        crate::coordination::refusal("mission_issue_invalid", &node.key)
+                    })?;
             }
         }
         Ok(())
@@ -5699,10 +5729,7 @@ impl Runtime {
                 let mut view = NodeView {
                     key: node.key.clone(),
                     title: node.title().to_owned(),
-                    planned_title: node
-                        .given_title
-                        .is_some()
-                        .then(|| node.plan.title.clone()),
+                    planned_title: node.given_title.is_some().then(|| node.plan.title.clone()),
                     issues: crate::mission_issues::node_issues(
                         &node.plan.issues,
                         &node.plan.other_issues,

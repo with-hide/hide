@@ -383,7 +383,11 @@ fn holds_the_base_contract(host: Host, stored: &str, remotes: &[&str]) {
     let carried = issue(host.unit(), repository.clone(), 12);
     assert_eq!(
         (&carried.url, &carried.label, &carried.name),
-        (&issue_page, &host.issue_label(12), &host.stored_name(&repository)),
+        (
+            &issue_page,
+            &host.issue_label(12),
+            &host.stored_name(&repository)
+        ),
         "a carried issue holds the unit's own page, label and name"
     );
     assert_eq!(issue(host.unit(), read_issue.0, 12).key, carried.key);
