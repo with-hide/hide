@@ -90,6 +90,21 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
 });
 
+// mission-131: another computer's row in 모두 carries the mission chip of the mission it conducts there, read from that computer's
+// own missions frame, as its own list would draw it.
+it("gives another computer's row the chip of the mission it conducts there, from that computer's missions frame", async () => {
+  await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
+  const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
+  const row = { kind: "agent", device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: "Conductor", place: "shop", device_label: null, changed_at_unix_ms: 1_000, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false };
+  await send({ type: "hello" });
+  await send({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [] });
+  const gathered = () => container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|local|w1:p1"]`)!;
+  expect(gathered().querySelector("[data-phone-row-mission]")).toBeNull();
+  const conducted = mission("m-run", { conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "local", pane_id: "w1:p1" } } });
+  await send({ type: "missions", failed: false, items: [conducted], asks: [] });
+  expect(gathered().querySelector('[data-phone-row-foot] [data-phone-row-mission="m-run"]')).not.toBeNull();
+});
+
 // PRD Hide Bot 2 B37: a Hide Bot thread's question is one line of 내 차례 wherever it waits. In 모두, this computer's and another
 // computer's stand with their computer's mark and are counted, and another computer's opens that computer at its card.
 it("gathers this computer's and another computer's Hide Bot questions, and opens another computer's at its card there", async () => {

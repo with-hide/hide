@@ -6,7 +6,7 @@ import { ListScreen } from "./App";
 import type { ConnectableHost, Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
-import type { AgentGroup, ListTab, PhoneAgent } from "./protocol";
+import type { AgentGroup, ListTab, PhoneAgent, PhoneMission } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -244,26 +244,25 @@ it("names each row's computer by its letters before the project, only while the 
   expect(container.querySelectorAll("[data-phone-computer]")).toHaveLength(0);
 });
 
-// mission-131 verify F1: a row of the open computer keeps its mission chip in 모든 기기 as on that computer's own list; another
-// computer's row, whose pane ids are its own, takes none of the open computer's missions even when its ids are the same.
-it("keeps the open computer's mission chip on its row in 모든 기기, and gives another computer's row with the same ids none", async () => {
+// mission-131 verify F1: every row keeps its mission chip in 모든 기기 as on its computer's own list, from that computer's missions:
+// a row's pane ids are its computer's, so two computers' rows with the same ids each take their own computer's mission only.
+it("keeps each computer's mission chip on its rows in 모든 기기, from that computer's own missions", async () => {
   pair(MAC, MINI);
-  const conductor = { device_id: "mac", pane_id: "mac-ask" };
-  patch({
-    missions: [{
-      id: "mission-one", title: "Checkout cleanup", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
-      landing_order: [], created_at_unix_ms: 1_000, started_at_unix_ms: 1_000, closed_at_unix_ms: null, stale: false,
-      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: conductor }, nodes: [],
-    }],
+  const conducted = (id: string, title: string): PhoneMission => ({
+    id, title, device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
+    landing_order: [], created_at_unix_ms: 1_000, started_at_unix_ms: 1_000, closed_at_unix_ms: null, stale: false,
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "mac", pane_id: "mac-ask" } }, nodes: [],
   });
+  patch({ missions: [conducted("mission-one", "Checkout cleanup")] });
   const { watch, tell } = watcher();
   await render(watch);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 200)] }] });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 200)] }], rowMissions: [conducted("mission-mini", "Driver upgrade")] });
   const own = container.querySelector<HTMLElement>(`[data-phone-gathered="${MAC.room}|mac|mac-ask"]`)!;
   const other = container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|mac|mac-ask"]`)!;
-  expect(own.querySelector('[data-phone-row-foot] [data-phone-row-mission="mission-one"]')).not.toBeNull();
+  expect([...own.querySelectorAll("[data-phone-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-one"]);
   expect(own.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("Checkout cleanup");
-  expect(other.querySelector("[data-phone-row-mission]")).toBeNull();
+  expect([...other.querySelectorAll("[data-phone-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-mini"]);
+  expect(other.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("Driver upgrade");
 });
 
 // The open computer's sleeping conversation is a row of the list like any other: named only while the list mixes computers.

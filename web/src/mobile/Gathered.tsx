@@ -24,7 +24,7 @@ import { OwnRows } from "./OwnRows";
 import { computerChip, gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredBotAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
 import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
-import { FoldButton, GatheredRowItem } from "./ListRows";
+import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
 import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, ownMark, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
@@ -220,6 +220,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
     ...listed.map((host) => ({ host, here: false, groups: presence[host.room]!.gathered! })),
   ]);
   const gathered = allGathered.filter((group) => shown.includes(group.group));
+  const rowMissions = Object.fromEntries(listed.map((host) => [host.room, presence[host.room]?.rowMissions ?? []]));
   const otherAsks: OtherAsk[] = listed.flatMap((host) => (presence[host.room]?.asks ?? []).map((ask) => ({ host, ask })));
   const otherLooks: OtherLook[] = listed.flatMap((host) => (presence[host.room]?.looks ?? []).map((look) => ({ host, look })));
   const otherMissions: OtherMission[] = listed.flatMap((host) => (presence[host.room]?.missions ?? []).map((mission) => ({ host, mission })));
@@ -258,41 +259,43 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
     }),
   ];
   return (
-    <div data-phone-gathered-list="">
-      {ownGroups(gathered.map((group) => group.group), ownLines).map((id) => {
-        const group = gathered.find((one) => one.group === id);
-        const own = ownCount(ownLines, id);
-        const ownRows = (
-          <OwnLineRows
-            id={id}
-            here={here}
-            hereKinds={OWN_LINE_KINDS.filter((kind) => hereGroups[kind] === id)}
-            bots={inGroup(otherBots, "desk_asks", id)}
-            asks={inGroup(otherAsks, "automation_asks", id)}
-            missions={inGroup(otherMissions, "mission_asks", id)}
-            looks={inGroup(otherLooks, "automation_looks", id)}
-            chip={chip}
-          />
-        );
-        return group ? <GatheredSection key={id} group={group} own={own} ownRows={ownRows} dim={dim} chip={chip} /> : (
-          <section key={id} className="px-xl pt-lg" data-phone-group={id}>
-            <GatheredHead group={id} count={own} />
-            {ownRows}
-          </section>
-        );
-      })}
-      {gathered.length === 0 && ownLines.every((line) => line.count === 0) && (groups || listed.length > 0) ? (
-        <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t(empty)}</p>
-      ) : null}
-      {omitted.map(({ host, count }) => (
-        <p key={host.room} className="px-xl pt-md text-body text-muted-foreground" data-phone-gathered-omitted={host.room}>{t("mobile.gather.omitted", { name: host.name, count })}</p>
-      ))}
-      {lines.length > 0 ? (
-        <ul className="flex flex-col px-xl pt-lg" data-phone-host-lines="">
-          {lines.map(({ host, line }) => <HostLineRow key={host.room} name={host.name} line={line} room={host.room} />)}
-        </ul>
-      ) : null}
-    </div>
+    <OtherRowMissions.Provider value={rowMissions}>
+      <div data-phone-gathered-list="">
+        {ownGroups(gathered.map((group) => group.group), ownLines).map((id) => {
+          const group = gathered.find((one) => one.group === id);
+          const own = ownCount(ownLines, id);
+          const ownRows = (
+            <OwnLineRows
+              id={id}
+              here={here}
+              hereKinds={OWN_LINE_KINDS.filter((kind) => hereGroups[kind] === id)}
+              bots={inGroup(otherBots, "desk_asks", id)}
+              asks={inGroup(otherAsks, "automation_asks", id)}
+              missions={inGroup(otherMissions, "mission_asks", id)}
+              looks={inGroup(otherLooks, "automation_looks", id)}
+              chip={chip}
+            />
+          );
+          return group ? <GatheredSection key={id} group={group} own={own} ownRows={ownRows} dim={dim} chip={chip} /> : (
+            <section key={id} className="px-xl pt-lg" data-phone-group={id}>
+              <GatheredHead group={id} count={own} />
+              {ownRows}
+            </section>
+          );
+        })}
+        {gathered.length === 0 && ownLines.every((line) => line.count === 0) && (groups || listed.length > 0) ? (
+          <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t(empty)}</p>
+        ) : null}
+        {omitted.map(({ host, count }) => (
+          <p key={host.room} className="px-xl pt-md text-body text-muted-foreground" data-phone-gathered-omitted={host.room}>{t("mobile.gather.omitted", { name: host.name, count })}</p>
+        ))}
+        {lines.length > 0 ? (
+          <ul className="flex flex-col px-xl pt-lg" data-phone-host-lines="">
+            {lines.map(({ host, line }) => <HostLineRow key={host.room} name={host.name} line={line} room={host.room} />)}
+          </ul>
+        ) : null}
+      </div>
+    </OtherRowMissions.Provider>
   );
 }
 
