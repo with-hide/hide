@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { NewSessionLine } from "./new-session-line";
-import { onRail, RailEnd, RailLetter, railLinks, RailRun, RAIL_ALONE } from "./rail";
+import { onRail, RailEnd, RailLetter, railLinks, RailRun, RAIL_ALONE, type RailLink } from "./rail";
 import { conversationTurns, type Letter, type ToolRun } from "./rows";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -32,16 +32,24 @@ describe("railLinks", () => {
     const off = (joins: boolean) => ({ rail: false, joins });
     // A message: words, three steps, words, one step; then a new message of two steps.
     const links = railLinks([off(false), step(true), step(true), step(true), off(true), step(true), step(false), step(true)]);
-    expect(links).toEqual([
-      RAIL_ALONE,
+    expect(links.map(({ above, below }) => ({ above, below }))).toEqual([
+      { above: false, below: false },
       { above: false, below: true },
       { above: true, below: true },
       { above: true, below: false },
-      RAIL_ALONE,
+      { above: false, below: false },
       { above: false, below: false },
       { above: false, below: true },
       { above: true, below: false },
     ]);
+    expect(links[0]).toBe(RAIL_ALONE);
+    expect(links.some((link) => link.afterApart)).toBe(false);
+  });
+
+  // Two letters in a row stand 16 px apart, not 28: the step joined after one that stands apart knows its room is kept.
+  it("tells a step joined after one that stands apart, and only one joined to it", () => {
+    const links = railLinks([{ rail: true, joins: true, apart: true }, { rail: true, joins: true, apart: true }, { rail: true, joins: true }, { rail: true, joins: false, apart: true }, { rail: true, joins: false }]);
+    expect(links.map((link) => link.afterApart)).toEqual([false, true, true, false, false]);
   });
 });
 
@@ -129,24 +137,28 @@ describe("RailLetter", () => {
     expect(open.querySelector("[data-letter-peer]")?.textContent).toBe("release-check");
   });
 
-  // 16 px from the words above and below it: the rows' own step (8 px) and the letter's step more, inside the rail, so a
-  // rail it joins runs on through the room unbroken.
-  it("stands apart, a step more room above and below inside the rail, its mark still on its first line", async () => {
-    const alone = (await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={RAIL_ALONE} />)).querySelector<HTMLElement>("[data-conversation-letter]")!;
-    expect(alone.dataset.railApart).toBe("true");
+  // 16 px from the rows above and below it: where it joins a step on the rail all of it inside the rail (above, or below
+  // with the next step's own 4 px), and where it does not what the row's 8 px leaves, so the rail runs on unbroken.
+  it("stands 16 px from the rows above and below it, inside the rail, its mark still on its first line", async () => {
     const words = (node: HTMLElement) => node.querySelector<HTMLElement>(":scope > div:not([data-rail-gutter])")!.className.split(" ");
     const above = (node: HTMLElement) => node.querySelector<HTMLElement>("[data-rail-gutter] > span")!.className;
+    const node = async (link: RailLink) => (await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={link} />)).querySelector<HTMLElement>("[data-conversation-letter]")!;
+    const alone = await node(RAIL_ALONE);
+    expect(alone.dataset.railApart).toBe("true");
     expect(words(alone)).toEqual(expect.arrayContaining(["pt-sm", "pb-sm"]));
     expect(above(alone)).toContain("var(--spacing-sm)");
-    const joined = (await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={{ above: true, below: true }} />)).querySelector<HTMLElement>("[data-conversation-letter]")!;
-    expect(words(joined)).toEqual(expect.arrayContaining(["pt-md", "pb-sm"]));
-    expect(above(joined)).toContain("var(--spacing-md)");
+    const joined = await node({ above: true, below: true });
+    expect(words(joined)).toEqual(expect.arrayContaining(["pt-lg", "pb-md"]));
+    expect(above(joined)).toContain("var(--spacing-lg)");
     expect(above(joined)).toContain("bg-border");
+    // After another letter on the rail, that letter's own room below (12 px) and the rail's step (4 px) part them.
+    const second = await node({ above: true, below: false, afterApart: true });
+    expect(words(second)).toEqual(expect.arrayContaining(["pt-xs", "pb-sm"]));
+    expect(above(second)).toContain("var(--spacing-xs)");
     // Any other step keeps the rail's own room.
-    const end = (await render(<RailEnd end={{ session: letter.peer!, stopped: false, reason: null, atMs: null }} link={{ above: true, below: false }} />)).querySelector<HTMLElement>("[data-conversation-end]")!;
+    const end = (await render(<RailEnd end={{ session: letter.peer!, stopped: false, reason: null, atMs: null }} link={{ above: true, below: true }} />)).querySelector<HTMLElement>("[data-conversation-end]")!;
     expect(end.dataset.railApart).toBeUndefined();
-    expect(words(end)).toContain("pt-xs");
-    expect(words(end)).not.toContain("pb-sm");
+    expect(words(end)).toEqual(["min-w-0", "pt-xs"]);
   });
 
   // Option A of the letters in a conversation (operator 2026-12-04): a sent letter always names whom it went to, and one

@@ -26,22 +26,33 @@ import { letterPeerName } from "../letter-mark";
  */
 export type RailMark = "step" | "letter" | "done" | "stopped" | "new" | "none";
 
-/** Whether the rail runs up to the step before and down to the step after. */
-export type RailLink = { above: boolean; below: boolean };
+/**
+ * Whether the rail runs up to the step before and down to the step after; `afterApart` when the step before it on the
+ * rail stands apart (a letter), whose own room below then already parts them.
+ */
+export type RailLink = { above: boolean; below: boolean; afterApart?: boolean };
 
 export const RAIL_ALONE: RailLink = { above: false, below: false };
 
 /**
  * Which steps a rail joins (option B): a step joins the one before it when both stand on the rail and it stands in the
  * same message (`joins`, the message's own rule, `messageGroups`' `grouped`, or a row inside one answer); anything off
- * the rail between them breaks it. A unit off the rail is linked to nothing.
+ * the rail between them breaks it. A unit off the rail is linked to nothing. `apart` marks a step that stands apart (a
+ * letter, `standsApart`), so the step joined after it knows the room between them is already kept.
  */
-export function railLinks(units: readonly { rail: boolean; joins: boolean }[]): RailLink[] {
+export function railLinks(units: readonly { rail: boolean; joins: boolean; apart?: boolean }[]): RailLink[] {
   return units.map((unit, index) => {
     if (!unit.rail) return RAIL_ALONE;
+    const before = units[index - 1];
     const after = units[index + 1];
-    return { above: unit.joins && units[index - 1]?.rail === true, below: after !== undefined && after.rail && after.joins };
+    const above = unit.joins && before?.rail === true;
+    return { above, below: after !== undefined && after.rail && after.joins, afterApart: above && before.apart === true };
   });
+}
+
+/** Whether a conversation row stands apart from its neighbours on the rail: a letter (operator 2026-12-05). */
+export function standsApart(row: ConversationRow): boolean {
+  return row.kind === "letter";
 }
 
 /**
@@ -97,25 +108,35 @@ function Segment({ on, className }: { on: boolean; className: string }) {
 }
 
 /**
- * The room a step keeps above its words inside the rail, and the rail's line above its mark (its half line to centre
- * the mark on the first line added): the rail's own step when it joins the one before, and one step more for a step
- * that stands `apart`. Its room below is the same `apart` step, which the line under the mark runs through.
+ * The room a step keeps inside the rail, above its words with the rail's line above its mark (its half line to centre
+ * the mark on the first line added), and below its words, which the line under the mark runs through. A plain step
+ * keeps the rail's own step above when it joins the one before and leaves the rest to its row. A step that stands
+ * `apart` keeps `--spacing-lg` from its neighbours: all of it where it joins one on the rail (above, unless the step
+ * before stands apart and kept it, and below with the next step's own `--spacing-xs`), and what the row's
+ * `--spacing-sm` leaves where it does not.
  */
 const ROOM = {
-  plain: { joined: { words: "pt-xs", line: "h-[calc(var(--spacing-xs)_+_(1lh_-_var(--size-icon-sm))_/_2)]" }, alone: { words: "", line: "h-[calc((1lh_-_var(--size-icon-sm))_/_2)]" } },
-  apart: { joined: { words: "pt-md", line: "h-[calc(var(--spacing-md)_+_(1lh_-_var(--size-icon-sm))_/_2)]" }, alone: { words: "pt-sm", line: "h-[calc(var(--spacing-sm)_+_(1lh_-_var(--size-icon-sm))_/_2)]" } },
+  rail: { words: "pt-xs", line: "h-[calc(var(--spacing-xs)_+_(1lh_-_var(--size-icon-sm))_/_2)]" },
+  plain: { words: "", line: "h-[calc((1lh_-_var(--size-icon-sm))_/_2)]" },
+  apartJoined: { words: "pt-lg", line: "h-[calc(var(--spacing-lg)_+_(1lh_-_var(--size-icon-sm))_/_2)]" },
+  apartAlone: { words: "pt-sm", line: "h-[calc(var(--spacing-sm)_+_(1lh_-_var(--size-icon-sm))_/_2)]" },
 } as const;
+
+function roomAbove(link: RailLink, apart: boolean): { words: string; line: string } {
+  if (!link.above) return apart ? ROOM.apartAlone : ROOM.plain;
+  return apart && !link.afterApart ? ROOM.apartJoined : ROOM.rail;
+}
 
 /**
  * One step on the rail: its mark centred on its first line, the rail's line to the step before and after it as `link`
  * says, and its words beside it, in the rail's caption size. A step that joins the one before keeps the rail's room
  * above itself, inside the rail, so the line runs on unbroken; one that does not takes the room its row is given. A
- * step that stands `apart` (a letter, operator 2026-12-05) keeps a step more room above and below itself, inside the rail
- * too, so between two rows of words it stands `--spacing-lg` from each. It takes the props and the ref a hint's
+ * step that stands `apart` (a letter, operator 2026-12-05) keeps `--spacing-lg` from the rows above and below it, inside
+ * the rail too (`ROOM`). It takes the props and the ref a hint's
  * trigger hands it, so a command behind it can show on hover.
  */
 export function RailItem({ mark, link, apart = false, children, className, ...rest }: { mark: RailMark; link: RailLink; apart?: boolean; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
-  const room = ROOM[apart ? "apart" : "plain"][link.above ? "joined" : "alone"];
+  const room = roomAbove(link, apart);
   return (
     <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm text-caption leading-normal text-muted-foreground", className)} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
       <span aria-hidden="true" className="flex flex-col items-center" data-rail-gutter="true">
@@ -131,7 +152,7 @@ export function RailItem({ mark, link, apart = false, children, className, ...re
           </>
         )}
       </span>
-      <div className={cn("min-w-0", room.words, apart && "pb-sm")}>{children}</div>
+      <div className={cn("min-w-0", room.words, apart && (link.below ? "pb-md" : "pb-sm"))}>{children}</div>
     </div>
   );
 }
@@ -170,8 +191,8 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }
  * else the name the record wrote, else `누군가` for a letter whose other side Hide cannot name, never an empty slot),
  * then, dim and in the words' own face, its kind, when it came (`at`) and a screen's own word (`trail`, Desk's `읽음`):
  * `release-check · 답장 · 06:15`; under it its first line at the body size, two lines at most; pressed, the whole
- * letter stands there, selectable, and folds again on the next press. It stands apart, a step more room above and
- * below it than the rows around it. `name={false}` says the message it stands in is already its sender's (a bot's
+ * letter stands there, selectable, and folds again on the next press. It stands apart, `--spacing-lg` from the rows
+ * above and below it. `name={false}` says the message it stands in is already its sender's (a bot's
  * thread's letter in that bot's message), so the name does not repeat it; a press on the name goes to that session.
  * `words` draws its text, the screen's own way of drawing the sessions and projects it names as their chips.
  */

@@ -37,7 +37,7 @@ import { RuleLine } from "../conversation/rule-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink } from "../conversation/rail";
 import { useSentPictures } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
@@ -819,8 +819,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   // that came inside it; words, cards and notices break it. Each row's links, a segment's one per row inside it.
   const units = built.rows.flatMap((row, index) => {
     const joins = groups[index]!.grouped;
-    if (row.kind === "segment") return row.segment.rows.map((one, at) => ({ rail: turnRowOnRail(one, built.items), joins: at === 0 ? joins : true }));
-    return [{ rail: row.kind === "item" ? itemOnRail(row.item) : row.kind === "cut", joins }];
+    if (row.kind === "segment") return row.segment.rows.map((one, at) => ({ rail: turnRowOnRail(one, built.items), joins: at === 0 ? joins : true, apart: standsApart(one) }));
+    return [{ rail: row.kind === "item" ? itemOnRail(row.item) : row.kind === "cut", joins, apart: row.kind === "item" && (row.item.kind === "letter" || row.item.kind === "handed") }];
   });
   const linkList = railLinks(units);
   let linkAt = 0;

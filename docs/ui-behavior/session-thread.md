@@ -79,7 +79,7 @@ The phone keeps the lead dot and the operator's bubble ([Phone app](phone-app.md
 A letter is an envelope on the desktop rail and a full-width blue band on the phone (`RailLetter`, `LetterBand`).
 Both show the other session's name or `누군가`, and the kind from the send or bell line (요청, 답장, 보고, 진행, 막힘, 감시, or 편지 when absent); the phone leads with `→` sent or `←` received.
 A received letter inside its own bot's message leaves out the name.
-The desktop draws the name bright, then `· 답장 · 06:15` dim in the text face, its first line at body size (two lines at most) and `⌄`, a step apart (16 px between words; operator 2026-12-05).
+The desktop draws the name bright, then `· 답장 · 06:15` dim in the text face, its first line at body size (two lines at most) and `⌄`, 16 px from the rows above and below (operator 2026-12-05).
 Press to expand or fold the selectable body with its session and project chips.
 The operator's words, the agent's words and a letter's body draw the sessions and projects they name in Desk's spelling (`@session(<id> <name>)`, `@project(<path> <name>)`) as their chips, with no mentions list and when quoted as code, and the name alone for a session Hide cannot place (operator 2026-12-04); a find lights its term in the words outside a chip.
 A received letter's sender and an ended session are named on their node by the same `SessionChip` that opens that session.
