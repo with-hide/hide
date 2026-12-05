@@ -142,11 +142,32 @@ fn invite_answer(invite: &Invite) -> Value {
 }
 
 impl Runtime {
+    /// The list as its file would keep it now.
+    #[cfg(test)]
+    pub(crate) fn test_access_stored(&self) -> Stored {
+        self.access.state.stored()
+    }
+
     pub(crate) fn install_access_store(&mut self, store: LatestFile<Stored>, stored: Stored) {
         self.access.store = Some(store);
         self.access.state = Access::restored(stored);
         self.access.edit += 1;
         self.refresh_access();
+        // A bot deleted with no save of this list after it, Hide stopped
+        // between the two, ends its connections now, as its delete would
+        // have (PRD external-connections B29, review round 1 m9).
+        let gone: std::collections::BTreeSet<String> = self
+            .access
+            .state
+            .connections()
+            .iter()
+            .filter_map(|connection| connection.mode.bot())
+            .filter(|bot| self.desk_bot_gone(bot))
+            .map(str::to_owned)
+            .collect();
+        for bot in gone {
+            self.access_bot_deleted(&bot);
+        }
     }
 
     /// The ids the access list holds, which the delivery store's upkeep

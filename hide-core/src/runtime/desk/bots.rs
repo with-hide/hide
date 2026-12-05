@@ -541,6 +541,15 @@ impl Runtime {
 
     /// The id of the live bot of this machine that `key` names, by its id
     /// or its exact name when one bot has it (PRD bot-automation B7).
+    /// Whether bot `bot` is gone from a list read whole: never while the
+    /// list is not read yet or could not be, so no connection ends on a
+    /// list Hide did not see.
+    pub(in crate::runtime) fn desk_bot_gone(&self, bot: &str) -> bool {
+        self.desk.bots.folder.is_some()
+            && self.desk.bots.unreadable.is_none()
+            && !self.desk.bots.list.live().any(|live| live.id == bot)
+    }
+
     pub(in crate::runtime) fn desk_bot_named(&self, key: &str) -> Option<String> {
         let live = || self.desk.bots.list.live();
         live()

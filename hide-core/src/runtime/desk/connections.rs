@@ -265,6 +265,16 @@ mod tests {
         access_caller_id(&id, None)
     }
 
+    /// A second bot connection, to `bot`.
+    fn bot_connection_named(runtime: &mut Runtime, bot: &str) -> String {
+        connect(
+            runtime,
+            "00000000000000b2",
+            "Nightly",
+            Mode::Bot { bot: bot.into() },
+        )
+    }
+
     fn bot_connection(runtime: &mut Runtime, bot: &str) -> String {
         connect(
             runtime,
@@ -417,6 +427,40 @@ mod tests {
             .expect("the reply waits behind the post");
         assert_eq!(names(&reply.attachments), ["notes.md"]);
         assert_eq!(reply.author, hermes(&id));
+    }
+
+    /// B29, review round 1 m9: a bot deleted while Hide stopped before the
+    /// connection list was saved after it ends its connections when the
+    /// list is read at the next start, as its delete would have.
+    #[test]
+    fn a_bot_gone_at_start_ends_its_connections_as_deleted() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let made = call(&mut runtime, json!({"bot_create": {"name": "Writer"}})).unwrap();
+        let writer = made["bot"].as_str().unwrap().to_owned();
+        let tool = bot_connection(&mut runtime, &writer);
+        let id = tool.trim_start_matches("access:").to_owned();
+        let other = bot_connection_named(&mut runtime, "hide");
+        let saved = root.path().join("access-before.json");
+        std::fs::write(
+            &saved,
+            crate::access::encode(&runtime.test_access_stored()).unwrap(),
+        )
+        .unwrap();
+        // The bot's delete saved, the list's not: the next start reads both.
+        runtime.desk.bots.list.bots.retain(|bot| bot.id != writer);
+        let (store, stored) = crate::runtime::access::restore(saved);
+        runtime.install_access_store(store, stored);
+        assert!(runtime.access_talker(&id).is_none());
+        assert_eq!(
+            runtime.access_gone(&id),
+            crate::access::Ended::BotDeleted.reason()
+        );
+        let other = other.trim_start_matches("access:");
+        assert!(
+            runtime.access_talker(other).is_some(),
+            "the default bot's stays"
+        );
     }
 
     /// B10, D-31: a post or a reply sent again with its key answers what the
