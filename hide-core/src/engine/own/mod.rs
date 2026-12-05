@@ -3099,6 +3099,11 @@ mod tests {
             )>,
         >,
         lose_cancel: AtomicBool,
+        /// A pane whose every reserve is lost before it reaches the pane's
+        /// record, as a 1.3.2 node answered one it refused `Uncertain`
+        /// before writing; its cancel is refused `pane_conflict`, as that
+        /// node refused it while the record was still the earlier start's.
+        unlanded: Mutex<Option<String>>,
         cancel_notice: Mutex<Option<std::sync::mpsc::Sender<String>>>,
         terminate_hold: Mutex<Option<TerminateHold>>,
         lose_retire: AtomicBool,
@@ -3280,6 +3285,11 @@ mod tests {
             previous: Option<u64>,
             _: hide_node_link::holders::HolderRequest,
         ) -> Result<hide_node_link::holders::HolderReservation, HolderError> {
+            if self.unlanded.lock().unwrap().as_deref() == Some(start.pane.as_str()) {
+                return Err(HolderError::Unreachable {
+                    message: format!("the pane's outcome is unknown: pane {}", start.pane),
+                });
+            }
             if previous.is_some() {
                 self.ended
                     .lock()
@@ -3331,6 +3341,12 @@ mod tests {
             intent: &hide_node_link::holders::HolderIntent,
             _: hide_node_link::holders::HolderRequest,
         ) -> Result<(), HolderError> {
+            if self.unlanded.lock().unwrap().as_deref() == Some(intent.pane.as_str()) {
+                return Err(HolderError::Refused {
+                    code: "pane_conflict".to_owned(),
+                    message: format!("pane {} is already started with another command", intent.pane),
+                });
+            }
             self.terminate(&intent.pane)?;
             if let Some(notice) = self.cancel_notice.lock().unwrap().take() {
                 notice.send(intent.pane.clone()).unwrap();
@@ -4273,6 +4289,63 @@ mod tests {
             holders.wait_typed(&pane),
             "claude --resume s-1 || printf 'hide: %s ended with a failure after its resume; this pane is a shell now.\\n' 'Claude Code'\r"
         );
+    }
+
+    /// with-hide/hide#3615: a pane whose restart's reserve answered unknown
+    /// before it reached the pane's record left its creation pending, the
+    /// node refused its cancel `pane_conflict` because the record was still
+    /// the earlier start's, and every new tab and every close tried that
+    /// cancel first and failed with it until the daemon ended. The pane
+    /// whose restart failed stays failed and closes; nothing else waits on it.
+    #[test]
+    fn a_restart_whose_reserve_never_landed_holds_back_no_new_tab_and_no_close() {
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let first_holders = Holders::found(HolderRecovery::default());
+        let first = OwnEngine::open(
+            Arc::clone(&first_holders) as Arc<dyn PaneHolders>,
+            place.clone(),
+        )
+        .unwrap();
+        let (workspace, stuck_tab, stuck) = first
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        let (_, kept) = first
+            .create_tab(WAIT, &workspace, &wire(&folder), "t", false, Env::new())
+            .unwrap();
+        drop(first);
+
+        // After the restart the stuck pane's reserve never lands.
+        let holders = Arc::new(Holders::default());
+        *holders.unlanded.lock().unwrap() = Some(stuck.clone());
+        let next =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        holders.hand(HolderRecovery {
+            owner: 1,
+            ended: vec![stuck.clone(), kept.clone()],
+            ..HolderRecovery::default()
+        });
+        next.restored().unwrap();
+        assert!(
+            holders.started().iter().all(|start| start.pane != stuck),
+            "the pane whose reserve never landed does not start"
+        );
+
+        let (_, opened) = next
+            .create_tab(WAIT, &workspace, &wire(&folder), "new", true, Env::new())
+            .expect("a new tab opens beside the pane whose restart never landed");
+        next.close_tab(WAIT, &stuck_tab)
+            .expect("the tab of the pane whose restart failed closes");
+        let mut panes = listed(&next);
+        panes.sort();
+        let mut expected = vec![kept.clone(), opened.clone()];
+        expected.sort();
+        assert_eq!(panes, expected);
+        assert!(next.shared.pending.lock().unwrap().is_empty());
     }
 
     /// 2026-12-04 (#3505): Windows' `hide stop` ends the daemon at once, and

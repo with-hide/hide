@@ -358,6 +358,55 @@ mod tests {
         );
     }
 
+    /// with-hide/hide#3615: a restart's replacement whose reserve answered
+    /// unknown before it wrote anything left the pane's earlier record in
+    /// place, and its cancel was refused `pane_conflict` for as long as the
+    /// daemon ran. A cancel of a request that never landed fences that
+    /// request and leaves the other intent's record as it was.
+    #[test]
+    fn cancelling_a_request_whose_reserve_never_landed_fences_it_and_keeps_the_record_there() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), |_| {}).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let first = owner.issue("p1", DIGEST).unwrap();
+        let mut earlier = panes.reserve(&first, "p1", DIGEST, &cwd, None).unwrap();
+        earlier.finish(End::new(EndReason::ProgramExited, "its shell ended"));
+        {
+            let _lock = panes.lock().unwrap();
+            record::write(&layout::pane_record(&panes.state_dir, "p1"), &earlier).unwrap();
+        }
+        assert!(!owner.retire(owner.incarnation(), first.number()).unwrap());
+        drop(first);
+
+        let replacement = owner.issue("p1", DIGEST).unwrap();
+        panes
+            .cancel_reservation(&replacement, "p1", DIGEST, &cwd)
+            .expect("nothing of the replacement is on disk, so its cancel is confirmed");
+        assert_eq!(panes.record("p1").unwrap().unwrap(), earlier);
+        assert!(
+            matches!(
+                panes.reserve(&replacement, "p1", DIGEST, &cwd, Some(earlier.incarnation)),
+                Err(StartRefusal::Conflict(_))
+            ),
+            "a late reserve of the cancelled request is refused"
+        );
+        assert_eq!(panes.record("p1").unwrap().unwrap(), earlier);
+        let number = replacement.number();
+        drop(replacement);
+        assert!(owner.retire(owner.incarnation(), number).unwrap());
+        assert!(
+            owner
+                .admit(owner.incarnation(), number, "p1", DIGEST)
+                .is_err()
+        );
+        let next = owner.issue("p1", DIGEST).unwrap();
+        let restarted = panes
+            .reserve(&next, "p1", DIGEST, &cwd, Some(earlier.incarnation))
+            .unwrap();
+        assert!(restarted.incarnation > earlier.incarnation);
+    }
+
     #[test]
     fn a_new_owner_recovers_the_id_but_fences_the_previous_start_incarnation() {
         let home = tempfile::tempdir().unwrap();
