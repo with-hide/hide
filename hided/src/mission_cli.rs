@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 /// at: how a Conductor works with the operator and what Hide holds it to.
 pub const HELP: &str = include_str!("../assets/mission/help.md");
 
-pub const USAGE: &str = "hide mission help\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
+pub const USAGE: &str = "hide mission help\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission rename (<title> | --clear) [--node <key>] [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
 
 /// The largest plan or report file read from disk; the daemon refuses a
 /// frame past its own limit anyway.
@@ -131,6 +131,7 @@ pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
     ),
     ("start", &["--mission"], &[]),
     ("reopen", &["--mission"], &[]),
+    ("rename", &["--mission", "--node"], &["--clear"]),
     ("show", &["--mission"], &["--json"]),
     ("take", &["--handover"], &[]),
     ("list", &[], &[]),
@@ -676,6 +677,22 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<MissionCl
                 _ => MissionCommand::Reopen { mission },
             }
         }
+        "rename" => {
+            let (positional, values, set) = flags(args, "rename")?;
+            let clear = set.iter().any(|flag| flag == "--clear");
+            let title = match (positional.as_slice(), clear) {
+                ([title], false) => Some(title.clone()),
+                ([], true) => None,
+                ([_], true) => return Err("a title and --clear cannot be combined".to_owned()),
+                ([], false) => return Err("give the new title or --clear".to_owned()),
+                _ => return Err("quote the title as one argument".to_owned()),
+            };
+            MissionCommand::Rename {
+                mission: mission_of(&values)?,
+                node: values.get("--node").map(|node| key(node)).transpose()?,
+                title,
+            }
+        }
         "show" => {
             let (positional, values, set) = flags(args, "show")?;
             let node = match positional.as_slice() {
@@ -1160,6 +1177,32 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    /// with-hide/hide#3465: a person's title for the mission, or with
+    /// `--node` one of its nodes, as one argument, or `--clear`.
+    #[test]
+    fn rename_takes_one_title_or_clear_and_names_a_node_by_its_key() {
+        assert_eq!(
+            parse(words(&["rename", "Billing fixes", "--node", "api"]).iter()),
+            Ok(MissionCli::Command(MissionCommand::Rename {
+                mission: None,
+                node: Some("api".into()),
+                title: Some("Billing fixes".into()),
+            }))
+        );
+        assert_eq!(
+            parse(words(&["rename", "--clear", "--mission", "mission-3"]).iter()),
+            Ok(MissionCli::Command(MissionCommand::Rename {
+                mission: Some("mission-3".into()),
+                node: None,
+                title: None,
+            }))
+        );
+        assert!(parse(words(&["rename"]).iter()).is_err());
+        assert!(parse(words(&["rename", "A", "--clear"]).iter()).is_err());
+        assert!(parse(words(&["rename", "Two", "words"]).iter()).is_err());
+        assert!(parse(words(&["rename", "A", "--node", "--clear"]).iter()).is_err());
     }
 
     #[test]

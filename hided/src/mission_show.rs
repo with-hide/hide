@@ -473,6 +473,11 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
         nodes.iter().map(warning_count).sum::<usize>(),
     );
     let mut out = format!("{head}\n");
+    // A title a person gave stands for the plan's, which the Conductor
+    // wrote and reads beside it (with-hide/hide#3465).
+    if let Some(planned) = mission["planned_title"].as_str() {
+        let _ = writeln!(out, "named by a person · the plan's title {planned}");
+    }
     // Where the results go; a mission from before destinations names none
     // and reads as it did.
     if let Some(destination) = mission["destination"].as_str() {
@@ -522,6 +527,12 @@ fn draw_mission(mission: &Value, now: u64) -> Result<String, String> {
     }
     for node in &nodes {
         let mut fields = vec![text(node, "key").to_owned(), node_status(node)];
+        if let Some(planned) = node["planned_title"].as_str() {
+            fields.push(format!(
+                "named {} by a person, the plan's {planned}",
+                text(node, "title")
+            ));
+        }
         fields.extend(time_words(node, now));
         fields.extend(review_words(node));
         fields.extend(push_words(node, now));
@@ -677,6 +688,20 @@ fn draw_node(result: &Value, now: u64) -> Result<String, String> {
         text(node, "key"),
         text(node, "title")
     );
+    if let Some(planned) = node["planned_title"].as_str() {
+        let _ = writeln!(out, "named by a person · the plan's title {planned}");
+    }
+    // The issues as their hosts label them, another repository's after its
+    // path (with-hide/hide#3466).
+    let issues: Vec<String> = node["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|issue| format!("{}{}", issue["repository"].as_str().unwrap_or(""), text(issue, "label")))
+        .collect();
+    if !issues.is_empty() {
+        let _ = writeln!(out, "issues {}", issues.join(" · "));
+    }
     let mut state = vec![node_status(node), kind_words(node)];
     if let Some(delivery) = node["delivery"].as_str() {
         state.push(match delivery {
@@ -1197,6 +1222,34 @@ mod tests {
         value["mission"]["title"] = json!("Show\n⚠ forged · done");
         let text = draw(&value, NOW).unwrap();
         assert_eq!(text.lines().count(), 7, "{text}");
+    }
+
+    /// with-hide/hide#3465, #3466: a title a person gave reads with the
+    /// plan's beside it, for the Conductor that planned the other, and a
+    /// node's issues by their hosts' labels, another repository's after its
+    /// path.
+    #[test]
+    fn a_persons_title_reads_beside_the_plans_and_a_nodes_issues_by_their_labels() {
+        let mut value = mission();
+        value["mission"]["title"] = json!("Payments");
+        value["mission"]["planned_title"] = json!("Billing");
+        value["mission"]["nodes"][0]["title"] = json!("Retry");
+        value["mission"]["nodes"][0]["planned_title"] = json!("Fix it");
+        let text = draw(&value, NOW).unwrap();
+        assert!(text.lines().next().unwrap().contains(" · Payments · "), "{text}");
+        assert!(text.contains("\nnamed by a person · the plan's title Billing\n"), "{text}");
+        assert!(text.contains(" · named Retry by a person, the plan's Fix it"), "{text}");
+
+        let mut node = mission()["mission"]["nodes"][0].clone();
+        node["title"] = json!("Retry");
+        node["planned_title"] = json!("Fix it");
+        node["issues"] = json!([
+            {"label": "#12", "url": "https://github.com/acme/app/issues/12"},
+            {"label": "#4", "repository": "with-hide/ui"}]);
+        let answer = json!({"mission_id": "mission-33", "node": node, "letters": []});
+        let text = draw(&answer, NOW).unwrap();
+        assert!(text.contains("\nnamed by a person · the plan's title Fix it\n"), "{text}");
+        assert!(text.contains("\nissues #12 · with-hide/ui#4\n"), "{text}");
     }
 
     /// A node's change request reads by the unit of the host its carried
