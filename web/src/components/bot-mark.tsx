@@ -60,16 +60,16 @@ type BotFaceProps = {
  * is always beside it or in the control's accessible name.
  */
 /**
- * Each face size's corner badge, set once: its size, how far it stands out past the face's edges, the cutout's width
- * and its corner radius. The badge is placed and sized from these, and the face's hole (`badge-hole-top`,
- * `badge-hole-bottom` in `web/src/index.css`) is cut from the same ones, so neither can drift from the other.
+ * Each face size's corner badge, set once in `web/src/index.css` (`badge-corner-*`): its size, how far it stands out
+ * past the face's edges, the cutout's width and its corner radius. The badge is placed and sized from these, and the
+ * face's hole (`badge-hole-top`, `badge-hole-bottom`) is cut from the same ones, so neither can drift from the other.
  */
 const CORNER = {
-  tileDot: "[--badge-top-size:var(--size-hide-badge)] [--badge-top-out:var(--spacing-xxs)] [--badge-top-cut:var(--spacing-xxs)]",
-  replyDot: "[--badge-top-size:var(--size-status-mark)] [--badge-top-out:var(--size-reply-bar-badge-ring)] [--badge-top-cut:var(--size-reply-bar-badge-ring)]",
-  replyAgent: "[--badge-bottom-size:var(--size-agent-mark)] [--badge-bottom-out:var(--spacing-xs)] [--badge-bottom-cut:var(--size-reply-bar-badge-ring)] [--badge-bottom-radius:var(--radius-reply-bar-agent)]",
-  messageAgent: "[--badge-bottom-size:var(--size-bot-face-badge-message)] [--badge-bottom-out:var(--spacing-xxs)] [--badge-bottom-cut:var(--spacing-xxs)] [--badge-bottom-radius:var(--radius-xs)]",
-  person: "[--badge-bottom-size:var(--size-rail-badge)] [--badge-bottom-out:var(--spacing-xxs)] [--badge-bottom-cut:var(--spacing-xxs)] [--badge-bottom-radius:var(--radius-xs)]",
+  tileDot: "badge-corner-tile-dot",
+  replyDot: "badge-corner-reply-dot",
+  replyAgent: "badge-corner-reply-agent",
+  messageAgent: "badge-corner-message-agent",
+  person: "badge-corner-person",
 } as const;
 
 /** A badge on the face's lower-right corner, placed and sized from its `CORNER`. */

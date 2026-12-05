@@ -415,7 +415,8 @@ html[data-view-drag="row-resize"] * {
    is masked with a hole of the badge's own shape grown by the cutout's width,
    so whatever lies under the face shows through around the badge, on every
    surface, hover and selection, and no colour is painted (operator
-   2026-12-05). The face sets its corner's badge once (`CORNER` in
+   2026-12-05). Each face size sets its corner's badge once, below
+   (`badge-corner-*`, picked by `CORNER` in
    `web/src/components/bot-mark.tsx`): `--badge-top-*` for a dot on the
    upper-right corner, `--badge-bottom-*` for a badge on the lower-right one,
    each its size, how far it stands out past the face's edges, the cutout's
@@ -423,6 +424,34 @@ html[data-view-drag="row-resize"] * {
    sized from the same variables, so the hole cannot drift from it. The hole
    is the union of two crossed bars and four corner circles, taken out of the
    whole face. */
+@utility badge-corner-tile-dot {
+  --badge-top-size: var(--size-hide-badge);
+  --badge-top-out: var(--spacing-xxs);
+  --badge-top-cut: var(--spacing-xxs);
+}
+@utility badge-corner-reply-dot {
+  --badge-top-size: var(--size-status-mark);
+  --badge-top-out: var(--size-reply-bar-badge-ring);
+  --badge-top-cut: var(--size-reply-bar-badge-ring);
+}
+@utility badge-corner-reply-agent {
+  --badge-bottom-size: var(--size-agent-mark);
+  --badge-bottom-out: var(--spacing-xs);
+  --badge-bottom-cut: var(--size-reply-bar-badge-ring);
+  --badge-bottom-radius: var(--radius-reply-bar-agent);
+}
+@utility badge-corner-message-agent {
+  --badge-bottom-size: var(--size-bot-face-badge-message);
+  --badge-bottom-out: var(--spacing-xxs);
+  --badge-bottom-cut: var(--spacing-xxs);
+  --badge-bottom-radius: var(--radius-xs);
+}
+@utility badge-corner-person {
+  --badge-bottom-size: var(--size-rail-badge);
+  --badge-bottom-out: var(--spacing-xxs);
+  --badge-bottom-cut: var(--spacing-xxs);
+  --badge-bottom-radius: var(--radius-xs);
+}
 @utility badge-hole {
   --badge-hole-c: var(--badge-hole-cut);
   --badge-hole-w: calc(var(--badge-hole-size) + 2 * var(--badge-hole-c));
