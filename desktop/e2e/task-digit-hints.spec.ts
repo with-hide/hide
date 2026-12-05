@@ -66,14 +66,17 @@ test("⌥ numbers the 태스크 list's rows without moving them, ⌥n opens that
   await expect(rows).toHaveCount(2, { timeout: 30_000 });
   await expect(page.locator("[data-keycap]")).toHaveCount(0);
 
-  // The hold floats a digit on each task row in list order; the rows and their titles keep their boxes.
-  const kept = [rows.first(), rows.first().locator('[data-task-focus="row"]'), rows.nth(1)];
-  const before = await boxes(kept);
+  // The hold floats a digit on each task row in list order; the rows keep their boxes, and the title its line: a hold
+  // also draws the agent's logo left of the title (agent-logo-view-mode B13), so the title moves right on its line.
+  const kept = [rows.first(), rows.nth(1)];
+  const title = rows.first().locator('[data-task-focus="row"]');
+  const line = async () => { const box = (await title.boundingBox())!; return [box.y, box.height].map(Math.round).join(","); };
+  const before = [...await boxes(kept), await line()];
   await page.keyboard.down("Alt");
   const caps = page.locator("[data-task-list] [data-keycap]");
   await expect(caps).toHaveCount(2);
   await expect(caps).toHaveText(["1", "2"]);
-  expect(await boxes(kept)).toEqual(before);
+  expect([...await boxes(kept), await line()]).toEqual(before);
   await screenshot(page, "task-digit-hints-held");
   await page.keyboard.up("Alt");
   await expect(page.locator("[data-keycap]")).toHaveCount(0);
