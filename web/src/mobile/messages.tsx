@@ -118,7 +118,7 @@ function PhoneWords({ text, rail = false }: { text: string; rail?: boolean }) {
  * height above and below without moving the line (`--size-touch-target`).
  */
 function SessionPress({ name, onPress, ...data }: { name: string; onPress: () => void } & Record<`data-${string}`, string>) {
-  return <Button variant="text" size="inline" className="pointer-events-auto -my-md min-w-0 truncate py-md font-semibold underline-offset-2 hover:underline" onClick={onPress} {...data}>{name}</Button>;
+  return <Button variant="text" size="inline" className="pointer-events-auto -my-[calc((var(--size-touch-target)_-_1lh)_/_2)] min-w-0 truncate py-[calc((var(--size-touch-target)_-_1lh)_/_2)] font-semibold underline-offset-2 hover:underline" onClick={onPress} {...data}>{name}</Button>;
 }
 
 /** What one row draws inside its message: the desktop's part for it at the phone's size, or the phone's own words and files. */

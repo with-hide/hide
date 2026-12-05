@@ -8,11 +8,11 @@ import type { Daemon } from "./hided-fixture";
 
 /**
  * Pairs a new iPhone 13 page with the daemon over `relay`; the caller closes the returned context. `prepare` runs on the
- * context before its page opens (an init script, a route).
+ * context before its page opens (an init script, a route); `viewport` gives the page another phone's screen.
  */
-export async function pairPhone(browser: Browser, daemon: Daemon, relay: LoopbackRelay, options: { locale?: string; prepare?: (context: BrowserContext) => Promise<void> } = {}): Promise<{ context: BrowserContext; phone: Page }> {
+export async function pairPhone(browser: Browser, daemon: Daemon, relay: LoopbackRelay, options: { locale?: string; viewport?: { width: number; height: number }; prepare?: (context: BrowserContext) => Promise<void> } = {}): Promise<{ context: BrowserContext; phone: Page }> {
   const settings = await browser.newPage();
-  const context = await browser.newContext({ ...devices["iPhone 13"], locale: options.locale ?? "en-US", colorScheme: "dark" });
+  const context = await browser.newContext({ ...devices["iPhone 13"], ...(options.viewport ? { viewport: options.viewport } : {}), locale: options.locale ?? "en-US", colorScheme: "dark" });
   try {
     await routeToRelay(context, relay);
     await options.prepare?.(context);
