@@ -283,7 +283,7 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
           links={links}
           elapsed={elapsed}
           // A person's turn says itself under the lines, with Done (PRD ask-human B19).
-          detail={agent.human_turn ? null : <AgentDetail agent={agent} />}
+          detail={agent.human_turn ? null : agentDetail(t, agent)}
           foot={
             <>
               {chip}
@@ -322,8 +322,7 @@ function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent
  * An agent row's line two, by the desktop row's rule (`detailLine`): the question while it asks, the result while it waits to be
  * read and works no more, its state's line while it wakes or failed to; nothing otherwise, what it works on being its detail's.
  */
-function AgentDetail({ agent }: { agent: PhoneAgent }) {
-  const { t } = useInterfaceTranslation();
+function agentDetail(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: PhoneAgent): ReactNode {
   const line = detailLine({ status_code: agent.status_code, mark: agent.mark, state: { working: agentWorking(agent) } }, agent.line);
   if (!line) return null;
   return (
@@ -420,7 +419,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
         elapsed={elapsed}
         detail={
           /* A person's turn says what it waits on; its Done is on the row's own computer. */
-          turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : <AgentDetail agent={agent} />
+          turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : agentDetail(t, agent)
         }
         foot={
           <>
