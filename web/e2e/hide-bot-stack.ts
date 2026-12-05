@@ -58,7 +58,7 @@ function ledger(node: string, live: string, repo: string, liveSession: string): 
 }
 
 /** One thread's index line and body: the operator's post and Hide Bot's reply, which may name sessions. */
-function threadOf(number: number, text: string, reply: string, mentions: unknown[], spawned: unknown[]): { line: unknown; body: unknown } {
+export function threadOf(number: number, text: string, reply: string, mentions: unknown[], spawned: unknown[]): { line: unknown; body: unknown } {
   const at = POSTED + (number - 1) * 600_000;
   const repliedAt = at + 60_000;
   const line = {
@@ -104,12 +104,15 @@ function savedAgentSessions(stateDir: string): string[] {
 export type AgentRunner = Awaited<ReturnType<typeof agentPane>>;
 export type Stack = { page: Page; engine: AgentFixture; daemon: Daemon; agent: AgentRunner | null };
 
+/** Thread files written as the core keeps them: its index and each thread's body, numbered from 1. */
+export type ThreadFiles = { index: string; bodies: string[] };
+
 /**
  * Hide Bot on, and with `thread` its thread 1 and spawns, and with `second` a thread 2 beside it: both shell panes run
  * the stand-in agent, the second thread 1's live session on the session it reported, whose `hide` runs come back as
- * `agent`.
+ * `agent`. Without `thread`, `seeded` is written as Hide's threads instead.
  */
-export async function startRooms(page: Page, name: string, thread: boolean, second = false): Promise<Stack> {
+export async function startRooms(page: Page, name: string, thread: boolean, second = false, seeded: ThreadFiles | null = null): Promise<Stack> {
   const engine = await startFixture({ agents: false });
   // The project's folder as the core spells it, as `openProject` registered it: a spawn the core records holds that
   // spelling, `/` between names on Windows too, and a session's card finds its project by it.
@@ -133,6 +136,10 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
     }
     fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
     fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
+    if (!thread && seeded) {
+      fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), seeded.index);
+      seeded.bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));
+    }
     if (!thread) return;
     seedLedger(stateDir, ledger(first.node, live, repo, fs.readFileSync(reportedMarker(engine.root, live), "utf8")));
     const { index, bodies } = threadFiles(other, second);
