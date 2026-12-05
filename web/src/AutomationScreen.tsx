@@ -19,7 +19,7 @@ import { deskAgentText } from "./AutomationBotFields";
 import { deskOn } from "./desk";
 import { LookChip } from "./components/linked-view";
 import { EmptyWelcome } from "./components/empty-welcome";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog";
+import { AutomationRemoveDialog } from "./components/automation-remove-dialog";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { RowButton, RowOverlayButton } from "./components/ui/row-button";
@@ -905,37 +905,21 @@ function RunTerminal({ pane, actions }: { pane: PaneRow; actions: Actions }) {
 function RemoveButton({ automation, actions }: { automation: Automation; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
-  const runs = automation.records.filter((record) => record.kind === "run").length;
-  const going = automation.running || automation.records.some((record) => record.kind === "run" && record.opened);
   return (
     <>
       <Button variant="ghost" size="sm" onClick={() => setOpen(true)} data-automation-remove={automation.id}>
         <Trash2Icon aria-hidden="true" />
         {t("automationScreen.remove")}
       </Button>
-      <AlertDialog open={open} onOpenChange={setOpen}>
-        <AlertDialogContent data-automation-remove-confirm={automation.id}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("automationScreen.removeConfirm.title", { name: automation.name, count: runs })}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("automationScreen.removeConfirm.body")}
-              {going ? ` ${t("automationScreen.removeConfirm.running")}` : ""}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel data-automation-remove-cancel="true">{t("automationScreen.removeConfirm.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                actions.automation("remove", automation.id);
-                useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
-              }}
-              data-automation-remove-yes="true"
-            >
-              {t("automationScreen.removeConfirm.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <AutomationRemoveDialog
+        automation={automation}
+        open={open}
+        onOpenChange={setOpen}
+        onConfirm={() => {
+          actions.automation("remove", automation.id);
+          useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
+        }}
+      />
     </>
   );
 }

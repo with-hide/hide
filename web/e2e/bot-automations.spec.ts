@@ -55,10 +55,11 @@ test("a bot automation is made in the form with its bot and project, stops its r
     // An agent automation beside it, as the screen lists both (B5).
     await automationCall(stack, { call: "add", name: "실패한 CI 고치기", task: "main에서 실패한 CI가 있으면 원인을 찾아 고쳐줘.", schedule: { kind: "every_hours", hours: 6, time: "09:00" }, agent: { kind: "claude" }, worktree: false, run_now: false });
     await look(page, "light");
-    // B5: a bot no automation writes to has no 자동화 part in its 개요.
+    // mission-134 decision 3: a bot no automation writes to still has its 자동화 part in 개요, one line and `＋ 새 자동화`.
     await page.locator('[data-sidebar-bot="b1"]').click();
     await expect(page.locator("[data-desk-glance]").first()).toBeVisible();
-    await expect(page.locator('[data-desk-glance-part="automations"]')).toHaveCount(0);
+    await expect(page.locator("[data-desk-glance-automations-empty]")).toBeVisible();
+    await expect(page.locator("[data-desk-glance-automation-new]")).toBeVisible();
 
     await page.locator("[data-sidebar-automations]").click();
     await expect(page.locator("[data-automation-screen]")).toBeVisible();
@@ -94,6 +95,14 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await expect(page.locator('[data-desk-glance-part="automations"] h3')).toContainText("자동화 1");
     await expect(page.locator("[data-desk-thread-automation]")).toHaveCount(0);
     await screenshot(page, "bot-automation-glance-light");
+    // The row's `⋯` holds the automation screen's own actions (mission-134 decision 3): stopped for a person, it offers
+    // 다시 켜기 where a running one offers 멈춤, and 편집 opens its form on the automation screen.
+    await page.locator("[data-desk-glance-automation]").hover();
+    await page.locator("[data-desk-glance-automation-more]").click();
+    await expect(page.getByRole("menuitem")).toHaveText(["편집", "지금 실행", "다시 켜기", "삭제"]);
+    await page.getByRole("menuitem", { name: "편집" }).click();
+    await expect(page.locator('[data-automation-form="edit"]')).toBeVisible();
+    await page.locator('[data-sidebar-bot="b1"]').click();
 
     await look(page, "dark");
     await screenshot(page, "bot-automation-glance-dark");

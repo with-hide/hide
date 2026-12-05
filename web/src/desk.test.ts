@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answeredLine, glanceSessions, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -291,15 +291,6 @@ describe("an ended job", () => {
     // Moved out of Desk's group, a session goes on: dimmed only once its agent rests.
     const moved = (activity: DeskJob["activity"]) => jobDimmed(job("m", "moved_out", { activity }));
     expect([moved("working"), moved("asking"), moved("done"), moved(null)]).toEqual([false, false, true, true]);
-  });
-});
-
-describe("glanceSessions", () => {
-  // 한눈에: 내 차례 first, then at work, then ended, each newest first as the core lists them; a pane with no card is left out.
-  it("orders 한눈에's sessions by whose turn it is, keeping the core's newest-first order inside each group", () => {
-    const cards = [job("a", "done", { pane_id: "p1" }), job("b", "working", { pane_id: "p2" }), job("c", "asking", { pane_id: "p3" }), job("d", "starting", { pane_id: "p4" }), job("e", "sleeping", { pane_id: "p5" })];
-    const order = glanceSessions(["p5", "p4", "p3", "gone", "p2", "p1"], cards).map((card) => card.pane_id);
-    expect(order).toEqual(["p3", "p4", "p2", "p5", "p1"]);
   });
 });
 
