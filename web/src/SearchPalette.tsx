@@ -1,4 +1,4 @@
-import { CircleDotIcon, FlagIcon, PlusIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
+import { CircleDotIcon, PlusIcon, FolderIcon, GlobeIcon, GitBranchIcon, LoaderCircleIcon, SearchIcon, ServerIcon, TriangleAlertIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { Actions } from "./actions";
@@ -15,6 +15,7 @@ import { composingKey } from "./keys";
 import { type Relations } from "./relations";
 import { automationEntries, botSearchEntries, exactMatches, filterEntries, foldTypedSections, githubEntries, groupEntries, openUrlEntry, FRONT_PROJECT_GROUP, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, type SearchEntry, type SearchSection, type Tone } from "./search";
 import { AutomationMark } from "./components/automation-mark";
+import { KindIcon } from "./components/kind-mark";
 import { summariesEnabled } from "./hideAi";
 import { workKey, recordTitle } from "./sessionWork";
 import { Button } from "./components/ui/button";
@@ -329,6 +330,13 @@ function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
       </span>
     );
   }
+  if (entry.kind === "mission") {
+    return (
+      <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" aria-hidden="true">
+        <KindIcon kind="mission" className="size-(--size-agent-badge-compact)" />
+      </span>
+    );
+  }
   if (entry.automationMark) {
     return (
       <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" aria-hidden="true">
@@ -344,7 +352,7 @@ function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
     );
   }
   const Icon =
-    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.kind === "mission" ? FlagIcon : entry.command === "start_agent" ? PlusIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
+    entry.command === "open_url" ? GlobeIcon : entry.kind === "project" ? FolderIcon : entry.kind === "checkout" ? GitBranchIcon : entry.kind === "device" ? ServerIcon : entry.command === "start_agent" ? PlusIcon : entry.kind === "issue" ? CircleDotIcon : ChevronRightIcon;
   const tone = entry.kind === "issue" ? TONE_CLASS[entry.status?.tone ?? "muted"] : "";
   return (
     <span className={`flex w-(--size-agent-badge-compact) shrink-0 justify-center ${tone}`} aria-hidden="true">

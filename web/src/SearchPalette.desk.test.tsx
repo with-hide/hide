@@ -243,6 +243,7 @@ describe("⌘K on Desk", () => {
     useShellStore.setState({ automations: { unseen: 0, items: [{ id: "nightly", name: "Login digest", task: "Sum up the logins", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: 1, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [] }] } as never });
     await open("login");
     expect(groups()).toEqual(expect.arrayContaining(["missions", "automations"]));
+    expect(document.querySelector('[data-palette-row="mission:mission-a"] [data-kind-icon="mission"]')).not.toBeNull();
     await act(async () => document.querySelector<HTMLElement>('[data-palette-row="automation:nightly"]')!.click());
     expect(useUiStore.getState().screen).toEqual({ kind: "automations" });
     expect(useUiStore.getState().automations.selected).toBe("nightly");
