@@ -253,7 +253,7 @@ describe("⌘K on Desk", () => {
     useUiStore.setState({ screen: { kind: "workspace" } });
     const linked = Array.from({ length: 6 }, (_, index) => legacyAgentRow({ id: `a${index}`, pane_id: `p${index}`, identity_label: `Retry step ${index}`, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: null, emphasized: false, unread: false, request: { pull_requests: [{ number: 12345, title: "Login retry", url: "https://github.com/o/r/pull/12345", head_branch: "fix" }] } as never }));
     useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator!, agents: linked } } as SnapshotRest });
-    await open("#12345");
+    await open("12345");
     const agentRows = [...document.querySelectorAll('[data-palette-group="agents"] [data-palette-row]')].map((row) => row.getAttribute("data-palette-row"));
     expect(agentRows).toEqual(["agent:p0", "agent:p1", "agent:p2", "agent:p3", "agent:p4", "agent:p5"]);
   });
