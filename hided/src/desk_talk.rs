@@ -27,6 +27,54 @@ pub struct Waits {
     held: Mutex<HashMap<String, usize>>,
 }
 
+/// What the daemon keeps of the connections' talk with Hide Bot: their
+/// waits and the copies their reads made of devices' reply files.
+#[derive(Default)]
+pub struct Talk {
+    pub waits: Waits,
+    copies: DeviceCopies,
+}
+
+/// The copies a connection's reads made of devices' reply files, each by
+/// the file and the stamp it had when copied: the same unchanged file read
+/// again answers the same copy instead of a new one (review round 1, O2),
+/// at most [`COPIES_KEPT`], the oldest first out.
+#[derive(Default)]
+struct DeviceCopies(Mutex<std::collections::VecDeque<(CopyKey, String)>>);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CopyKey {
+    device: String,
+    root: String,
+    path: String,
+    stamp: hide_node_link::bytes::FileStamp,
+}
+
+/// As many copies as Hide Bot's files keep.
+const COPIES_KEPT: usize = 64;
+
+impl DeviceCopies {
+    /// The copy of `key`, while it is still in Hide Bot's files.
+    fn of(&self, key: &CopyKey) -> Option<String> {
+        let copies = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        copies
+            .iter()
+            .rev()
+            .find(|(kept, _)| kept == key)
+            .map(|(_, path)| path.clone())
+            .filter(|path| std::path::Path::new(path).is_file())
+    }
+
+    fn keep(&self, key: CopyKey, path: String) {
+        let mut copies = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        copies.retain(|(kept, _)| *kept != key);
+        if copies.len() >= COPIES_KEPT {
+            copies.pop_front();
+        }
+        copies.push_back((key, path));
+    }
+}
+
 /// The waits every connection holds together, at most: as many as the
 /// connections a Hide keeps (`hide_core::access::MAX_CONNECTIONS`).
 const WAITS_MAX: usize = hide_core::access::MAX_CONNECTIONS;
@@ -261,14 +309,14 @@ pub fn send(
 /// in its place, and the rest of the page comes as it is.
 pub fn read(
     core: &CoreHandle,
-    (attachments, waits): (&Attachments, &Waits),
+    (attachments, talk): (&Attachments, &Talk),
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
     left: watch::Receiver<bool>,
 ) -> Result<Value, String> {
     let mut page = match command {
         DeskThreadCommand::Read { wait: true, .. } => {
-            read_waiting(core, waits, (device, caller), command, left)?
+            read_waiting(core, &talk.waits, (device, caller), command, left)?
         }
         command => core.desk_thread_command(device, caller, command)?,
     };
@@ -276,13 +324,45 @@ pub fn read(
         hide_core::workspace_control::Caller::parse(caller),
         hide_core::workspace_control::Caller::Access { .. }
     ) {
-        local_files(core, attachments, &mut page);
+        local_files(core, (attachments, &talk.copies), &mut page);
     }
     Ok(page)
 }
 
+/// Where a page's reply files come from: this machine's node, and another
+/// device's node through its link.
+trait Devices {
+    fn node(&self) -> &str;
+    fn link(
+        &self,
+        device: &str,
+    ) -> Result<std::sync::Arc<dyn hide_core::node_access::NodeLink>, String>;
+    fn in_use(&self) -> Result<Vec<String>, String>;
+}
+
+impl Devices for CoreHandle {
+    fn node(&self) -> &str {
+        CoreHandle::node(self).as_str()
+    }
+
+    fn link(
+        &self,
+        device: &str,
+    ) -> Result<std::sync::Arc<dyn hide_core::node_access::NodeLink>, String> {
+        self.node_link(device)
+    }
+
+    fn in_use(&self) -> Result<Vec<String>, String> {
+        self.desk_files_in_use()
+    }
+}
+
 /// Each reply's files of `page`, as [`read`] gives them.
-fn local_files(core: &CoreHandle, attachments: &Attachments, page: &mut Value) {
+fn local_files(
+    core: &dyn Devices,
+    (attachments, copies): (&Attachments, &DeviceCopies),
+    page: &mut Value,
+) {
     let items = page
         .get_mut("items")
         .and_then(Value::as_array_mut)
@@ -291,7 +371,7 @@ fn local_files(core: &CoreHandle, attachments: &Attachments, page: &mut Value) {
     for files in items.filter_map(|item| item.get_mut("files").and_then(Value::as_array_mut)) {
         for file in files {
             *file = match serde_json::from_value::<hide_core::DeskReplyFile>(file.clone()) {
-                Ok(carried) => local_file(core, attachments, &carried),
+                Ok(carried) => local_file(core, (attachments, copies), &carried),
                 Err(_) => json!({ "error": "file_unavailable" }),
             };
         }
@@ -299,8 +379,8 @@ fn local_files(core: &CoreHandle, attachments: &Attachments, page: &mut Value) {
 }
 
 fn local_file(
-    core: &CoreHandle,
-    attachments: &Attachments,
+    core: &dyn Devices,
+    (attachments, copies): (&Attachments, &DeviceCopies),
     file: &hide_core::DeskReplyFile,
 ) -> Value {
     let name = file
@@ -309,10 +389,10 @@ fn local_file(
         .next()
         .unwrap_or(&file.path)
         .to_owned();
-    if file.device == core.node().as_str() {
+    if file.device == core.node() {
         return json!({ "name": name, "path": file.path });
     }
-    match copy_from_device(core, attachments, file, &name) {
+    match copy_from_device(core, (attachments, copies), file, &name) {
         Ok(path) => json!({ "name": name, "path": path }),
         Err(code) => json!({ "name": name, "device": file.device, "error": code }),
     }
@@ -322,27 +402,27 @@ fn local_file(
 /// a checkout's file there (`browser_routes`), and kept in Hide Bot's files
 /// on this machine: its path here.
 fn copy_from_device(
-    core: &CoreHandle,
-    attachments: &Attachments,
+    core: &dyn Devices,
+    (attachments, copies): (&Attachments, &DeviceCopies),
     file: &hide_core::DeskReplyFile,
     name: &str,
 ) -> Result<String, &'static str> {
-    let link = core
-        .node_link(&file.device)
-        .map_err(|_| "device_unavailable")?;
-    let in_use = core.desk_files_in_use().map_err(|_| DEVICE_FILE)?;
-    copy_from_link(link.as_ref(), attachments, file, name, &in_use)
+    let link = core.link(&file.device).map_err(|_| "device_unavailable")?;
+    let in_use = || core.in_use().map_err(|_| DEVICE_FILE);
+    copy_from_link(link.as_ref(), (attachments, copies), file, name, in_use)
 }
 
 /// A reply's file another machine could not hand over whole.
 const DEVICE_FILE: &str = "device_file_unavailable";
 
+/// The copy here of a device's file: the one a read already made while
+/// the file is unchanged, else a new one, read whole.
 fn copy_from_link(
     link: &dyn hide_core::node_access::NodeLink,
-    attachments: &Attachments,
+    (attachments, copies): (&Attachments, &DeviceCopies),
     file: &hide_core::DeskReplyFile,
     name: &str,
-    in_use: &[String],
+    in_use: impl FnOnce() -> Result<Vec<String>, &'static str>,
 ) -> Result<String, &'static str> {
     let relative = hide_platform::path::wire_relative(&file.root, &file.path)
         .map_err(|_| DEVICE_FILE)?
@@ -364,6 +444,11 @@ fn copy_from_link(
         if stamp.as_ref().is_some_and(|old| old != &range.file) {
             return Err("device_file_changed");
         }
+        if stamp.is_none()
+            && let Some(path) = copies.of(&key_of(file, &range.file))
+        {
+            return Ok(path);
+        }
         stamp = Some(range.file.clone());
         let chunk = range.bytes().map_err(|_| DEVICE_FILE)?;
         if chunk.is_empty() && (bytes.len() as u64) < range.total {
@@ -374,16 +459,30 @@ fn copy_from_link(
             break;
         }
     }
+    let in_use = in_use()?;
     let stage = attachments.stage_bytes(name, &bytes)?;
-    let kept = attachments.commit_named(std::slice::from_ref(&stage), in_use);
+    let kept = attachments.commit_named(std::slice::from_ref(&stage), &in_use);
     if kept.is_err() {
         attachments.discard(&stage);
     }
-    kept?
+    let path = kept?
         .into_iter()
         .next()
         .map(|kept| kept.path)
-        .ok_or(DEVICE_FILE)
+        .ok_or(DEVICE_FILE)?;
+    if let Some(stamp) = stamp {
+        copies.keep(key_of(file, &stamp), path.clone());
+    }
+    Ok(path)
+}
+
+fn key_of(file: &hide_core::DeskReplyFile, stamp: &hide_node_link::bytes::FileStamp) -> CopyKey {
+    CopyKey {
+        device: file.device.clone(),
+        root: file.root.clone(),
+        path: file.path.clone(),
+        stamp: stamp.clone(),
+    }
 }
 
 /// What a refusal of a connection's talk says to do next.
@@ -426,10 +525,28 @@ mod tests {
 
     use super::*;
 
-    /// A device that holds one file of `size` bytes, handed in ranges.
+    /// A device that holds one file of `size` bytes, handed in ranges,
+    /// last changed at `modified`; it counts the ranges it hands.
     struct Device {
         bytes: Vec<u8>,
         size: u64,
+        modified: std::sync::atomic::AtomicI64,
+        ranges: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Device {
+        fn of(bytes: &[u8], size: u64) -> Self {
+            Self {
+                bytes: bytes.to_vec(),
+                size,
+                modified: 3.into(),
+                ranges: 0.into(),
+            }
+        }
+
+        fn ranges(&self) -> usize {
+            self.ranges.load(std::sync::atomic::Ordering::SeqCst)
+        }
     }
 
     impl NodeLink for Device {
@@ -437,6 +554,8 @@ mod tests {
             let Call::Bytes { offset, length, .. } = call else {
                 return Ok(json!(null).into());
             };
+            self.ranges
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let start = (offset as usize).min(self.bytes.len());
             let end = (start + length as usize)
                 .min(self.bytes.len())
@@ -448,7 +567,10 @@ mod tests {
                 file: FileStamp {
                     device: 1,
                     inode: 2,
-                    modified_ns: 3,
+                    modified_ns: self
+                        .modified
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                        .into(),
                 },
             };
             Ok(serde_json::to_value(range).unwrap().into())
@@ -610,11 +732,17 @@ mod tests {
     fn a_devices_reply_file_comes_as_a_path_of_this_machine_or_says_why_not() {
         let state = tempfile::tempdir().unwrap();
         let attachments = Attachments::new(state.path());
-        let device = Device {
-            bytes: b"the report, read in ranges".to_vec(),
-            size: 26,
-        };
-        let path = copy_from_link(&device, &attachments, &carried(), "report.md", &[]).unwrap();
+        let copies = DeviceCopies::default();
+        let device = Device::of(b"the report, read in ranges", 26);
+        let none = || Ok(Vec::new());
+        let path = copy_from_link(
+            &device,
+            (&attachments, &copies),
+            &carried(),
+            "report.md",
+            none,
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), device.bytes);
         assert!(path.ends_with("report.md"), "{path}");
         assert!(
@@ -622,13 +750,123 @@ mod tests {
             "kept in Hide's own files: {path}"
         );
 
-        let huge = Device {
-            bytes: Vec::new(),
-            size: crate::attachments::MAX_FILE_BYTES + 1,
-        };
+        let huge = Device::of(b"", crate::attachments::MAX_FILE_BYTES + 1);
         assert_eq!(
-            copy_from_link(&huge, &attachments, &carried(), "report.md", &[]),
+            copy_from_link(
+                &huge,
+                (&attachments, &copies),
+                &carried(),
+                "report.md",
+                none
+            ),
             Err("too_large")
         );
+    }
+
+    /// Review round 1, O2: the same unchanged file read again is the copy
+    /// the first read made, after one range to see it is unchanged; a
+    /// changed one is copied anew.
+    #[test]
+    fn a_devices_unchanged_file_read_again_is_the_same_copy() {
+        let state = tempfile::tempdir().unwrap();
+        let attachments = Attachments::new(state.path());
+        let copies = DeviceCopies::default();
+        let device = Device::of(b"the report, read in ranges", 26);
+        let none = || Ok(Vec::new());
+        let first = copy_from_link(
+            &device,
+            (&attachments, &copies),
+            &carried(),
+            "report.md",
+            none,
+        )
+        .unwrap();
+        let whole = device.ranges();
+        assert!(whole > 1, "read in ranges");
+        let again = copy_from_link(
+            &device,
+            (&attachments, &copies),
+            &carried(),
+            "report.md",
+            none,
+        )
+        .unwrap();
+        assert_eq!(again, first);
+        assert_eq!(device.ranges(), whole + 1, "one range to see it unchanged");
+
+        device
+            .modified
+            .store(4, std::sync::atomic::Ordering::SeqCst);
+        let changed = copy_from_link(
+            &device,
+            (&attachments, &copies),
+            &carried(),
+            "report.md",
+            none,
+        )
+        .unwrap();
+        assert_ne!(changed, first);
+        assert_eq!(device.ranges(), 2 * whole + 1, "read whole again");
+    }
+
+    /// This machine and one device, as a read's page finds them.
+    struct Machines {
+        device: std::sync::Arc<Device>,
+    }
+
+    impl Devices for Machines {
+        fn node(&self) -> &str {
+            "here"
+        }
+
+        fn link(&self, device: &str) -> Result<std::sync::Arc<dyn NodeLink>, String> {
+            match device {
+                "mini" => Ok(self.device.clone()),
+                _ => Err("device_unavailable".into()),
+            }
+        }
+
+        fn in_use(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// Verify round 1 F3, PRD external-connections B15: a read's page
+    /// gives each reply file as a path of this machine: its own file where
+    /// it is, a device's as its copy here, and one whose device cannot be
+    /// reached says so in its place.
+    #[test]
+    fn a_reads_reply_files_come_as_paths_of_this_machine() {
+        let state = tempfile::tempdir().unwrap();
+        let attachments = Attachments::new(state.path());
+        let copies = DeviceCopies::default();
+        let machines = Machines {
+            device: std::sync::Arc::new(Device::of(b"the report, read in ranges", 26)),
+        };
+        let mut page = json!({"items": [
+            {"kind": "user", "id": 1, "text": "write it"},
+            {"kind": "reply", "id": 2, "text": "done", "files": [
+                carried(),
+                {"device": "here", "root": "/work/app", "path": "/work/app/notes.md"},
+                {"device": "gone", "root": "/work/app", "path": "/work/app/plan.md"},
+            ]},
+        ]});
+        local_files(&machines, (&attachments, &copies), &mut page);
+        let files = page["items"][1]["files"].as_array().unwrap();
+        let copied = files[0]["path"].as_str().unwrap();
+        assert!(
+            std::path::Path::new(copied).starts_with(state.path()),
+            "{copied}"
+        );
+        assert_eq!(files[0]["name"], "report.md");
+        assert_eq!(
+            files[1],
+            json!({"name": "notes.md", "path": "/work/app/notes.md"})
+        );
+        assert_eq!(
+            files[2],
+            json!({"name": "plan.md", "device": "gone", "error": "device_unavailable"})
+        );
+        assert!(page["items"][0].get("files").is_none());
     }
 }

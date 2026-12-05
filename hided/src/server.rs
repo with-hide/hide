@@ -77,9 +77,9 @@ pub struct AppState {
     /// Hide Bot's keyed calls that commit staged files, one at a time per
     /// key (`desk_thread_call::KeyedCalls`).
     pub desk_calls: Arc<crate::desk_thread_call::KeyedCalls>,
-    /// The waits outside connections hold open on Hide Bot's threads
-    /// (`desk_talk::Waits`).
-    pub desk_waits: Arc<crate::desk_talk::Waits>,
+    /// What outside connections hold of their talk with Hide Bot: their
+    /// waits and the copies of devices' reply files (`desk_talk::Talk`).
+    pub desk_talk: Arc<crate::desk_talk::Talk>,
     /// One bounded, daemon-owned path for OS file associations.
     pub opener: OpenHandler,
     pub token: Arc<String>,
@@ -2450,7 +2450,7 @@ async fn scoped_client_loop(
                         let window_calls = state.window_calls.clone();
                         let attachments = Arc::clone(&state.attachments);
                         let desk_calls = Arc::clone(&state.desk_calls);
-                        let desk_waits = Arc::clone(&state.desk_waits);
+                        let desk_talk = Arc::clone(&state.desk_talk);
                         // A connection's `read --wait` is owned by this
                         // socket: its close ends the wait (review round 1, O1).
                         let waits_on_caller = matches!(
@@ -2641,7 +2641,7 @@ async fn scoped_client_loop(
                                             hide_core::DeskThreadCommand::Read { .. } => {
                                                 crate::desk_talk::read(
                                                     &core,
-                                                    (&attachments, &desk_waits),
+                                                    (&attachments, &desk_talk),
                                                     (&cap.context.device_id, &cap.pane_id),
                                                     command,
                                                     left,
