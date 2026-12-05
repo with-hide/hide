@@ -194,7 +194,7 @@ export function standingSessions(sessions: readonly ThreadSession[]): ThreadSess
   return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED.has(one.card.state));
 }
 
-/** A session in the list under the workspace marks: its mark, its name and its state in the words its sidebar row says. */
+/** A session in the list under the workspace marks: its mark, its name and its state in the task list's words. */
 export type ThreadSessionLine = { session: ThreadSession; name: string; words: string };
 
 /** A project the thread's sessions went to, as the replies tab's `파일` lists it: its name and its home checkout's folder. */
@@ -319,7 +319,7 @@ type WorkspaceChipProps = {
 /**
  * `작업공간 ↗`, led by one status mark per session of the thread standing somewhere (final.html ⑦), the mark its sidebar
  * row wears (`StatusMark`), so how many run and whose move is next read at a glance. The marks under the pointer list
- * each session's name and state in its sidebar row's words, a line pressed going to that session's pane, and a press
+ * each session's name and state in the task list's words (쉬는 중, 내 차례, 잠듦), a line pressed going to that session's pane, and a press
  * on the marks themselves goes to the one session there is, or opens that list. The words go to the Workspace.
  */
 function WorkspaceChip({ lines, onOpen, onSession }: WorkspaceChipProps) {

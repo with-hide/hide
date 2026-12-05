@@ -1,5 +1,4 @@
 import { useMemo, type ReactNode } from "react";
-import type { Actions } from "./actions";
 import type { BotFields } from "./automationDraft";
 import { BotFace } from "./components/bot-mark";
 import { DeskAgentBar } from "./components/desk/desk-composer";
@@ -36,13 +35,12 @@ function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | nu
   return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : desk.selection;
 }
 
-export function BotRunnerFields({ desk, bot, folders, change, actions, field }: {
+export function BotRunnerFields({ desk, bot, folders, change, field }: {
   desk: DeskSection;
   bot: BotFields;
   /** This machine's projects a post may go to. */
   folders: readonly Workspace[];
   change: (bot: BotFields) => void;
-  actions: Actions;
   /** A refusal's line under its field. */
   field: (name: "bot" | "agent" | "project") => ReactNode;
 }) {
@@ -87,7 +85,6 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
                 onAgent={(agent, profile) => change({ ...bot, pick: agent === selection.agent ? { agent, model: selection.model, effort: selection.effort, profile: keptProfile(profile) } : { agent, model: null, effort: null, profile: keptProfile(profile) } })}
                 onModel={(model) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model, effort: selection.effort, profile: selection.profile ?? null } })}
                 onEffort={(effort) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model: selection.model, effort, profile: selection.profile ?? null } })}
-                onAgentSettings={() => actions.openSettings("agents")}
               />
             ) : null}
           </div>

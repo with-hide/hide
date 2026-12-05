@@ -1,12 +1,12 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
-import type { DeskAgent, DeskAgentId, DeskAgentLine, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
+import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
-import { BUILT_IN_PROFILE, itemName } from "../../agentProfiles";
+import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
 import type { DeskProfileRefusal } from "../../snapshot";
-import { AgentItemLabel, itemLeftWord } from "../agent-picker";
+import { AgentItemLabel, agentItemName, itemLeftWord } from "../agent-picker";
 import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -20,7 +20,7 @@ import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Kbd } from "../ui/kbd";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
@@ -380,34 +380,20 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
 }
 
 /**
- * One line of the agent menu, its end saying one thing (as a profile row of Settings › Agents does,
- * `ProfileStateCell`): what keeps it from being picked or asks the operator to act, else its account's usage left while
- * the menu shows usage, else its agent's sign-in.
- */
-function AgentLineEnd({ agent, line, showLeft }: { agent: DeskAgent; line: DeskAgentLine; showLeft: boolean }) {
-  const { t } = useInterfaceTranslation();
-  if (line.refused) return <span className="shrink-0 text-micro text-warning" data-desk-agent-line-refused={line.refused}>{t(PROFILE_REFUSED[line.refused].word)}</span>;
-  const word = deskAgentWord(agent);
-  const ownWord = line.profile === BUILT_IN_PROFILE ? word : agent.state === "ready" ? null : word;
-  if (ownWord && ownWord !== "signed_in") return <AgentWord word={ownWord} />;
-  if (showLeft) return <span className="shrink-0 text-micro tabular-nums text-subtle-foreground" data-desk-agent-line-left={line.left ?? ""}>{itemLeftWord(t, line.left)}</span>;
-  return ownWord ? <AgentWord word={ownWord} /> : null;
-}
-
-/**
  * Under Desk's composer (D-66, B4, B5): the agent, its model and its effort,
  * each a menu. The agent menu lists the agents switched on in Settings ›
- * Agents (D-79), each with its profiles on this machine as the start panel's
- * agent menu lists them, one line each with its account's usage left
- * (mission-132, `AgentItemLabel`); each line says its agent's sign-in or
- * state (D-81), and one a bot cannot take (a profile signed out, being
- * removed, gone, or running a program the agent's bot has no place for, an
- * agent switched off since it was chosen) is dim with its reason and cannot be
+ * Agents (D-79), each with its profiles on this machine, in the start panel's
+ * agent menu's rows and shape (operator 2026-12-06): the agent's mark and
+ * name (`AgentItemLabel`, `agentItemName`), its account's usage left while
+ * the menu shows usage, and a check at the chosen row's end, with no head or
+ * foot; one a bot cannot take (a profile signed out, being removed, gone, or
+ * running a program the agent's bot has no place for, an agent not ready or
+ * switched off since it was chosen) is dim, says why on a rest, and cannot be
  * picked; switching keeps the conversation (B9). Before an agent is chosen
  * only the agent menu shows; before its first session the model and effort
  * read as the agent's default. `open` opens one menu, for review.
  */
-export function DeskAgentBar({ agents, selection, usage = null, open = null, fixed = false, onAgent, onModel, onEffort, onAgentSettings }: {
+export function DeskAgentBar({ agents, selection, usage = null, open = null, fixed = false, onAgent, onModel, onEffort }: {
   agents: readonly DeskAgent[];
   selection: DeskSelection;
   /** This machine's usage read, for each line's account's usage left. */
@@ -418,15 +404,12 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
   onAgent: (agent: DeskAgentId, profile: string) => void;
   onModel: (model: string) => void;
   onEffort: (effort: string) => void;
-  /** Opens Settings › Agents, where the list and the sign-ins come from. */
-  onAgentSettings: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const agent = selection.agent === null ? null : agents.find((one) => one.id === selection.agent);
   if (agent === undefined) throw new Error(`Desk selection names an unknown agent ${selection.agent}`);
   const choice = (choices: readonly DeskChoice[], id: string | null) => (id === null ? t("desk.bar.default") : (choices.find((one) => one.id === id)?.label ?? id));
   const chosenWord = agent ? deskAgentWord(agent) : null;
-  const registered = agents.filter((one) => one.state !== "off").length;
   // A thread keeps its agent: its menu lists that agent's lines alone (mission-132).
   const listed = fixed && agent ? [agent] : agents;
   const { lines, showLeft } = deskAgentLines(listed, usage);
@@ -447,11 +430,7 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
       {fixedOnly ? <BarValue name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${t("desk.panel.agentFixed")}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} wide={showLeft} data-desk-bar="agent" data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
-        <DropdownMenuLabel className={cn("flex items-center justify-between gap-sm", DESK_MENU_HEADING)}>
-          <span>{t("desk.bar.agent")}</span>
-          {fixed ? null : <span className="font-normal text-muted-foreground" data-desk-agent-count={registered}>{t("desk.bar.registered", { n: registered })}</span>}
-        </DropdownMenuLabel>
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${t("desk.panel.agentFixed")}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} data-desk-bar="agent" data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
@@ -465,21 +444,14 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
             const pickable = agentPickable(one) && line.refused === null;
             const word = deskAgentWord(one);
             const item = (
-              <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} className="gap-sm" data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
-                {label(one, line.name)}
-                <span className="flex-1" />
-                <AgentLineEnd agent={one} line={line} showLeft={showLeft} />
+              <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} indicator="check" trailing={showLeft ? itemLeftWord(t, line.left) : undefined} data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-left={showLeft ? String(line.left ?? "") : undefined} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
+                <AgentItemLabel kind={one.id} label={agentItemName(one.id, showLeft)} profile={line.name} className="truncate" />
               </DropdownMenuRadioItem>
             );
             const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;
             return !pickable && hint ? <Hint key={key} label={t(hint)} side="left"><span>{item}</span></Hint> : item;
           })}
         </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <div className="flex items-center justify-between gap-sm">
-          <DropdownMenuLabel className="font-normal text-muted-foreground">{t("desk.bar.carries")}</DropdownMenuLabel>
-          <DropdownMenuItem onSelect={onAgentSettings} className="text-caption text-subtle-foreground" data-desk-agent-settings="true">{t("desk.bar.agentSettings")}</DropdownMenuItem>
-        </div>
       </BarMenu>
       )}
       {agent ? (

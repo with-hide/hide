@@ -37,7 +37,7 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 | One of a long list | `Select` | |
 | A text field | `Input`; `Textarea` for several lines | `start` puts a mark inside the field before the text (a search glass), `end` a small control after it (an `icon-xs` Button that picks a folder); `Textarea bare` inside a composer whose container is the frame. |
 | A range | `Slider` | |
-| A menu from a button | `DropdownMenu` | Hide's action menus are `EntryDropdown`, `EntryContextMenu` and `EntryPointMenu` in `components/entry-menu.tsx`. A choice among a few uses `DropdownMenuRadioItem`, whose dot marks the chosen row. |
+| A menu from a button | `DropdownMenu` | Hide's action menus are `EntryDropdown`, `EntryContextMenu` and `EntryPointMenu` in `components/entry-menu.tsx`. A choice among a few uses `DropdownMenuRadioItem`, whose dot marks the chosen row; one that picks what a `Select` picks elsewhere takes `indicator="check"`, the `Select` item's check at the row's end and its `trailing` words, as a bot box's agent menu draws the start panel's. |
 | A menu on right-click | `ContextMenu` | |
 | A floating panel with controls | `Popover` | It grows to at most 70% of the window and never past its edge, and scrolls what does not fit, as `DropdownMenu` and `ContextMenu` do (`menuHeight` and `popoverHeight` in `menu-styles.ts`), so a caller sets no height of its own; a popover that holds a `Command` adds `flex flex-col`, which keeps the field or head in place and scrolls the list. |
 | A modal task | `Dialog` | `DialogHeader`, `DialogBody`, `DialogFooter`. `DialogContent variant="viewer"` is a picture opened large over the window rather than a card. |
