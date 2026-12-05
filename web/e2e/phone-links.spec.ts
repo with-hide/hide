@@ -8,7 +8,7 @@ import { startFixture } from "./engine-fixture";
 import { startLoopbackRelay } from "./loopback-relay";
 import { startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects } from "./pane-fixture";
-import { pairPhone } from "./phone-pair";
+import { pairPhone, phoneRow } from "./phone-pair";
 import { screenshot } from "./wire";
 
 /** A web page the agent's words link to; its tab is answered here, never from the network. */
@@ -35,7 +35,7 @@ test("a tap on a web link in the phone's conversation opens it in a new tab, its
     const paired = await pairPhone(browser, daemon, relay);
     context = paired.context;
     const phone = paired.phone;
-    await phone.locator(`[data-phone-agent$="|${pane}"]`).tap();
+    await (await phoneRow(phone, pane)).tap();
     const links = phone.locator("[data-phone-conversation]").locator('[data-phone-message="agent"] a[target="_blank"]');
     await expect(links).toHaveText([`${PAGE}?bare`, `${PAGE}?angle`, `${PAGE}?words`]);
     const here = phone.url();
