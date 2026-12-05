@@ -492,6 +492,38 @@ mod tests {
         );
     }
 
+    /// D-31, B8: a wait ends when its thread stops, whatever it read
+    /// through, and when its bot is being deleted.
+    #[test]
+    fn a_wait_ends_when_its_thread_stops_and_when_its_bot_is_being_deleted() {
+        use crate::desk::thread_store::ThreadStopped;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let line = bot.runtime.desk.threads.line_mut(1).unwrap();
+        line.last_reply = Some(40);
+        assert_eq!(bot.runtime.desk_wait_end(1, Some(40)), None);
+        bot.runtime.desk.threads.line_mut(1).unwrap().stopped = Some(ThreadStopped::Failed);
+        assert_eq!(
+            bot.runtime.desk_wait_end(1, Some(40)),
+            Some(DeskWaitEnd::Stopped)
+        );
+
+        let made = call(&mut bot.runtime, json!({"bot_create": {"name": "Writer"}})).unwrap();
+        let writer = made["bot"].as_str().unwrap().to_owned();
+        let posted = call(
+            &mut bot.runtime,
+            json!({"send": {"text": "writer's", "bot": writer}}),
+        )
+        .unwrap();
+        let thread = posted["thread"].as_u64().expect("its thread");
+        assert_eq!(bot.runtime.desk_wait_end(thread, None), None);
+        bot.runtime.test_bot_leaving(&writer);
+        assert_eq!(
+            bot.runtime.desk_wait_end(thread, None),
+            Some(DeskWaitEnd::BotDeleted)
+        );
+    }
+
     /// D-31: a wait ends on the reply that came after the item it read
     /// through, and on Hide Bot switched off; a connection's posts are
     /// refused while it is off.
