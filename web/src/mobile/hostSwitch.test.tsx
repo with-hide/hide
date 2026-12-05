@@ -231,7 +231,7 @@ it("shows a computer by the name its hello gives, so a phone paired before shows
   await act(async () => a.open());
   await serve(a, { ...hello("Mac A"), device_connect: true });
   await serve(a, AGENTS);
-  const choice = (room: string) => container.querySelector(`[data-phone-computer-choice="${room}"]`)?.textContent;
+  const choice = (room: string) => container.querySelector(`[data-phone-computer-choice="${room}"] [data-phone-computer-name]`)?.textContent;
   // The device line folds open into every computer by name (mission-131).
   await act(async () => container.querySelector<HTMLElement>("[data-phone-device-fold-toggle]")!.click());
   await vi.waitFor(() => expect(choice(A)).toBe("Mac A"));

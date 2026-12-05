@@ -745,10 +745,14 @@ export function placeTab(place: PhonePlace): PhoneTab {
   }
 }
 
-/** The back record after opening a screen on `tab`: the screen on view joins it when it stands on another tab, the oldest dropped past the cap. */
-function trailTo(state: PhoneState, tab: PhoneTab): PhonePlace[] {
+/**
+ * The back record after opening `to`: the screen on view joins it, on its own tab or another, so back steps through every screen
+ * that opened the next (the automations screen opened from the 에이전트 tab, then an automation from it); opening the screen on
+ * view again adds nothing, and the oldest is dropped past the cap.
+ */
+function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
   const from = placeOf(state);
-  if (placeTab(from) === tab) return state.backTrail;
+  if (JSON.stringify(from) === JSON.stringify(to)) return state.backTrail;
   return [...state.backTrail, from].slice(-BACK_TRAIL_CAP);
 }
 
@@ -783,7 +787,8 @@ export function popBack(): PhonePlace | null {
 
 /** Opens the automations screen, the first line of the 에이전트 tab. */
 export function openAutomations(): void {
-  usePhone.setState((state) => ({ ...placeFields(state, { kind: "list", tab: "automations" }), backTrail: trailTo(state, "automations") }));
+  const to: PhonePlace = { kind: "list", tab: "automations" };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function openSettings(): void {
@@ -796,12 +801,14 @@ export function closeSettings(): void {
 
 /** Opens a bot's room on the bot tab. */
 export function openBot(id: string): void {
-  usePhone.setState((state) => ({ ...placeFields(state, { kind: "bot", id }), backTrail: trailTo(state, "bots") }));
+  const to: PhonePlace = { kind: "bot", id };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 /** Opens a thread's page in its bot's room, from the room, from 내 차례 or from a notice (B37). */
 export function openThread(bot: string, thread: number): void {
-  usePhone.setState((state) => ({ ...placeFields(state, { kind: "thread", bot, thread }), backTrail: trailTo(state, "bots") }));
+  const to: PhonePlace = { kind: "thread", bot, thread };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 /**
@@ -810,16 +817,17 @@ export function openThread(bot: string, thread: number): void {
  */
 export function openBotAsk(id: string): void {
   usePhone.setState((state) => {
-    if (!state.bots) return { tab: "bots", botNoticed: id, settingsOpen: false, backTrail: trailTo(state, "bots") };
+    if (!state.bots) return { tab: "bots", botNoticed: id, settingsOpen: false, backTrail: trailTo(state, { kind: "list", tab: "bots" }) };
     const ask = state.bots.asks?.find((one) => one.id === id);
     const thread = ask?.thread ?? askThread(id);
     const bot = ask?.bot ?? state.bots.rows.find((row) => row.number === thread)?.bot;
     if (thread === null || !bot || !state.bots.bots.some((one) => one.id === bot)) {
       return { tab: state.bots.bots.length > 0 ? "bots" : "attention", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
     }
-    // A notice waiting on the frame already recorded where it was tapped from, when the tab it waited on was another's.
-    const backTrail = state.botNoticed !== null ? state.backTrail : trailTo(state, "bots");
-    return { ...placeFields(state, { kind: "thread", bot, thread }), botNoticed: null, botRefusal: null, backTrail };
+    // A notice waiting on the frame already recorded where it was tapped from.
+    const to: PhonePlace = { kind: "thread", bot, thread };
+    const backTrail = state.botNoticed !== null ? state.backTrail : trailTo(state, to);
+    return { ...placeFields(state, to), botNoticed: null, botRefusal: null, backTrail };
   });
 }
 
@@ -848,7 +856,8 @@ export function setBotDraft(box: string, text: string): void {
 
 /** Opens a mission's page on the missions tab. */
 export function openMission(id: string): void {
-  usePhone.setState((state) => ({ ...placeFields(state, { kind: "mission", id }), backTrail: trailTo(state, "missions") }));
+  const to: PhonePlace = { kind: "mission", id };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function closeMission(): void {
@@ -872,7 +881,8 @@ export function setMissionDraft(id: string, text: string): void {
 /** Opens an automation's page on the automations tab. */
 export function openAutomation(id: string): void {
   // A refusal of a press on this automation's row stays under the page's buttons.
-  usePhone.setState((state) => ({ ...placeFields(state, { kind: "automation", id }), backTrail: trailTo(state, "automations") }));
+  const to: PhonePlace = { kind: "automation", id };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function closeAutomation(): void {
@@ -886,7 +896,8 @@ export function automationOf(automations: readonly PhoneAutomation[] | null, id:
 
 /** Opens a pull request's page on the PR tab. */
 export function openPr(key: string): void {
-  usePhone.setState((state) => ({ ...placeFields(state, { kind: "pr", key }), backTrail: trailTo(state, "prs") }));
+  const to: PhonePlace = { kind: "pr", key };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function closePr(): void {

@@ -7,7 +7,8 @@
 // never holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useRef, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, LaptopIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { tileMonogram } from "../devices";
 import { DeviceTile } from "../components/device-tile";
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
@@ -94,8 +95,10 @@ export function DeviceFold({ hosts, activeRoom, needs }: { hosts: readonly Gathe
             const count = needs[host.room];
             return (
               <RowButton key={host.room} className={row} aria-pressed={here} data-phone-computer-choice={host.room} onClick={() => choose(host.room)}>
-                {here ? <span className="flex size-(--size-control) shrink-0 items-center justify-center"><CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" /></span> : <DeviceTile icon={LaptopIcon} compact />}
-                <span className={cn("min-w-0 flex-1 truncate", here && "font-semibold")}>{host.name}</span>
+                <span className="flex size-(--size-control) shrink-0 items-center justify-center">{here ? <CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" /> : null}</span>
+                {/* The letters a row of this computer leads its place line with (`DeviceTag`), beside its name to learn them by. */}
+                <DeviceTile letters={tileMonogram(host.name)} compact />
+                <span className={cn("min-w-0 flex-1 truncate", here && "font-semibold")} data-phone-computer-name="">{host.name}</span>
                 {count ? <span className="shrink-0 font-mono text-caption text-warning" data-phone-computer-needs={count}>{count}</span> : null}
               </RowButton>
             );

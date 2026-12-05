@@ -377,8 +377,8 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
         }
         foot={
           <>
-            <PlaceParts agent={agent} project />
             {computer ? <DeviceTag label={computer} computer /> : null}
+            <PlaceParts agent={agent} project />
           </>
         }
       />

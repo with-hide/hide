@@ -284,9 +284,9 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
           // The third line names the bot where a session row names its project, then the computer, as the desktop's bot row (mission-131).
           foot={
             <>
+              {computer ? <DeviceTag label={computer} computer /> : null}
               <BotFace bot={bot} size="line" />
               <span className="min-w-0 shrink truncate text-muted-foreground">{bot.name}</span>
-              {computer ? <DeviceTag label={computer} computer /> : null}
             </>
           }
         />

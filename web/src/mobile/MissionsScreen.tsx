@@ -150,6 +150,8 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
             {text ? <span className={cn("break-keep wrap-anywhere", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
             {mission.nodes.length > 0 || mission.device_label || computer ? (
               <span className="flex min-w-0 flex-wrap items-center gap-sm text-muted-foreground">
+                {/* The paired computer's letters lead the line, as on an agent's row (mission-131). */}
+                {computer ? <DeviceTag label={computer} computer /> : null}
                 {mission.nodes.length > 0 ? (
                   <>
                     <ProgressCells tones={missionCells(mission)} size="chip" />
@@ -158,8 +160,6 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
                   </>
                 ) : null}
                 {mission.device_label ? <DeviceTag label={mission.device_label} /> : null}
-                {/* The paired computer's chip stands with the device, as on an agent's row (mission-131). */}
-                {computer ? <DeviceTag label={computer} computer /> : null}
               </span>
             ) : null}
           </span>

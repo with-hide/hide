@@ -7,6 +7,8 @@ import { AgentMark } from "../AgentMark";
 import { StatusMark } from "../components/status-mark";
 import { RevisitStarShape } from "../components/revisit-mark";
 import { DeviceChip } from "../components/device-chip";
+import { Badge } from "../components/ui/badge";
+import { tileMonogram } from "../devices";
 import { HumanTurnCopy } from "../components/human-turn-copy";
 import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
@@ -62,15 +64,19 @@ export function AgentTitle({ agent }: { agent: PhoneAgent }) {
 }
 
 /**
- * A device's chip on a row's place line, the desktop row's own `DeviceChip` (mission-131): the SSH device an agent or a mission
- * runs on wears the server glyph, and `computer`, the gathered view's mark of the paired computer whose work the row is
- * (`gather.ts`), the laptop glyph, beside the project and only while the list mixes computers (`computerChip`). As on the desktop
- * it keeps at most two fifths of the line, so the project before it keeps its name.
+ * A device on a row's place line (mission-131). The SSH device an agent or a mission runs on is the desktop row's own `DeviceChip`
+ * after the project, at most two fifths of the line. `computer`, the gathered view's mark of the paired computer whose work the row
+ * is (`gather.ts`), is its short form, the letters the desktop's device rail draws for it (`tileMonogram`), at the head of the line
+ * before the project, and only while the list mixes computers (`computerChip`); the `모든 기기 ▾` list pairs each computer's letters
+ * with its name.
  */
 export function DeviceTag({ label, computer = false }: { label: string; computer?: boolean }) {
+  if (computer) {
+    return <Badge aria-hidden="true" variant="secondary" className="font-mono font-semibold" data-phone-computer={label}>{tileMonogram(label)}</Badge>;
+  }
   return (
-    <span className="flex min-w-0 max-w-2/5 shrink-0" {...(computer ? { "data-phone-computer": label } : { "data-phone-device": label })}>
-      <DeviceChip label={label} local={computer} className="max-w-full" />
+    <span className="flex min-w-0 max-w-2/5 shrink-0" data-phone-device={label}>
+      <DeviceChip label={label} className="max-w-full" />
     </span>
   );
 }
