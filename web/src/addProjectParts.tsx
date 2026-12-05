@@ -108,7 +108,7 @@ export function LocationField({
         end={
           <Hint label={t("addProject.chooseLocation")}>
             <Button type="button" variant="ghost" size="icon-xs" disabled={disabled} aria-label={t("addProject.chooseLocation")} onClick={onPick} {...pick}>
-              <FolderOpenIcon />
+              <FolderOpenIcon className="size-(--size-icon)" />
             </Button>
           </Hint>
         }
