@@ -1084,6 +1084,34 @@ pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, S
 }
 
 impl ThreadBody {
+    /// The message `author` sent with retry key `intent`, by its item id
+    /// now: waiting in the line or in the conversation (PRD
+    /// external-connections B10).
+    pub(crate) fn sent_with(
+        &self,
+        author: &crate::model::DeskThreadOpener,
+        intent: &str,
+    ) -> Option<u64> {
+        let keyed = |by: &crate::model::DeskThreadOpener, key: Option<&str>| {
+            key == Some(intent) && by.same_writer(author)
+        };
+        self.queued
+            .iter()
+            .find(|message| keyed(&message.author, message.intent.as_deref()))
+            .map(|message| message.id)
+            .or_else(|| {
+                self.conversation.items.iter().find_map(|item| match item {
+                    DeskItem::User {
+                        id,
+                        author: by,
+                        intent: key,
+                        ..
+                    } if keyed(by, key.as_deref()) => Some(*id),
+                    _ => None,
+                })
+            })
+    }
+
     /// Whether a reply to `line` finds room: on a paused line it goes ahead
     /// of the line alone (`once`), and each kind of waiting reply has its
     /// own cap ([`crate::model::DESK_QUEUED_MAX`]), so a full paused line

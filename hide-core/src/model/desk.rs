@@ -1128,6 +1128,10 @@ pub struct DeskQueuedMessage {
     /// Who wrote it (D-29); the operator when unsaid.
     #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
     pub author: DeskThreadOpener,
+    /// Its author's retry key (PRD external-connections D-31, B10): the same
+    /// reply sent again with it answers this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -1151,6 +1155,9 @@ pub enum DeskItem {
         /// unsaid, as every message kept before authors were.
         #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
         author: DeskThreadOpener,
+        /// Its author's retry key, kept from its wait in the line (B10).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        intent: Option<String>,
     },
     Reply {
         id: u64,
@@ -1980,6 +1987,16 @@ impl DeskThreadOpener {
         matches!(self, Self::Operator)
     }
 
+    /// Whether `other` is the same writer, whatever name each kept.
+    pub fn same_writer(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Operator, Self::Operator) => true,
+            (Self::Automation { id: one, .. }, Self::Automation { id: two, .. })
+            | (Self::Connection { id: one, .. }, Self::Connection { id: two, .. }) => one == two,
+            _ => false,
+        }
+    }
+
     /// The connection that wrote it, if one did.
     pub fn connection(&self) -> Option<&str> {
         match self {
@@ -2437,6 +2454,11 @@ pub struct DeskThreadSend {
     /// once hided committed them.
     #[serde(default)]
     pub staged: usize,
+    /// Who sends it: the operator from a window, or an outside connection,
+    /// which only `Core::desk_thread_talk` sets, never a window's call (PRD
+    /// external-connections D-29).
+    #[serde(skip)]
+    pub author: DeskThreadOpener,
 }
 
 /// How a question card was answered (`DeskThreadSend::way`).
@@ -2462,6 +2484,11 @@ pub struct DeskThreadRead {
     pub before: Option<u64>,
     #[serde(default)]
     pub through: Option<u64>,
+    /// Only the items after this one, oldest first, so a connection that
+    /// read through it misses none that came since (PRD
+    /// external-connections D-31, B8); `newer` says the page left some out.
+    #[serde(default)]
+    pub after: Option<u64>,
 }
 
 /// The threads older than `before` (D-18, B46).
@@ -2508,6 +2535,10 @@ pub const DESK_THREAD_GONE_MAX: usize = 100;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskThreadSent {
     pub thread: u64,
+    /// The message, by its item id: a post's first one or the reply, which
+    /// a connection reads on from (`hide bot read --after`, B10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// The first post, whole.
@@ -2573,7 +2604,49 @@ pub struct DeskThreadPage {
     /// it, which its reply box draws; absent while unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<DeskContextUsage>,
+    /// A read `after` an item left newer items out at the page's bounds:
+    /// reading on after its last item brings them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub newer: bool,
+    /// Why a connection's wait on the thread ended (`hide bot read --wait`,
+    /// PRD external-connections D-31, B8); absent for every other read and
+    /// while nothing ends it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<DeskWaitEnd>,
 }
+
+/// Why `hide bot read --wait` stopped waiting (PRD external-connections
+/// D-31, B8, B13, B27, B29): the first four the thread says, the rest the
+/// connection and Hide Bot, and `timeout` after [`DESK_WAIT_MS`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskWaitEnd {
+    /// A reply came after the item read through, and the thread's agent has
+    /// nothing under way or waiting.
+    Replied,
+    /// The thread's agent asks with its question card, which the
+    /// connection may answer with a reply (B12).
+    Question,
+    /// A card waits for the operator, which only Hide answers (B13).
+    Approval,
+    /// The thread stopped: its line was stopped or its turn failed.
+    Stopped,
+    BotDeleted,
+    Disconnected,
+    HideBotOff,
+    Timeout,
+}
+
+/// How long `hide bot read --wait` waits at most (D-31).
+pub const DESK_WAIT_MS: u64 = 10 * 60 * 1000;
+
+/// The posts and replies one outside connection has going at once, waiting
+/// in a line or with their turn under way, and the reads it waits on (PRD
+/// external-connections D-30, B17): a tool that waits for each answer needs
+/// one, and one that works several threads at once a few; past one
+/// thread's line ([`DESK_QUEUED_MAX`]) a tool would hold Hide Bot's seats
+/// and lines from the operator's own posts. A finished one counts no more.
+pub const DESK_CONNECTION_IN_FLIGHT: usize = DESK_QUEUED_MAX;
 
 /// How full a Hide Bot thread's session context is: `used` tokens of its
 /// model's window, `size`.
@@ -2613,17 +2686,56 @@ pub struct DeskThreadListPage {
 pub enum DeskThreadCommand {
     /// The newest threads first, at most `limit`, from 1 to
     /// [`DESK_THREAD_LIST_MAX`]; [`DESK_THREAD_LIST_DEFAULT`] when none.
-    List { limit: Option<u32> },
+    /// With `bot` (its id or name), only that bot's (PRD
+    /// external-connections B9).
+    List {
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+    },
     /// A thread's first post and its newest replies within
-    /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given.
-    /// A `device` names the machine whose core keeps the thread, as a
-    /// thread's copied reference does: a core that is not that machine's
-    /// refuses rather than read its own thread of the same number.
+    /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given,
+    /// or the oldest after item `after` (B8). A `device` names the machine
+    /// whose core keeps the thread, as a thread's copied reference does: a
+    /// core that is not that machine's refuses rather than read its own
+    /// thread of the same number. `wait` is hided's: it reads again as the
+    /// thread moves until one of [`DeskWaitEnd`] holds (D-31).
     Read {
         thread: u64,
         before: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        wait: bool,
+    },
+    /// The bots a connection may talk with, the default first (B9).
+    Bots {},
+    /// An outside connection's post (PRD external-connections B6): a new
+    /// thread in bot `bot`'s room, by its id or name, the default bot's
+    /// when none. `files` are paths on this machine, which hided copies into
+    /// Hide Bot's files before the core sees the post (B14). The same
+    /// `intent` from the same connection answers the first post (B10).
+    Send {
+        #[serde(default)]
+        bot: Option<String>,
+        text: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        intent: Option<String>,
+    },
+    /// An outside connection's reply in thread `thread` (B7), which answers
+    /// its waiting question card (B12) and never a card only the operator
+    /// answers (B13).
+    Reply {
+        thread: u64,
+        text: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        intent: Option<String>,
     },
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
@@ -2644,10 +2756,37 @@ impl DeskThreadCommand {
     /// refuses its own.
     pub fn valid(&self) -> bool {
         match self {
-            Self::List { limit } => {
-                limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
+            Self::List { limit, bot } => {
+                bot.as_ref().is_none_or(|bot| !bot.is_empty())
+                    && limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
             }
-            Self::Read { thread, .. } => *thread > 0,
+            Self::Read {
+                thread,
+                before,
+                after,
+                ..
+            } => *thread > 0 && (before.is_none() || after.is_none()),
+            Self::Bots {} => true,
+            Self::Send {
+                text,
+                files,
+                intent,
+                ..
+            }
+            | Self::Reply {
+                text,
+                files,
+                intent,
+                ..
+            } => {
+                !matches!(self, Self::Reply { thread: 0, .. })
+                    && text.len() <= crate::desk::MAX_MESSAGE_BYTES
+                    && (!text.trim().is_empty() || !files.is_empty())
+                    && files.iter().all(|file| !file.is_empty())
+                    && intent.as_ref().is_none_or(|intent| {
+                        !intent.is_empty() && intent.len() <= DESK_BOT_VALUE_BYTES
+                    })
+            }
             Self::Ask {
                 question,
                 options,

@@ -334,6 +334,13 @@ pub const BOT_OFF: &str = "access_bot_off";
 /// A bot connection ran a command that is no talk with its bot, or named
 /// another bot (B6, B16).
 pub const BOT_TALK_ONLY: &str = "access_bot_talk_only";
+/// A connection's reply to a thread whose card waits for the operator
+/// (PRD external-connections D-28, B13): only Hide answers a card that
+/// allows a command or an edit.
+pub const APPROVAL_OPERATOR_ONLY: &str = "access_approval_operator_only";
+/// A connection's post or reply, or its wait on a thread, past
+/// [`crate::model::DESK_CONNECTION_IN_FLIGHT`] going at once (D-30, B17).
+pub const IN_FLIGHT: &str = "access_in_flight";
 
 /// What one request did, for the diagnostic record and the screen.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -592,7 +599,19 @@ pub struct Access {
     connections: Vec<Connection>,
     pending: Vec<Pending>,
     invites: Vec<Invite>,
-    ended: VecDeque<(String, Ended)>,
+    /// The keys and records that ended, by the key's hash and the
+    /// connection's or request's id, newest last, at most [`MAX_ENDED`].
+    ended: VecDeque<Gone>,
+}
+
+/// A key or record that ended, and why.
+#[derive(Clone, Debug)]
+struct Gone {
+    key_sha256: String,
+    /// The connection's or request's id; none for a key an earlier build's
+    /// file named alone.
+    id: Option<String>,
+    ended: Ended,
 }
 
 impl Access {
@@ -602,7 +621,7 @@ impl Access {
             ..Self::default()
         };
         for key_sha256 in stored.reapprove {
-            access.end(key_sha256, Ended::Reapprove);
+            access.end(key_sha256, None, Ended::Reapprove);
         }
         access
     }
@@ -673,15 +692,27 @@ impl Access {
             }
         }
         if found == Standing::Unknown
-            && let Some((_, ended)) = self
+            && let Some(ended) = self
                 .ended
                 .iter()
                 .rev()
-                .find(|(hash, _)| same_hash(hash, key_sha256))
+                .find(|gone| same_hash(&gone.key_sha256, key_sha256))
+                .map(|gone| gone.ended)
         {
-            found = Standing::Ended(*ended);
+            found = Standing::Ended(ended);
         }
         found
+    }
+
+    /// Why connection or request `id` ended, while the record of it lasts:
+    /// a command already running on its credential is told the same as its
+    /// key's next look (B27, B29).
+    pub fn ended_of(&self, id: &str) -> Option<Ended> {
+        self.ended
+            .iter()
+            .rev()
+            .find(|gone| gone.id.as_deref() == Some(id))
+            .map(|gone| gone.ended)
     }
 
     /// `hide bot request` for `name` with the key whose hash is
@@ -732,11 +763,11 @@ impl Access {
             // One waiting request per name (B9): the newer key takes its
             // place, and the older key's next look reads it as expired.
             let earlier = self.pending.remove(same);
-            self.end(earlier.key_sha256, Ended::Expired);
+            self.end(earlier.key_sha256, Some(earlier.id), Ended::Expired);
         } else if self.pending.len() >= MAX_PENDING {
             let oldest = self.pending.remove(0);
             expired = Some(oldest.id.clone());
-            self.end(oldest.key_sha256, Ended::Expired);
+            self.end(oldest.key_sha256, Some(oldest.id), Ended::Expired);
         }
         self.pending.push(request);
         Ok(Requested {
@@ -928,7 +959,11 @@ impl Access {
             .position(|pending| pending.id == id)
             .ok_or("access_request_gone")?;
         let pending = self.pending.remove(index);
-        self.end(pending.key_sha256.clone(), Ended::Refused);
+        self.end(
+            pending.key_sha256.clone(),
+            Some(pending.id.clone()),
+            Ended::Refused,
+        );
         Ok(pending)
     }
 
@@ -941,7 +976,11 @@ impl Access {
             .position(|connection| connection.id == id)
             .ok_or("access_connection_gone")?;
         let connection = self.connections.remove(index);
-        self.end(connection.key_sha256.clone(), Ended::Revoked);
+        self.end(
+            connection.key_sha256.clone(),
+            Some(connection.id.clone()),
+            Ended::Revoked,
+        );
         Ok(connection)
     }
 
@@ -988,21 +1027,29 @@ impl Access {
             .partition(|pending| of_bot(&pending.mode));
         self.pending = waiting;
         self.invites.retain(|invite| !of_bot(&invite.mode));
-        for key_sha256 in ended
+        for (key_sha256, id) in ended
             .iter()
-            .map(|connection| connection.key_sha256.clone())
-            .chain(asked.into_iter().map(|pending| pending.key_sha256))
+            .map(|connection| (connection.key_sha256.clone(), connection.id.clone()))
+            .chain(
+                asked
+                    .into_iter()
+                    .map(|pending| (pending.key_sha256, pending.id)),
+            )
         {
-            self.end(key_sha256, Ended::BotDeleted);
+            self.end(key_sha256, Some(id), Ended::BotDeleted);
         }
         ended
     }
 
-    fn end(&mut self, key_sha256: String, ended: Ended) {
+    fn end(&mut self, key_sha256: String, id: Option<String>, ended: Ended) {
         if self.ended.len() >= MAX_ENDED {
             self.ended.pop_front();
         }
-        self.ended.push_back((key_sha256, ended));
+        self.ended.push_back(Gone {
+            key_sha256,
+            id,
+            ended,
+        });
     }
 }
 

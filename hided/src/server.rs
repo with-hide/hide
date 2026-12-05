@@ -77,6 +77,9 @@ pub struct AppState {
     /// Hide Bot's keyed calls that commit staged files, one at a time per
     /// key (`desk_thread_call::KeyedCalls`).
     pub desk_calls: Arc<crate::desk_thread_call::KeyedCalls>,
+    /// The waits outside connections hold open on Hide Bot's threads
+    /// (`desk_talk::Waits`).
+    pub desk_waits: Arc<crate::desk_talk::Waits>,
     /// One bounded, daemon-owned path for OS file associations.
     pub opener: OpenHandler,
     pub token: Arc<String>,
@@ -2394,6 +2397,7 @@ async fn scoped_client_loop(
                     // use the frame's full size like a letter.
                     if command.is_none()
                         || (value["type"] != "delivery"
+                            && value["type"] != "thread"
                             && value["type"] != "mission"
                             && value["type"] != "plan"
                             && value["type"] != "automation"
@@ -2429,6 +2433,9 @@ async fn scoped_client_loop(
                         let command_relay = Arc::clone(&chosen);
                         let roots = Arc::clone(&state.roots);
                         let window_calls = state.window_calls.clone();
+                        let attachments = Arc::clone(&state.attachments);
+                        let desk_calls = Arc::clone(&state.desk_calls);
+                        let desk_waits = Arc::clone(&state.desk_waits);
                         let outcome = if let Some(Err((reason, next_action))) = &relay_slot {
                             Ok(Err(((*reason).to_owned(), *next_action)))
                         } else {
@@ -2517,9 +2524,21 @@ async fn scoped_client_loop(
                                     hide_core::links::session_command::run(&scope, &command, core.as_ref())?
                                 }
                                 ScopedRequest::Thread(command) => {
-                                    core.desk_thread_command(&cap.context.device_id, &cap.pane_id, command)
+                                    // An outside connection's post, reply
+                                    // and wait (PRD external-connections
+                                    // B6-B8); the core judges the caller.
+                                    match command {
+                                        hide_core::DeskThreadCommand::Send { .. }
+                                        | hide_core::DeskThreadCommand::Reply { .. } => crate::desk_talk::send(
+                                            &core, &attachments, &desk_calls, &cap.pane_id, command,
+                                        ),
+                                        hide_core::DeskThreadCommand::Read { wait: true, .. } => {
+                                            crate::desk_talk::read_waiting(&core, &desk_waits, (&cap.context.device_id, &cap.pane_id), command)
+                                        }
+                                        command => core.desk_thread_command(&cap.context.device_id, &cap.pane_id, command),
+                                    }
                                     .map_err(|code| {
-                                        let next = crate::thread_cli::next_action(&code);
+                                        let next = crate::desk_talk::next_action(&code);
                                         (code, next)
                                     })?
                                 }

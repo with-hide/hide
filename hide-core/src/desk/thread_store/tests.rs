@@ -9,6 +9,7 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
         mentions: Vec::new(),
         attachments: Vec::new(),
         author: Default::default(),
+        intent: None,
     }
 }
 
@@ -40,6 +41,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         once: false,
         to_agent: None,
         author: Default::default(),
+        intent: None,
     }
 }
 

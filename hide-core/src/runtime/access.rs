@@ -357,8 +357,11 @@ impl Runtime {
                 }
             },
             Call::Check { id } => {
+                // A command already running on its credential is told why it
+                // ended, as its key's next look is (B27, B29).
                 let Some(connection) = self.access.state.connection(&id).cloned() else {
-                    return Err(Ended::Revoked.reason().to_owned());
+                    let ended = self.access.state.ended_of(&id).unwrap_or(Ended::Revoked);
+                    return Err(ended.reason().to_owned());
                 };
                 // A bot connection runs nothing while Hide Bot is off, and
                 // stands to run again once it is on (D-22, B30).
@@ -530,6 +533,42 @@ impl Runtime {
                 ),
             )
         })
+    }
+
+    /// Connection `id` while it stands: its name and the bot a bot
+    /// connection talks with, as Hide Bot's threads hold it to them.
+    pub(crate) fn access_talker(&self, id: &str) -> Option<(String, Option<String>)> {
+        self.access.state.connection(id).map(|connection| {
+            (
+                connection.name.clone(),
+                connection.mode.bot().map(str::to_owned),
+            )
+        })
+    }
+
+    /// Why connection `id` no longer stands.
+    pub(crate) fn access_gone(&self, id: &str) -> &'static str {
+        self.access
+            .state
+            .ended_of(id)
+            .unwrap_or(Ended::Revoked)
+            .reason()
+    }
+
+    /// Connection `id`'s bot took a post or a reply from it (B1): its row's
+    /// count moves, and a bot connection's post is counted (D-23, B39).
+    pub(crate) fn access_posted(&mut self, id: &str) {
+        let bot = self
+            .access
+            .state
+            .connection(id)
+            .is_some_and(|connection| connection.mode.bot().is_some());
+        if self.access.state.posted(id) {
+            self.access_changed(true);
+            if bot {
+                self.capture_connection_used(crate::product_analytics::Event::BotConnectionPosted);
+            }
+        }
     }
 
     /// The tools' starts moved in the ledger: the section's counts follow.

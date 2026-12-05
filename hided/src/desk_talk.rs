@@ -1,0 +1,232 @@
+//! An outside connection's talk with Hide Bot (PRD external-connections
+//! B6-B15, D-27, D-30, D-31): `hide bot send|reply`, whose files on this
+//! machine are copied into Hide Bot's files as a window's upload is, and
+//! `hide bot read --wait`, which reads the thread again as Hide moves until
+//! one of the wait's ends holds. The core holds the connection to what its
+//! kind lets it (`Core::desk_thread_talk`, `Core::desk_thread_command`).
+
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use hide_core::{DESK_CONNECTION_IN_FLIGHT, DESK_WAIT_MS, DeskThreadCommand, DeskWaitEnd};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use crate::attachments::Attachments;
+use crate::core::CoreHandle;
+use crate::desk_thread_call::KeyedCalls;
+
+/// The waits each connection holds open (`read --wait`), at most
+/// [`DESK_CONNECTION_IN_FLIGHT`] each (D-30, D-36 #15): a wait holds a
+/// worker of hided for up to ten minutes.
+#[derive(Default)]
+pub struct Waits {
+    held: Mutex<HashMap<String, usize>>,
+}
+
+/// One wait's place, given back however the wait ends.
+struct Held<'a> {
+    waits: &'a Waits,
+    caller: String,
+}
+
+impl Waits {
+    fn take(&self, caller: &str) -> Result<Held<'_>, String> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = held.entry(caller.to_owned()).or_default();
+        if *count >= DESK_CONNECTION_IN_FLIGHT {
+            return Err(hide_core::access::IN_FLIGHT.to_owned());
+        }
+        *count += 1;
+        Ok(Held {
+            waits: self,
+            caller: caller.to_owned(),
+        })
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut held = self
+            .waits
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = held.get_mut(&self.caller) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.caller);
+            }
+        }
+    }
+}
+
+/// Reads again at most this often while a wait goes on, however often Hide
+/// announces a change: a turn's words move it many times a second.
+const WAIT_READ_EVERY: Duration = Duration::from_millis(250);
+
+/// `hide thread|bot read --wait` by `caller`: the read, once the thread
+/// says why the wait ends, the connection or its bot ended, Hide Bot was
+/// switched off, or [`DESK_WAIT_MS`] passed (D-31); `ended` says which.
+pub fn read_waiting(
+    core: &CoreHandle,
+    waits: &Waits,
+    (device, caller): (&str, &str),
+    command: DeskThreadCommand,
+) -> Result<Value, String> {
+    let _held = waits.take(caller)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "desk_thread_unavailable".to_owned())?;
+    let mut changes = core.notify.subscribe();
+    let deadline = Instant::now() + Duration::from_millis(DESK_WAIT_MS);
+    loop {
+        let read_at = Instant::now();
+        let page = match core.desk_thread_command(device, caller, command.clone()) {
+            Ok(page) => page,
+            Err(code) => {
+                return ended_by(&code)
+                    .map(|ended| json!({ "ended": ended }))
+                    .ok_or(code);
+            }
+        };
+        if !page["ended"].is_null() {
+            return Ok(page);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return timed_out(core, (device, caller), command);
+        }
+        match runtime.block_on(tokio::time::timeout(left, changes.recv())) {
+            Err(_) => return timed_out(core, (device, caller), command),
+            Ok(Ok(()) | Err(broadcast::error::RecvError::Lagged(_))) => {}
+            Ok(Err(broadcast::error::RecvError::Closed)) => {
+                return Err("desk_thread_unavailable".to_owned());
+            }
+        }
+        let next = read_at + WAIT_READ_EVERY;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep((next - now).min(deadline.saturating_duration_since(now)));
+        }
+    }
+}
+
+/// The thread as it is when the wait ran out.
+fn timed_out(
+    core: &CoreHandle,
+    (device, caller): (&str, &str),
+    mut command: DeskThreadCommand,
+) -> Result<Value, String> {
+    if let DeskThreadCommand::Read { wait, .. } = &mut command {
+        *wait = false;
+    }
+    let mut page = core.desk_thread_command(device, caller, command)?;
+    page["ended"] = json!(DeskWaitEnd::Timeout);
+    Ok(page)
+}
+
+/// The end a refusal of the connection is (B27, B29, B30); none for any
+/// other refusal, which the wait answers as it is.
+fn ended_by(code: &str) -> Option<DeskWaitEnd> {
+    match code {
+        "access_bot_deleted" => Some(DeskWaitEnd::BotDeleted),
+        "access_bot_off" => Some(DeskWaitEnd::HideBotOff),
+        "access_revoked" | "access_reapprove" | "access_unavailable" | "credential_expired" => {
+            Some(DeskWaitEnd::Disconnected)
+        }
+        _ => None,
+    }
+}
+
+/// `hide bot send|reply` by `caller` (B6, B7, B14): its files are staged
+/// from their paths on this machine, then the post or reply goes as a
+/// window's does. A file that cannot be read, or one past a message's caps,
+/// refuses the message, and nothing is sent.
+pub fn send(
+    core: &CoreHandle,
+    attachments: &Attachments,
+    keyed: &KeyedCalls,
+    caller: &str,
+    command: DeskThreadCommand,
+) -> Result<Value, String> {
+    let (thread, bot, text, files, intent) = match command {
+        DeskThreadCommand::Send {
+            bot,
+            text,
+            files,
+            intent,
+        } => (None, bot, text, files, intent),
+        DeskThreadCommand::Reply {
+            thread,
+            text,
+            files,
+            intent,
+        } => (Some(thread), None, text, files, intent),
+        _ => return Err("invalid_request".to_owned()),
+    };
+    if files.len() > crate::attachments::MAX_FILES {
+        return Err("too_many_files".to_owned());
+    }
+    let mut stages = Vec::new();
+    for file in &files {
+        let path = std::path::Path::new(file);
+        let staged = if path.is_absolute() {
+            attachments.stage_file(path)
+        } else {
+            Err("file_not_absolute")
+        };
+        match staged {
+            Ok(stage) => stages.push(stage),
+            Err(code) => {
+                for stage in &stages {
+                    attachments.discard(stage);
+                }
+                return Err(code.to_owned());
+            }
+        }
+    }
+    let mut send = json!({ "text": text });
+    if let Some(thread) = thread {
+        send["thread"] = json!(thread);
+    }
+    if let Some(bot) = bot {
+        send["bot"] = json!(bot);
+    }
+    if let Some(intent) = intent {
+        send["intent"] = json!(intent);
+    }
+    if !stages.is_empty() {
+        send["stages"] = json!(stages);
+    }
+    crate::desk_thread_call::talk(core, attachments, keyed, caller, send)
+}
+
+/// What a refusal of a connection's talk says to do next.
+pub fn next_action(code: &str) -> &'static str {
+    match code {
+        "desk_bot_unknown" => "Run hide bot list for the bots this connection talks with",
+        "file_unreadable" => {
+            "Give the path of a file on this machine that this account can read, or send without it"
+        }
+        "file_not_absolute" => "Give each --file as an absolute path on this machine",
+        "too_large" | "batch_too_large" => {
+            "A file is at most 20 MiB and a message's files 40 MiB together; send fewer or smaller files"
+        }
+        "too_many_files" => "A message carries at most 8 files; send the rest in another reply",
+        "desk_full" => {
+            "Hide Bot's files are full of ones it still has to send; send again once its threads have gone on"
+        }
+        "desk_queued_full" => {
+            "The thread's line is full; wait for its reply with hide bot read <n> --wait, then send again"
+        }
+        "agent_not_ready" | "no_agent" | "desk_agent_missing" => {
+            "The bot's agent cannot take a message on this machine now; tell the operator, who sees why in Hide Bot"
+        }
+        "message_size" => "Send words of at most 64 KiB, or a file",
+        code if code.starts_with("access_") => crate::pane_auth::refusal_next_action(code),
+        code => crate::thread_cli::next_action(code),
+    }
+}

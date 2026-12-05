@@ -26,6 +26,9 @@ pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_BATCH_BYTES: u64 = 40 * 1024 * 1024;
 /// Files one batch may carry, the same cap the core enforces.
 pub const MAX_FILES: usize = 8;
+/// The socket a stage [`Attachments::stage_file`] made belongs to: none,
+/// so no socket's close lets it go before its commit.
+const NO_CONNECTION: u64 = u64::MAX;
 /// Staged files kept on disk. A pasted token is the staged path, so the bound
 /// is generous; older files are removed only as newer ones arrive.
 const STAGED_KEEP: usize = 512;
@@ -420,6 +423,42 @@ impl Attachments {
             },
         );
         Ok(())
+    }
+
+    /// Stages a file of this machine that an outside connection names by its
+    /// path (PRD external-connections D-27, B14), as a window's upload is:
+    /// under the same caps, by its own name, held by no socket. A file that
+    /// is not a regular file, or that cannot be read whole, is refused
+    /// `file_unreadable`. Answers the stage. Blocks on the disk.
+    pub fn stage_file(&self, path: &Path) -> Result<String, &'static str> {
+        use std::io::Read;
+        const UNREADABLE: &str = "file_unreadable";
+        let mut file = hide_platform::fs::open_regular(path).map_err(|_| UNREADABLE)?;
+        let size = file.metadata().map_err(|_| UNREADABLE)?.len();
+        let name = path
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or(UNREADABLE)?;
+        let stage = random_id().ok_or("stage_failed")?;
+        self.begin(NO_CONNECTION, &stage, name, size, false)?;
+        let mut chunk = vec![0; 256 * 1024];
+        loop {
+            let read = match file.read(&mut chunk) {
+                Ok(read) => read,
+                Err(_) => {
+                    self.remove(&stage);
+                    return Err(UNREADABLE);
+                }
+            };
+            match self.write(&stage, &chunk[..read], read == 0) {
+                Ok(true) => return Ok(stage),
+                Ok(false) => {}
+                Err(reason) => {
+                    self.remove(&stage);
+                    return Err(reason);
+                }
+            }
+        }
     }
 
     /// Appends one chunk; `eof` closes the stage. Returns whether it closed.

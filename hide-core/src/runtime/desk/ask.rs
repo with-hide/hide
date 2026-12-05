@@ -129,7 +129,7 @@ impl Runtime {
         text: &str,
         message: u64,
         way: Option<crate::model::DeskAnswerWay>,
-        surface: crate::product_analytics::ActiveSurface,
+        surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
@@ -170,13 +170,14 @@ impl Runtime {
         }
         // Counted once the index that let the question go is on disk, so
         // an answer a stop lost and the operator gave again counts once
-        // (B52); a connection's answer is counted as its post.
+        // (B52); a connection's answer, from no surface, is counted as its
+        // post.
         let way = if chose {
             crate::product_analytics::AnswerWay::Choice
         } else {
             crate::product_analytics::AnswerWay::Direct
         };
-        if author.is_operator()
+        if let Some(surface) = surface
             && let Some(sink) = self.product_analytics.clone()
         {
             let event = crate::product_analytics::Event::DeskAskAnswered {

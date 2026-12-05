@@ -10,8 +10,9 @@ use std::path::PathBuf;
 
 use hide_agent_hooks::hook_request::install::{AccessAsk, PaneRequest};
 use hide_core::access::{
-    BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, CODE_ALPHABET, CODE_LEN, Call, MODE_REQUIRED, Mode,
-    NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash, normalize_code, reservable_name, valid_key,
+    APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, CODE_ALPHABET, CODE_LEN, Call,
+    IN_FLIGHT, MODE_REQUIRED, Mode, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
+    normalize_code, reservable_name, valid_key,
 };
 use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
@@ -46,6 +47,8 @@ pub const REFUSALS: &[&str] = &[
     BOT_UNKNOWN,
     BOT_OFF,
     BOT_TALK_ONLY,
+    APPROVAL_OPERATOR_ONLY,
+    IN_FLIGHT,
     OPERATOR_ONLY,
     NEEDS_AGENT,
     SPAWN_PARENT,
@@ -111,6 +114,12 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "Hide Bot is off on this machine; ask the operator to turn it on in Settings > Bots, then run the same command again"
         }
         "access_bot_talk_only" => hide_core::access::BOT_TALK_ONLY_NEXT_ACTION,
+        "access_approval_operator_only" => {
+            "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered"
+        }
+        "access_in_flight" => {
+            "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)"
+        }
         "access_operator_only" => {
             "Only the operator adds or removes a device, in Settings > Devices; ask the operator"
         }

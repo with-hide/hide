@@ -74,6 +74,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             limit: option("--limit")
                 .map(|value| value.parse::<u32>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
+            bot: None,
         },
         ("read", [number]) if allowed(&["--before", "--device"]) => DeskThreadCommand::Read {
             thread: thread_number(number).ok_or(USAGE)?,
@@ -81,6 +82,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
             device: option("--device").map(str::to_owned),
+            after: None,
+            wait: false,
         },
         _ => return Err(USAGE.to_owned()),
     };
@@ -137,6 +140,11 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
                     "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
                     value["thread"]
                 ),
+                // An outside connection's commands, which `hide bot`
+                // parses; this parser makes none of them.
+                DeskThreadCommand::Bots {}
+                | DeskThreadCommand::Send { .. }
+                | DeskThreadCommand::Reply { .. } => format!("{value}\n"),
             }
         );
     }
@@ -427,6 +435,8 @@ mod tests {
                         thread: 12,
                         before: Some(40),
                         device: None,
+                        after: None,
+                        wait: false,
                     },
                     json: true
                 }
@@ -441,11 +451,16 @@ mod tests {
                 thread: 11,
                 before: None,
                 device: Some("14ad0319".into()),
+                after: None,
+                wait: false,
             }
         );
         assert_eq!(
             parse(args(&["list"]).iter()).unwrap().command,
-            DeskThreadCommand::List { limit: None }
+            DeskThreadCommand::List {
+                limit: None,
+                bot: None,
+            }
         );
         assert_eq!(
             parse(

@@ -1095,10 +1095,12 @@ impl Core {
         Ok(DeskThreadAnswer::new(value, saving))
     }
 
-    /// `hide thread list|read` (D-05): the thread a read names is read off
-    /// the lock first; nothing changes.
+    /// `hide thread list|read` (D-05) and an outside connection's `hide bot
+    /// list|read` (PRD external-connections B8, B9), which `caller` names:
+    /// the thread a read names is read off the lock first; nothing changes.
     pub fn desk_thread_command(
         &self,
+        caller: &str,
         command: &crate::model::DeskThreadCommand,
     ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_command") {
@@ -1108,9 +1110,35 @@ impl Core {
             self.desk_thread_read(crate::runtime::Runtime::desk_thread_command_target(command));
         let mut runtime = lock_recover(&self.runtime);
         let loaded = runtime.desk_thread_read_in(read);
-        let answer = runtime.desk_thread_command(command);
+        let answer = runtime.desk_thread_command(caller, command);
         runtime.desk_thread_let_go(loaded);
         answer
+    }
+
+    /// An outside connection's post or reply (`hide bot send|reply`, PRD
+    /// external-connections B6, B7), `caller` naming the connection: a
+    /// window's send with the connection as its author, its files committed
+    /// by hided after its `check` as a window's are.
+    pub fn desk_thread_talk(
+        &self,
+        caller: &str,
+        send: crate::model::DeskThreadSend,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_talk") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let read = self.desk_thread_read(send.thread);
+        let (value, changed) = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_talk(caller, send);
+            runtime.desk_thread_let_go(loaded);
+            answered?
+        };
+        if changed {
+            notify_change(self);
+        }
+        Ok(value)
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the

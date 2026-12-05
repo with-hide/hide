@@ -67,8 +67,9 @@ impl Runtime {
         match call {
             DeskThreadCall::Send(send) => {
                 let check = send.check;
-                // Only a window's box sends one, after hided's check.
-                if !check {
+                // Only a window's box sends one, after hided's check; an
+                // outside connection's post is no sign of the operator.
+                if !check && send.author.is_operator() {
                     self.note_operator_active(surface);
                 }
                 let thread = send.thread;
@@ -150,23 +151,23 @@ impl Runtime {
         {
             return Err("thread_not_found");
         }
-        if send.thread.is_none() {
-            if send
-                .intent
-                .as_ref()
-                .is_some_and(|intent| intent.len() > crate::model::DESK_BOT_VALUE_BYTES)
-            {
-                return Err("invalid_request");
+        if send
+            .intent
+            .as_ref()
+            .is_some_and(|intent| intent.len() > crate::model::DESK_BOT_VALUE_BYTES)
+        {
+            return Err("invalid_request");
+        }
+        // A post or a reply sent again answers what the first one made,
+        // before or after a restart, and changes nothing (B52; PRD
+        // external-connections B10).
+        if let Some(mut sent) = self.desk_sent_before(&send) {
+            // Only a connection reads on from its message (`hide bot read
+            // --after`); a window's answer names its thread alone.
+            if send.author.is_operator() {
+                sent.item = None;
             }
-            // A post sent again answers the thread it made, before or after
-            // a restart, and changes nothing (B52).
-            if let Some(made) = send
-                .intent
-                .as_deref()
-                .and_then(|intent| self.desk.threads.by_intent(intent))
-            {
-                return Ok(DeskThreadSent { thread: made });
-            }
+            return Ok(sent);
         }
         let text = send.text.trim().to_owned();
         let mut files = send.files;
@@ -192,11 +193,16 @@ impl Runtime {
             )?;
             return Ok(DeskThreadSent {
                 thread: send.thread.unwrap_or(0),
+                item: None,
             });
         }
-        let thread = match send.thread {
+        // Where the operator sent it from; an outside connection's post
+        // comes from none.
+        let operator = send.author.is_operator();
+        let surface = operator.then_some(surface);
+        let (thread, item) = match send.thread {
             Some(thread) => {
-                self.desk_thread_reply(
+                let item = self.desk_thread_reply(
                     thread,
                     &text,
                     send.mentions,
@@ -206,23 +212,60 @@ impl Runtime {
                         ask: send.ask,
                         way: send.way,
                         surface,
+                        author: send.author,
+                        intent: send.intent,
                     },
-                    crate::model::DeskThreadOpener::Operator,
                 )?;
-                thread
+                (thread, Some(item))
             }
-            None => self.desk_thread_post(
-                send.bot.as_deref(),
-                &text,
-                send.mentions,
-                files,
-                send.intent,
-                surface,
-            )?,
+            None => {
+                let thread = self.desk_thread_post(
+                    send.bot.as_deref(),
+                    &text,
+                    send.mentions,
+                    files,
+                    send.intent,
+                    (send.author, surface),
+                )?;
+                let item = self.desk.threads.body(thread).map(|body| body.head.item);
+                (thread, item)
+            }
         };
         self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();
-        Ok(DeskThreadSent { thread })
+        Ok(DeskThreadSent {
+            thread,
+            item: item.filter(|_| !operator),
+        })
+    }
+
+    /// What a post or a reply sent again with its author's `intent` made
+    /// the first time: the thread, and the message by its item id now. A
+    /// post's key is its author's: a connection's never answers with a
+    /// thread the operator's window or another connection made.
+    pub(super) fn desk_sent_before(&self, send: &DeskThreadSend) -> Option<DeskThreadSent> {
+        let intent = send.intent.as_deref()?;
+        match send.thread {
+            None => {
+                let thread = self
+                    .desk
+                    .threads
+                    .by_intent(intent, send.author.connection())?;
+                let item = self.desk.threads.body(thread).map(|body| body.head.item);
+                Some(DeskThreadSent { thread, item })
+            }
+            Some(thread) => {
+                let item = self
+                    .desk
+                    .threads
+                    .body(thread)?
+                    .sent_with(&send.author, intent)?;
+                Some(DeskThreadSent {
+                    thread,
+                    item: Some(item),
+                })
+            }
+        }
     }
 
     /// What follows a change a call made: what goes next, and the room.
@@ -370,17 +413,33 @@ impl Runtime {
     /// lock first.
     pub(crate) fn desk_thread_command_target(command: &DeskThreadCommand) -> Option<u64> {
         match command {
-            DeskThreadCommand::Read { thread, .. } => Some(*thread),
-            DeskThreadCommand::List { .. } | DeskThreadCommand::Ask { .. } => None,
+            DeskThreadCommand::Read { thread, .. } | DeskThreadCommand::Reply { thread, .. } => {
+                Some(*thread)
+            }
+            DeskThreadCommand::List { .. }
+            | DeskThreadCommand::Bots {}
+            | DeskThreadCommand::Send { .. }
+            | DeskThreadCommand::Ask { .. } => None,
         }
     }
 
-    /// `hide thread list|read`: the same rows and pages a window reads, the
-    /// newest threads first and a page of at most 64 KiB; Hide Bot switched
-    /// off still answers with the threads it left (D-05, B42).
-    pub(crate) fn desk_thread_command(&self, command: &DeskThreadCommand) -> Result<Value, String> {
+    /// `hide thread list|read` and `hide bot list|read`: the same rows and
+    /// pages a window reads, the newest threads first and a page of at most
+    /// 64 KiB; Hide Bot switched off still answers with the threads it left
+    /// (D-05, B42). An outside connection (`caller`) reads what its kind
+    /// lets it (PRD external-connections B8, B9): a bot connection its own
+    /// bot's threads alone.
+    pub(crate) fn desk_thread_command(
+        &self,
+        caller: &str,
+        command: &DeskThreadCommand,
+    ) -> Result<Value, String> {
         if !command.valid() {
             return Err("invalid_request".into());
+        }
+        let talker = self.desk_talker(caller)?;
+        if let DeskThreadCommand::Bots {} = command {
+            return self.desk_talk_bots(talker.as_ref());
         }
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable".into());
@@ -394,11 +453,20 @@ impl Runtime {
             return Err("thread_on_another_device".into());
         }
         let value = match command {
-            DeskThreadCommand::List { limit } => {
+            DeskThreadCommand::List { limit, bot } => {
                 let limit = limit.unwrap_or(DESK_THREAD_LIST_DEFAULT) as usize;
+                let bot = self.desk_talk_bot(talker.as_ref(), bot.as_deref())?;
                 let facts = self.desk_all_thread_facts();
                 let none = Facts::default();
-                let lines: Vec<&ThreadLine> = self.desk.threads.lines().collect();
+                let lines: Vec<&ThreadLine> = self
+                    .desk
+                    .threads
+                    .lines()
+                    .filter(|line| {
+                        bot.as_deref()
+                            .is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot)
+                    })
+                    .collect();
                 serde_json::to_value(DeskThreadNewest {
                     threads: lines
                         .iter()
@@ -411,16 +479,44 @@ impl Runtime {
                     more: lines.len() > limit,
                 })
             }
-            DeskThreadCommand::Read { thread, before, .. } => {
+            DeskThreadCommand::Read {
+                thread,
+                before,
+                after,
+                wait,
+                ..
+            } => {
+                if let Some(talker) = &talker {
+                    self.desk_talk_thread(talker, *thread)?;
+                }
                 let read = DeskThreadRead {
                     thread: Some(*thread),
                     before: *before,
+                    after: *after,
                     ..Default::default()
                 };
-                serde_json::to_value(self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?)
+                // A wait is asked again as Hide moves: until it ends, its
+                // answer is that it waits, and no page is made (D-31).
+                let ended = if *wait {
+                    let ended = self.desk_wait_end(*thread, *after);
+                    if ended.is_none() {
+                        self.desk.threads.line(*thread).ok_or("thread_not_found")?;
+                        return Ok(json!({"waiting": true}));
+                    }
+                    ended
+                } else {
+                    None
+                };
+                let mut page = self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?;
+                page.ended = ended;
+                serde_json::to_value(page)
             }
-            // A change, run by `Core::desk_thread_ask` with its caller.
-            DeskThreadCommand::Ask { .. } => return Err("invalid_request".into()),
+            // Changes, run by `Core::desk_thread_ask` and
+            // `Core::desk_thread_talk` with their caller.
+            DeskThreadCommand::Ask { .. }
+            | DeskThreadCommand::Send { .. }
+            | DeskThreadCommand::Reply { .. }
+            | DeskThreadCommand::Bots {} => return Err("invalid_request".into()),
         };
         value.map_err(|error| format!("desk_thread_encode: {error}"))
     }
@@ -451,23 +547,49 @@ impl Runtime {
             .iter()
             .filter(|item| item.id() != body.head.item)
             .collect();
-        let end = match read.before {
-            Some(before) => items
-                .iter()
-                .position(|item| item.id() == before)
-                .ok_or("item_not_found")?,
-            None => items.len(),
-        };
-        let mut start = end;
-        let mut bytes = 0;
-        while start > 0 && end - start < DESK_THREAD_PAGE_ITEMS {
-            let size = items[start - 1].text_bytes();
-            if bytes + size > budget && start < end {
-                break;
+        let (start, end) = match read.after {
+            // The oldest items after the one read through, by id, so an
+            // item that left the line for the conversation is read too.
+            Some(after) => {
+                let start = items
+                    .iter()
+                    .position(|item| item.id() > after)
+                    .unwrap_or(items.len());
+                let mut end = start;
+                let mut bytes = 0;
+                while end < items.len() && end - start < DESK_THREAD_PAGE_ITEMS {
+                    let size = items[end].text_bytes();
+                    if bytes + size > budget && start < end {
+                        break;
+                    }
+                    bytes += size;
+                    end += 1;
+                }
+                (start, end)
             }
-            bytes += size;
-            start -= 1;
-        }
+            None => {
+                let end = match read.before {
+                    Some(before) => items
+                        .iter()
+                        .position(|item| item.id() == before)
+                        .ok_or("item_not_found")?,
+                    None => items.len(),
+                };
+                let mut start = end;
+                let mut bytes = 0;
+                while start > 0 && end - start < DESK_THREAD_PAGE_ITEMS {
+                    let size = items[start - 1].text_bytes();
+                    if bytes + size > budget && start < end {
+                        break;
+                    }
+                    bytes += size;
+                    start -= 1;
+                }
+                (start, end)
+            }
+        };
+        let newer = end < items.len();
+        let mut start = start;
         // A find's hit before the page's bounds widens it back to that item.
         if let Some(through) = read.through {
             let at = items
@@ -595,6 +717,8 @@ impl Runtime {
             gone_threads: gone_threads.into_iter().collect(),
             question: self.desk_thread_question(line, &facts),
             context: self.desk.threads.context(thread).map(Into::into),
+            newer,
+            ended: None,
         })
     }
 
@@ -1405,27 +1529,34 @@ pub(super) mod tests {
         let (mut runtime, _received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "하나"}})).unwrap();
         for wrong in [
-            DeskThreadCommand::List { limit: Some(0) },
+            DeskThreadCommand::List {
+                limit: Some(0),
+                bot: None,
+            },
             DeskThreadCommand::List {
                 limit: Some(crate::model::DESK_THREAD_LIST_MAX + 1),
+                bot: None,
             },
             DeskThreadCommand::Read {
                 thread: 0,
                 before: None,
                 device: None,
+                after: None,
+                wait: false,
             },
         ] {
             assert_eq!(
-                runtime.desk_thread_command(&wrong),
+                runtime.desk_thread_command("", &wrong),
                 Err("invalid_request".into()),
                 "{wrong:?}"
             );
         }
         let most = DeskThreadCommand::List {
             limit: Some(crate::model::DESK_THREAD_LIST_MAX),
+            bot: None,
         };
         assert_eq!(
-            runtime.desk_thread_command(&most).unwrap()["threads"][0]["number"],
+            runtime.desk_thread_command("", &most).unwrap()["threads"][0]["number"],
             1
         );
     }
@@ -1441,14 +1572,16 @@ pub(super) mod tests {
             thread: 1,
             before: None,
             device: device.map(str::to_owned),
+            after: None,
+            wait: false,
         };
         assert_eq!(
-            runtime.desk_thread_command(&read(Some("another-machine"))),
+            runtime.desk_thread_command("", &read(Some("another-machine"))),
             Err("thread_on_another_device".into())
         );
         let own = runtime.node.as_str().to_owned();
         for named in [Some(own.as_str()), None] {
-            let page = runtime.desk_thread_command(&read(named)).unwrap();
+            let page = runtime.desk_thread_command("", &read(named)).unwrap();
             assert_eq!(page["head"]["text"], "하나", "{named:?}");
         }
     }
@@ -1865,6 +1998,7 @@ pub(super) mod tests {
                 mentions: Vec::new(),
                 attachments: Vec::new(),
                 author: Default::default(),
+                intent: None,
             });
             ids.push(id);
         }
@@ -1926,6 +2060,7 @@ pub(super) mod tests {
                 mentions: Vec::new(),
                 attachments: Vec::new(),
                 author: Default::default(),
+                intent: None,
             });
             ids.push(id);
         }

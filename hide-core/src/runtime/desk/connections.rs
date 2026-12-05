@@ -1,0 +1,532 @@
+//! What an outside connection does in Hide Bot's threads (PRD
+//! external-connections B6-B18): it lists its bots and their threads, reads
+//! a thread, posts and replies as itself, each post and reply naming it as
+//! its author (D-29). A bot connection talks with its own bot alone (D-10,
+//! D-19, D-26), a card only the operator answers stays theirs (D-28), and a
+//! connection has at most [`DESK_CONNECTION_IN_FLIGHT`] posts going at once
+//! (D-30). hided judged the connection's kind at the command boundary; the
+//! core holds it here again to what the command names.
+
+use serde_json::{Value, json};
+
+use super::super::Runtime;
+use super::DeskPosts;
+use super::threads::desk_thread_state;
+use crate::access::{APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, IN_FLIGHT};
+use crate::model::{
+    DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadCall, DeskThreadOpener, DeskThreadSend,
+    DeskThreadState, DeskWaitEnd,
+};
+use crate::workspace_control::Caller;
+
+/// An outside connection running a thread command: its id, its name now,
+/// and the bot a bot connection talks with.
+pub(crate) struct Talker {
+    id: String,
+    name: String,
+    bot: Option<String>,
+}
+
+impl Talker {
+    /// The author its posts and replies carry, its name as it is now.
+    fn author(&self) -> DeskThreadOpener {
+        DeskThreadOpener::Connection {
+            id: self.id.clone(),
+            name: self.name.clone(),
+        }
+    }
+}
+
+impl Runtime {
+    /// The connection `caller` is, when an outside connection runs the
+    /// command; refused with why it ended when it no longer stands.
+    pub(super) fn desk_talker(&self, caller: &str) -> Result<Option<Talker>, String> {
+        let Caller::Access { connection, .. } = Caller::parse(caller) else {
+            return Ok(None);
+        };
+        let (name, bot) = self
+            .access_talker(connection)
+            .ok_or_else(|| self.access_gone(connection).to_owned())?;
+        Ok(Some(Talker {
+            id: connection.to_owned(),
+            name,
+            bot,
+        }))
+    }
+
+    /// The bot a command names (`key`, its id or name), held to a bot
+    /// connection's own: none names every bot for anyone else, and the bot
+    /// connection's own bot for it (B9).
+    pub(super) fn desk_talk_bot(
+        &self,
+        talker: Option<&Talker>,
+        key: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let named = key
+            .map(|key| self.desk_bot_named(key).ok_or("desk_bot_unknown"))
+            .transpose()?;
+        match talker.and_then(|talker| talker.bot.as_ref()) {
+            Some(own) if named.as_ref().is_some_and(|named| named != own) => {
+                Err(BOT_TALK_ONLY.into())
+            }
+            Some(own) => Ok(Some(own.clone())),
+            None => Ok(named),
+        }
+    }
+
+    /// Refuses a bot connection thread `thread` of another bot's room
+    /// (B6-B8): it reads and writes its own bot's threads, the operator's
+    /// among them (D-19, D-26), and no other.
+    pub(super) fn desk_talk_thread(&self, talker: &Talker, thread: u64) -> Result<(), String> {
+        let Some(own) = &talker.bot else {
+            return Ok(());
+        };
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        if self.desk.bots.owner(line.bot.as_deref()) == own {
+            Ok(())
+        } else {
+            Err(BOT_TALK_ONLY.into())
+        }
+    }
+
+    /// The bots a caller may talk with, the default first (B9): a bot
+    /// connection's own alone.
+    pub(super) fn desk_talk_bots(&self, talker: Option<&Talker>) -> Result<Value, String> {
+        let own = talker.and_then(|talker| talker.bot.as_deref());
+        let bots: Vec<Value> = self
+            .desk
+            .bots
+            .list
+            .live()
+            .filter(|bot| own.is_none_or(|own| bot.id == own))
+            .map(|bot| json!({"id": bot.id, "name": bot.name, "agent": bot.agent}))
+            .collect();
+        Ok(json!({"bots": bots}))
+    }
+
+    /// Why a wait on thread `thread`, read through item `after`, ends now
+    /// (D-31, B8, B13), the thread's own reasons and Hide Bot switched off;
+    /// none while it should wait on.
+    pub(super) fn desk_wait_end(&self, thread: u64, after: Option<u64>) -> Option<DeskWaitEnd> {
+        if self.desk_posts() == DeskPosts::Off {
+            return Some(DeskWaitEnd::HideBotOff);
+        }
+        let line = self.desk.threads.line(thread)?;
+        if self.desk.bots.leaving(line.bot.as_deref()) {
+            return Some(DeskWaitEnd::BotDeleted);
+        }
+        let facts = self.desk_thread_facts_of(thread);
+        if facts.approval {
+            return Some(DeskWaitEnd::Approval);
+        }
+        if line.ask.as_ref().is_some_and(|ask| !line.folds(ask.item)) {
+            return Some(DeskWaitEnd::Question);
+        }
+        match desk_thread_state(line, &facts) {
+            DeskThreadState::Stopped => Some(DeskWaitEnd::Stopped),
+            DeskThreadState::Done | DeskThreadState::Working
+                if line
+                    .last_reply
+                    .is_some_and(|reply| after.is_none_or(|after| reply > after)) =>
+            {
+                Some(DeskWaitEnd::Replied)
+            }
+            _ => None,
+        }
+    }
+
+    /// The posts and replies connection `id` has going: waiting in a
+    /// thread's line, or with their turn under way. A thread with either
+    /// keeps its body in memory, so every one is counted.
+    fn desk_in_flight(&self, id: &str) -> usize {
+        let by = |author: &DeskThreadOpener| author.connection() == Some(id);
+        let waiting = self
+            .desk
+            .threads
+            .bodies()
+            .flat_map(|body| &body.queued)
+            .filter(|message| by(&message.author))
+            .count();
+        let running = self
+            .desk
+            .seats
+            .iter()
+            .filter_map(|(_, seat)| seat.turn.as_ref())
+            .filter_map(|turn| Some((turn.thread, turn.message?)))
+            .filter(|(thread, message)| {
+                self.desk.threads.body(*thread).is_some_and(|body| {
+                    body.conversation.items.iter().any(|item| {
+                        matches!(item, DeskItem::User { id, author, .. }
+                            if id == message && by(author))
+                    })
+                })
+            })
+            .count();
+        waiting + running
+    }
+
+    /// `hide bot send|reply` from connection `caller` (B6, B7, B10-B14,
+    /// B17): its post or reply goes as a window's does, with the connection
+    /// as its author; hided's check and commit of its files run through
+    /// here as a window's through `desk_thread_call`. A post or a reply
+    /// sent again with its key answers what the first made.
+    pub(crate) fn desk_thread_talk(
+        &mut self,
+        caller: &str,
+        mut send: DeskThreadSend,
+    ) -> Result<(Value, bool), String> {
+        let talker = self.desk_talker(caller)?.ok_or("invalid_request")?;
+        send.author = talker.author();
+        // A window's own fields are no connection's.
+        if !send.mentions.is_empty()
+            || !send.kept.is_empty()
+            || send.again.is_some()
+            || send.ask.is_some()
+            || send.way.is_some()
+        {
+            return Err("invalid_request".into());
+        }
+        match send.thread {
+            Some(thread) => self.desk_talk_thread(&talker, thread)?,
+            None => {
+                send.bot = Some(
+                    match self.desk_talk_bot(Some(&talker), send.bot.as_deref())? {
+                        Some(bot) => bot,
+                        None => self.desk.bots.live(None).map_err(str::to_owned)?.id.clone(),
+                    },
+                );
+            }
+        }
+        if self.desk_posts() == DeskPosts::Off {
+            return Err(BOT_OFF.into());
+        }
+        let again = self.desk_sent_before(&send).is_some();
+        if !again {
+            if send
+                .thread
+                .is_some_and(|thread| self.desk_thread_facts_of(thread).approval)
+            {
+                return Err(APPROVAL_OPERATOR_ONLY.into());
+            }
+            if self.desk_in_flight(&talker.id) >= DESK_CONNECTION_IN_FLIGHT {
+                return Err(IN_FLIGHT.into());
+            }
+        }
+        let check = send.check;
+        // A connection's post comes from no surface; the call drops this one.
+        let answered = self.desk_thread_call(
+            DeskThreadCall::Send(send),
+            crate::product_analytics::ActiveSurface::Desktop,
+        )?;
+        if !check && !again {
+            self.access_posted(&talker.id);
+        }
+        Ok((answered.0, answered.1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::super::parent::tests::{Bot, ended};
+    use super::super::tests::{claude_options, permission_with, send};
+    use super::super::thread_call::tests::{call, started};
+    use crate::access::{
+        APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, Call, IN_FLIGHT, Mode, key_hash,
+    };
+    use crate::model::{DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadOpener, DeskWaitEnd};
+    use crate::runtime::Runtime;
+    use crate::runtime::access::AccessEvent;
+    use crate::workspace_control::access_caller_id;
+
+    /// A connection named `name` of kind `mode`, approved: the caller id its
+    /// commands run as.
+    fn connect(runtime: &mut Runtime, id: &str, name: &str, mode: Mode) -> String {
+        let (answer, _) = runtime.access_call(Call::Request {
+            name: name.into(),
+            key_sha256: key_hash(&format!("key-of-{id}")),
+            program: None,
+            id: id.into(),
+            mode: Some(mode),
+        });
+        let id = answer.unwrap()["id"].as_str().unwrap().to_owned();
+        assert!(runtime.access_event(AccessEvent::Approve { id: id.clone() }));
+        access_caller_id(&id, None)
+    }
+
+    fn bot_connection(runtime: &mut Runtime, bot: &str) -> String {
+        connect(
+            runtime,
+            "00000000000000b1",
+            "Hermes",
+            Mode::Bot { bot: bot.into() },
+        )
+    }
+
+    fn talk(runtime: &mut Runtime, caller: &str, send: Value) -> Result<Value, String> {
+        let send = serde_json::from_value(send).expect("a send");
+        runtime
+            .desk_thread_talk(caller, send)
+            .map(|(value, _)| value)
+    }
+
+    fn command(runtime: &Runtime, caller: &str, command: Value) -> Result<Value, String> {
+        runtime.desk_thread_command(caller, &serde_json::from_value(command).expect("a command"))
+    }
+
+    fn numbers(listed: &Value) -> Vec<u64> {
+        listed["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["number"].as_u64().unwrap())
+            .collect()
+    }
+
+    fn hermes(id: &str) -> DeskThreadOpener {
+        DeskThreadOpener::Connection {
+            id: id.into(),
+            name: "Hermes".into(),
+        }
+    }
+
+    /// B6-B9, D-19, D-26: a bot connection lists, reads, posts to and
+    /// replies in its own bot's threads, the operator's among them, and is
+    /// refused another bot's with one code; a full connection talks with
+    /// every bot.
+    #[test]
+    fn a_bot_connection_talks_with_its_own_bot_alone_and_a_full_one_with_every_bot() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let made = call(&mut runtime, json!({"bot_create": {"name": "Writer"}})).unwrap();
+        let writer = made["bot"].as_str().unwrap().to_owned();
+        call(&mut runtime, json!({"send": {"text": "operator's"}})).unwrap();
+        call(
+            &mut runtime,
+            json!({"send": {"text": "writer's", "bot": writer}}),
+        )
+        .unwrap();
+        let tool = bot_connection(&mut runtime, "hide");
+
+        let listed = command(&runtime, &tool, json!({"list": {"limit": null}})).unwrap();
+        assert_eq!(numbers(&listed), [1], "its own bot's threads alone");
+        let bots = command(&runtime, &tool, json!({"bots": {}})).unwrap();
+        assert_eq!(bots["bots"].as_array().unwrap().len(), 1);
+        assert_eq!(bots["bots"][0]["id"], "hide");
+        assert!(
+            command(
+                &runtime,
+                &tool,
+                json!({"read": {"thread": 1, "before": null}})
+            )
+            .is_ok()
+        );
+        for refused in [
+            command(
+                &runtime,
+                &tool,
+                json!({"list": {"limit": null, "bot": "Writer"}}),
+            ),
+            command(
+                &runtime,
+                &tool,
+                json!({"read": {"thread": 2, "before": null}}),
+            ),
+            talk(&mut runtime, &tool, json!({"text": "hi", "bot": writer})),
+            talk(&mut runtime, &tool, json!({"text": "hi", "thread": 2})),
+        ] {
+            assert_eq!(refused, Err(BOT_TALK_ONLY.into()));
+        }
+        // The operator's thread of its bot takes its reply (D-26), and its
+        // post opens a thread there, each naming it as their author.
+        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 1})).unwrap();
+        let posted = talk(&mut runtime, &tool, json!({"text": "new"})).unwrap();
+        assert_eq!(posted["thread"], 3);
+        let id = tool.trim_start_matches("access:").to_owned();
+        let line = runtime.desk.threads.line(3).unwrap();
+        assert_eq!(line.opener, hermes(&id));
+        assert_eq!(runtime.desk.bots.owner(line.bot.as_deref()), "hide");
+        let queued = &runtime.desk.threads.body(1).unwrap().queued;
+        let reply = queued
+            .iter()
+            .find(|message| Some(message.id) == replied["item"].as_u64())
+            .expect("the reply waits");
+        assert_eq!(reply.author, hermes(&id));
+        assert_eq!(
+            runtime.access_talker(&id).map(|(name, _)| name),
+            Some("Hermes".into())
+        );
+
+        let full = connect(&mut runtime, "00000000000000f1", "Nightly", Mode::Full);
+        let listed = command(&runtime, &full, json!({"list": {"limit": null}})).unwrap();
+        assert_eq!(numbers(&listed), [3, 2, 1]);
+        assert!(talk(&mut runtime, &full, json!({"text": "hi", "bot": "Writer"})).is_ok());
+    }
+
+    /// B10, D-31: a post or a reply sent again with its key answers what the
+    /// first made and adds nothing; another connection's same key is its
+    /// own.
+    #[test]
+    fn a_post_or_reply_sent_again_with_its_key_lands_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let tool = bot_connection(&mut runtime, "hide");
+        let first = talk(&mut runtime, &tool, json!({"text": "post", "intent": "k1"})).unwrap();
+        let again = talk(&mut runtime, &tool, json!({"text": "post", "intent": "k1"})).unwrap();
+        // The same thread and the same message, by the id it has now: it
+        // left the line for the conversation in between.
+        let thread = first["thread"].as_u64().unwrap();
+        assert_eq!(again["thread"], thread);
+        let head = runtime.desk.threads.body(thread).unwrap().head.item;
+        assert_eq!(again["item"], head);
+        assert!(again["item"].as_u64() >= first["item"].as_u64());
+        let reply = json!({"text": "reply", "thread": thread, "intent": "r1"});
+        let replied = talk(&mut runtime, &tool, reply.clone()).unwrap();
+        assert_eq!(talk(&mut runtime, &tool, reply).unwrap(), replied);
+        // The post took the seat; the reply waits behind it, once.
+        assert_eq!(runtime.desk.threads.body(thread).unwrap().queued.len(), 1);
+        assert_eq!(runtime.desk.threads.lines().count(), 1);
+
+        let other = connect(&mut runtime, "00000000000000f2", "Other", Mode::Full);
+        let theirs = talk(
+            &mut runtime,
+            &other,
+            json!({"text": "post", "intent": "k1"}),
+        )
+        .unwrap();
+        assert_ne!(theirs["thread"], first["thread"]);
+    }
+
+    /// D-30, B17: a connection's posts past its cap are refused, a retry of
+    /// one it made still answers, and one taken back makes room again.
+    #[test]
+    fn a_connections_posts_past_its_cap_are_refused_until_one_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let tool = bot_connection(&mut runtime, "hide");
+        for n in 0..DESK_CONNECTION_IN_FLIGHT {
+            talk(
+                &mut runtime,
+                &tool,
+                json!({"text": format!("post {n}"), "intent": format!("k{n}")}),
+            )
+            .unwrap();
+        }
+        let over = json!({"text": "one more", "intent": "over"});
+        assert_eq!(
+            talk(&mut runtime, &tool, over.clone()),
+            Err(IN_FLIGHT.into())
+        );
+        assert!(
+            talk(
+                &mut runtime,
+                &tool,
+                json!({"text": "post 0", "intent": "k0"})
+            )
+            .is_ok()
+        );
+        // The operator's own posts are not the connection's to count; one
+        // of its posts still waiting for a seat, taken back, is no more.
+        call(&mut runtime, json!({"send": {"text": "operator's"}})).unwrap();
+        assert_eq!(
+            talk(&mut runtime, &tool, over.clone()),
+            Err(IN_FLIGHT.into())
+        );
+        call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();
+        assert!(talk(&mut runtime, &tool, over).is_ok());
+    }
+
+    /// D-28, B12, B13: a connection's reply answers the thread's waiting
+    /// question card, named on it as who answered; while a card waits that
+    /// only the operator answers, its reply is refused and its wait ends.
+    #[test]
+    fn a_reply_answers_a_question_card_and_is_refused_while_an_approval_waits() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let tool = bot_connection(&mut bot.runtime, "hide");
+        let id = tool.trim_start_matches("access:").to_owned();
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let node = bot.runtime.node.as_str().to_owned();
+        let caller = crate::workspace_control::desk_caller_id(bot.grant);
+        bot.runtime
+            .desk_thread_ask_command(&node, &caller, "Merge?", &["Yes".into()], None)
+            .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(
+            bot.runtime.desk_wait_end(1, None),
+            Some(DeskWaitEnd::Question)
+        );
+        talk(&mut bot.runtime, &tool, json!({"text": "Yes", "thread": 1})).unwrap();
+        let answer = bot
+            .items()
+            .into_iter()
+            .find_map(|item| match item {
+                DeskItem::Ask { answer, .. } => answer,
+                _ => None,
+            })
+            .expect("the card is answered");
+        assert_eq!(answer.author, hermes(&id));
+
+        assert!(!bot.sends().is_empty(), "the answer went");
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_settings_set",
+            json!({"permission": "agent"})
+        ));
+        let grant = bot.runtime.desk.test_seat().grant.expect("the seat");
+        bot.runtime
+            .test_seat_report(permission_with(grant, "rm -rf build", claude_options()));
+        assert_eq!(
+            talk(
+                &mut bot.runtime,
+                &tool,
+                json!({"text": "go on", "thread": 1})
+            ),
+            Err(APPROVAL_OPERATOR_ONLY.into())
+        );
+        assert_eq!(
+            bot.runtime.desk_wait_end(1, None),
+            Some(DeskWaitEnd::Approval)
+        );
+    }
+
+    /// D-31: a wait ends on the reply that came after the item it read
+    /// through, and on Hide Bot switched off; a connection's posts are
+    /// refused while it is off.
+    #[test]
+    fn a_wait_ends_on_a_newer_reply_and_on_hide_bot_switched_off() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let tool = bot_connection(&mut bot.runtime, "hide");
+        bot.runtime.desk.threads.line_mut(1).unwrap().last_reply = Some(40);
+        let last = Some(40);
+        assert_eq!(
+            bot.runtime.desk_wait_end(1, None),
+            Some(DeskWaitEnd::Replied)
+        );
+        assert_eq!(bot.runtime.desk_wait_end(1, last), None, "nothing newer");
+        let waiting = command(
+            &bot.runtime,
+            &tool,
+            json!({"read": {"thread": 1, "before": null, "after": last, "wait": true}}),
+        )
+        .unwrap();
+        assert_eq!(waiting, json!({"waiting": true}));
+
+        super::super::tests::event(
+            &mut bot.runtime,
+            "desk_settings_set",
+            json!({"enabled": false}),
+        );
+        assert_eq!(
+            bot.runtime.desk_wait_end(1, last),
+            Some(DeskWaitEnd::HideBotOff)
+        );
+        assert_eq!(
+            talk(&mut bot.runtime, &tool, json!({"text": "hi", "thread": 1})),
+            Err(BOT_OFF.into())
+        );
+    }
+}

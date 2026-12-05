@@ -4855,10 +4855,12 @@
         ],
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
+            "bot_approval_operator_only": "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered",
             "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
             "bot_from_pane": "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes",
+            "bot_in_flight": "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
             "bot_key_unreadable": "This tool's key file cannot be read; run hide bot request --name <name> (--bot <id|name> | --full), which replaces it and asks the operator again",
@@ -12977,7 +12979,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:9e9ca27174359705c54d21e0412e945dd62696e796712cabf5959bd14691d403",
+    "digest": "sha256:e7e9247358a55539474c51dcf92f8645dbc14917118fe3a42e49c585a74b4fc5",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -13119,6 +13121,7 @@
         },
         "codes": {
             "access_ambiguous": "bot_ambiguous",
+            "access_approval_operator_only": "bot_approval_operator_only",
             "access_bot_deleted": "bot_deleted",
             "access_bot_off": "bot_off",
             "access_bot_talk_only": "bot_talk_only",
@@ -13126,6 +13129,7 @@
             "access_code_invalid": "bot_code_invalid",
             "access_core_only": "bot_core_only",
             "access_from_pane": "bot_from_pane",
+            "access_in_flight": "bot_in_flight",
             "access_join_pending": "bot_join_pending",
             "access_key_exists": "bot_key_exists",
             "access_key_unreadable": "bot_key_unreadable",

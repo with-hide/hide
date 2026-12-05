@@ -20,6 +20,7 @@
 mod ask;
 mod bot_files;
 pub(super) mod bots;
+mod connections;
 mod glance;
 pub(super) mod jobs;
 mod lists;
@@ -640,7 +641,12 @@ impl DeskEvent {
 pub(super) struct Answering {
     pub ask: Option<u64>,
     pub way: Option<crate::model::DeskAnswerWay>,
-    pub surface: crate::product_analytics::ActiveSurface,
+    /// Where the operator replied from; none for an outside connection.
+    pub surface: Option<crate::product_analytics::ActiveSurface>,
+    /// Who wrote the reply (PRD external-connections D-29).
+    pub author: crate::model::DeskThreadOpener,
+    /// Its author's retry key (B10).
+    pub intent: Option<String>,
 }
 
 impl Runtime {
@@ -1265,7 +1271,10 @@ impl Runtime {
         mentions: Vec<DeskMention>,
         files: Vec<DeskAttachment>,
         intent: Option<String>,
-        surface: crate::product_analytics::ActiveSurface,
+        (opener, surface): (
+            crate::model::DeskThreadOpener,
+            Option<crate::product_analytics::ActiveSurface>,
+        ),
     ) -> Result<u64, &'static str> {
         let bot = self.desk.bots.live(bot)?.id.clone();
         let selection = self.desk_selection(&bot).clone();
@@ -1276,9 +1285,9 @@ impl Runtime {
             files,
             intent,
             selection,
-            opener: crate::model::DeskThreadOpener::Operator,
+            opener,
             to_agent: None,
-            surface: Some(surface),
+            surface,
         })?;
         // The box's pick was for this post alone: the next one starts from
         // the bot's own agent, model and effort again (D-10, B8).
@@ -1303,7 +1312,7 @@ impl Runtime {
         if self.desk_posts() != DeskPosts::On {
             return Err("desk_off");
         }
-        if let Some(made) = self.desk.threads.by_intent(&post.intent) {
+        if let Some(made) = self.desk.threads.by_intent(&post.intent, None) {
             return Ok(made);
         }
         let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
@@ -1371,7 +1380,7 @@ impl Runtime {
     /// The thread a post keyed `intent` opened and the bot whose room it is
     /// in, when one did.
     pub(in crate::runtime) fn desk_posted(&self, intent: &str) -> Option<(u64, String)> {
-        let number = self.desk.threads.by_intent(intent)?;
+        let number = self.desk.threads.by_intent(intent, None)?;
         let line = self.desk.threads.line(number)?;
         Some((number, self.desk.bots.owner(line.bot.as_deref()).to_owned()))
     }
@@ -1511,6 +1520,8 @@ impl Runtime {
             once: false,
             to_agent,
             author: opener,
+            // A post's key is its thread's line's (`ThreadLine::intent`).
+            intent: None,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
@@ -1531,9 +1542,14 @@ impl Runtime {
         files: Vec<DeskAttachment>,
         again: Option<u64>,
         answering: Answering,
-        author: crate::model::DeskThreadOpener,
-    ) -> Result<(), &'static str> {
-        let Answering { ask, way, surface } = answering;
+    ) -> Result<u64, &'static str> {
+        let Answering {
+            ask,
+            way,
+            surface,
+            author,
+            intent,
+        } = answering;
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
@@ -1597,9 +1613,10 @@ impl Runtime {
                 mentions,
                 attachments: files,
                 author,
+                intent,
             });
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
-            return Ok(());
+            return Ok(id);
         }
         // It waits in its thread's line; `desk_dispatch`, the one place a
         // turn starts, sends it as soon as nothing stands before it.
@@ -1621,9 +1638,10 @@ impl Runtime {
             once,
             to_agent,
             author,
+            intent,
         });
         self.desk.threads.changed(thread);
-        Ok(())
+        Ok(id)
     }
 
     fn desk_turn_tag(&self, seat: usize) -> Option<u64> {
@@ -1705,6 +1723,7 @@ impl Runtime {
             mentions,
             attachments,
             author,
+            intent,
             ..
         }) = body
             .conversation
@@ -1732,6 +1751,7 @@ impl Runtime {
                 once,
                 to_agent,
                 author,
+                intent,
             },
         );
     }
@@ -1987,6 +2007,7 @@ impl Runtime {
                 mentions: message.mentions,
                 attachments,
                 author: message.author,
+                intent: message.intent,
             });
             id
         });
@@ -6841,6 +6862,7 @@ mod tests {
                 once: false,
                 to_agent: None,
                 author: Default::default(),
+                intent: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

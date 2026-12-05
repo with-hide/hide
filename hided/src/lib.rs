@@ -28,6 +28,7 @@ pub mod core_update;
 pub mod delivery_cli;
 pub mod demand;
 pub mod desk_host;
+mod desk_talk;
 mod desk_thread_call;
 pub mod desktop_notices;
 pub mod device_cli;
@@ -775,6 +776,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         index: Arc::clone(&index),
         attachments: Arc::clone(&attachments),
         desk_calls: Arc::default(),
+        desk_waits: Arc::default(),
         opener,
         token: Arc::new(token.clone()),
         pane_capabilities: Arc::clone(&pane_capabilities),
