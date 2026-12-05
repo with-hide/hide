@@ -1774,9 +1774,9 @@ fn a_session_record_lists_the_outputs_its_session_tree_opened() {
         )
     );
 
-    // The operator's ✕ takes an agent's View off the desk only: its pane
-    // still lists it, and so does the record (B11). The agent's own close
-    // ends it.
+    // The operator's ✕ on an agent's View ends it, as the agent's own close
+    // does: it leaves its pane's list and the record (operator decision
+    // 2026-12-05).
     let a = display_id(&runtime, &directory, "a.md");
     view_act(
         &mut runtime,
@@ -1785,24 +1785,15 @@ fn a_session_record_lists_the_outputs_its_session_tree_opened() {
     );
     runtime.sync_workspace_view();
     assert_eq!(
-        listed(&runtime).0.len(),
-        2,
-        "off the desk, still the record's"
-    );
-    control(
-        &mut runtime,
-        "w-order:t1:p",
-        Action::Close {
-            view_id: a,
-            expected_browser_area: None,
-        },
-        "agent-close",
-    );
-    runtime.sync_workspace_view();
-    assert_eq!(
         listed(&runtime).0,
         [("b.md".into(), "native-child".into(), vec!["b.md".into()])],
         "a closed View leaves the record"
+    );
+    assert!(
+        shelf(&runtime, &directory)
+            .iter()
+            .all(|name| name != "a.md"),
+        "nor waits on no desk"
     );
 
     // Pressing the child's output inside the record opens it on the same
@@ -2318,6 +2309,35 @@ fn focus_mode_brings_every_view_its_pane_owns_onto_the_desk() {
     assert_eq!(shelf(&runtime, &directory), ["d.md"], "another agent's");
     assert!(unseen(&runtime, &directory, "a.md"));
     assert!(unseen(&runtime, &directory, "c.md"));
+}
+
+/// An agent's View the operator closed with its `✕` is gone: leaving focus
+/// mode and entering it again does not bring it back from the pane's list
+/// (operator decision 2026-12-05).
+#[test]
+fn a_view_closed_in_focus_mode_stays_closed_when_the_mode_comes_back() {
+    let (mut runtime, _checkout, directory) = setup("pair-closed-stays");
+    let pane = "w-order:t2:p";
+    control_file(&mut runtime, pane, &directory, "a.md", "own-a");
+    control_file(&mut runtime, pane, &directory, "b.md", "own-b");
+    pair_event(&mut runtime, Some(pane));
+    let mut held = desk(&runtime, &directory, TABS[1]);
+    held.sort();
+    assert_eq!(held, ["a.md", "b.md"]);
+
+    let a = display_id(&runtime, &directory, "a.md");
+    view_act(
+        &mut runtime,
+        &directory,
+        serde_json::json!({"action": "close", "display_id": a}),
+    );
+    pair_event(&mut runtime, None);
+    pair_event(&mut runtime, Some(pane));
+    runtime.sync_workspace_view();
+
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    assert_eq!(desk(&runtime, &directory, TABS[1]), ["b.md"]);
+    assert!(shelf(&runtime, &directory).is_empty(), "not in its list");
 }
 
 /// The pane's other Views fill only the room the desk has, newest first:
