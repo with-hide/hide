@@ -2813,12 +2813,7 @@ pub const COMMANDS: &[Spec] = &[
                 values: 1,
                 required: false,
                 requires: &[],
-                conflicts: &[
-                    "--no-bot",
-                    "--no-repo",
-                    "--worktree",
-                    "--no-worktree",
-                ],
+                conflicts: &["--no-bot", "--no-repo", "--worktree", "--no-worktree"],
                 repeats: None,
             },
             Opt {

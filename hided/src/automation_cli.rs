@@ -1321,14 +1321,12 @@ mod tests {
             call_json(&request(&profiled)).unwrap()["bot"]["agent"],
             json!({"agent": "claude", "profile": "work", "model": null, "effort": null})
         );
-        for (extra, why) in [(
-            &["--repo", "/p", "--worktree"][..],
-            "--worktree is an agent run's",
-        )] {
-            let mut words_ = base.to_vec();
-            words_.extend(extra);
-            assert!(parse(&words(&words_)).is_err(), "{why}");
-        }
+        let mut worktree = base.to_vec();
+        worktree.extend(["--repo", "/p", "--worktree"]);
+        assert!(
+            parse(&words(&worktree)).is_err(),
+            "--worktree is an agent run's"
+        );
         assert_eq!(
             call_json(&request(&["edit", "a", "--no-bot", "--kind", "claude"])).unwrap()["bot"],
             Value::Null
