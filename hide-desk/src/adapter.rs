@@ -149,6 +149,15 @@ impl AdapterId {
             _ => None,
         }
     }
+
+    /// Whether the agent tells how full its context is in a prompt's
+    /// answer ([`crate::context::Usage::of_answer`]) rather than in ACP's
+    /// `usage_update`: Grok sends no `usage_update` (grok 1.0.104,
+    /// 2026-12-05). Every other agent's answer is not read for it, since
+    /// what it carries there (Claude Code's `usage`) sums the turn's calls.
+    pub fn context_in_reply(self) -> bool {
+        matches!(self.0, AgentId::Grok)
+    }
 }
 
 /// A `session_info_update` field that says the running turn failed: the

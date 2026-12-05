@@ -196,6 +196,25 @@ impl Runtime {
             .collect()
     }
 
+    /// The sessions the threads started themselves, each with the spawn the
+    /// thread made for it: one under the thread, and one it handed off, a
+    /// mission's Conductor (mission-132, final.html ⑤). Each goes into its
+    /// thread's tab by who started it (ADR 0066, A thread's tab), whoever
+    /// owns it now: a Conductor stays the operator's (D-39). None while Hide
+    /// Bot is off or of a thread that left, as `bot_work_kept` reads them.
+    pub(in crate::runtime) fn bot_starts(&self) -> Vec<&BotWork> {
+        if !self.desk.stored.settings.enabled {
+            return Vec::new();
+        }
+        let started = &self.hide_started;
+        started
+            .bot_work
+            .iter()
+            .chain(&started.bot_handoffs)
+            .filter(|work| work.intent.is_some() && self.desk.threads.line(work.thread).is_some())
+            .collect()
+    }
+
     /// Whether thread `thread` is there to hear of a session it started that
     /// ended (`runtime::child_ends`): Hide Bot is on and the thread did not
     /// leave, the same two of `bot_work_kept`'s rules an ended registration

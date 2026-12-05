@@ -228,7 +228,7 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
         {/* Settings opens over the practice as over Hide; what it sends goes to the world, which answers only what its chapter needs. */}
         <SettingsGate actions={actions} />
         <PairingDialogs actions={actions} />
-        <BotWindows />
+        <BotWindows actions={actions} />
         <CycleOverlay />
         <ConfirmClose actions={actions} />
         {/* A chapter about answering from the phone holds the phone beside the screen; its presses go to the world. */}

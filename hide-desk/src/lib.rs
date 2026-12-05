@@ -6,6 +6,7 @@
 pub mod adapter;
 mod answer;
 pub mod commands;
+pub mod context;
 mod escapes;
 pub mod host;
 pub mod install;

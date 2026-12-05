@@ -374,6 +374,9 @@ type UiStore = {
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
+  /** The new bot's window over the screen in front (the sidebar's `+`, mission-132). */
+  botCreate: boolean;
+  setBotCreate: (open: boolean) => void;
   /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
   deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
   setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
@@ -678,6 +681,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   deskLastBox: null,
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
+  botCreate: false,
+  setBotCreate: (botCreate) => set({ botCreate }),
   deskThreadDrafts: {},
   deskQuotes: {},
   setDeskQuote: (thread, quote) => set((state) => {

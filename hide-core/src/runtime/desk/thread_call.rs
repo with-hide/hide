@@ -572,6 +572,7 @@ impl Runtime {
             records,
             gone_threads: gone_threads.into_iter().collect(),
             question: self.desk_thread_question(line, &facts),
+            context: self.desk.threads.context(thread).map(Into::into),
         })
     }
 
@@ -1906,6 +1907,76 @@ pub(super) mod tests {
                 assert_eq!(page["items"][0]["text"], want, "thread {thread}");
                 assert_eq!(page["row"]["state"], "done");
             }
+        }
+
+        /// What a seat's agent tells of its session's context reaches its
+        /// own thread's reply box: the live turn carries it while the turn
+        /// runs and the page after, each report replacing the one before;
+        /// the other thread shows none, a seat answers for no process but
+        /// its own, and a session that could not be resumed starts with none.
+        #[test]
+        fn a_seat_s_context_usage_reaches_only_its_own_thread() {
+            use crate::model::DeskContextUsage;
+            use hide_desk::context::Usage;
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            let (a, a_seat, a_grant, a_tag) = seats[0];
+            let (b, b_seat, _, b_tag) = seats[1];
+            let usage = |grant, thread, used| SeatReport::Usage {
+                grant,
+                thread,
+                usage: Usage {
+                    used,
+                    size: 1_000_000,
+                },
+            };
+            let live = |runtime: &Runtime, thread: u64| {
+                let live = runtime.snapshot.desk_live.as_ref()?;
+                live.threads.get(&thread)?.context
+            };
+
+            report(&mut runtime, a_seat, usage(a_grant, a, 45_000));
+            report(&mut runtime, a_seat, usage(a_grant, a, 52_000));
+            let told = DeskContextUsage {
+                used: 52_000,
+                size: 1_000_000,
+            };
+            assert_eq!(live(&runtime, a), Some(told), "the newest report");
+            assert_eq!(live(&runtime, b), None);
+            report(&mut runtime, b_seat, usage(a_grant, b, 9));
+            assert_eq!(live(&runtime, b), None, "b's seat runs another process");
+
+            done(&mut runtime, a_seat, a_tag);
+            done(&mut runtime, b_seat, b_tag);
+            assert_eq!(
+                page(&mut runtime, a)["context"],
+                json!({"used": 52_000, "size": 1_000_000})
+            );
+            assert_eq!(page(&mut runtime, b).get("context"), None);
+            // Told once the turn ended, it moves the row, so a window holding
+            // the thread reads its page again.
+            let rev = row(&runtime, a)["rev"].as_u64().unwrap();
+            report(&mut runtime, a_seat, usage(a_grant, a, 60_000));
+            assert!(row(&runtime, a)["rev"].as_u64().unwrap() > rev);
+            assert_eq!(page(&mut runtime, a)["context"]["used"], 60_000);
+
+            reply(&mut runtime, a, "again");
+            let (seat, send) = sends(&received).pop().expect("a's reply went");
+            assert_eq!(seat, a_seat);
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Opened {
+                    tag: send.tag,
+                    adapter: AdapterId::CLAUDE,
+                    session_id: "claude-new-session".into(),
+                    resume_failed: true,
+                    choices: hide_desk::session::Choices::default(),
+                    grant: a_grant + 100,
+                },
+            );
+            assert_eq!(page(&mut runtime, a).get("context"), None);
         }
 
         /// B25, B26: past the cap a post waits its place in the seat line

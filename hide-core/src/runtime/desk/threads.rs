@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use hide_desk::context::Usage;
 use serde_json::json;
 
 use super::super::Runtime;
@@ -110,6 +111,10 @@ pub(super) struct Threads {
     /// Desk's cards read them; in memory only, and only threads whose
     /// sessions ask, hold a place or were cancelled.
     spawned: BTreeMap<u64, SpawnedFacts>,
+    /// How full each thread's session context is, as its agent last told
+    /// it; in memory only, so after a restart a thread shows none until its
+    /// agent tells it again.
+    context: HashMap<u64, Usage>,
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
@@ -173,6 +178,7 @@ impl Default for Threads {
             next_rev: 0,
             sweep_rev: 0,
             spawned: BTreeMap::new(),
+            context: HashMap::new(),
             over_cap: false,
             after_index: crate::latest_file::AfterWrites::default(),
             #[cfg(test)]
@@ -583,11 +589,37 @@ impl Threads {
             .map(|line| line.number)
     }
 
+    /// What only memory held of thread `number`, which left.
+    fn forget(&mut self, number: u64) {
+        self.revs.remove(&number);
+        self.spawned.remove(&number);
+        self.context.remove(&number);
+    }
+
+    /// How full thread `number`'s session context is, as its agent last
+    /// told it.
+    pub(super) fn context(&self, number: u64) -> Option<Usage> {
+        self.context.get(&number).copied()
+    }
+
+    /// Thread `number`'s agent told how full its context is now, or its
+    /// session was replaced and nothing is known (`None`); whether that
+    /// moved anything. A thread that left takes none.
+    pub(super) fn set_context(&mut self, number: u64, usage: Option<Usage>) -> bool {
+        if !self.lines.contains_key(&number) {
+            return false;
+        }
+        let before = match usage {
+            Some(usage) => self.context.insert(number, usage),
+            None => self.context.remove(&number),
+        };
+        before != usage
+    }
+
     /// Thread `number` leaves: its index line first, then its file.
     pub(super) fn remove(&mut self, number: u64) -> Option<ThreadBody> {
         self.lines.remove(&number)?;
-        self.spawned.remove(&number);
-        self.revs.remove(&number);
+        self.forget(number);
         let body = self.bodies.remove(&number);
         self.save_index();
         if let Some(store) = &self.store {
@@ -612,8 +644,7 @@ impl Threads {
         for number in numbers {
             if self.lines.remove(number).is_some() {
                 self.bodies.remove(number);
-                self.revs.remove(number);
-                self.spawned.remove(number);
+                self.forget(*number);
                 gone = true;
             }
         }
@@ -687,8 +718,7 @@ impl Threads {
         for number in &gone {
             self.lines.remove(number);
             self.bodies.remove(number);
-            self.revs.remove(number);
-            self.spawned.remove(number);
+            self.forget(*number);
         }
         self.save_index();
         if let Some(store) = &self.store {

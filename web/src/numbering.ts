@@ -8,19 +8,21 @@ import { deviceScope } from "./agentScope";
 // list, its task rows (PRD sidebar-task-lens). A tenth item has no number,
 // and a number with nothing at it selects nothing.
 
-import { asksOperator, type TreeRow } from "./agentRow";
+import { asksOperator } from "./agentRow";
 import { frontDeviceId } from "./devices";
-import { deviceListedAgents } from "./navigation";
+import { deviceListedAgents, elsewhereNeedsYou } from "./navigation";
 import { agentsByPane, allAgents as everyPaneAgent } from "./paneAgents";
 import { projectRows, activeCheckouts, inactiveCheckouts, folderCheckout, projectExpanded } from "./projects";
 import { checkoutAgentRows } from "./projectBoard";
-import { sidebarNamedGroups, sidebarTabGroups } from "./sidebarTabs";
+import { drawnCollection, drawnSegments, sidebarNamedGroups, sidebarTabGroups } from "./sidebarTabs";
 import { groupFoldKey, useGroupFolds } from "./groupTabs";
 import { contextWorkspaces, contextAgents } from "./remote";
 import { areasOf, findArea } from "./areaLayout";
 import type { AgentLayout } from "./agentLayout";
 import { DIGITS, type Digit } from "./shortcuts";
-import { listedCatalog, type AgentRow, type Checkout, type SnapshotRest } from "./snapshot";
+import { listedCatalog, type AgentRow, type AutomationsSection, type Checkout, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
+import { ownAskRowId, standOwnAsks } from "./ownAsks";
+import { frontOwnAsks } from "./useSidebarAsks";
 import { drawnTasks, taskList, taskSections } from "./taskList";
 import { frontTool, toolProjectChoice, toolSidebarProjects, toolTaskList } from "./toolCells";
 import { boardProjects } from "./navigation";
@@ -28,8 +30,11 @@ import type { ToolCell } from "./agentScope";
 import type { Screen } from "./ui";
 
 /** The page-local folds the two lists' drawn orders depend on (`ui.ts`). */
-/** What the drawn lists depend on beyond the snapshot: the page's open folds and the tool's cell it shows, if any. */
-export type SidebarFolds = { raisedOpen: readonly string[]; taskFoldsOpen: readonly string[]; screen?: Screen | null };
+/** What the drawn lists depend on beyond the snapshot: the page's open folds, its folded raised sections and the tool's cell it shows, if any. */
+export type SidebarFolds = { raisedOpen: readonly string[]; raisedFolded?: readonly string[]; taskFoldsOpen: readonly string[]; screen?: Screen | null };
+
+/** The stores the 프로젝트 list draws from: the snapshot, the agents, and the lists its own lines come from (`frontOwnAsks`). */
+export type NumberedState = { rest: SnapshotRest | null; agents: AgentRow[]; automations?: AutomationsSection | null; deskThreads?: DeskThreadsSection | null };
 
 /** The pane id at each number, the first nine of `panes` in their order, a pane counted once. */
 export function numberedPanes(panes: readonly string[]): Map<Digit, string> {
@@ -53,11 +58,6 @@ export function numberedTabs(layout: AgentLayout): Map<Digit, string> {
   return numbered;
 }
 
-/** The pane id at each number of the Agents list's drawn rows, in number order. */
-export function numberedAgents(rows: readonly TreeRow[]): Map<Digit, string> {
-  return numberedPanes(rows.map((row) => row.agent.pane_id));
-}
-
 /** The number an item holds, by its id, or null past the ninth. */
 export function numberOf(numbered: Map<Digit, string>, id: string): Digit | null {
   for (const [digit, held] of numbered) if (held === id) return digit;
@@ -65,23 +65,35 @@ export function numberOf(numbered: Map<Digit, string>, id: string): Digit | null
 }
 
 /**
- * The Agents list's rows in draw order, the list ⌥n numbers whichever list is on screen (B2): the front device's,
- * or in a tool's cell the tool's projects, which raise nothing (operator decision 2026-11-15).
+ * The 프로젝트 list's numbered lines in draw order, the list ⌥n numbers whichever list is on screen (B2): the front
+ * device's, or in a tool's cell the tool's projects, which raise nothing (operator decision 2026-11-15). A line is a
+ * session's root row, named by its pane, or in a raised section a mission's, an automation's or a Hide Bot thread's own
+ * line, named by `ownAskRowId`, each where the section draws it (`standOwnAsks`); a folded section numbers nothing.
  */
-function sidebarAgentOrder(state: { rest: SnapshotRest | null; agents: AgentRow[] }, raisedOpen: readonly string[], groupClosed: ReadonlySet<string>, tool: ToolCell | null): { row: TreeRow; place: string | null }[] {
+function sidebarLineOrder(state: NumberedState, folds: Pick<SidebarFolds, "raisedOpen" | "raisedFolded">, groupClosed: ReadonlySet<string>, tool: ToolCell | null): { id: string; place: string | null }[] {
   const { rest } = state;
-  const scope = deviceScope(rest, frontDeviceId(rest));
+  const front = frontDeviceId(rest);
+  const scope = deviceScope(rest, front);
   const agents = tool ? everyPaneAgent(state.agents, rest?.status?.remote) : contextAgents(rest, state.agents);
   const workspaces = tool ? toolSidebarProjects(boardProjects(rest, state.agents), tool).map((project) => project.workspace) : contextWorkspaces(rest);
-  const listed = deviceListedAgents(rest?.status?.remote, rest?.navigator?.devices, state.agents, frontDeviceId(rest));
-  const projects = tool ? projectRows(workspaces, {}, [], null) : projectRows(workspaces, rest?.navigator ?? {}, listed, scope, raisedOpen);
-  const rows: { row: TreeRow; place: string | null }[] = [];
-  const append = (agent: AgentRow, place: string | null = null) => rows.push({ row: { agent, device: null, depth: 0, descendants: (agent.lineage_child_pane_ids ?? []).length }, place });
-  for (const row of projects) if (row.kind === "raised") for (const item of [...row.agents, ...(row.expanded ? row.more : [])]) append(item.agent);
+  const listed = deviceListedAgents(rest?.status?.remote, rest?.navigator?.devices, state.agents, front);
+  const asks = tool ? [] : frontOwnAsks({ rest, automations: state.automations ?? null, deskThreads: state.deskThreads ?? null }, front);
+  const projects = tool ? projectRows(workspaces, {}, [], null) : projectRows(workspaces, rest?.navigator ?? {}, listed, scope, folds.raisedOpen, asks, elsewhereNeedsYou(rest, state.agents, front));
+  const rows: { id: string; place: string | null }[] = [];
+  const append = (agent: AgentRow, place: string | null = null) => rows.push({ id: agent.pane_id, place });
+  for (const row of projects) {
+    if (row.kind !== "raised" || folds.raisedFolded?.includes(row.group)) continue;
+    for (const line of standOwnAsks(row.agents, row.asks, front, (item) => item.deviceId ?? front, (item) => item.agent.state.request_since)) {
+      if ("row" in line) append(line.row.agent);
+      else rows.push({ id: ownAskRowId(line.own), place: null });
+    }
+    if (row.expanded) for (const item of row.more) append(item.agent);
+  }
   const collapsed = rest?.ui_state?.session_collapsed_checkout_ids ?? [];
   const checkout = (workspace: import("./snapshot").Workspace, value: Checkout) => {
     const grouped = sidebarTabGroups(value, workspace.device_id, checkoutAgentRows(workspace, everyPaneAgent(state.agents, rest?.status?.remote), "sidebar").get(value.id) ?? [], agents);
-    const ordered = value.agent_groups && !collapsed.includes(value.id) ? sidebarNamedGroups(value, grouped).filter(({ group }) => !groupClosed.has(groupFoldKey(workspace.device_id, value.id, group.id))).flatMap(({ segments }) => segments) : grouped;
+    // A group's segments as the tree draws them after its folds: a folded thread tab's sessions and the sleeping threads' fold take none (`drawnCollection`).
+    const ordered = value.agent_groups && !collapsed.includes(value.id) ? sidebarNamedGroups(value, grouped).filter(({ group }) => !groupClosed.has(groupFoldKey(workspace.device_id, value.id, group.id))).flatMap((collection) => drawnSegments(drawnCollection(value, workspace.device_id, collection, groupClosed))) : grouped;
     for (const row of ordered.flatMap((group) => group.rows)) {
       // Digits number the roots; an opened root's children and grandchildren take none.
       if (row.depth === 0 && (!collapsed.includes(value.id) || asksOperator(row.agent))) append(row.agent, value.id);
@@ -107,18 +119,18 @@ function sidebarAgentOrder(state: { rest: SnapshotRest | null; agents: AgentRow[
   return rows;
 }
 
-/** Sidebar order is the actual drawn order, including each open fold. */
-export function agentListOrder(state: { rest: SnapshotRest | null; agents: AgentRow[] }, raisedOpen: readonly string[] = [], groupClosed: ReadonlySet<string> = useGroupFolds.getState().closed, tool: ToolCell | null = null): TreeRow[] {
-  return sidebarAgentOrder(state, raisedOpen, groupClosed, tool).map(({ row }) => row);
+/** Sidebar order is the actual drawn order, including each open fold: each numbered line's id, a pane or an own line's. */
+export function agentListOrder(state: NumberedState, folds: Pick<SidebarFolds, "raisedOpen" | "raisedFolded"> = { raisedOpen: [] }, groupClosed: ReadonlySet<string> = useGroupFolds.getState().closed, tool: ToolCell | null = null): string[] {
+  return sidebarLineOrder(state, folds, groupClosed, tool).map(({ id }) => id);
 }
 
-/** A physical pane gets a keycap only at its first visible appearance. */
-export function sidebarAgentNumbers(state: { rest: SnapshotRest | null; agents: AgentRow[] }, raisedOpen: readonly string[], groupClosed: ReadonlySet<string> = useGroupFolds.getState().closed, tool: ToolCell | null = null) {
-  const entries = sidebarAgentOrder(state, raisedOpen, groupClosed, tool);
-  const numbers = numberedAgents(entries.map(({ row }) => row));
+/** A line gets a keycap only at its first visible appearance: a pane raised in 내 차례 keeps it there, not in its checkout too. */
+export function sidebarAgentNumbers(state: NumberedState, folds: Pick<SidebarFolds, "raisedOpen" | "raisedFolded">, groupClosed: ReadonlySet<string> = useGroupFolds.getState().closed, tool: ToolCell | null = null) {
+  const entries = sidebarLineOrder(state, folds, groupClosed, tool);
+  const numbers = numberedPanes(entries.map(({ id }) => id));
   const first = new Map<string, string | null>();
-  for (const { row, place } of entries) if (!first.has(row.agent.pane_id)) first.set(row.agent.pane_id, place);
-  return (pane: string, place: string | null) => first.has(pane) && first.get(pane) === place ? numberOf(numbers, pane) : null;
+  for (const { id, place } of entries) if (!first.has(id)) first.set(id, place);
+  return (id: string, place: string | null) => first.has(id) && first.get(id) === place ? numberOf(numbers, id) : null;
 }
 
 /** Which sidebar list ⌥n counts: the one the `프로젝트 | 태스크` switch shows, whether or not the sidebar is open. */
@@ -142,17 +154,17 @@ export function taskListOrder(state: { rest: SnapshotRest | null; agents: AgentR
  * The pane at each ⌥n now: the 태스크 list's rows while the switch shows that list, else the 프로젝트 list's roots;
  * a tool's cell in front numbers its own lists the same way (PRD hide-external-control B40; operator decision 2026-11-15).
  */
-export function sidebarNumbers(state: { rest: SnapshotRest | null; agents: AgentRow[] }, folds: SidebarFolds): Map<Digit, string> {
+export function sidebarNumbers(state: NumberedState, folds: SidebarFolds): Map<Digit, string> {
   const tool = frontTool(state.rest, folds.screen ?? null);
   if (tool && numberedList(state.rest) === "tasks") {
     const view = state.rest?.ui_state?.task_view ?? "status";
     const list = toolTaskList(state.rest, tool, agentsByPane(everyPaneAgent(state.agents, state.rest?.status?.remote)), (id) => id, view, toolProjectChoice(state.rest, tool));
     return numberedPanes(drawnTasks(taskSections(list, view, new Set(folds.taskFoldsOpen))).map(({ agent }) => agent.pane_id));
   }
-  return numberedList(state.rest) === "tasks" ? numberedPanes(taskListOrder(state, folds.taskFoldsOpen)) : numberedAgents(agentListOrder(state, folds.raisedOpen, undefined, tool));
+  return numberedList(state.rest) === "tasks" ? numberedPanes(taskListOrder(state, folds.taskFoldsOpen)) : numberedPanes(agentListOrder(state, folds, undefined, tool));
 }
 
 /** The number ⌥n selects an agent by now, or null past the ninth row. */
-export function agentNumber(state: { rest: SnapshotRest | null; agents: AgentRow[] }, paneId: string, folds: SidebarFolds = { raisedOpen: [], taskFoldsOpen: [] }): Digit | null {
+export function agentNumber(state: NumberedState, paneId: string, folds: SidebarFolds = { raisedOpen: [], taskFoldsOpen: [] }): Digit | null {
   return numberOf(sidebarNumbers(state, folds), paneId);
 }

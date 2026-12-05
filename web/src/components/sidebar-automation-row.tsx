@@ -9,7 +9,9 @@ import { frontDeviceId, tileDevices } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, frontLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, frontLooks, pressOwnAsk, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import type { Digit } from "../shortcuts";
+import { Keycap } from "./ui/keycap";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
@@ -89,7 +91,7 @@ function useRowDevice(deviceId: string): string | null {
  * 태스크 list's 내 차례 both draw it.
  */
 /** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
-export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }: { ask: AutomationAsk; inset: string; actions: Actions; motionKey?: string } & Record<`data-${string}`, string>) {
+export function SidebarAutomationRow({ ask, inset, actions, motionKey, number = null, ...data }: { ask: AutomationAsk; inset: string; actions: Actions; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const device = useRowDevice(ask.device_id);
   const reason = pauseReasonText(ask.reason, t);
@@ -104,7 +106,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
           data-automation-ask-open={ask.automation.id}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openAutomation(ask.automation.id)}
+          onClick={() => pressOwnAsk(actions, { kind: "automation", ask })}
         />
       </Hint>
       <SessionRowBody
@@ -123,6 +125,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
       >
         <AutomationAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
   );
 }
@@ -138,7 +141,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
  * the repeat arrow as the automation runs, its line in a resting row's grey,
  * and its time since the run ended.
  */
-export function SidebarAutomationLookRow({ look, rest = false, inset, actions, motionKey, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions; motionKey?: string } & Record<`data-${string}`, string>) {
+export function SidebarAutomationLookRow({ look, rest = false, inset, actions, motionKey, number = null, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const device = useRowDevice(look.device_id);
   const once = isOnce(look.automation);
@@ -155,7 +158,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
           data-automation-look-open={look.automation.id}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openAutomation(look.automation.id, look.run?.number ?? look.automation.look_run ?? null)}
+          onClick={() => pressOwnAsk(actions, { kind: rest ? "automation_rest" : "automation_look", ask: look })}
         />
       </Hint>
       <SessionRowBody
@@ -176,6 +179,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
           {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
         </>}
       />
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
   );
 }
