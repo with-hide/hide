@@ -56,12 +56,35 @@ fn row(copy: &SettingsCopy, item: Item) -> (bool, Option<Outcome>) {
     (row.same, row.outcome)
 }
 
+/// The copy once a worker left it as `done` says. A notice only says to look
+/// again: one may be an earlier step's, and the worker may have settled before
+/// anything waited.
+fn settled(
+    pair: &Pair,
+    announced: &mpsc::Receiver<()>,
+    done: impl Fn(&SettingsCopy) -> bool,
+) -> SettingsCopy {
+    loop {
+        if let Some(copy) = copy(pair).filter(&done) {
+            return copy;
+        }
+        announced.recv_timeout(WITHIN).expect("the worker settled");
+    }
+}
+
 /// The view asks, and the worker settles the preview.
 fn previewed(pair: &Pair, announced: &mpsc::Receiver<()>) -> SettingsCopy {
-    from_view(pair, "settings_copy_ask", json!({}));
-    assert_eq!(copy(pair).unwrap().state, CopyState::Asking);
-    announced.recv_timeout(WITHIN).expect("the answer settled");
-    copy(pair).unwrap()
+    let asked = {
+        // Read under the event's own lock: the worker may settle right after.
+        let mut mini = pair.mini.runtime.lock().unwrap();
+        mini.dispatch_json_from(
+            &event("settings_copy_ask", json!({})),
+            LookScreen::View(mac_key()),
+        );
+        mini.snapshot.status.settings_copy[&mac_key()].state
+    };
+    assert_eq!(asked, CopyState::Asking);
+    settled(pair, announced, |copy| copy.state != CopyState::Asking)
 }
 
 fn profile(name: &str, variables: &[&str]) -> ProfileSnapshot {
@@ -812,9 +835,13 @@ fn a_chosen_store_arrives_in_one_pass_and_what_did_not_arrive_fails_alone_with_i
     });
 
     from_view(&pair, "settings_copy_apply", json!({"items": ["skills"]}));
-    announced.recv_timeout(WITHIN).expect("the store came");
+    // The store came once its pass is queued.
+    let waiting = settled(&pair, &announced, |copy| {
+        copy.applying
+            .as_ref()
+            .is_some_and(|applying| applying.store_request.is_some())
+    });
     assert_eq!(pair.store_asks(), 1);
-    let waiting = copy(&pair).unwrap();
     assert_eq!(waiting.state, CopyState::Applying);
     assert_eq!(row(&waiting, Item::Skills), (false, None));
 
