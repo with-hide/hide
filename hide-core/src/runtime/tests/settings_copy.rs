@@ -105,6 +105,7 @@ fn profile(name: &str, variables: &[&str]) -> ProfileSnapshot {
         wrapper_folder: false,
         startable: true,
         account_key: None,
+        program_words: false,
         account_variables: vec![(
             "CLAUDE_CONFIG_DIR".to_owned(),
             "/Users/me/accounts/sk-a-value-never-sent".to_owned(),

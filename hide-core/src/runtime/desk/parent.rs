@@ -3961,8 +3961,7 @@ pub(super) mod tests {
         bot.read_in();
         let mut read = crate::model::DeskThreadRead {
             thread: Some(1),
-            pane: None,
-            before: None,
+            ..Default::default()
         };
         let mut seen = BTreeSet::new();
         loop {

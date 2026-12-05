@@ -785,6 +785,7 @@ fn start_refusal(refusal: StartRefusal) -> HolderError {
             };
         }
         StartRefusal::EarlierRuns(_) => "earlier_start_runs",
+        StartRefusal::Cancelled => "pane_request_cancelled",
     };
     HolderError::Refused {
         code: code.to_owned(),

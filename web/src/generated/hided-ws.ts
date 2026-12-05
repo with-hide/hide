@@ -1022,7 +1022,7 @@ export interface AutomationCall {
   [k: string]: unknown;
 }
 /**
- * Payload of an automation_result frame: the core's answer to the `automation_call` with this `request_id`, its value when it was done (`preview`: {reads_as, next_run_at_unix_ms, zone, own_folder}; `add`: {id, name, folder, next_run_at_unix_ms, run?, paused?}; `edit`: {id, next_run_at_unix_ms}), or the code it was refused with (`schedule_too_often`, `automation_name_taken`, `automation_call_invalid`, `automations_unavailable`, ...), which the window words.
+ * Payload of an automation_result frame: the core's answer to the `automation_call` with this `request_id`, its value when it was done (`preview`: {reads_as, next_run_at_unix_ms, zone, own_folder}; `add`: {id, name, folder for an agent automation or bot, the bot a bot automation writes to (PRD bot-automation B1), next_run_at_unix_ms, run?, paused?}; `edit`: {id, next_run_at_unix_ms}), or the code it was refused with (`schedule_too_often`, `automation_name_taken`, `automation_call_invalid`, `automations_unavailable`, ...), which the window words.
  */
 export interface AutomationResult {
   request_id: string;

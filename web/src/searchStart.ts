@@ -8,7 +8,7 @@ import { allAgents, elsewhereNeedsYou } from "./navigation";
 import { askBotLine, ownAskKey, standOwnAsks, type OwnAsk } from "./ownAsks";
 import { projectRows } from "./projects";
 import { recentPanes, type PaletteVisit } from "./recent";
-import { BOTS_GROUP, COMMANDS_GROUP, FRONT_PROJECT_GROUP, NEEDS_YOU_GROUP, RECENT_GROUP, recentEntries, startAgentEntry, type SearchEntry, type SearchSection } from "./search";
+import { BOTS_GROUP, COMMANDS_GROUP, FRONT_PROJECT_GROUP, NEEDS_YOU_GROUP, RECENT_GROUP, foldSection, recentEntries, startAgentEntry, type SearchEntry, type SearchSection } from "./search";
 import type { AgentRow, DeskJob, DeskSection, SnapshotRest } from "./snapshot";
 
 const START_ROWS = 3;
@@ -151,21 +151,12 @@ export function emptySearchSections({ rest, entries, visits, needsYou, project, 
   const work = project ? projectEntries(project.device, project.id, visible.entries, recent) : [];
   const pulls = work.filter((entry) => entry.pr).length;
   const projectName = entries.find((entry) => entry.kind === "project" && entry.deviceId === project?.device && entry.workspaceId === project?.id)?.workspace?.label;
-  const more = work.length - START_ROWS;
-  const first = work.slice(0, START_ROWS);
-  const moreRow: SearchEntry = {
-    id: "command:more-project",
-    kind: "command",
-    group: FRONT_PROJECT_GROUP,
-    command: "more_project",
-    title: expanded ? t("search.lessProject") : t("search.moreProject", { count: more }),
-    subtitle: "",
-  };
+  const projectGroup = foldSection({ group: FRONT_PROJECT_GROUP, heading: projectName, caption: t("search.projectCounts", { branches: work.length - pulls, pulls }), entries: work }, START_ROWS, expanded, t);
   return [
     { group: NEEDS_YOU_GROUP, entries: needsYou },
     { group: RECENT_GROUP, caption: t("search.recentOrder"), entries: recent },
     { group: BOTS_GROUP, entries: entries.filter((entry) => entry.kind === "bot") },
-    { group: FRONT_PROJECT_GROUP, heading: projectName, caption: t("search.projectCounts", { branches: work.length - pulls, pulls }), entries: more > 0 ? [...first, moreRow, ...(expanded ? work.slice(START_ROWS) : [])] : first },
+    projectGroup,
     { group: COMMANDS_GROUP, entries: [startAgentEntry(t, true)] },
   ].filter((section) => section.entries.length > 0);
 }

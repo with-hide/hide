@@ -1500,6 +1500,12 @@ pub struct ProfileSnapshot {
     /// (`ListedProfile::account_variables`); the shell does not see them.
     #[serde(skip)]
     pub account_variables: Vec<(String, String)>,
+    /// Its program starts with words before the agent's arguments on its
+    /// machine (`ListedProfile::program_words`): a bot's agent that takes
+    /// its program as one file cannot run it (mission-132). The shell reads
+    /// the judgment, not this.
+    #[serde(skip)]
+    pub program_words: bool,
 }
 
 /// Where a profile's pieces are (`contracts/snapshot-wire-enums.json`:
@@ -1568,6 +1574,7 @@ impl ProfilesSnapshot {
                     startable: !profile.removing,
                     account_key: profile.account_key.clone(),
                     account_variables: profile.account_variables.clone(),
+                    program_words: profile.program_words,
                 })
                 .collect(),
             defaults: list
@@ -12601,6 +12608,22 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "desk_agent_state", &states);
         checked.insert("desk_agent_state");
+        let refusals = [
+            crate::model::DeskProfileRefusal::Gone,
+            crate::model::DeskProfileRefusal::Removing,
+            crate::model::DeskProfileRefusal::SignedOut,
+            crate::model::DeskProfileRefusal::Program,
+        ];
+        for refusal in refusals {
+            match refusal {
+                crate::model::DeskProfileRefusal::Gone
+                | crate::model::DeskProfileRefusal::Removing
+                | crate::model::DeskProfileRefusal::SignedOut
+                | crate::model::DeskProfileRefusal::Program => {}
+            }
+        }
+        assert_wire(&contract, "desk_profile_refusal", &refusals);
+        checked.insert("desk_profile_refusal");
         assert_wire(
             &contract,
             "desk_reply_state",
@@ -12665,6 +12688,7 @@ mod wire_enum_tests {
                 DeskNotice::HostStopped,
                 DeskNotice::ResumeFailed,
                 DeskNotice::LoginNeeded,
+                DeskNotice::ProfileLoginNeeded,
                 DeskNotice::InstallFailed,
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,

@@ -200,6 +200,8 @@ pub enum StartRefusal {
     /// An earlier start of the pane is over but these processes of it still
     /// run, so the pane's id is not free yet.
     EarlierRuns(Vec<u32>),
+    /// The request was cancelled; nothing of it is written any more.
+    Cancelled,
 }
 
 impl std::fmt::Display for StartRefusal {
@@ -227,6 +229,7 @@ impl std::fmt::Display for StartRefusal {
                 f,
                 "an earlier start of the pane is over and {left:?} of it still run"
             ),
+            Self::Cancelled => write!(f, "the pane request was cancelled"),
         }
     }
 }
