@@ -121,9 +121,29 @@ fn restart(
             written.wait(DISK).unwrap();
         }
     }
-    drop(runtime);
+    stop(runtime);
     let (runtime, received) = started(root);
     (shared(runtime), received)
+}
+
+/// Stops the runtime as a quit does, before the next start reads its
+/// folder: a worker that answered may still hold the core for a moment
+/// after its answer applied, so the core is taken once it is the last
+/// holder and dropped, which lands every write it handed (issue #3508: a
+/// next start that read the folder while a worker still held the first
+/// runtime found no bot).
+fn stop(runtime: Arc<Mutex<Runtime>>) {
+    let mut runtime = runtime;
+    let guard = loop {
+        wait_for("the core's last holder", || {
+            Arc::strong_count(&runtime) == 1
+        });
+        match Arc::try_unwrap(runtime) {
+            Ok(guard) => break guard,
+            Err(shared) => runtime = shared,
+        }
+    };
+    drop(guard);
 }
 
 /// A runtime the bot files worker reaches, as `install_desk` makes it.
@@ -676,13 +696,14 @@ fn a_bot_never_makes_uses_or_removes_a_folder_a_link_lends_it() {
     std::fs::write(other.join("b1").join("keep.md"), "mine").unwrap();
     std::fs::create_dir_all(desk_folder(root.path())).unwrap();
     hide_platform::fs::link::create_link(&other, &desk_folder(root.path()).join("bots")).unwrap();
-    a_borrowed_folder_keeps_its_memory_off(root.path());
+    let runtime = a_borrowed_folder_keeps_its_memory_off(root.path());
     assert!(matches!(
         crate::desk::bots::bot_folder(&desk_folder(root.path()), "b1", true),
         Err(crate::desk::bots::FolderRefused::NotOwn(_))
     ));
-    let (runtime, _received) = started(root.path());
-    let runtime = shared(runtime);
+    // The next start reads the bot from disk once the first runtime has
+    // stopped (issue #3508).
+    let (runtime, _received) = restart(root.path(), runtime);
     delete(&mut runtime.lock().unwrap(), "b1").unwrap();
     wait_for("the record to go", || {
         runtime.lock().unwrap().desk.bots.list.get("b1").is_none()
@@ -723,7 +744,9 @@ fn a_bot_s_own_folder_is_made_under_desk_s_folder() {
     assert!(crate::desk::bots::bot_folder(&desk, "hide", true).is_err());
 }
 
-fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
+/// The runtime that made bot `b1` on `root`, its Memory refused, for a
+/// caller that starts again on the same folder.
+fn a_borrowed_folder_keeps_its_memory_off(root: &Path) -> Arc<Mutex<Runtime>> {
     let (runtime, _received) = started(root);
     let runtime = shared(runtime);
     make(
@@ -735,9 +758,10 @@ fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
         bots(&runtime.lock().unwrap())[1]["memory_problem"] == "desk_bot_memory_not_own"
     });
     assert!(memory_on(root).is_none_or(|on| on.is_empty()));
-    let guard = runtime.lock().unwrap();
     assert!(
-        guard
+        runtime
+            .lock()
+            .unwrap()
             .desk
             .bots
             .list
@@ -746,6 +770,7 @@ fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
             .memory_project
             .is_none()
     );
+    runtime
 }
 
 /// B25, review round 2: a delete takes a bot's Memory only when the project
@@ -1324,19 +1349,7 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         memory_on(root.path()).is_some_and(|on| on.len() == 1)
     });
     std::fs::write(folder.join("note.md"), "kept").unwrap();
-    // A worker that answered may still hold the core for a moment after its
-    // answer applied; the core is taken once it is the last holder.
-    let mut runtime = runtime;
-    let guard = loop {
-        wait_for("the core's last holder", || {
-            Arc::strong_count(&runtime) == 1
-        });
-        match Arc::try_unwrap(runtime) {
-            Ok(guard) => break guard,
-            Err(shared) => runtime = shared,
-        }
-    };
-    drop(guard);
+    stop(runtime);
     assert!(threads_dir.join("1.json").exists());
 
     // A second run marks the delete, and stops before the worker runs.
@@ -1368,7 +1381,7 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         .map(|row| row["number"].clone())
         .collect();
     assert_eq!(numbers, [json!(2)]);
-    drop(runtime);
+    stop(runtime);
     let (runtime, _received) = started(root.path());
     assert!(
         runtime.desk.bots.list.get("b1").is_none(),
