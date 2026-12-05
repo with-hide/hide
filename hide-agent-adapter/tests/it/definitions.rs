@@ -4,7 +4,7 @@
 use hide_agent_adapter::definition::{
     Catalog, Hooks, MAX_FILE_BYTES, MAX_USER_FILES, Source, UserFile, builtin, builtins,
 };
-use hide_agent_adapter::{ADAPTERS, AgentId};
+use hide_agent_adapter::{ADAPTERS, AgentId, Copies};
 
 #[test]
 fn credential_paths_are_declared_for_every_agent_whose_login_is_read() {
