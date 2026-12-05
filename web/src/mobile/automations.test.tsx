@@ -380,8 +380,10 @@ it("makes no 읽을 것 line, count or unseen dot of a bot automation's run that
     await serve({ type: "automations", items: [posted], zone: ZONE, looks: [], asks: [], own_groups: OWN_GROUPS });
     expect(container.querySelector("[data-phone-automation-look]")).toBeNull();
     expect(container.querySelector('[data-phone-group="done"]')).toBeNull();
-    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
-    await click('[data-phone-tab="automations"]');
+    // The bar's one number is 알림's (mission-131).
+    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     expect(container.querySelector('[data-phone-automation="report"]')).not.toBeNull();
     expect(container.querySelector("[data-phone-automation-unseen]")).toBeNull();
   } finally {
