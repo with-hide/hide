@@ -9997,6 +9997,63 @@
             ],
             "arguments": [
                 {
+                    "name": "title",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "mission rename",
+            "needs_one_of": [
+                "title",
+                "--clear"
+            ],
+            "options": [
+                {
+                    "name": "--mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--node",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "title"
+                    ],
+                    "name": "--clear",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "mission_title_invalid",
+                "mission_node_unknown",
+                "mission_none",
+                "mission_not_conductor",
+                "mission_unknown",
+                "mission_closed",
+                "mission_cancelled"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "mission"
+            ],
+            "arguments": [
+                {
                     "name": "id",
                     "value": {
                         "type": "key"
@@ -12870,7 +12927,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b1a56105be2d6c7b7ce815a1817f005a380f129bdd3808418c59dcf4bcebe23a",
+    "digest": "sha256:fc32202e4bd36aaaa091b34cc19799834ad5b50b74e7ce23886d35eebe75aae0",
     "envelopes": {
         "access": {
             "answer": "value",
