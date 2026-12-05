@@ -40,12 +40,12 @@ impl Runtime {
         caller: &str,
         session_id: &str,
     ) -> Option<GiveScope> {
-        // A Hide Bot seat's open question is its thread's one waiting
-        // `hide thread ask`, given at each prompt while it waits (ADR 0068).
+        // A Hide Bot seat's open question is the one its thread holds for
+        // the operator, given at each prompt while it stands (ADR 0068).
         if let crate::workspace_control::Caller::Desk { grant } =
             crate::workspace_control::Caller::parse(caller)
         {
-            return self.desk_seat_waiting_ask(grant).map(GiveScope::Thread);
+            return self.desk_seat_question(grant).map(GiveScope::Thread);
         }
         if !super::backlog::summaries_on(self.ai_settings.as_ref()) {
             return None;

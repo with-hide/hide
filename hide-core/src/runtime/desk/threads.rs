@@ -122,7 +122,7 @@ pub(super) struct Threads {
 }
 
 /// What the sessions a thread started do (D-28): one of them asks the
-/// operator, one of them holds a place.
+/// operator, one of them is open, one of them works.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SpawnedFacts {
     pub(super) asking: bool,
@@ -130,6 +130,12 @@ pub(super) struct SpawnedFacts {
     /// question or an approval until answered, a question Hide AI read until
     /// the operator read it (D-30).
     pub(super) calling: bool,
+    /// One of them waits in Desk's queue or holds a place, whatever it does
+    /// (`DeskJobSnapshot::has_work`): what keeps the thread (`has_work`).
+    pub(super) open: bool,
+    /// One of them has work in progress, as every parent reads a child's
+    /// (`turn::has_work_in_progress`), or is still being started: what the
+    /// thread's state reads.
     pub(super) working: bool,
     /// Its sessions cancelled while they waited in Desk's queue, which its
     /// row does not count (D-16).
@@ -705,6 +711,13 @@ fn ask_id(thread: u64, item: u64) -> String {
     format!("desk:{thread}:{item}")
 }
 
+/// The thread and the item an ask's name holds ([`ask_id`]); none for any
+/// other text.
+pub(super) fn ask_of(id: &str) -> Option<(u64, u64)> {
+    let (thread, item) = id.strip_prefix("desk:")?.split_once(':')?;
+    Some((thread.parse().ok()?, item.parse().ok()?))
+}
+
 /// A thread's title (D-05, D-14): the first line of its first post with no
 /// control characters, cut at [`TITLE_CHARS`].
 pub(super) fn thread_title(line: &ThreadLine) -> String {
@@ -735,6 +748,9 @@ pub(super) struct Facts {
     pub(super) seated: bool,
     /// Its seat runs a turn, or starts one.
     pub(super) turn: bool,
+    /// Its seat's process is still opening, so its agent has not taken the
+    /// message yet (final.html 9, row 1).
+    pub(super) loading: bool,
     /// A card in its seat waits for the operator.
     pub(super) approval: bool,
     /// Its seat holds a refusal still to tell, or a session not yet told.
@@ -743,7 +759,9 @@ pub(super) struct Facts {
     pub(super) spawned_asking: bool,
     /// A session it started asks from Needs You now.
     pub(super) spawned_calling: bool,
-    /// A session it started holds a place.
+    /// A session it started waits in Desk's queue or holds a place.
+    pub(super) spawned_open: bool,
+    /// A session it started has work in progress (`SpawnedFacts::working`).
     pub(super) spawned_working: bool,
     /// Sessions it started that were cancelled while they waited.
     pub(super) spawned_cancelled: u32,
@@ -767,6 +785,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || facts.approval
         || facts.owed
         || facts.spawned_asking
+        || facts.spawned_open
         || facts.spawned_working
         || facts.sessions_owed
         || line.line_since_ms.is_some()
@@ -776,25 +795,34 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
 }
 
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
-/// row in the same state; a stopped thread says so in words instead.
+/// row in the same state, read as a session whose parent is its bot: the bot
+/// at work is the working dot, the bot at rest while a session it started
+/// works is the still dot a parent waiting on its child wears, and a stopped
+/// thread says so in words instead.
 pub(super) fn thread_mark(state: DeskThreadState) -> crate::agent_state::RowMark {
     use crate::agent_state::RowMark;
     match state {
         DeskThreadState::Asking => RowMark::Turn,
-        DeskThreadState::Thinking | DeskThreadState::Working => RowMark::Going,
-        DeskThreadState::Waiting => RowMark::Waiting,
+        DeskThreadState::Thinking => RowMark::Going,
+        DeskThreadState::Waiting | DeskThreadState::Working => RowMark::Waiting,
         DeskThreadState::Stopped | DeskThreadState::Done => RowMark::Quiet,
     }
 }
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
-/// stopped, working, done.
+/// stopped, working, done. A question the operator folded asks nothing, and
+/// a seat still opening waits: its agent thinks once it took the message.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
-    if facts.approval || facts.spawned_asking || facts.calls || line.asks() || line.ask.is_some() {
+    if facts.approval
+        || facts.spawned_asking
+        || facts.calls
+        || line.open_ask().is_some()
+        || line.open_verdict().is_some()
+    {
         DeskThreadState::Asking
-    } else if facts.turn {
+    } else if facts.turn && !facts.loading {
         DeskThreadState::Thinking
-    } else if line.line_since_ms.is_some() || line.can_go() || facts.owes {
+    } else if facts.loading || line.line_since_ms.is_some() || line.can_go() || facts.owes {
         DeskThreadState::Waiting
     } else if line.stopped.is_some() || line.paused {
         DeskThreadState::Stopped
@@ -833,7 +861,9 @@ impl Runtime {
             };
             let entry = facts.entry(thread).or_default();
             entry.seated = true;
-            entry.turn |= seat.turn.is_some() || seat.host.state == Some(DeskHostState::Starting);
+            let loading = seat.host.state == Some(DeskHostState::Starting);
+            entry.turn |= seat.turn.is_some() || loading;
+            entry.loading |= loading;
             entry.approval |= !seat.approvals.is_empty();
             entry.owed |= seat.refusal.is_some() || seat.untold.is_some();
         }
@@ -846,6 +876,7 @@ impl Runtime {
             let entry = facts.entry(number).or_default();
             entry.spawned_asking = spawned.asking;
             entry.spawned_calling = spawned.calling;
+            entry.spawned_open = spawned.open;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
         }
@@ -860,7 +891,9 @@ impl Runtime {
             let entry = facts.entry(number).or_default();
             entry.sessions_owed = true;
             entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
-            entry.calls = self.desk_session_call(line, entry).is_some();
+            entry.calls = self
+                .desk_session_call(line, entry)
+                .is_some_and(|call| !line.folds(call.since_ms));
         }
         facts
     }
@@ -1002,19 +1035,26 @@ impl Runtime {
                     && found.row.is_some_and(|row| {
                         row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
                     });
-                // Its work is in progress as every parent reads a row's: its
-                // own turn, or, once that ended, the children, subagents it
-                // still runs (`has_work_in_progress`), so a thread never
-                // reads done while what it started still works.
-                let working = found.card.has_work()
-                    || found
-                        .row
-                        .is_some_and(crate::agent_state::turn::has_work_in_progress);
+                // Its work is in progress as its own card reads its row
+                // (`DeskJobActivity::of`, every parent's reading: its own
+                // turn, or once that ended a wait it declared or the children
+                // and subagents it still runs), or its start is not done
+                // yet; a session merely open, at rest or asking, works
+                // nothing, so its thread rests too (final.html 9, row 7).
+                // Its place keeps the thread (`open`).
+                let working = matches!(
+                    found.card.state,
+                    DeskJobState::Queued | DeskJobState::Starting
+                ) || found
+                    .row
+                    .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
+                let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
-                if asking || working || cancelled {
+                if asking || open || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
                     entry.asking |= asking;
                     entry.calling |= calling;
+                    entry.open |= open;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
                 }
@@ -1425,13 +1465,17 @@ impl Runtime {
         self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
     }
 
-    /// The 내 차례 line thread `line` puts up (D-29), and the reply the
-    /// operator read if it rests: its agent's own question, a card that waits, its
-    /// sessions' call, else a reply Hide AI read as a question. A question
-    /// Hide AI read, the thread's own or a session's the thread left open at
-    /// rest, comes read once the operator read the reply it stands on
-    /// (`ThreadLine::question_read`): it has left Needs You and rests in the
-    /// 태스크 list's 쉬는 중; every other line stays until answered.
+    /// The 내 차례 line thread `line` puts up (D-29), and the item the
+    /// operator read if it rests: its agent's own question, a card that
+    /// waits, its sessions' call, else a reply Hide AI read as a question.
+    /// A question comes read, as a session's does (`agent_group_for`), once
+    /// the operator read the thread through it (`ThreadLine::question_read`):
+    /// its agent's own once read through its card, one Hide AI read, the
+    /// thread's own or a session's the thread left open at rest, once read
+    /// through the reply it stands on. Read, it has left Needs You and rests
+    /// in the 태스크 list's 쉬는 중 until answered; a card that waits stays
+    /// until allowed or refused, ahead of a read question, and so does a
+    /// session's prompt. A question the operator folded puts up nothing.
     pub(super) fn desk_thread_ask(
         &self,
         line: &ThreadLine,
@@ -1450,11 +1494,16 @@ impl Runtime {
                 running: facts.running,
             },
         };
-        // Its agent's own question first: it stays until answered, and a
-        // card or a session's ask under it is the bot's to take up (B18).
-        if let Some(own) = &line.ask {
+        // Its agent's own question first while the operator has not read it;
+        // a session's ask under it is the bot's to take up (B18), folded or
+        // not, and only a card that waits comes before it once read.
+        let own = line.open_ask().map(|own| {
             let kind = DeskThreadAskKind::Bot { line: own.line() };
-            return Some((ask(own.item, own.at_ms, kind), None));
+            let read = Some(own.item).filter(|item| line.question_read(Some(*item)));
+            (ask(own.item, own.at_ms, kind), read)
+        });
+        if own.as_ref().is_some_and(|(_, read)| read.is_none()) {
+            return own;
         }
         if facts.approval {
             let seat = self.desk.seats.of(line.number)?;
@@ -1464,8 +1513,13 @@ impl Runtime {
             };
             return Some((ask(approval.item, approval.since_ms, kind), None));
         }
-        let call = self.desk_session_call(line, facts);
-        let verdict = line.verdict.as_ref().filter(|_| line.asks());
+        if line.ask.is_some() {
+            return own;
+        }
+        let call = self
+            .desk_session_call(line, facts)
+            .filter(|call| !line.folds(call.since_ms));
+        let verdict = line.open_verdict();
         if let Some(call) = call.filter(|call| {
             call.read_reply.is_none()
                 || verdict.is_none_or(|verdict| line.question_read(Some(verdict.reply)))
@@ -1481,6 +1535,24 @@ impl Runtime {
             ask(verdict.reply, line.last_at_ms, kind),
             Some(verdict.reply).filter(|reply| line.question_read(Some(*reply))),
         ))
+    }
+
+    /// The question thread `line` holds for the operator, read or not, as
+    /// its `확인할 것` and its agent's list read it (final.html 4): its
+    /// agent's own while it waits, else its 내 차례 line when that is a
+    /// question, a session's it passed on or a reply Hide AI read as one.
+    /// Never a card that waits, which its allow or refuse answers, and none
+    /// once the operator folded it.
+    pub(super) fn desk_thread_question(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<DeskThreadAsk> {
+        let questions = Facts {
+            approval: false,
+            ..*facts
+        };
+        self.desk_thread_ask(line, &questions).map(|(ask, _)| ask)
     }
 
     /// The one place that decides what goes to an agent next, read after
@@ -1861,6 +1933,9 @@ impl Runtime {
 }
 
 #[cfg(test)]
+mod parent_rule_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::desk::AdapterId;
@@ -2049,6 +2124,7 @@ mod tests {
             paused: false,
             stopped: None,
             ask: None,
+            folded: Vec::new(),
             ends: Default::default(),
         }
     }
@@ -2062,7 +2138,10 @@ mod tests {
     }
 
     /// D-30: a thread's state draws the sidebar's mark for a task row in the
-    /// same state; a stopped thread rests its mark and says so in words.
+    /// same state, as a session whose parent is its bot (final.html 3): the
+    /// bot at work breathes, the bot at rest while a session it started
+    /// works stands still as a parent waiting on its child does; a stopped
+    /// thread rests its mark and says so in words.
     #[test]
     fn a_thread_s_state_draws_the_sidebar_s_mark() {
         use crate::agent_state::RowMark;
@@ -2084,7 +2163,7 @@ mod tests {
                 RowMark::Going,
                 RowMark::Waiting,
                 RowMark::Quiet,
-                RowMark::Going,
+                RowMark::Waiting,
                 RowMark::Quiet
             ]
         );

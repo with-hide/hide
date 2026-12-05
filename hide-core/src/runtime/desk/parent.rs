@@ -1610,7 +1610,7 @@ pub(super) mod tests {
         }
 
         /// The session writes its parent a letter of `kind`; its id.
-        fn letter(&mut self, kind: &str, body: &str) -> String {
+        pub(in crate::runtime::desk) fn letter(&mut self, kind: &str, body: &str) -> String {
             self.letter_at(kind, body, 10)
         }
 
@@ -1635,7 +1635,10 @@ pub(super) mod tests {
         }
 
         /// The session's row, the thread's root of work, doing `doing`.
-        fn row(&mut self, doing: impl FnOnce(&mut SidebarAgentSnapshot)) {
+        pub(in crate::runtime::desk) fn row(
+            &mut self,
+            doing: impl FnOnce(&mut SidebarAgentSnapshot),
+        ) {
             let mut row = crate::sidebar::project_agents(
                 serde_json::from_value(json!({"agents": [{
                     "pane_id": CHILD_PANE, "agent": "claude", "agent_status": "idle",
@@ -1901,7 +1904,7 @@ pub(super) mod tests {
         }
 
         /// The read lines resting in 쉬는 중.
-        fn resting(&self) -> Vec<DeskThreadAskKind> {
+        pub(in crate::runtime::desk) fn resting(&self) -> Vec<DeskThreadAskKind> {
             self.runtime
                 .snapshot
                 .desk_threads

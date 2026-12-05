@@ -1149,7 +1149,9 @@ pub(super) mod tests {
             .iter()
             .map(|row| row["state"].clone())
             .collect();
-        assert_eq!(states, [json!("stopped"), json!("thinking")]);
+        // The seat opens the second thread's session before its agent takes
+        // the post, so it waits (final.html 9, row 1).
+        assert_eq!(states, [json!("stopped"), json!("waiting")]);
         drop((runtime, received));
 
         let (runtime, _received) = started(root.path());
