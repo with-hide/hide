@@ -11,7 +11,7 @@
 
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { AutomationFace, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
 import { formatDateTime } from "../../i18n/format";
@@ -43,7 +43,9 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * whole up to six lines (bold while a reply is unread) and its files, then its reply bar, the one part whose press opens
  * its thread at the right (operator 2026-12-04: the words are there to drag over and copy), and `selected` is the thread open there (the fill and the primary edge). A post `grouped` with
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
- * Unread is the green dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
+ * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
+ * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
+ * My post never dims.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -75,7 +77,6 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       data-desk-thread-unread={row.unread ? "true" : undefined}
       data-desk-found={found !== null || undefined}
     >
-      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
       ) : automation ? <AutomationFace /> : <MyFace />}
@@ -104,9 +105,10 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 }
 
 /**
- * A post's reply bar (Doop ReplyBar): the bot's face, then the core's status mark as a sidebar row draws it
+ * A post's reply bar (Doop ReplyBar): the thread's one status mark at its front, the core's, as a sidebar row draws it
  * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
- * session at work still, the faint ring at rest; operator 2026-12-05, final.html 3), `답글 n` in bold, a seat's
+ * session at work still, a finished reply not read green, the faint ring at rest; operator 2026-12-05 and 2026-12-06,
+ * final.html 3), then the bot's face, `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
  * at the face's lower-right corner, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or

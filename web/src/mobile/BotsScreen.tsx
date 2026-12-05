@@ -13,7 +13,7 @@ import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
-import { AutomationFace, BotDot, BotFaceWithDot, MyFace } from "../components/bot-mark";
+import { AutomationFace, BotFaceWithDot, MyFace } from "../components/bot-mark";
 import { ClockWords } from "../components/desk/thread-clock";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -201,8 +201,8 @@ function DayCaption({ at }: { at: number }) {
 
 /**
  * One thread (Doop P2), as the desktop's center list draws it: who wrote it and when, its first post (bold while a reply is
- * unread), the bot's face with its status and agent badges, the reply count and time, and its preview or the state's word.
- * The left dot stays green while a reply is unread. An open question keeps its own status mark.
+ * unread), the thread's one status mark, the core's (green while a finished reply is unread, orange while it asks), the
+ * bot's face with its agent badge, the reply count and time, and its preview or the state's word.
  */
 function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; onOpen: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -216,7 +216,6 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
   return (
     <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
-      {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2" /> : null}
       {row.automation !== undefined
         ? <AutomationFace className="pointer-events-none relative size-(--size-icon-button-standard)" />
         : <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />}
