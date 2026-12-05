@@ -1657,8 +1657,7 @@ const PROMPT_SUBMIT_DELAY: std::time::Duration = std::time::Duration::from_milli
 /// moves nothing. Only the engine's own text gets either: the operator's
 /// keys are never changed.
 fn prompt_text(kind: &str, windows: bool, body: PaneInput) -> Vec<PaneInput> {
-    let runtime = hide_agent_adapter::runtime_kind(kind);
-    let kind = hide_agent_adapter::canonical_kind(&runtime);
+    let kind = hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind));
     let mut text = Vec::with_capacity(3);
     if kind == "copilot" {
         text.push(PaneInput::Bytes(FOCUS_GAINED.to_vec()));

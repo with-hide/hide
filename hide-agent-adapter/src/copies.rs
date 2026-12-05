@@ -8,54 +8,57 @@
 //! or removed copy takes effect and nothing of an earlier read stays. A
 //! process that reads no definitions has an empty table.
 
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
-use crate::definition::Definition;
+use crate::definition::{Definition, builtin};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Copied {
-    runtime: String,
+    /// The id or an alias of the copy.
+    spelling: String,
+    /// The copied built-in agent's id.
+    runtime: &'static str,
     name: String,
 }
 
-/// The copies one read of the definitions holds, by every spelling of each
-/// (its id and aliases, lowercased).
+/// The copies one read of the definitions holds, each under every spelling
+/// of it (its id and aliases). A lookup allocates nothing, as every adapter
+/// lookup goes through one.
 #[derive(Debug, Default)]
-pub struct Copies(BTreeMap<String, Copied>);
+pub struct Copies(Vec<Copied>);
 
 impl Copies {
     pub fn of(definitions: &[Definition]) -> Self {
         Self(
             definitions
                 .iter()
-                .filter(|definition| definition.based_on.is_some())
-                .flat_map(|definition| {
-                    let copied = Copied {
-                        runtime: definition.runtime_id().to_owned(),
-                        name: definition.name.clone(),
-                    };
+                // A `based_on` the loader let through names a built-in agent.
+                .filter_map(|definition| {
+                    Some((definition, builtin(definition.based_on.as_deref()?)?))
+                })
+                .flat_map(|(definition, base)| {
                     std::iter::once(&definition.id)
                         .chain(&definition.aliases)
-                        .map(move |spelling| (spelling.to_ascii_lowercase(), copied.clone()))
+                        .map(|spelling| Copied {
+                            spelling: spelling.clone(),
+                            runtime: &base.id,
+                            name: definition.name.clone(),
+                        })
                 })
                 .collect(),
         )
     }
 
     fn get(&self, kind: &str) -> Option<&Copied> {
-        // Built-in kinds are the common ask: no copy, no allocation.
-        if self.0.is_empty() {
-            return None;
-        }
-        self.0.get(&kind.trim().to_ascii_lowercase())
+        let kind = kind.trim();
+        self.0
+            .iter()
+            .find(|copied| copied.spelling.eq_ignore_ascii_case(kind))
     }
 
     /// The runtime `kind` speaks: a copy's base id, any other kind itself.
-    pub fn runtime<'a>(&self, kind: &'a str) -> Cow<'a, str> {
-        self.get(kind)
-            .map_or(Cow::Borrowed(kind), |copied| copied.runtime.clone().into())
+    pub fn runtime<'a>(&self, kind: &'a str) -> &'a str {
+        self.get(kind).map_or(kind, |copied| copied.runtime)
     }
 
     /// The name a copy's definition gives it; none for any other kind.
@@ -64,24 +67,28 @@ impl Copies {
     }
 }
 
-static COPIES: LazyLock<RwLock<Arc<Copies>>> = LazyLock::new(RwLock::default);
+/// `None` until a read of the definitions has been handed in.
+static COPIES: RwLock<Option<Arc<Copies>>> = RwLock::new(None);
 
-fn held() -> Arc<Copies> {
-    Arc::clone(&COPIES.read().unwrap_or_else(PoisonError::into_inner))
+fn held() -> Option<Arc<Copies>> {
+    COPIES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 /// Replaces this process's copies with the ones `definitions` holds.
 pub fn replace_copies(definitions: &[Definition]) {
     let copies = Arc::new(Copies::of(definitions));
-    *COPIES.write().unwrap_or_else(PoisonError::into_inner) = copies;
+    *COPIES.write().unwrap_or_else(PoisonError::into_inner) = Some(copies);
 }
 
 /// [`Copies::runtime`] of this process's copies.
-pub fn runtime_kind(kind: &str) -> Cow<'_, str> {
-    held().runtime(kind)
+pub fn runtime_kind(kind: &str) -> &str {
+    held().map_or(kind, |copies| copies.runtime(kind))
 }
 
 /// [`Copies::name`] of this process's copies.
 pub fn copy_name(kind: &str) -> Option<String> {
-    held().name(kind).map(str::to_owned)
+    held()?.name(kind).map(str::to_owned)
 }

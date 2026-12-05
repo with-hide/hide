@@ -983,7 +983,7 @@ impl Runtime {
         }
         let switch = hide_agent_adapter::definition::find(
             hide_agent_adapter::definition::builtins(),
-            &hide_agent_adapter::runtime_kind(&observation.actor.kind),
+            hide_agent_adapter::runtime_kind(&observation.actor.kind),
         )
         .map(|definition| &definition.switch);
         let Some(switch) = switch else {

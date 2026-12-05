@@ -473,7 +473,7 @@ impl Runtime {
             .ok_or("pane_gone")?;
         let keys = hide_agent_adapter::definition::find(
             hide_agent_adapter::definition::builtins(),
-            &hide_agent_adapter::runtime_kind(&kind),
+            hide_agent_adapter::runtime_kind(&kind),
         )
         .and_then(|definition| definition.interrupt.as_ref())
         .map(|interrupt| interrupt.keys.clone())

@@ -842,7 +842,7 @@ const QUESTION_CHOICES: usize = hide_session::turns::CHOICE_LIMIT;
 fn answer_table(agent_kind: &str) -> Option<&'static hide_agent_adapter::definition::Answer> {
     hide_agent_adapter::definition::find(
         hide_agent_adapter::definition::builtins(),
-        &hide_agent_adapter::runtime_kind(agent_kind),
+        hide_agent_adapter::runtime_kind(agent_kind),
     )?
     .answer
     .as_ref()

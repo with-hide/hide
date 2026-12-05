@@ -926,7 +926,7 @@ impl Runtime {
         // One conversation has one writer, whichever of the runtime's copies
         // holds it, so the kinds are compared as runtimes.
         let runtime = |kind: &str| {
-            hide_agent_adapter::canonical_kind(&hide_agent_adapter::runtime_kind(kind)).to_owned()
+            hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind)).to_owned()
         };
         let kind = runtime(kind);
         self.machine_agents(device)

@@ -1032,7 +1032,7 @@ impl AgentAdapter {
 /// runs on: a copy's (`based_on`) is its base's ([`runtime_kind`]). What
 /// starts a program or names an agent asks [`builtin_adapter`] instead.
 pub fn adapter(value: &str) -> Option<&'static AgentAdapter> {
-    builtin_adapter(&runtime_kind(value))
+    builtin_adapter(runtime_kind(value))
 }
 
 /// The built-in agent `value` names itself, never a copy's base: what starts
