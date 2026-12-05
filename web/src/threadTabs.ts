@@ -1,5 +1,5 @@
 import type { AgentGroup } from "./agentLayout";
-import { catalogWorkspaces, type Checkout, type DeskBot, type DeskThreadRow, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, checkoutOfPane, type Checkout, type DeskBot, type DeskJob, type DeskJobsSection, type DeskThreadRow, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
 import { useMemo } from "react";
 import { useShellStore } from "./store";
 
@@ -45,13 +45,17 @@ export function threadTabPlace(rest: SnapshotRest | null, thread: number): { dev
 }
 
 /**
- * The panes standing in a thread's tab, one string so a selector redraws only when they change: null while the thread
- * has no tab, else the tab's pane ids joined by newlines (empty for a tab with none).
+ * The Hide Bot thread that started the session in `pane`, on this machine or a device: its card's
+ * (`DeskJob.thread`), else the thread tab its pane stands in; null for any other session. A pane head's `#n` goes
+ * back to it (final.html ⑤).
  */
-export function threadTabPanesKey(rest: SnapshotRest | null, thread: number): string | null {
-  const place = threadTabPlace(rest, thread);
-  if (!place) return null;
-  return (place.checkout.tabs.find((tab) => tab.id === place.tabId)?.panes ?? []).map((pane) => pane.id).join("\n");
+export function paneThread(rest: SnapshotRest | null, jobs: Pick<DeskJobsSection, "jobs" | "workers" | "named"> | null | undefined, pane: string): number | null {
+  const mine = (card: DeskJob) => card.pane_id === pane && card.thread != null;
+  const card = jobs?.jobs.find(mine) ?? jobs?.workers.find(mine) ?? jobs?.named.find(mine);
+  if (card?.thread != null) return card.thread;
+  const place = checkoutOfPane(rest, pane);
+  const tab = place?.checkout.tabs.find((one) => one.panes.some((row) => row.id === pane));
+  return place && tab ? (threadTabOf(place.checkout, tab.id)?.thread ?? null) : null;
 }
 
 /** A thread's row in the `desk_threads` section, the newest fifty or the live ones older than them; null while neither holds it. */

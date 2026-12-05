@@ -166,7 +166,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     close();
     if (front.desk) {
       // A session opens beside Desk, while PRs and missions open as Desk cards.
-      if (entry.kind === "agent" && entry.paneId) return tab ? actions.openDeskSessionTab(entry.paneId) : actions.openDeskSession(entry.paneId);
+      if (entry.kind === "agent" && entry.paneId) return tab ? actions.openAgent(entry.paneId) : actions.openDeskSession(entry.paneId);
       const deskTab = deskTabOf(entry);
       if (deskTab) return actions.deskOpen(deskTab);
     }

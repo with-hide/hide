@@ -14,7 +14,7 @@ import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openBot, openSession, openSettings, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { openBot, openSettings, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
@@ -28,11 +28,10 @@ import { galleryAgentState } from "./agentStates";
 
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
-  { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
+  { state: "thread", label: "② A thread at the right: its two-row head, then its first post and replies (B12-B14; final.html ⑦)" },
   { state: "compaction", label: "A bot reply split by the compaction divider, with its own message head on each side" },
-  { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, its ✕ at the strip's end, a Conductor's tab wears the mission mark, and the replies tab gathers their 뷰, missions and PRs in one row (PRD Hide Bot 2 B39, B47, B48; Doop ⑦ 12-04)" },
-  { state: "workspace", label: "③ A thread whose sessions stand in its tab in the Workspace: 작업공간 ↗ led by one mark per session there, working, the operator's turn, at rest, while a session on a tab of its own adds none (Doop Bot group tab 12-04 ④)" },
-  { state: "conductor", label: "③ A Conductor's tab: one row of the pane head's own parts, 뷰 · mission · PR, then its children and tools (Doop page 봇 스레드 위쪽 정리, frame ⑦)" },
+  { state: "tabs", label: "③ A thread with many sessions: its head's second row gathers their 뷰, missions and PRs after 작업공간 ↗, 답글 n · time at its right (PRD Hide Bot 2 B47; final.html ⑦)" },
+  { state: "workspace", label: "③ A thread whose sessions stand in the Workspace: 작업공간 ↗ led by one mark per session, working, the operator's turn, at rest; the marks under the pointer list each session's name and state (final.html ⑥⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
@@ -219,7 +218,7 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, compaction: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, compaction: 42, tabs: 42, asking: 43, waiting: 46, blocked: 45 };
 
 /** The thread the workspace scene opens: the one the tabs scenes open, its sessions now in a tab of its own. */
 const WORKSPACE_THREAD = 42;
@@ -309,7 +308,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       return undefined;
     }
     const thread = state === "workspace" ? WORKSPACE_THREAD : (OPEN[state] ?? null);
-    const many = state === "tabs" || state === "conductor";
+    const many = state === "tabs";
     const tabbed = state === "workspace";
     const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : tabbed ? ["gallery", "release"] : [];
     const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(tabbed && card.id in WORKSPACE_MARKS ? { mark: WORKSPACE_MARKS[card.id]! } : {}), ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
@@ -330,7 +329,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
     } as never);
-    const room = thread === null ? DESK_ROOM_CLOSED : state === "conductor" ? openSession(DESK_ROOM_CLOSED, jobs.conductor!.pane_id!, { thread }) : openThread(DESK_ROOM_CLOSED, thread);
+    const room = thread === null ? DESK_ROOM_CLOSED : openThread(DESK_ROOM_CLOSED, thread);
     useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room } as never);
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");

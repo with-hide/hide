@@ -401,9 +401,6 @@ type UiStore = {
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
   threadLease: ThreadLease | null;
-  /** The pane opened from Desk, whose explicit return button brings Desk back. */
-  deskReturn: string | null;
-  setDeskReturn: (pane: string | null) => void;
   /** How far above the window's foot the corner's notices stand: the top of the input boxes drawn there (`noticeFloor.ts`). */
   noticeFloor: number;
   setNoticeFloor: (floor: number) => void;
@@ -729,8 +726,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
   paneConversation: null,
   threadLease: null,
-  deskReturn: null,
-  setDeskReturn: (deskReturn) => set({ deskReturn }),
   noticeFloor: 0,
   setNoticeFloor: (noticeFloor) => set({ noticeFloor }),
   overviewOpen: false,
@@ -929,14 +924,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
 // Desk's room is this window's and folds its desk whenever the screen leaves
 // Desk (PRD desk-2-ui B26), whichever way the screen moved: a setter, a
 // restore or a direct `setState`; the session beside Desk stays for the
-// return (`leaveRoom`). Coming back to Desk, by ⌘J or any other way, spends
-// the pane `터미널 ⌘J` left for: its `Desk로` and ⌘J are one round trip (B7).
+// return (`leaveRoom`).
 useUiStore.subscribe((state, previous) => {
   if (previous.screen?.kind === "desk" && state.screen?.kind !== "desk") {
     const left = leaveRoom(state.deskRoom);
     if (left !== state.deskRoom) useUiStore.setState({ deskRoom: left });
-  }
-  if (previous.screen?.kind !== "desk" && state.screen?.kind === "desk" && state.deskReturn !== null) {
-    useUiStore.setState({ deskReturn: null });
   }
 });

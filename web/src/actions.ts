@@ -3009,11 +3009,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * `answer` gives the keyboard to its input box. Desk's desk stays as it
      * was (PRD desk-own-desk D-03, B13, B36).
      */
-    openDeskSession(paneId: string, options: { answer?: boolean; thread?: number; from?: number } = {}) {
+    openDeskSession(paneId: string, options: { answer?: boolean; from?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      const bot = options.thread === undefined ? undefined : (knownThreadBot(options.thread) ?? undefined);
       // The room first, then the screen: the room left behind is no visit of the recent order.
-      ui().setDeskRoom((room) => openDeskSession(room, paneId, { ...options, bot }));
+      ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
       if (ui().screen?.kind !== "desk") this.openDesk();
     },
 
@@ -3123,12 +3122,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().closeOverlay();
       ui().setExplorerSelection(hit.path);
       this.deskOpen({ kind: "file", device_id: hit.device_id, root: hit.root_path, path: hit.path }, beside ? { beside: true, source: true } : { preview: true, source: true });
-    },
-
-    /** ⌘↵ on a session in Desk's ⌘K (PRD desk-2-ui D-24, B39): its tab, where ⌘J brings Desk back (B7). */
-    openDeskSessionTab(paneId: string) {
-      ui().setDeskReturn(paneId);
-      this.openAgent(paneId);
     },
 
     /**

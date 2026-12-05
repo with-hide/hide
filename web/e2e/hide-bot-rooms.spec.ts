@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { SPAWNS, startRooms, type AgentRunner } from "./hide-bot-stack";
+import { startRooms, type AgentRunner } from "./hide-bot-stack";
 import { held } from "./chords";
 import { screenshot } from "./wire";
 
@@ -66,7 +66,7 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
   }
 });
 
-test("a thread's session tabs slide under 답글 n, its replies tab gathers the file a session opened, and another session's chip opens as a quick view that steps back (PRD Hide Bot 2 B23, B24, B39, B47) @platform", async ({ page }) => {
+test("a thread's head gathers the file a session opened in its second row, with no session tabs, and another session's chip opens as a quick view that steps back (PRD Hide Bot 2 B23, B24, B47; final.html ⑥⑦) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 860 });
   const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", true);
@@ -82,37 +82,15 @@ test("a thread's session tabs slide under 답글 n, its replies tab gathers the 
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
 
-    // `답글 n` stands outside the row that slides; every session tab is in it and none is folded away.
-    const slide = thread.locator("[data-desk-thread-slide]");
-    await expect(slide.locator("[data-desk-thread-tab]")).toHaveCount(SPAWNS);
-    await expect(slide.locator('[data-desk-thread-tab="replies"]')).toHaveCount(0);
-    await expect(slide).toHaveAttribute("data-desk-thread-slide", "overflow");
-    const scrolled = () => slide.evaluate((box) => box.scrollLeft);
-    expect(await scrolled()).toBe(0);
-
-    // The replies tab gathers the View the live session opened, on the session tab's own line.
-    const shelf = thread.locator("[data-desk-shelf]");
-    await expect(shelf).toBeVisible();
-    await expect(shelf).toContainText("1");
+    // No session tabs: the head is two rows, its second gathering the View the live session opened after `작업공간 ↗`.
+    await expect(thread.locator("[data-desk-thread-tab], [role=tablist]")).toHaveCount(0);
+    await expect(thread.locator("[data-desk-thread-head-row]")).toHaveCount(2);
+    const made = thread.locator("[data-desk-thread-head-row='2'] [data-desk-shelf-made]");
+    await expect(made).toBeVisible();
+    await expect(made).toContainText("1");
     await screenshot(page, "hide-bot-rooms-shelf");
 
-    // The last tab, the live session's, chosen, slides into sight whole, and the replies tab has not moved.
-    const replies = thread.locator('[data-desk-thread-tab="replies"]');
-    const before = await replies.boundingBox();
-    const last = slide.locator("[data-desk-thread-tab]").last();
-    await last.evaluate((tab) => (tab as HTMLElement).click());
-    // The strip slides smoothly: the tab's right edge comes inside the strip's once the slide ends.
-    const overhang = async () => {
-      const box = (await slide.boundingBox())!;
-      const tab = (await last.boundingBox())!;
-      return tab.x + tab.width - (box.x + box.width);
-    };
-    await expect.poll(overhang).toBeLessThanOrEqual(1);
-    expect(await scrolled()).toBeGreaterThan(0);
-    expect(await replies.boundingBox()).toEqual(before);
-
     // A chip of a session the thread did not start opens as a quick view, naming the thread it came from.
-    await replies.click();
     // The reply's one session chip, drawn with that session's own name.
     await thread.locator("[data-desk-session-chip]").click();
     const crumb = page.locator("[data-desk-quick-crumb]");
@@ -145,7 +123,7 @@ async function mission(agent: AgentRunner, args: string[]): Promise<void> {
   expect(ran.out.trim().split("\n").at(-1) ?? "", args.join(" ")).toContain('"ok":true');
 }
 
-test("a thread's session that leads a mission wears the mission mark on its tab, its chip leads the replies tab's line, and 개요's mission row opens the thread on that tab with the mission beside (PRD Hide Bot 2 B47, B48, B50) @platform", async ({ page }) => {
+test("a thread's session that leads a mission puts its chip in the thread head's second row, and 개요's mission row opens the thread with the mission beside (PRD Hide Bot 2 B47, B50; final.html ⑦) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", true);
@@ -165,19 +143,15 @@ test("a thread's session that leads a mission wears the mission mark on its tab,
     await expect(row.locator("[data-desk-glance-thread]")).toContainText("#1");
     await screenshot(page, "hide-bot-rooms-glance-mission");
 
-    // A press on the row opens thread 1 on its Conductor's tab, which wears the mission mark, with the mission map beside.
+    // A press on the row opens thread 1, whose Conductor lives in the Workspace, with the mission map beside.
     await row.click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
-    const conductor = thread.locator("[data-desk-thread-slide] [data-desk-thread-tab]").last();
-    await expect(conductor).toHaveAttribute("aria-selected", "true");
-    await expect(conductor.locator("[data-desk-thread-tab-mission]")).toBeVisible();
     await expect(page.locator("[data-mission-map]")).toBeVisible();
     await screenshot(page, "hide-bot-rooms-mission-map");
 
-    // The replies tab's row draws the mission as its Conductor's pane head does, its chip named by the mission.
-    await thread.locator('[data-desk-thread-tab="replies"]').click();
-    await expect(thread.locator("[data-desk-shelf] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+    // The head's second row draws the mission as its Conductor's pane head does, its chip named by the mission.
+    await expect(thread.locator("[data-desk-thread-head-row='2'] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
   } finally {
     daemon.stop();
     engine.stop();

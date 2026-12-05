@@ -582,7 +582,7 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
   const peer = letter.peer ?? handedSession(item);
   return (
     <div data-desk-item="handed" data-desk-handed={item.letter_kind === "request" ? "request" : "letter"} data-desk-handed-read={item.read ? "true" : "false"}>
-      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} name={<SessionChip session={peer} look="plain" onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
+      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} name={<SessionChip session={peer} look="plain" status onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
     </div>
   );
 }
@@ -598,7 +598,7 @@ function DeskStartLine({ job, actions, link }: { job: DeskJob; actions: DeskChat
   // The press, its › and where it goes read one pane: the one the screen knows the session by, which an old pane id moved to.
   const target = sessionTarget(session, useSessionFacts(session));
   const open = target ? () => (job.activity === "asking" ? actions.onAnswer({ ...job, pane_id: target }) : actions.onOpen({ ...job, pane_id: target })) : undefined;
-  return <NewSessionLine name={<SessionChip session={session} look="marked" onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
+  return <NewSessionLine name={<SessionChip session={session} look="marked" status onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
 }
 
 /** Whether one of Desk's own items stands on its answer's rail: a letter it sent or got, a session it started or that ended, and what it answered in a session's prompt. */
@@ -862,7 +862,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const letter = receivedLetter(item);
         return (
           <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
-            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" onPress={() => actions.onHanded(item.pane_id)} />} words={markedWords(actions.onMention)} />
+            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" status onPress={() => actions.onHanded(item.pane_id)} />} words={markedWords(actions.onMention)} />
           </div>
         );
       }

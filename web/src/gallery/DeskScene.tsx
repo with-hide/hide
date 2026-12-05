@@ -16,7 +16,8 @@ import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
 import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card";
-import { DeskPaneReturn } from "../components/desk/desk-entry";
+import { PaneThreadChipView } from "../PaneThreadChip";
+import { HideBotFace } from "../components/bot-mark";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
@@ -537,7 +538,11 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
             <StatusMark mark="going" />
             <AgentMark kind="claude" />
             <span className="min-w-0 flex-1 truncate text-foreground">mention 버튼 정리</span>
-            <DeskPaneReturn joined onDesk={noop} />
+          </div>
+          {/* final.html ⑤: the turn row under the head starts with `#n`, back to the thread that started the session. */}
+          <div className="flex h-(--size-pane-header) shrink-0 items-center gap-xs border-b border-border bg-card px-sm text-caption text-muted-foreground" data-desk-scene-pane-turn="true">
+            <PaneThreadChipView thread={17} name="#17 mention 버튼 정리" face={<HideBotFace className="size-(--size-hide-badge)" />} onOpen={noop} />
+            <span className="min-w-0 truncate">@ 버튼을 hover에서만 보이게 바꾸는 중</span>
           </div>
           <pre className="min-h-0 flex-1 overflow-hidden bg-background p-md font-mono text-caption text-subtle-foreground">{"⏺ PaneHeader의 @ 버튼을 hover에서만 보이게 바꿀게요.\n  Edit web/src/PaneHeader.tsx\n  Ran bash scripts/verify-web.sh --filter PaneHeader\n\n❯ 아이콘 크기도 14로 줄여 주세요\n\n⏺ 14로 줄일게요…"}</pre>
         </div>

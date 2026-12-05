@@ -66,13 +66,13 @@ afterEach(() => stop());
 describe("each bot room's right side", () => {
   it("comes back as it was left after another bot's room and another screen", () => {
     actions.openDeskThread(4, "hide");
-    actions.openDeskSession("w1:p2", { thread: 4 });
+    actions.openDeskSession("w1:p2", { from: 4 });
     actions.openDeskBot("b1");
     expect(room()).toEqual({ bot: "b1", thread: null, session: null, from: null });
     actions.openDeskThread(9, "b1");
     useUiStore.getState().setScreen({ kind: "main" });
     actions.openDeskBot("hide");
-    expect(room()).toEqual({ bot: "hide", thread: 4, session: "w1:p2", from: null });
+    expect(room()).toEqual({ bot: "hide", thread: null, session: "w1:p2", from: 4 });
     actions.openDeskBot("b1");
     expect(room()).toEqual({ bot: "b1", thread: 9, session: null, from: null });
     // Closed, it stays closed.

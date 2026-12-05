@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentReference, mentionCandidates, referenceLands, referenceText } from "./agentReference";
+import { agentReference, mentionCandidates, referenceLands, referenceText, threadReference } from "./agentReference";
 import type { SnapshotRest } from "./snapshot";
 
 const reviewer = { pane_id: "w9J:p52", given_name: "reviewer", agent_kind: "codex", identity_label: "가입 페이지 문구 수정" };
@@ -55,5 +55,18 @@ describe("where a reference can be typed", () => {
     const agents = [{ pane_id: "w9J:p1" }, { pane_id: "w9J:p52" }, { pane_id: "remote:mini:pane:w2:p7" }, { pane_id: "remote:mini:pane:w2:p1" }];
     expect(mentionCandidates(rest, agents, "w9J:p1").map((agent) => agent.pane_id)).toEqual(["w9J:p52", "remote:mini:pane:w2:p7", "remote:mini:pane:w2:p1"]);
     expect(mentionCandidates(rest, agents, "remote:mini:pane:w2:p1").map((agent) => agent.pane_id)).toEqual(["remote:mini:pane:w2:p7"]);
+  });
+});
+
+// The operator's ask (mission-132): a Hide Bot thread's `이름·ID 복사` copies it in a pane reference's shape, its
+// address `(thread <n>)` being what an agent gives to `hide thread read`.
+describe("a thread reference", () => {
+  it("names the bot, the thread's number and title, then its address", () => {
+    expect(threadReference("Hide Bot", 11, "나 세금떄문에.. 지금 절세할수있는거 올해꺼 좀 찾아볼래?")).toBe("@Hide Bot #11 나 세금떄문에.. 지금 절세할수있는거 올해꺼 좀 찾아볼래? (thread 11)");
+  });
+
+  it("keeps to one short line whatever the title holds, the address always whole", () => {
+    expect(threadReference("Hide", 3, "첫 줄\n둘째 줄")).toBe("@Hide #3 첫 줄 둘째 줄 (thread 3)");
+    expect(threadReference("Hide", 3, "가".repeat(200))).toBe(`@${`Hide #3 ${"가".repeat(200)}`.slice(0, 79)}… (thread 3)`);
   });
 });
