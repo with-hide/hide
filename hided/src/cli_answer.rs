@@ -52,7 +52,10 @@ pub const CODES: &[(&str, &str)] = &[
     ),
     ("machine_identity_conflict", "device_identity_conflict"),
     ("access_ambiguous", "bot_ambiguous"),
-    ("access_approval_operator_only", "bot_approval_operator_only"),
+    (
+        "access_approval_operator_only",
+        "bot_approval_operator_only",
+    ),
     ("access_bot_deleted", "bot_deleted"),
     ("access_bot_off", "bot_off"),
     ("access_bot_talk_only", "bot_talk_only"),
