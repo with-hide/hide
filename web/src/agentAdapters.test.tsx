@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { AgentMark } from "./AgentMark";
-import { AGENT_ADAPTERS, agentAdapter, agentProductName } from "./agentAdapters";
+import { AGENT_ADAPTERS, agentAdapter, agentProductName, setAgentCopies } from "./agentAdapters";
 import { monogram } from "./agentLogos";
 import manifest from "./assets/agents/manifest.json";
 import { PROVIDER_KINDS } from "./agentPicker";
@@ -59,6 +59,18 @@ it.each([["claude", "Claude Code"], [" CLAUDE-CODE ", "Claude Code"], ["codex", 
 });
 it.each([null, undefined])("has no product name for %s", (kind) => {
   expect(agentProductName(kind)).toBeNull();
+});
+
+describe("a copy's product name", () => {
+  afterEach(() => setAgentCopies(undefined));
+
+  it("is its own definition's while the core lists the copy", () => {
+    setAgentCopies([{ id: "gjc", name: "GJC" }]);
+    expect(agentProductName("gjc")).toBe("GJC");
+    expect(agentProductName("codex")).not.toBe("GJC");
+    setAgentCopies([]);
+    expect(agentProductName("gjc")).toBe("gjc");
+  });
 });
 
 // The phone's list row leads with the status mark alone; only the detail screen's head draws the logo (agent-mark-quiet B12).
