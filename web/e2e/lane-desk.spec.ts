@@ -88,10 +88,10 @@ test("an Agent tab's desk holds what the operator put on it, whichever pane they
     await expect(front(page)).toHaveAttribute("aria-label", /\/b\.md/);
     await expect(screen(page)).toHaveAttribute("data-lane-mode", mode);
 
-    // B11: a desk tab's ✕ takes an agent's View off the desk; its pane's list still holds it.
+    // A desk tab's ✕ closes an agent's View for good: its pane's list no longer holds it (operator decision 2026-12-05, replacing B11).
     await front(page).locator("button").click();
     await expect(deskTabs(page)).toHaveCount(1);
-    await expect(chip).toHaveText(/1 view/);
+    await expect(chip).toHaveCount(0);
     await expect(page.locator('[data-lane-tool="documents"]')).toHaveAttribute("aria-description", "1 view open");
 
     // B9: the second Agent tab shows its own desk, empty, its button off; the first tab's comes back as it was.
