@@ -459,10 +459,13 @@ export function searchEntries(rest: SnapshotRest | null, t: TFunction<"translati
   return entries;
 }
 
-/** The missions the core keeps, as ⌘K rows on every screen: the title, its progress and project. */
+/** The missions the core keeps, as ⌘K rows on every screen: the title, its progress and project, and the device's chip when it is not in front. */
 export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
+  const front = frontDeviceId(rest);
+  const devices = rest ? searchDevices(rest) : [];
   return (rest?.missions?.items ?? []).map((mission) => {
     const { done, total } = missionCounts(mission);
+    const scope = devices.find((device) => device.device.id === mission.device_id);
     return {
       id: `mission:${mission.id}`,
       title: mission.title,
@@ -471,6 +474,7 @@ export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
       group: MISSIONS_GROUP,
       missionId: mission.id,
       deviceId: mission.device_id,
+      chip: scope ? deviceChip(scope, front) : undefined,
     };
   });
 }
@@ -558,10 +562,10 @@ function paneIdMatches(entries: SearchEntry[], query: string): SearchEntry[] {
  * match, each as its own row (PRD B12), then the agents the core links to a
  * pull request of that number; the other rows must hold the digits.
  */
-export function filterEntries(entries: SearchEntry[], query: string, limit = 80): SearchEntry[] {
+export function filterEntries(entries: SearchEntry[], query: string): SearchEntry[] {
   const trimmed = query.trim();
   const needle = trimmed.toLowerCase();
-  if (!needle) return entries.slice(0, limit);
+  if (!needle) return entries;
   const number = numberQuery(needle);
   const exact = exactMatches(entries, trimmed);
   const taken = new Set(exact);
@@ -576,7 +580,7 @@ export function filterEntries(entries: SearchEntry[], query: string, limit = 80)
     })
     .filter((row): row is { entry: SearchEntry; score: number } => row.score !== null);
   scored.sort((left, right) => right.score - left.score || left.entry.title.localeCompare(right.entry.title));
-  return [...exact, ...scored.map((row) => row.entry)].slice(0, limit);
+  return [...exact, ...scored.map((row) => row.entry)];
 }
 
 /** The rows a pane id or a number names exactly, in the order they lead the results; folding never hides one. */
@@ -615,15 +619,16 @@ export function foldSection(section: SearchSection, shown: number, expanded: boo
 
 /**
  * A typed query's groups, each cut to its first `TYPED_ROWS` results so every
- * kind that matched shows on one screen; a row the query names exactly (`exact`)
- * stays shown however many there are. The commands group is never folded.
+ * kind that matched shows on one screen. A row the query names exactly
+ * (`exact`) leads its group, a GitHub result among them, and stays shown
+ * however many there are. The commands group is never folded.
  */
 export function foldTypedSections(sections: SearchSection[], exact: ReadonlySet<string>, expanded: ReadonlySet<string>, t: TFunction<"translation">): SearchSection[] {
   return sections.map((section) => {
     if (section.group.id === COMMANDS_GROUP.id) return section;
-    const named = section.entries.findIndex((entry) => !exact.has(entry.id));
-    const leading = named === -1 ? section.entries.length : named;
-    return foldSection(section, Math.max(TYPED_ROWS, leading), expanded.has(section.group.id), t);
+    const named = section.entries.filter((entry) => exact.has(entry.id));
+    const entries = [...named, ...section.entries.filter((entry) => !exact.has(entry.id))];
+    return foldSection({ ...section, entries }, Math.max(TYPED_ROWS, named.length), expanded.has(section.group.id), t);
   });
 }
 

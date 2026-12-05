@@ -153,7 +153,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     const pending = workSearch?.query === trimmed && (workSearch.loading || workSearch.failure);
     const sessionGroups = records.length > 0 || pending ? [{ group: SESSIONS_GROUP, entries: records }] : [];
     const searched = answer?.phase === "ready" ? githubEntries(answer.results, entries, t) : [];
-    const exact = new Set(exactMatches(searchable, trimmed).map((entry) => entry.id));
+    const exact = new Set(exactMatches([...searchable, ...searched], trimmed).map((entry) => entry.id));
     return foldTypedSections([...found, ...sessionGroups, ...(searched.length > 0 ? [{ group: GITHUB_GROUP, entries: searched }] : [])], exact, expanded, t);
   }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, expanded, jobs, peerNeedsYou, peerDone]);
 

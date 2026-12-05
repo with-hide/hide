@@ -3,7 +3,7 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHILD, PR_260, RICH, requestWith } from "./gallery/cmdkSceneData";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { automationEntries, COMMANDS_GROUP, filterEntries, foldTypedSections, fuzzyScore, groupEntries, numberQuery, openUrlEntry, recentEntries, searchEntries as drawSearchEntries, type SearchEntry, type SearchSection } from "./search";
+import { automationEntries, COMMANDS_GROUP, filterEntries, missionEntries, foldTypedSections, fuzzyScore, groupEntries, numberQuery, openUrlEntry, recentEntries, searchEntries as drawSearchEntries, type SearchEntry, type SearchSection } from "./search";
 import type { AutomationsSection } from "./snapshot";
 import type { SnapshotRest } from "./snapshot";
 
@@ -147,6 +147,16 @@ describe("search entries across devices (PRD home-device-rail B40)", () => {
     expect(fromMini.find((entry) => entry.id === "agent:remote:mini:pane:1")?.chip).toBeUndefined();
   });
 
+  it("chips a mission of a device that is not in front, as every other result", () => {
+    const missions = { items: [
+      { id: "m-here", title: "Here mission", project: "fixture", device_id: "local", nodes: [] },
+      { id: "m-mini", title: "Mini mission", project: "web", device_id: "mini", nodes: [] },
+    ] } as unknown as SnapshotRest["missions"];
+    const chips = (focused: string) => missionEntries({ ...TWO_DEVICES, missions, navigator: { ...TWO_DEVICES.navigator, focused_device_id: focused } } as SnapshotRest).map((entry) => entry.chip);
+    expect(chips("local")).toEqual([undefined, { label: "mini", local: false }]);
+    expect(chips("mini")).toEqual([{ label: "This Mac", local: true }, undefined]);
+  });
+
   it("lists nothing current from a device that is not connected, beyond the device itself", () => {
     const entries = searchEntries(TWO_DEVICES, t);
     expect(entries.some((entry) => entry.deviceId === "build-box" && entry.kind !== "device")).toBe(false);
@@ -272,6 +282,11 @@ describe("a typed query's groups, four rows each", () => {
     expect(ids(fold([{ group: agents, entries: rows(8) }], [], exact))[0]).toEqual([...exact, "more:agents"]);
   });
 
+  it("moves an exact row to the front of its group wherever it ranked, as a GitHub result can rank", () => {
+    const github = { id: "github", label: "search.group.github" } as const;
+    expect(ids(fold([{ group: github, entries: rows(7, github) }], [], ["github:6"]))[0]).toEqual(["github:6", "github:0", "github:1", "github:2", "more:github"]);
+  });
+
   it("never folds the commands", () => {
     const commands = { group: COMMANDS_GROUP, entries: rows(5, COMMANDS_GROUP) };
     expect(fold([commands])[0]).toBe(commands);
@@ -363,10 +378,13 @@ describe("issues and pull requests (PRD cmdk-navigation B11-B13, D-14)", () => {
     expect([merged?.prState, merged?.status]).toEqual(["merged", { tone: "muted", label: "Merged" }]);
   });
 
-  it("keeps the 80 row cap", () => {
+  it("keeps every match, so a kind past the old 80 rows still counts all of them under its fold", () => {
     const many = structuredClone(RICH) as typeof RICH;
     many.navigator!.workspaces![0]!.tasks!.tasks = Array.from({ length: 120 }, (_, index) => ({ key: `github:acme/hide#${index + 1000}`, source: "github", id: `#${index + 1000}`, url: null, title: `sandbox issue ${index}`, open: true }));
-    expect(filterEntries(searchEntries(many, t), "sandbox").length).toBe(80);
+    const found = filterEntries(searchEntries(many, t), "sandbox");
+    expect(found.filter((entry) => entry.kind === "issue")).toHaveLength(120);
+    const issues = foldTypedSections(groupEntries(found), new Set(), new Set(), t).find((section) => section.group.id === "issues");
+    expect(issues?.entries.at(-1)?.title).toBe("Show 116 more");
   });
 
   it("finds an agent by where it works", () => {
