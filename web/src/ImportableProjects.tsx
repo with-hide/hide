@@ -12,11 +12,15 @@
 // too (`path_refused`). So an add made at the same time from another window
 // or the CLI answers no row here. The adds go one at a time, so a row
 // refused stays with its reason, still checked, to be added again (B25).
+//
+// The list sits in the dialog's body and its Select all and Add N in the
+// dialog's foot line, so `useImportList` holds the state both read.
 
 import { InfoIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Actions } from "./actions";
-import { refusalText } from "./addProject";
+import { refusalText, registeredProject } from "./addProject";
+import { ViewFoot } from "./addProjectParts";
 import { AgentLogo } from "./components/agent-logo";
 import { Elapsed } from "./components/elapsed";
 import { Badge } from "./components/ui/badge";
@@ -32,30 +36,34 @@ import type { WorkspaceRegistration } from "./snapshot";
 import type { ImportableProject, ImportSource } from "./store";
 import { useShellStore } from "./store";
 
-/** One add on its way: the row's folder and the request id it was sent with. */
-type Sent = { path: string; request: string };
+/** One add on its way: the row's folder, the request id it was sent with, and the machine's projects then. */
+type Sent = { path: string; request: string; known: ReadonlySet<string> };
 
 /** The chip value that shows every row. */
 const ALL = "all";
 
 let nextRequest = 0;
 
-export function ImportableProjects({
+/** What the list and its foot share: the rows, the chip shown, what is checked and on its way. */
+export type ImportList = ReturnType<typeof useImportList>;
+
+export function useImportList({
   actions,
   device,
-  hostLabel,
   registrations,
   offline,
   busy,
+  onAdded,
 }: {
   actions: Actions;
   device: string;
-  hostLabel: string;
   registrations: readonly WorkspaceRegistration[];
   /** The machine is not connected, so it cannot be asked or added to. */
   offline: boolean;
   /** The dialog is adding a folder another way. */
   busy: boolean;
+  /** Hears each project a row added, in the order they land. */
+  onAdded?: (project: WorkspaceRegistration) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const answer = useShellStore((s) => s.importable[device]);
@@ -96,6 +104,9 @@ export function ImportableProjects({
   useEffect(() => {
     if (!sent) return;
     if (receipt?.state === "added") {
+      // The project the row added: its folder's registration, or the one this machine gained since it was sent.
+      const project = registeredProject(sent.path, device, registrations) ?? registrations.find((row) => row.device_id === device && !sent.known.has(row.id));
+      if (project) onAdded?.(project);
       setAdded((previous) => new Set(previous).add(sent.path));
       setChecked((previous) => without(previous, [sent.path]));
       setSent(null);
@@ -120,25 +131,30 @@ export function ImportableProjects({
     if (!project) return;
     nextRequest += 1;
     const request = `import:${Date.now().toString(36)}:${nextRequest}`;
-    setSent({ path: project.path, request });
+    setSent({ path: project.path, request, known: new Set(registrations.filter((row) => row.device_id === device).map((row) => row.id)) });
     actions.createWorkspace(project.path, project.name, device, false, request);
   }, [sent, queue]);
-
-  if (rows.length === 0) return null;
 
   const waiting = (path: string) => sent?.path === path || queue.includes(path);
   // What Add would send: the checked rows still listed and not on their way.
   const ready = rows.filter((row) => checked.has(row.path) && !waiting(row.path)).map((row) => row.path);
   const choosable = shown.filter((row) => !waiting(row.path));
   const shownChecked = choosable.filter((row) => checked.has(row.path)).length;
-  const all = choosable.length > 0 && shownChecked === choosable.length ? true : shownChecked > 0 ? "indeterminate" : false;
+  const all: boolean | "indeterminate" = choosable.length > 0 && shownChecked === choosable.length ? true : shownChecked > 0 ? "indeterminate" : false;
   const check = (paths: string[], on: boolean) => setChecked((previous) => (on ? new Set([...previous, ...paths]) : without(previous, paths)));
   const add = () => {
     if (ready.length === 0) return;
     setFailed((previous) => Object.fromEntries(Object.entries(previous).filter(([path]) => !ready.includes(path))));
     setQueue((previous) => [...previous, ...ready]);
   };
+  return { device, rows, filters, source, setFilter, shown, checked, failed, waiting, ready, choosable, all, check, add, disabled };
+}
 
+/** The projects to import, under the ways to add: the heading and its order, the source chips, and the rows. */
+export function ImportableProjects({ list, hostLabel }: { list: ImportList; hostLabel: string }) {
+  const { t } = useInterfaceTranslation();
+  const { device, rows, filters, source, setFilter, shown, checked, failed, waiting, check, disabled } = list;
+  if (rows.length === 0) return null;
   return (
     <section className="flex flex-col gap-sm" aria-labelledby="add-project-import-title" data-add-project-import={device}>
       <div className="flex items-center gap-xxs">
@@ -150,23 +166,24 @@ export function ImportableProjects({
             <InfoIcon />
           </Button>
         </Hint>
+        <span className="ml-auto text-caption text-muted-foreground">{t("addProject.import.newestFirst")}</span>
       </div>
       {filters.length > 0 ? (
         <ToggleGroup
           type="single"
-          variant="pill"
+          variant="chip"
           value={source ?? ALL}
           // Pressing the chip already on shows every row again.
           onValueChange={(next) => setFilter(next === "" || next === ALL ? null : next)}
           aria-label={t("addProject.import.filter")}
           data-add-project-import-filters="true"
         >
-          <ToggleGroupItem value={ALL} variant="pill" className="text-caption" data-add-project-import-filter={ALL}>
+          <ToggleGroupItem value={ALL} variant="chip" className="text-caption" data-add-project-import-filter={ALL}>
             {t("addProject.import.all")}
             <span className="opacity-(--opacity-secondary)">{rows.length}</span>
           </ToggleGroupItem>
           {filters.map((chip) => (
-            <ToggleGroupItem key={chip.source} value={chip.source} variant="pill" className="text-caption" data-add-project-import-filter={chip.source}>
+            <ToggleGroupItem key={chip.source} value={chip.source} variant="chip" className="text-caption" data-add-project-import-filter={chip.source}>
               {sourceIsApp(chip.source) ? null : <AgentLogo agent={chip.source} label={sourceName(chip.source)} size="sm" />}
               {sourceName(chip.source)}
               <span className="opacity-(--opacity-secondary)">{chip.count}</span>
@@ -174,37 +191,49 @@ export function ImportableProjects({
           ))}
         </ToggleGroup>
       ) : null}
-      <div className="flex flex-col">
-        <label className="flex items-center gap-sm border-b border-border px-sm pb-xs text-caption text-muted-foreground">
+      <ul className="-mx-sm flex max-h-(--size-folder-list-h) flex-col overflow-y-auto">
+        {shown.map((project) => (
+          <ImportRow
+            key={project.path}
+            project={project}
+            checked={checked.has(project.path)}
+            onChecked={(on) => check([project.path], on)}
+            waiting={waiting(project.path)}
+            disabled={disabled}
+            failed={failed[project.path] ?? null}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * The dialog's foot line while there are projects to import: Select all (or Select the N shown under a chip),
+ * half-checked when some are, and Add N at the right, where every view keeps its primary action.
+ */
+export function ImportFoot({ list }: { list: ImportList }) {
+  const { t } = useInterfaceTranslation();
+  const { rows, source, choosable, all, check, ready, add, disabled } = list;
+  if (rows.length === 0) return null;
+  return (
+    <ViewFoot
+      place={
+        <label className="flex min-w-0 cursor-pointer items-center gap-sm text-body text-subtle-foreground">
           <Checkbox
             checked={all}
             disabled={disabled || choosable.length === 0}
             onCheckedChange={() => check(choosable.map((row) => row.path), all !== true)}
             data-add-project-import-check-all={choosable.length}
           />
-          {source === null ? t("addProject.import.checkAll") : t("addProject.import.checkShown", { count: choosable.length })}
-          <span className="ml-auto">{t("addProject.import.newestFirst")}</span>
+          <span className="truncate">{source === null ? t("addProject.import.checkAll") : t("addProject.import.checkShown", { count: choosable.length })}</span>
         </label>
-        <ul className="flex max-h-(--size-folder-list-h) flex-col overflow-y-auto py-xxs">
-          {shown.map((project) => (
-            <ImportRow
-              key={project.path}
-              project={project}
-              checked={checked.has(project.path)}
-              onChecked={(on) => check([project.path], on)}
-              waiting={waiting(project.path)}
-              disabled={disabled}
-              failed={failed[project.path] ?? null}
-            />
-          ))}
-        </ul>
-      </div>
-      <div className="flex justify-end">
-        <Button size="sm" disabled={disabled || ready.length === 0} onClick={add} data-add-project-import-add={ready.length}>
-          {ready.length > 0 ? t("addProject.import.addChecked", { count: ready.length }) : t("common.add")}
-        </Button>
-      </div>
-    </section>
+      }
+    >
+      <Button disabled={disabled || ready.length === 0} onClick={add} data-add-project-import-add={ready.length}>
+        {ready.length > 0 ? t("addProject.import.addChecked", { count: ready.length }) : t("common.add")}
+      </Button>
+    </ViewFoot>
   );
 }
 

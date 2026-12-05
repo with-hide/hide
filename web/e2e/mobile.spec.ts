@@ -28,7 +28,7 @@ import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
 import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-fixture";
 import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
-import { connectButton, forgetPhoneFrames, phoneFrames, qrName, recordPhoneFrames } from "./phone-pair";
+import { connectButton, forgetPhoneFrames, phoneFrames, phoneRow, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot, sendEvent, THIS_MACHINE } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
@@ -336,8 +336,6 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // B19, B20: the header and the four groups in order, each row's request line.
     // The header names the computer, without the `.local` a macOS network name ends with (`headName`).
     await expect(phone.locator("[data-phone-host-picker]")).toContainText(macName.replace(/\.local$/i, ""));
-    const oneRow = phone.locator(`[data-phone-agent$="|${one}"]`);
-    const twoRow = phone.locator(`[data-phone-agent$="|${two}"]`);
     await expect(phone.locator('[data-phone-group="needs_you"]').locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
     // The row's press lies behind its content (Doop 01), so its line is read from the row itself.
     await expect(phone.locator(`[data-phone-row$="|${one}"] [data-phone-line]`)).toHaveText("배포 전에 테스트를 다시 돌릴까요?");
@@ -369,7 +367,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // B24: the detail shows the head and the agent's newest 30 messages, newest at the bottom.
     const history = [...Array.from({ length: 260 }, (_, index) => `line ${String(index + 1).padStart(3, "0")}`), `wide ${"w".repeat(300)}`].join("\n");
     await withControl(daemon, async (control) => sendKeys(control, one, `${history}\n`));
-    await oneRow.tap();
+    await (await phoneRow(phone, one)).tap();
     const detail = phone.locator("[data-phone-detail]");
     await expect(detail).toHaveAttribute("data-phone-detail", new RegExp(`\\|${one}$`));
     await expect(detail).toContainText("Agent one");
@@ -482,7 +480,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     expect(asked.authorization).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
 
     // B33: while the phone views one, its ask is read as under the desktop's focus: listed read, never announced, resting.
-    await oneRow.tap();
+    await (await phoneRow(phone, one)).tap();
     await expect(detail).toBeVisible();
     await work(daemon!, one);
     await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("working");
@@ -522,7 +520,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     expect(closed.payload).not.toHaveProperty("notice_state");
 
     // B28: the pane closes under an open detail; the reply bar goes inert.
-    await twoRow.tap();
+    await (await phoneRow(phone, two)).tap();
     await phone.locator('[data-phone-view="terminal"]').tap();
     await expect(phone.locator("[data-phone-scrollback]")).toBeVisible({ timeout: 20_000 });
     await withControl(daemon, (control) => closePane(control, two));
@@ -1003,7 +1001,7 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
-    const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
+    const row = await phoneRow(phone, pane);
     const tag = (await row.getAttribute("data-phone-agent"))!;
     await row.tap();
     const views = phone.locator('[data-phone-view="looks"]');
@@ -1096,8 +1094,7 @@ test("a View an unregistered agent left open reads on the phone after its pane c
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
     const tags: string[] = [];
     for (const pane of [closing, sleeping]) {
-      const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
-      await expect(row).toBeVisible();
+      const row = await phoneRow(phone, pane);
       tags.push((await row.getAttribute("data-phone-agent"))!);
     }
 

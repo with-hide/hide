@@ -4246,7 +4246,9 @@ mod tests {
             &json!({"navigator": {"agents": [
                 agent("p", json!({"lineage_child_pane_ids": ["c"]})),
                 agent("c", json!({"delegated": true, "lineage_parent_pane_id": "p"})),
-            ]}}),
+            ], "devices": [{"id": "test-node", "agent_scope": {"tasks": {"cards": [
+                {"root": "p", "state": "working", "group": "working", "members": ["p", "c"], "checkouts": [], "recency": "1790000000000"},
+            ]}}}]}}),
             "test-node",
         );
         let (frame, _) = agents_frame(&projection);

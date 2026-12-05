@@ -336,6 +336,8 @@ pub mod phone {
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,
     };
+    #[cfg(test)]
+    pub(crate) use tree::fixture::with_tasks;
 
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -352,9 +354,6 @@ pub mod phone {
     pub fn listed_project(workspace: &Value) -> bool {
         workspace.get("unlisted").and_then(Value::as_bool) != Some(true)
     }
-
-    /// The groups in the order the phone draws them.
-    pub const GROUP_ORDER: [&str; 5] = ["needs_you", "done", "revisit", "working", "seen"];
 
     /// The most bytes one application message to a phone may hold: the
     /// relay's `noise::MAX_MESSAGE`, which refuses a longer one and closes the
@@ -430,13 +429,16 @@ pub mod phone {
         pub pane_id: String,
         /// The pane id of this agent's lineage root on the same device; itself for a root.
         pub root_pane_id: String,
-        /// Where the list puts the row: the desktop's own group, so a row with
-        /// a View to look at stands in Needs You as it does there (PRD
-        /// unseen-agent-views D-05; mobile-companion-ui B24).
+        /// The group the row stands in: a top row's is its task's, the group
+        /// the list draws it under and the 태스크 list's (`tree::groups`), so
+        /// a task with a View to look at stands in 읽을 것 or 내 차례 as it does
+        /// there (PRD unseen-agent-views D-05; mobile-companion-ui B24) and a
+        /// starred one waiting in 다시 볼 것 wears its ★ in the mark's place; a
+        /// child's is its own row's.
         pub group: String,
         /// Where the row would stand with nothing to look at, which says
-        /// whether it asks something of its own. Equal to `group` for every
-        /// row without a View to look at.
+        /// whether it asks something of its own: the row's own group, or for
+        /// a task the operator put away (해결) `seen`, since it asks nothing.
         #[serde(skip)]
         pub notice_group: String,
         /// The newest View the operator has not looked at, for a row that has
@@ -444,8 +446,8 @@ pub mod phone {
         /// Used only by notice transport.
         #[serde(skip)]
         pub look: Option<String>,
-        /// An ask the operator read and has not answered: listed in the
-        /// row's own group, drawn read, and never announced (needs-you-cleanup
+        /// An ask the operator read and has not answered: its task rests in
+        /// 쉬는 중, the row is drawn read and never announced (needs-you-cleanup
         /// D-10; operator decision 2026-11-23).
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub read: bool,
@@ -579,7 +581,9 @@ pub mod phone {
         /// bare shell; nothing may be typed into the pane then.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sleep: Option<PhoneSleep>,
-        /// Whether the compact title is emphasized, independent of the detail view.
+        /// Whether the compact title is emphasized, independent of the detail
+        /// view: a top row's while its task is the operator's turn or to read,
+        /// a child's while its own row is.
         pub emphasized: bool,
         /// Whether opening the phone keeps this root notification. A read root
         /// question deliberately holds it even when the server clears its push.
@@ -609,9 +613,6 @@ pub mod phone {
         /// Where the row stands among its siblings (`RowState::tree_rank`).
         #[serde(skip)]
         tree_rank: u8,
-        /// The ordering key `sort_agents` orders by (`last_activity`).
-        #[serde(skip)]
-        activity: String,
     }
 
     /// What a parent's descendants are doing, counted as its pills draw them.
@@ -717,15 +718,6 @@ pub mod phone {
     }
 
     impl GroupRow {
-        /// The ordering key the group sorts by: an agent's `last_activity`,
-        /// a sleeping conversation's time written as thirteen digits.
-        fn activity(&self) -> Cow<'_, str> {
-            match self {
-                Self::Agent(agent) => Cow::Borrowed(&agent.activity),
-                Self::Sleeping(session) => Cow::Owned(format!("{:013}", session.since_unix_ms)),
-            }
-        }
-
         /// The agents the row stands for: an agent and its tree, or one
         /// sleeping conversation.
         fn agents(&self) -> usize {
@@ -820,6 +812,11 @@ pub mod phone {
     #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
     pub struct Projection {
         pub groups: Vec<Group>,
+        /// The rows no task of the core holds, so neither the desktop's
+        /// 태스크 list nor the phone's lists them; kept, with their children,
+        /// so a notice or a detail still finds them.
+        #[serde(skip)]
+        pub off_list: Vec<PhoneAgent>,
         pub devices: Vec<PhoneDevice>,
         /// The core's explicit interface language (`ui_state.interface_language`)
         /// as stored, or `None` when the operator follows the system. The phone
@@ -845,6 +842,9 @@ pub mod phone {
                 if let GroupRow::Agent(agent) = row {
                     agent.visit(&mut all);
                 }
+            }
+            for agent in &self.off_list {
+                agent.visit(&mut all);
             }
             all.into_iter()
         }
@@ -1148,12 +1148,6 @@ pub mod phone {
         }
         let roots = roots(agents);
         for agent in agents {
-            // A starred task still waits in 다시 볼 것 after it resolved itself.
-            if agent.get("resolved").is_some_and(|value| !value.is_null())
-                && agent.pointer("/revisit/starred").and_then(Value::as_bool) != Some(true)
-            {
-                continue;
-            }
             let pane_id = str_of(agent, "pane_id");
             if pane_id.is_empty() {
                 continue;
@@ -1173,15 +1167,9 @@ pub mod phone {
             let starred = agent.pointer("/revisit/starred").and_then(Value::as_bool) == Some(true);
             let read_ask = !starred
                 && agent.pointer("/revisit/read_ask").and_then(Value::as_bool) == Some(true);
-            // A resting row the operator starred stands in 다시 볼 것 (PRD
-            // revisit-group D-10), one that works or waits keeps its group
-            // (operator decision 2026-11-11); an ask read and left unanswered
-            // rests with its group like every list's, drawn read (operator
-            // decision 2026-11-23, replacing needs-you-cleanup B11).
-            let listed = |group: &str| match group {
-                "seen" if starred => "revisit".to_owned(),
-                group => group.to_owned(),
-            };
+            // A task the operator put away (해결) asks nothing, whatever its
+            // row still says: no notice follows it and none is held for it.
+            let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
             out.push(PhoneAgent {
                 whose,
                 device_id: device_id.to_owned(),
@@ -1190,16 +1178,20 @@ pub mod phone {
                     .get(pane_id)
                     .cloned()
                     .unwrap_or_else(|| pane_id.to_owned()),
-                // The list follows the desktop's group; notices tell a View
-                // to look at from the row's own ask by the group the row would
+                // The row's own group; a top row's is its task's, set where
+                // the list places it (`tree::groups`). Notices tell a View to
+                // look at from the row's own ask by the group the row would
                 // have without it (status-model.md, A View to look at).
-                group: listed(str_of(agent, "group")),
-                notice_group: listed(
+                group: str_of(agent, "group").to_owned(),
+                notice_group: if put_away {
+                    "seen".to_owned()
+                } else {
                     agent
                         .pointer("/look/group")
                         .and_then(Value::as_str)
-                        .unwrap_or_else(|| str_of(agent, "group")),
-                ),
+                        .unwrap_or_else(|| str_of(agent, "group"))
+                        .to_owned()
+                },
                 // The phone has no tool's cell, where a tool's View is drawn
                 // (PRD hide-external-control D-52), so a row the tool keeps
                 // carries no View to look at.
@@ -1256,8 +1248,9 @@ pub mod phone {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 emphasized: matches!(str_of(agent, "group"), "needs_you" | "done"),
-                holds_notification: matches!(str_of(agent, "group"), "needs_you" | "done")
-                    || matches!(str_of(agent, "demand"), "question" | "approval" | "error"),
+                holds_notification: !put_away
+                    && (matches!(str_of(agent, "group"), "needs_you" | "done")
+                        || matches!(str_of(agent, "demand"), "question" | "approval" | "error")),
                 agent_kind: str_of(agent, "agent_kind").to_owned(),
                 title: title.to_owned(),
                 place: places.get(pane_id).map(|place| place.place.clone()),
@@ -1351,21 +1344,7 @@ pub mod phone {
                     .and_then(Value::as_u64)
                     .and_then(|rank| u8::try_from(rank).ok())
                     .unwrap_or(u8::MAX),
-                activity: activity_key(agent),
             });
-        }
-    }
-
-    /// The row's ordering key (`SidebarAgentSnapshot::last_activity`), or the
-    /// thirteen digits of its change time when an older core sent none.
-    fn activity_key(agent: &Value) -> String {
-        match agent.get("last_activity").and_then(Value::as_str) {
-            Some(key) if !key.is_empty() => key.to_owned(),
-            _ => agent
-                .get("changed_at_unix_ms")
-                .and_then(Value::as_u64)
-                .map(|ms| format!("{ms:013}"))
-                .unwrap_or_default(),
         }
     }
 
@@ -1463,7 +1442,7 @@ pub mod phone {
                 }
             })
             .collect();
-        let groups = tree::groups(agents, sleeping, &GROUP_ORDER);
+        let (groups, off_list) = tree::groups(agents, sleeping, &tree::Tasks::of(rest));
         for group in &groups {
             for row in group.rows.iter().chain(&group.more) {
                 let GroupRow::Agent(agent) = row else {
@@ -1492,6 +1471,7 @@ pub mod phone {
             .map(str::to_owned);
         Projection {
             groups,
+            off_list,
             devices: machines,
             interface_language,
             color_theme,
@@ -1610,7 +1590,7 @@ pub mod phone {
 
         #[test]
         fn a_crowded_list_fits_one_relay_message_and_counts_every_agent_it_leaves_out() {
-            let projection = project(&crowded(), "local");
+            let projection = project(&tree::fixture::with_tasks(crowded()), "local");
             let total = rows_of(&projection.groups);
             assert_eq!(total, 40 + 61 + 140 + 160 + SLEEPING);
             assert!(
@@ -1656,7 +1636,7 @@ pub mod phone {
         }
 
         #[test]
-        fn every_other_row_goes_before_a_folded_row_that_waits_on_the_operator() {
+        fn every_other_row_goes_before_a_row_that_waits_on_the_operator() {
             // 300 asking roots, short enough to fit alone, and one working
             // root whose 200 resting children push the list over.
             let mut agents: Vec<Value> = (0..300)
@@ -1677,7 +1657,10 @@ pub mod phone {
             for (at, kid) in kids.iter().enumerate() {
                 agents.push(agent(kid, "seen", 1_000 + at as u64, json!({"delegated": true, "lineage_parent_pane_id": "w1:root", "lineage_child_pane_ids": []})));
             }
-            let projection = project(&json!({"navigator": {"agents": agents}}), "local");
+            let projection = project(
+                &tree::fixture::with_tasks(json!({"navigator": {"agents": agents}})),
+                "local",
+            );
             assert!(
                 wire_len(&projection.groups) > LIST_BUDGET,
                 "the fixture must overflow"
@@ -1738,9 +1721,12 @@ pub mod phone {
         #[test]
         fn a_list_within_the_budget_is_sent_as_it_is() {
             let projection = project(
-                &json!({"navigator": {"agents": [agent("w1:p1", "working", 1, json!({}))]}}),
+                &tree::fixture::with_tasks(
+                    json!({"navigator": {"agents": [agent("w1:p1", "working", 1, json!({}))]}}),
+                ),
                 "local",
             );
+            assert_eq!(projection.groups.len(), 1);
             let wire = projection.wire();
             assert!(matches!(wire.groups, Cow::Borrowed(_)));
             assert_eq!(wire.omitted, 0);

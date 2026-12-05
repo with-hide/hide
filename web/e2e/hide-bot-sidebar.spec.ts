@@ -156,7 +156,8 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     await expect(line).toHaveText(QUESTION);
     await expect(row.locator("[data-desk-thread-bar] [data-bot-face-with-dot] [data-agent-mark='claude']")).toBeVisible();
     await expect(row.locator("[data-desk-thread-bar] time")).toHaveAttribute("datetime", new Date(REPLIED).toISOString());
-    await expect(row.locator("[data-desk-thread-bar] time + [data-desk-thread-preview]")).toHaveText(QUESTION);
+    // `답글 n · 09:53` holds together, and Hide AI's line follows it (operator 2026-12-05).
+    await expect(row.locator("[data-desk-thread-bar] :has(> [data-desk-thread-replies] ~ time) + [data-desk-thread-preview]")).toHaveText(QUESTION);
     const files = row.locator('[data-desk-thread-files="2"]');
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
     await expect(files.locator('[data-desk-attachment-kind="file"]')).toContainText("계약서.pdf");

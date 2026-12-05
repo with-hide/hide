@@ -6,7 +6,7 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
-import type { AgentScope, TaskCardScope, TaskState, ToolCell } from "./agentScope";
+import type { AgentScope, TaskCardScope, TaskGroup, TaskState, ToolCell } from "./agentScope";
 import { formatElapsed } from "./components/elapsed";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { withMissionAsk } from "./gallery/MissionScene";
@@ -34,8 +34,9 @@ function row(id: string, over: Partial<AgentRow> = {}, session: Partial<AgentRow
   return { ...base, state: { ...base.state, session: { group: "working", line: null, unfinished: false, ...session } } } as AgentRow;
 }
 
-function card(root: string, state: TaskState, checkout: string, members: string[] = [root]): TaskCardScope {
-  return { root, state, members, checkouts: [checkout], recency: "" };
+/** A card in `group`, whose state is the group's own unless a block or a wait says otherwise. */
+function card(root: string, group: TaskGroup, checkout: string, members: string[] = [root], state: TaskState = group): TaskCardScope {
+  return { root, state, group, members, checkouts: [checkout], recency: "" };
 }
 
 /** Two projects on this Mac, each with one checkout, and the device's tasks in the core's order. */
@@ -83,8 +84,9 @@ async function render(rest: SnapshotRest, agents: AgentRow[], focused: string | 
 const heads = (container: HTMLElement) => [...container.querySelectorAll("[data-task-group-head]")].map((head) => head.textContent);
 const rows = (container: HTMLElement) => [...container.querySelectorAll("[data-task-row]")].map((element) => element.getAttribute("data-task-row"));
 
-it.each(["status", "project"] as const)("in %s orders resting tasks by their displayed request age, with unknown times last", async (view) => {
-  const agents = [row("old", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: null }), row("recent", { last_prompt_at_unix_ms: 300, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 200 })];
+// The core orders 쉬는 중 by the time each row shows (`tasks::Standing`, the phone's order too); the list keeps that order.
+it.each(["status", "project"] as const)("in %s draws 쉬는 중 in the core's order, which no time a row shows moves", async (view) => {
+  const agents = [row("recent", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 300 }), row("old", { last_prompt_at_unix_ms: 200, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: null })];
   const cards = agents.map((agent) => card(agent.pane_id, "resting", "hide-main"));
   const { container } = await render(snapshot(agents, cards, view), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
@@ -116,10 +118,11 @@ it("groups the device's tasks as 내 차례 (a block included), 읽을 것 and �
     row("waits"), row("works", {}, { line: "테스트 돌리는 중" }), row("done"), row("rest"), row("clean"),
   ];
   agents[0] = { ...agents[0]!, state: { ...agents[0]!.state, ask: { verb: "answer", what: "새 언어로 다시 쓸까요?", more: 0 } } };
-  const cards = [card("ask", "needs_you", "hide-main"), card("stuck", "blocked", "hide-main"), card("waits", "waiting", "site-main"), card("works", "working", "hide-main"), card("done", "done", "site-main"), card("rest", "resting", "hide-main"), card("clean", "cleanup", "hide-main")];
+  // The core's order (`tasks::Standing`): by state, a block after an ask and a wait after the work.
+  const cards = [card("ask", "needs_you", "hide-main"), card("stuck", "needs_you", "hide-main", ["stuck"], "blocked"), card("works", "working", "hide-main"), card("waits", "working", "site-main", ["waits"], "waiting"), card("done", "done", "site-main"), card("rest", "resting", "hide-main"), card("clean", "cleanup", "hide-main")];
   const { container } = await render(snapshot(agents, cards), agents);
   expect(heads(container)).toEqual(["내 차례2", "읽을 것1", "작업 중2"]);
-  // The core lists the waiting task first; a working agent stands above it.
+  // Each group in the core's order, cut by the group each card names.
   expect(rows(container)).toEqual(["ask", "stuck", "done", "works", "waits"]);
   expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 5");
   const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`);
@@ -170,9 +173,10 @@ it.each(["status", "project"] as const)("in %s keeps a read question's core-owne
 
 // Operator decision 2026-11-26, replacing the read asks first of 2026-11-23: 쉬는 중 stands every row newest first by the
 // time it shows, a read ask by its ask and the rest by their latest prompt; its head stays `쉬는 중 N` and no 내 차례 counts them.
-it.each(["status", "project"] as const)("in %s rests the read asks among the rest in 쉬는 중 by the time each shows, and counts them in no 내 차례", async (view) => {
+// Where each stands among them is the core's (`resting_tasks_stand_by_the_time_each_shows` in hide-core), listed here in its order.
+it.each(["status", "project"] as const)("in %s rests the read asks among the rest in 쉬는 중, and counts them in no 내 차례", async (view) => {
   const asked = (id: string, since: number): AgentRow => row(id, { mark: "turn", group: "seen", demand: "question", activity: "idle", last_prompt_at_unix_ms: 50, revisit: { starred: false, read_ask: true, since_unix_ms: since } } as Partial<AgentRow>);
-  const agents = [row("rest_old", { last_prompt_at_unix_ms: 150 }), asked("read_old", 100), row("rest_new", { last_prompt_at_unix_ms: 400 }), asked("read_new", 200)];
+  const agents = [row("rest_new", { last_prompt_at_unix_ms: 400 }), asked("read_new", 200), row("rest_old", { last_prompt_at_unix_ms: 150 }), asked("read_old", 100)];
   const cards = agents.map((agent) => ({ ...card(agent.pane_id, "resting", "hide-main"), ...(agent.revisit ? { read: true as const } : {}) }));
   const { container } = await render(snapshot(agents, cards, view), agents);
   expect(container.querySelector('[data-task-group="needs_you"]')).toBeNull();
@@ -344,7 +348,7 @@ it("narrowed to a project, lists no other device's tasks", async () => {
 
 it("in 프로젝트별 draws one group per project, the asking project first, with no project name on the rows and a state label over each band (B6; status-marks B32)", async () => {
   const agents = [row("a"), row("b", {}, { group: "needs_you" }), row("c"), row("d")];
-  const cards = [card("a", "working", "hide-main"), card("b", "needs_you", "site-main"), card("c", "done", "hide-main"), card("d", "waiting", "hide-main")];
+  const cards = [card("a", "working", "hide-main"), card("b", "needs_you", "site-main"), card("c", "done", "hide-main"), card("d", "working", "hide-main", ["d"], "waiting")];
   const { container } = await render(snapshot(agents, cards, "project"), agents);
   expect([...container.querySelectorAll("[data-task-group]")].map((group) => group.getAttribute("data-task-group"))).toEqual(["site", "hide"]);
   expect(container.querySelector("[data-task-project]")).toBeNull();
@@ -430,7 +434,7 @@ it("times an ask in 내 차례 by how long it waited and a read ask in 쉬는 �
 
 it("in 프로젝트별 puts a project whose only turn is a block first, as a block is the operator's turn (status-marks B32)", async () => {
   const agents = [row("a"), row("b", { status_code: "error", demand: "error", mark: "turn" }, { group: "needs_you" })];
-  const { container } = await render(snapshot(agents, [card("a", "working", "hide-main"), card("b", "blocked", "site-main")], "project"), agents);
+  const { container } = await render(snapshot(agents, [card("a", "working", "hide-main"), card("b", "needs_you", "site-main", ["b"], "blocked")], "project"), agents);
   expect([...container.querySelectorAll("[data-task-group]")].map((group) => group.getAttribute("data-task-group"))).toEqual(["site", "hide"]);
 });
 
@@ -648,7 +652,7 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
     row("k1", { lineage_parent_pane_id: "parent", delegated: true, mark: "waiting", status_code: "question", demand: "question" }),
     row("k2", { lineage_parent_pane_id: "parent", delegated: true, mark: "done", status_code: "done", activity: "stopped" }),
   ];
-  const cards = [card("waits", "waiting", "hide-main"), card("left", "done", "hide-main"), card("read", "resting", "hide-main"), card("sleep", "working", "hide-main"), card("lost", "working", "hide-main"), card("parent", "working", "hide-main", ["parent", "k1", "k2"])];
+  const cards = [card("waits", "working", "hide-main", ["waits"], "waiting"), card("left", "done", "hide-main"), card("read", "resting", "hide-main"), card("sleep", "working", "hide-main"), card("lost", "working", "hide-main"), card("parent", "working", "hide-main", ["parent", "k1", "k2"])];
   const { container } = await render(snapshot(agents, cards), agents);
   await act(async () => container.querySelector<HTMLElement>('[data-task-fold="rest"] > button')!.click());
   const at = (pane: string) => container.querySelector(`[data-task-row="${pane}"]`)!;

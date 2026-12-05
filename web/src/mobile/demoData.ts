@@ -106,12 +106,12 @@ export function agentGroups(t: T, state: DemoState): AgentGroup[] {
   const by = agents(t, state);
   const working: GroupRow[] = [...state.started.map((started) => row(by[started.pane]!)), row(by.a3!), row(by.a4!)];
   return [
-    // In the core's order (`tally.rs`, GROUP_ORDER).
+    // In the core's order and folds (`tasks::TaskGroup`): every open group whole, 쉬는 중 folded behind its count.
     { group: "needs_you", count: 2, rows: [row(by.a1!), row(by.a2!)] },
     { group: "done", count: 1, rows: [row(by.a6!)] },
     { group: "revisit", count: 1, rows: [row(by.a7!)] },
     { group: "working", count: working.length, rows: working },
-    { group: "seen", count: 2, rows: [row(by.a5!)], more: [row(by.a8!)] },
+    { group: "seen", count: 2, rows: [], more: [row(by.a5!), row(by.a8!)] },
   ];
 }
 

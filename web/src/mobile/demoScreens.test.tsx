@@ -69,7 +69,7 @@ describe("the sample host's screens", () => {
     expect(starred.closest('[data-phone-group="revisit"]')).not.toBeNull();
     expect(starred.querySelector('[data-phone-mark="star"]')).not.toBeNull();
     expect(pressOf("a7").getAttribute("aria-label")).toContain("Starred to revisit");
-    expect(rowOf("a5").querySelector("[data-revisit-star]")).toBeNull();
+    expect(rowOf("a6").querySelector("[data-revisit-star]")).toBeNull();
   });
 
   it("list the agents by group, with a parent's children under it", () => {

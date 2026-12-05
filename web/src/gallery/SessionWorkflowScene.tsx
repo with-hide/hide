@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { TaskLens } from "../TaskLens";
 import { TooltipProvider } from "../components/ui/tooltip";
-import type { TaskState } from "../agentScope";
+import type { TaskGroup, TaskState } from "../agentScope";
 import { PaneView } from "../PaneView";
 import type { AgentRow, AgentState, AgentWait, AutomationRecord, AutomationsSection, Mission, PaneConnection, PaneHeader, PrState, RaisedAsk, SessionGroup, SessionPull } from "../snapshot";
 import type { RowMark, StatusTone, RequestVerb, SubagentRow } from "../snapshot";
@@ -17,7 +17,7 @@ import type { SceneParams } from "./SidebarScene";
 
 type Example = { title: string; group: SessionGroup; line: string | null; ask?: NonNullable<AgentState["ask"]>; pr?: PrState; unfinished?: boolean; mark?: AgentRow["descendant_mark"]; read?: boolean; wait?: AgentWait; pull?: number };
 /** Each example's task: its row's index and the state the core gave it. */
-const TASKS: [number, TaskState][] = [[0, "needs_you"], [1, "needs_you"], [2, "needs_you"], [4, "working"], [5, "waiting"], [3, "done"], [6, "revisit"], [7, "resting"], [8, "resting"], [9, "needs_you"], [10, "resting"], [11, "waiting"], [12, "waiting"], [13, "needs_you"]];
+const TASKS: [number, TaskState, TaskGroup][] = [[0, "needs_you", "needs_you"], [1, "needs_you", "needs_you"], [2, "needs_you", "needs_you"], [4, "working", "working"], [5, "waiting", "working"], [3, "done", "done"], [6, "revisit", "revisit"], [7, "resting", "resting"], [8, "resting", "resting"], [9, "needs_you", "needs_you"], [10, "resting", "resting"], [11, "waiting", "working"], [12, "waiting", "working"], [13, "needs_you", "needs_you"]];
 const EXAMPLES: Example[] = [
   { title: "입력과 세션 복귀 흐름 검토", group: "needs_you", line: null, ask: { verb: "approval", what: "검증 명령 실행 권한이 필요합니다", more: 0 } },
   { title: "한국어 입력 경계 검토", group: "needs_you", line: null, ask: { verb: "answer", what: "기존 stdin 종료 경로도 남길까요?", more: 0 } },
@@ -186,17 +186,17 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
     // state=scroll gives each status section enough rows to review its pinned head.
     const tasks = [...TASKS];
     if (state === "scroll") {
-      for (const [source, taskState, count, title] of [[5, "working", 8, "작업 중인 태스크"], [12, "waiting", 8, "검토를 기다리는 태스크"], [7, "resting", 20, "쉬는 태스크"], [8, "cleanup", 8, "정리할 태스크"]] as const) {
+      for (const [source, taskState, group, count, title] of [[5, "working", "working", 8, "작업 중인 태스크"], [12, "waiting", "working", 8, "검토를 기다리는 태스크"], [7, "resting", "resting", 20, "쉬는 태스크"], [8, "cleanup", "cleanup", 8, "정리할 태스크"]] as const) {
         for (let index = 0; index < count; index++) {
           const seed = agents[source]!;
           const id = `scroll-${taskState}-${index}`;
-          tasks.push([agents.length, taskState]);
+          tasks.push([agents.length, taskState, group]);
           agents.push({ ...seed, id, pane_id: id, identity_label: `${title} ${index + 1} - 긴 한국어 제목과 변경 사항 확인`, lineage_child_pane_ids: [], lineage_path_pane_ids: [id], descendant_mark: null, forked_from: null, revisit: null, pulls: null });
         }
       }
     }
     const feature = { ...checkout, id: "session-ui", label: "prd/session-ui", branch: "prd/session-ui" };
-    const scope = { ...project.agent_scope, members: agents.map((agent, index) => ({ pane_id: agent.pane_id, project_id: project.id, checkout_id: index === 5 ? checkout.id : feature.id })), work: { s3: { pull: 0, more: 0, issues: [], issue_chips: [] }, s4: { pull: 0, more: 0, issues: [], issue_chips: [] }, s5: { pull: null, more: 0, issues: ["issue-219"], issue_chips: ["issue-219"] }, s6: { pull: 0, more: 0, issues: [], issue_chips: [] } }, tasks: { cards: tasks.map(([member, state]) => ({ root: agents[member]!.pane_id, state, members: [agents[member]!.pane_id], checkouts: [member === 5 ? checkout.id : feature.id], recency: "", ...(EXAMPLES[member]?.read ? { read: true as const } : {}) })), needs_you: 5, recency: "" } };
+    const scope = { ...project.agent_scope, members: agents.map((agent, index) => ({ pane_id: agent.pane_id, project_id: project.id, checkout_id: index === 5 ? checkout.id : feature.id })), work: { s3: { pull: 0, more: 0, issues: [], issue_chips: [] }, s4: { pull: 0, more: 0, issues: [], issue_chips: [] }, s5: { pull: null, more: 0, issues: ["issue-219"], issue_chips: ["issue-219"] }, s6: { pull: 0, more: 0, issues: [], issue_chips: [] } }, tasks: { cards: tasks.map(([member, state, group]) => ({ root: agents[member]!.pane_id, state, group, members: [agents[member]!.pane_id], checkouts: [member === 5 ? checkout.id : feature.id], recency: "", ...(EXAMPLES[member]?.read ? { read: true as const } : {}) })), needs_you: 5, recency: "" } };
     project.agent_scope = scope;
     project.tasks = { source: null, overflow: false, tasks: [{ key: "issue-219", source: "github", id: `#${219}`, url: "https://example.invalid/issue/219", title: "세션 패널 구현", open: true }] };
     checkout.agent_scope = { ...scope, members: [scope.members[5]!] };

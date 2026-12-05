@@ -7,31 +7,30 @@
 // an existing folder, a parent outside home or a name that is not one folder
 // is said here before anything is sent.
 
-import { ArrowLeftIcon, FolderOpenIcon, GitBranchIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Actions } from "./actions";
 import { alreadyRegistered, defaultProjectParent, projectNameProblem, projectPath, refusalText, TYPED_ASK_DELAY_MS } from "./addProject";
+import { Field, FolderPath, LocationField, ViewFoot, ViewHead, type ViewDevice } from "./addProjectParts";
 import { Note } from "./components/settings-rows";
 import { Button } from "./components/ui/button";
-import { DialogBody, DialogDescription, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { DialogBody } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
-import { RowButton } from "./components/ui/row-button";
 import { RegistrationStatus, useRegistration } from "./registration";
 import type { WorkspaceRegistration } from "./snapshot";
 import { useShellStore } from "./store";
 import { useInterfaceTranslation } from "./i18n/client";
 
 /**
- * `device` is the machine the project is made on and `hostLabel` its name;
+ * `device` is the machine the project is made on and `machine` its name and mark;
  * `pickParent` opens that machine's folder picker at the parent the location
  * shows and answers the folder, or null when it was cancelled or the dialog's
  * own list took over.
  */
-export function CreateProjectView({ actions, device, hostLabel, registrations, pickParent, onBack, draft, onDraft }: { actions: Actions; device: string; hostLabel: string; registrations: readonly WorkspaceRegistration[]; pickParent: (from: string) => Promise<string | null>; onBack: () => void; draft?: { name?: string; parent?: string }; onDraft?: (draft: { name?: string; parent?: string }) => void }) {
+export function CreateProjectView({ actions, device, machine, registrations, pickParent, onBack, draft, onDraft, onAdded }: { actions: Actions; device: string; machine: ViewDevice; registrations: readonly WorkspaceRegistration[]; pickParent: (from: string) => Promise<string | null>; onBack: () => void; draft?: { name?: string; parent?: string }; onDraft?: (draft: { name?: string; parent?: string }) => void; onAdded?: (project: WorkspaceRegistration) => void }) {
   const { t } = useInterfaceTranslation();
   const [parent, setParent] = useState(() => draft?.parent || defaultProjectParent(registrations, device));
   const [typed, setTyped] = useState(draft?.name ?? "");
-  const registration = useRegistration(registrations);
+  const registration = useRegistration(registrations, onAdded);
   const { pending, shown } = registration;
   const name = typed.trim();
   const nameProblem = projectNameProblem(name);
@@ -76,18 +75,11 @@ export function CreateProjectView({ actions, device, hostLabel, registrations, p
         create();
       }}
     >
-      <DialogHeader>
-        <Button type="button" variant="ghost" size="sm" className="-ml-sm mb-xs self-start" onClick={onBack} data-create-project-back="true">
-          <ArrowLeftIcon />
-          {t("common.back")}
-        </Button>
-        <DialogTitle>{t("addProject.create.title")}</DialogTitle>
-        <DialogDescription>{t("addProject.wayCreateDetail", { host: hostLabel })}</DialogDescription>
-      </DialogHeader>
-      <DialogBody className="flex flex-col gap-md">
-        <label className="block text-body text-subtle-foreground">
-          {t("common.name")}
+      <ViewHead title={t("addProject.create.title")} device={machine} onBack={onBack} back={{ "data-create-project-back": "true" }} />
+      <DialogBody className="flex flex-col gap-lg">
+        <Field label={t("common.name")} htmlFor="create-project-name">
           <Input
+            id="create-project-name"
             autoFocus
             mono
             value={typed}
@@ -95,52 +87,34 @@ export function CreateProjectView({ actions, device, hostLabel, registrations, p
             autoComplete="off"
             spellCheck={false}
             placeholder="my-project"
-            className="mt-xxs"
             aria-invalid={problem !== null || undefined}
             data-create-project-name="true"
             onChange={(event) => { setTyped(event.target.value); onDraft?.({ name: event.target.value }); }}
           />
-        </label>
-        <RowButton
+          {problem ? (
+            <Note tone="warn" data-create-project-problem={registered ? "already_registered" : (target?.reason ?? "name")}>
+              {problem}
+            </Note>
+          ) : target?.leftover && name ? (
+            <Note data-create-project-leftover="true">{t("addProject.create.leftover")}</Note>
+          ) : null}
+        </Field>
+        <LocationField
+          id="create-project-location"
+          value={shownParent}
+          onPick={() => void choose()}
           disabled={pending}
-          onClick={() => void choose()}
-          aria-label={t("addProject.create.locationAria", { parent: shownParent })}
-          data-create-project-location={target?.parent_path ?? parent}
-          className="gap-md rounded-md border border-border bg-card px-md py-sm"
-        >
-          <ProjectLocation parent={shownParent} path={shownPath} />
-          <FolderOpenIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
-        </RowButton>
-        {problem ? (
-          <Note tone="warn" data-create-project-problem={registered ? "already_registered" : (target?.reason ?? "name")}>
-            {problem}
-          </Note>
-        ) : target?.leftover && name ? (
-          <Note data-create-project-leftover="true">{t("addProject.create.leftover")}</Note>
-        ) : null}
-        <Button type="submit" disabled={!ready} className="w-full" data-create-project-submit="true">
-          {t("addProject.create.submit")}
-        </Button>
+          field={{ "data-create-project-location": target?.parent_path ?? parent }}
+          pick={{ "data-create-project-browse": "true" }}
+        />
         <RegistrationStatus registration={registration} />
       </DialogBody>
+      {/* The path follows the name as it is typed, a stand-in name until there is one. */}
+      <ViewFoot place={<FolderPath path={projectPath(shownParent, name)} data-create-project-path={shownPath ?? ""} />}>
+        <Button type="submit" disabled={!ready} data-create-project-submit="true">
+          {t("addProject.create.submit")}
+        </Button>
+      </ViewFoot>
     </form>
-  );
-}
-
-/** Where the new project goes: the folder it is made in and its full path, which follows the name. */
-function ProjectLocation({ parent, path }: { parent: string; path: string | null }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <>
-      <span aria-hidden="true" className="flex size-(--size-control) shrink-0 items-center justify-center rounded-sm bg-secondary text-foreground [&_svg]:size-(--size-icon)">
-        <GitBranchIcon />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-subhead font-medium text-foreground">{t("addProject.create.location", { parent })}</span>
-        <span className="break-all font-mono text-caption text-muted-foreground" data-create-project-path={path ?? ""}>
-          {path ?? " "}
-        </span>
-      </span>
-    </>
   );
 }

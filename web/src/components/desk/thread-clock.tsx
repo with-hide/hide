@@ -1,5 +1,5 @@
 // A clock time on a Hide Bot post or message (Doop page `가독성 (Slack처럼) 12-03`: every time in mono figures), and
-// the same time in a rail node's own words.
+// the same time in the words of a rail node or a reply bar.
 
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/translator";
@@ -18,8 +18,8 @@ export function ThreadClock({ at, className }: { at: number; className?: string 
 }
 
 /**
- * A clock time in the words around it, in their face and colour: a rail node's time (`· 답장 · 06:15`, operator 2026-12-05),
- * which reads as part of its line rather than a column of figures.
+ * A clock time in the words around it, in their face and colour: a rail node's time (`· 답장 · 06:15`) and a reply
+ * bar's (`답글 1 · 09:53`, operator 2026-12-05), which read as part of their line rather than a column of figures.
  */
 export function ClockWords({ at }: { at: number }) {
   return <time className="shrink-0" dateTime={new Date(at).toISOString()}>{useClockWords(at)}</time>;

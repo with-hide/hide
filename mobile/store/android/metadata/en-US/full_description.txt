@@ -10,7 +10,7 @@ No Hide on a computer yet? Tap "Try the demo" on the first screen to look around
 Your coding agents keep working on your own computer. Hide on your phone shows which one needs you, lets you read the conversation and reply, and tells you the moment a question comes in.
 
 What you can do
-- See every agent in one list: Needs You, Working, Unread and Seen.
+- See every agent in one list: Needs You, Unread, Revisit, Working and Resting, as the desktop task list groups them.
 - Read an agent's conversation and reply from wherever you are.
 - Get a notification when an agent asks you something. Notifications are encrypted end to end and opened on your phone, so neither the relay nor the push service can read them. Tapping one opens that conversation.
 - Follow a mission: its steps, its pull requests and the one decision that waits on you.

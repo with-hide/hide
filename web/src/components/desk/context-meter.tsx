@@ -1,6 +1,7 @@
+import type { ComponentProps } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { formatPercent } from "../../i18n/format";
-import { requireInterfaceLanguage } from "../../i18n/locale";
+import { requireInterfaceLanguage, type InterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 import type { DeskContextUsage } from "../../snapshot";
 import { compactTokens } from "../../usageHistory";
@@ -27,18 +28,37 @@ export function contextPercent(usage: DeskContextUsage): number {
 export function ContextMeter({ usage }: { usage: DeskContextUsage }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
-  const percent = contextPercent(usage);
-  const warn = percent >= CONTEXT_WARN_PERCENT;
-  const label = t("desk.composer.context", { used: compactTokens(usage.used, language), size: compactTokens(usage.size, language) });
+  const label = contextLabel(usage, language, t);
   return (
     <Hint label={label}>
-      <span role="img" aria-label={label} className={cn("inline-flex shrink-0 items-center gap-xxs px-xxs text-caption tabular-nums", warn ? "text-warning" : "text-muted-foreground")} data-desk-context={warn ? "warn" : "rest"}>
-        <svg viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} className="size-(--size-icon) -rotate-90" aria-hidden="true">
-          <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" strokeWidth={STROKE} className="stroke-border" />
-          <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" strokeWidth={STROKE} pathLength={100} strokeDasharray={`${percent} 100`} className="stroke-current" data-desk-context-fill={percent} />
-        </svg>
-        {formatPercent(language, percent)}
-      </span>
+      <ContextMark usage={usage} label={label} language={language} />
     </Hint>
+  );
+}
+
+/** The meter on the phone, which has no hover: the same ring and percent, the amounts its accessible name alone. */
+export function PhoneContextMeter({ usage }: { usage: DeskContextUsage }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const language = requireInterfaceLanguage(i18n.language);
+  return <ContextMark usage={usage} label={contextLabel(usage, language, t)} language={language} />;
+}
+
+type T = ReturnType<typeof useInterfaceTranslation>["t"];
+
+function contextLabel(usage: DeskContextUsage, language: InterfaceLanguage, t: T): string {
+  return t("desk.composer.context", { used: compactTokens(usage.used, language), size: compactTokens(usage.size, language) });
+}
+
+function ContextMark({ usage, label, language, ...trigger }: { usage: DeskContextUsage; label: string; language: InterfaceLanguage } & ComponentProps<"span">) {
+  const percent = contextPercent(usage);
+  const warn = percent >= CONTEXT_WARN_PERCENT;
+  return (
+    <span {...trigger} role="img" aria-label={label} className={cn("inline-flex shrink-0 items-center gap-xxs px-xxs text-caption tabular-nums", warn ? "text-warning" : "text-muted-foreground")} data-desk-context={warn ? "warn" : "rest"}>
+      <svg viewBox={`0 0 ${CENTER * 2} ${CENTER * 2}`} className="size-(--size-icon) -rotate-90" aria-hidden="true">
+        <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" strokeWidth={STROKE} className="stroke-current opacity-(--opacity-quiet-mark)" />
+        <circle cx={CENTER} cy={CENTER} r={RADIUS} fill="none" strokeWidth={STROKE} pathLength={100} strokeDasharray={`${percent} 100`} className="stroke-current" data-desk-context-fill={percent} />
+      </svg>
+      {formatPercent(language, percent)}
+    </span>
   );
 }

@@ -54,27 +54,27 @@ describe("the phone's language", () => {
     browserLanguage = "ja-JP";
     await choose("ko");
     await mount();
-    expect(translate("mobile.group.done")).toBe("읽을 것");
+    expect(translate("taskLens.group.done")).toBe("읽을 것");
     expect(document.documentElement.lang).toBe("ko");
   });
 
   it("follows the phone's language while no choice exists, and again when it changes", async () => {
     browserLanguage = "ja-JP";
     await mount();
-    expect(translate("mobile.group.done")).toBe("未読");
+    expect(translate("taskLens.group.done")).toBe("未読");
     browserLanguage = "zh-Hans-CN";
     await act(async () => window.dispatchEvent(new Event("languagechange")));
-    expect(translate("mobile.group.done")).toBe("待读");
+    expect(translate("taskLens.group.done")).toBe("待读");
     expect(document.documentElement.lang).toBe("zh-CN");
   });
 
   it("shows English for an unsupported phone language and for an unknown stored choice", async () => {
     browserLanguage = "fr-FR";
     await mount();
-    expect(translate("mobile.group.done")).toBe("Unread");
+    expect(translate("taskLens.group.done")).toBe("Unread");
     browserLanguage = "ko-KR";
     await choose("fr");
-    expect(translate("mobile.group.done")).toBe("Unread");
+    expect(translate("taskLens.group.done")).toBe("Unread");
   });
 
   it("keeps the language and color theme the last agents frame carried", () => {

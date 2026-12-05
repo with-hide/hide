@@ -13,6 +13,7 @@ import { findArea as findAgentArea, activeDisplay as activeAgentDisplay, adjacen
 
 import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, HtmlForm, LinkOpenSetPayload, ViewShowAsPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
 import type { MessageKey } from "./i18n/catalogs";
+import type { AddProjectOpener } from "./addProject";
 import { translate } from "./i18n/client";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { ThemeChoice } from "./theme";
@@ -4507,9 +4508,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().openOverlay("find");
     },
 
-    /** Add a project: the dialog, whose ways depend on the host chosen and on whether this window has a folder picker (`hostWays`). `device` is the host it opens on, the focused device without one. */
-    openAddProject(device: string | null = null) {
+    /**
+     * Add a project: the dialog, whose ways depend on the host chosen and on whether this window has a folder picker (`hostWays`).
+     * `device` is the host it opens on, the focused device without one. `opener` is a surface that wants the project for itself,
+     * such as a bot overview's start folder: the dialog says why under its title and hands it the first project it adds.
+     */
+    openAddProject(device: string | null = null, opener: AddProjectOpener | null = null) {
       ui().setAddProjectDevice(device);
+      ui().setAddProjectOpener(opener);
       ui().openOverlay("add_project");
     },
 

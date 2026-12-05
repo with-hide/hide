@@ -10,7 +10,7 @@ import type { SnapshotRest, Workspace } from "./snapshot";
 import { frontTool, toolProjects } from "./toolCells";
 import type { Screen } from "./ui";
 
-const card = (root: string, state: "needs_you" | "working") => ({ root, state, members: [root], checkouts: ["shared-main"], recency: "1" });
+const card = (root: string, state: "needs_you" | "working") => ({ root, state, group: state, members: [root], checkouts: ["shared-main"], recency: "1" });
 const member = (pane: string, project = "shared") => ({ pane_id: pane, project_id: project, checkout_id: `${project}-main` });
 const project = (id: string, cards: ReturnType<typeof card>[]): BoardProject => ({
   agents: [],

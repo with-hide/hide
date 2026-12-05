@@ -21,6 +21,7 @@ import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLef
 import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
 import type { DeskMention } from "./desk";
+import type { AddProjectOpener } from "./addProject";
 import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
 import type { Tool } from "./laneTools";
@@ -532,6 +533,8 @@ type UiStore = {
   workspaceDialog: WorkspaceDialog | null;
   /** The device Add a project opens on, set by the surface that opened it (the start panel's empty device); null follows the focused device. */
   addProjectDevice: string | null;
+  /** The surface that opened Add a project for a project of its own (a bot's start folder), handed the project the dialog adds; null for every other opening. */
+  addProjectOpener: AddProjectOpener | null;
   /** The pane whose plan chip is pinned open by its press or ⇧⌘U (PRD hide-plan B7). */
   planPane: string | null;
   /**
@@ -633,6 +636,7 @@ type UiStore = {
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
   setWorkspaceDialog: (dialog: WorkspaceDialog | null) => void;
   setAddProjectDevice: (device: string | null) => void;
+  setAddProjectOpener: (opener: AddProjectOpener | null) => void;
   setPlanPane: (paneId: string | null) => void;
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
@@ -796,6 +800,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   notices: [],
   workspaceDialog: null,
   addProjectDevice: null,
+  addProjectOpener: null,
   planPane: null,
   watchedTask: null,
   focusWhenListed: null,
@@ -903,6 +908,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),
   setAddProjectDevice: (addProjectDevice) => set({ addProjectDevice }),
+  setAddProjectOpener: (addProjectOpener) => set({ addProjectOpener }),
   setPlanPane: (planPane) => set({ planPane }),
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),

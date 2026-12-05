@@ -4,7 +4,7 @@
 // expected answers are the PRD's Behaviors.
 
 import { describe, expect, it } from "vitest";
-import type { IncomingTaskScope, TaskCardScope, TaskState } from "./agentScope";
+import type { IncomingTaskScope, TaskCardScope, TaskGroup } from "./agentScope";
 import { cardLine, cardOfItem, cardOfPane, cardPulls, cardQuestion, itemToken, overviewDeviceOf, projectOrder } from "./overviewTasks";
 import type { BoardProject } from "./projectBoard";
 import type { AgentRow, SnapshotRest, Workspace } from "./snapshot";
@@ -12,8 +12,9 @@ import { sessionPull } from "../test/sessionPull";
 
 type CheckoutSeed = { id: string; branch?: string; task_key?: string };
 
-function card(root: string, state: TaskState, extra: Partial<TaskCardScope> = {}): TaskCardScope {
-  return { root, state, members: [root], checkouts: [], recency: "", ...extra };
+/** A card in `group`, whose state is the group's own unless `extra` says a block or a wait. */
+function card(root: string, group: TaskGroup, extra: Partial<TaskCardScope> = {}): TaskCardScope {
+  return { root, state: group, group, members: [root], checkouts: [], recency: "", ...extra };
 }
 
 function project(id: string, cards: TaskCardScope[], extra: { needs_you?: number; recency?: string; incoming?: IncomingTaskScope[]; checkouts?: CheckoutSeed[]; tasks?: { key: string; id: string }[] } = {}): BoardProject {
@@ -93,7 +94,7 @@ describe("a card's status line (B9)", () => {
   });
 
   it("says why a task is blocked", () => {
-    expect(cardLine(card("r", "blocked"), rowsOf(agent("r", { request: { line: "CI cannot reach the registry" } })))).toEqual({ kind: "blocked", what: "CI cannot reach the registry" });
+    expect(cardLine(card("r", "needs_you", { state: "blocked" }), rowsOf(agent("r", { request: { line: "CI cannot reach the registry" } })))).toEqual({ kind: "blocked", what: "CI cannot reach the registry" });
   });
 
   it("says merged, with the cleanup left when the worktree stays", () => {

@@ -419,7 +419,7 @@ function tasks(model: MissionModel, nowMs: number): ProjectTasksScope {
   const state = asks(model.stage) ? "needs_you" as const : conductorWorks(model.stage) ? "working" as const : "resting" as const;
   const members = [CONDUCTOR, ...begun(model).map((part) => part.pane)];
   const recency = new Date(nowMs).toISOString();
-  return { cards: [{ root: CONDUCTOR, state, members, checkouts: [`${PLACE.project}:${PLACE.branch}`], recency, stage: 1 }], needs_you: state === "needs_you" ? 1 : 0, recency };
+  return { cards: [{ root: CONDUCTOR, state, group: state, members, checkouts: [`${PLACE.project}:${PLACE.branch}`], recency, stage: 1 }], needs_you: state === "needs_you" ? 1 : 0, recency };
 }
 
 function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {

@@ -2467,7 +2467,7 @@ pub struct DeskThreadPage {
 
 /// How full a Hide Bot thread's session context is: `used` tokens of its
 /// model's window, `size`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeskContextUsage {
     pub used: u64,
     pub size: u64,

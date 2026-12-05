@@ -12,7 +12,7 @@ import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
 import { AutomationFace, BotDot, BotFaceWithDot, MyFace } from "../components/bot-mark";
-import { ThreadClock } from "../components/desk/thread-clock";
+import { ClockWords } from "../components/desk/thread-clock";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
@@ -211,7 +211,7 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
   return (
     <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
-      {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0" /> : null}
+      {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2" /> : null}
       {row.automation !== undefined
         ? <AutomationFace className="pointer-events-none relative size-(--size-icon-button-standard)" />
         : <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />}
@@ -225,11 +225,15 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
         <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-body text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
         {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
         {line || hasReplies ? (
-          <p className="mt-xs flex min-w-0 items-center gap-sm text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
-            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
-              badge={{ mark: row.mark, read: row.mark_read, "data-phone-thread-state": row.state }} />
-            {hasReplies ? <span className="shrink-0 font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
-            {replyAt != null ? <><span aria-hidden="true">·</span><ThreadClock at={replyAt} /></> : null}
+          <p className="mt-xs flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
+            <StatusMark mark={row.mark} read={row.mark_read} data-phone-thread-state={row.state} />
+            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
+            {hasReplies ? (
+              <span className="flex shrink-0 items-center gap-xxs">
+                <span className="font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
+                {replyAt != null ? <><span aria-hidden="true">·</span><ClockWords at={replyAt} /></> : null}
+              </span>
+            ) : null}
             {line ? <span className="min-w-0 truncate">{line}</span> : null}
           </p>
         ) : null}

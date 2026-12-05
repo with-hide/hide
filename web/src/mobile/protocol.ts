@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
@@ -99,6 +99,11 @@ export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms"
 /** What a parent's descendants are doing: asking the operator, working, finished. */
 export type Descendants = { asking: number; working: number; done: number };
 
+/**
+ * The groups of the list, the desktop 태스크 list's (`tasks::TaskGroup`): 내 차례, 읽을 것, 다시 볼 것, 작업 중 and 쉬는 중, whose id is
+ * phone protocol 5's `seen`, kept so a bundle from before it reads a newer computer's list and a computer from before it, whose
+ * quiet rows stood under that id, still draws its own. 정리할 것 and 보관됨 are the desktop's alone; a cleanup task rests in 쉬는 중.
+ */
 export type GroupId = "needs_you" | "done" | "revisit" | "working" | "seen";
 
 /** A conversation intent has no pane address, lineage or filesystem path. */
@@ -119,8 +124,9 @@ export type PhoneSleepingSession = {
 export type GroupRow = ({ kind: "agent" } & PhoneAgent) | ({ kind: "sleeping" } & PhoneSleepingSession);
 
 /**
- * `count` is every top row of the group, the folded ones too; `rows` are the first few in recency order across the Mac and its devices,
- * `more` the rest behind the group's "더 보기", `more_asleep` how many of those sleep.
+ * `count` is every top row of the group, the folded ones too; `rows` are the rows shown, in the task order across the computer and its
+ * devices (`tasks::Standing`), `more` the folded ones behind the group's "더 보기" (쉬는 중's every row, from a computer that cuts by tasks),
+ * `more_asleep` how many of those sleep.
  */
 export type AgentGroup = { group: GroupId; count: number; rows: GroupRow[]; more?: GroupRow[]; more_asleep?: number };
 
@@ -706,6 +712,8 @@ export type PhoneThreadPage = {
   queued: { id: number; text: string }[];
   /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
   queued_cut?: number;
+  /** How full the thread's session context is, which the reply box draws as the desktop's does; absent while unknown or from an older computer. */
+  context?: DeskContextUsage;
 };
 
 /** The target a pane's wake is answered under (`AgentKey::tag` in hided): one id per pane, as a SleepId is per conversation. */
@@ -805,7 +813,8 @@ export function ownMark(group: GroupId): "turn" | "done" {
   return group === "needs_you" ? "turn" : "done";
 }
 
-const GROUP_ORDER: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
+/** The groups in the order every list draws them, the core's (`tasks::TaskGroup`). */
+export const GROUP_ORDER: readonly GroupId[] = ["needs_you", "done", "revisit", "working", "seen"];
 
 /** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */
 export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): GroupId[] {
@@ -818,12 +827,13 @@ export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): 
   return out;
 }
 
+/** Each group's name, the desktop 태스크 list's own words; `seen` is 쉬는 중, an older computer's quiet rows included. */
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
-  needs_you: "mobile.group.needs_you",
-  done: "mobile.group.done",
-  revisit: "mobile.group.revisit",
-  working: "mobile.group.working",
-  seen: "mobile.group.seen",
+  needs_you: "taskLens.group.needs_you",
+  done: "taskLens.group.done",
+  revisit: "taskLens.group.revisit",
+  working: "taskLens.group.working",
+  seen: "taskLens.group.resting",
 };
 
 

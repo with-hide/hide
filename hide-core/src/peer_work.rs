@@ -158,7 +158,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::agent_state::phone::project;
+    use crate::agent_state::phone::{project, with_tasks};
 
     fn agent(pane: &str, group: &str, extra: serde_json::Value) -> serde_json::Value {
         let mut agent = json!({
@@ -193,7 +193,7 @@ mod tests {
                 ]},
             }]},
         });
-        let projection = project(&rest, "mac");
+        let projection = project(&with_tasks(rest), "mac");
         let told = told(&projection);
         assert_eq!((told.needs_you, told.done), (1, 1));
         assert_eq!(
@@ -214,7 +214,10 @@ mod tests {
         let agents: Vec<_> = (0..MAX_ROWS + 5)
             .map(|at| agent(&format!("w1:p{at}"), "needs_you", json!({})))
             .collect();
-        let told = told(&project(&json!({"navigator": {"agents": agents}}), "mac"));
+        let told = told(&project(
+            &with_tasks(json!({"navigator": {"agents": agents}})),
+            "mac",
+        ));
         assert_eq!(told.needs_you as usize, MAX_ROWS + 5);
         assert_eq!(told.rows.len(), MAX_ROWS);
         assert!(valid(&told));

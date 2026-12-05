@@ -343,9 +343,9 @@ function headerOf(model: AutomationModel, pane: string): PaneHeader {
 /** The 태스크 list: the lead at work, and the run once it waits in 내 차례. */
 function tasks(model: AutomationModel, nowMs: number): ProjectTasksScope {
   const recency = new Date(nowMs).toISOString();
-  const lead = { root: LEAD, state: "working" as const, members: [LEAD], checkouts: [checkoutId(PLACE)], recency, stage: 1 as const };
+  const lead = { root: LEAD, state: "working" as const, group: "working" as const, members: [LEAD], checkouts: [checkoutId(PLACE)], recency, stage: 1 as const };
   if (!runWaits(model)) return { cards: [lead], needs_you: 0, recency };
-  return { cards: [{ root: RUN_PANE, state: "needs_you", members: [RUN_PANE], checkouts: [checkoutId(RUN_PLACE)], recency, stage: 1 }, lead], needs_you: 1, recency };
+  return { cards: [{ root: RUN_PANE, state: "needs_you", group: "needs_you", members: [RUN_PANE], checkouts: [checkoutId(RUN_PLACE)], recency, stage: 1 }, lead], needs_you: 1, recency };
 }
 
 // --- The automation ----------------------------------------------------------------------------

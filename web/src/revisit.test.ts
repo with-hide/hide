@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { errorNotice } from "./errorNotice";
 import { paneMenuItems } from "./PaneRelations";
-import type { TaskCardScope, TaskState } from "./agentScope";
+import type { TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 import type { AgentRow, PaneRow, Workspace } from "./snapshot";
 import { taskList } from "./taskList";
 
@@ -10,10 +10,11 @@ import { taskList } from "./taskList";
 
 const project = { id: "p", label: "repo", device_id: "local", path: "/repo", checkouts: [{ id: "c", path: "/repo" }] } as unknown as Workspace;
 const agent = (pane: string): AgentRow => ({ pane_id: pane, identity_label: pane, agent_kind: "claude" }) as unknown as AgentRow;
-const card = (root: string, state: TaskState): TaskCardScope => ({ root, state, members: [root], checkouts: ["c"], recency: "" }) as unknown as TaskCardScope;
+/** A card in `group`, whose state is the group's own unless a block or a wait says otherwise. */
+const card = (root: string, group: TaskGroup, state: TaskState = group): TaskCardScope => ({ root, state, group, members: [root], checkouts: ["c"], recency: "" });
 
 describe("다시 볼 것", () => {
-  const cards = [card("ask", "needs_you"), card("work", "working"), card("later", "revisit"), card("read", "done"), card("wait", "waiting")];
+  const cards = [card("ask", "needs_you"), card("work", "working"), card("later", "revisit"), card("read", "done"), card("wait", "working", "waiting")];
   const rows = new Map(cards.map((c) => [c.root, agent(c.root)]));
 
   it("stands between 읽을 것 and 작업 중 in 상태별 (B1)", () => {
