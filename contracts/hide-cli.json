@@ -9997,6 +9997,63 @@
             ],
             "arguments": [
                 {
+                    "name": "title",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "mission rename",
+            "needs_one_of": [
+                "title",
+                "--clear"
+            ],
+            "options": [
+                {
+                    "name": "--mission",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--node",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "title"
+                    ],
+                    "name": "--clear",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "mission_title_invalid",
+                "mission_node_unknown",
+                "mission_none",
+                "mission_not_conductor",
+                "mission_unknown",
+                "mission_closed",
+                "mission_cancelled"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "mission"
+            ],
+            "arguments": [
+                {
                     "name": "id",
                     "value": {
                         "type": "key"
@@ -10125,7 +10182,6 @@
                 },
                 {
                     "conflicts": [
-                        "--profile",
                         "--worktree"
                     ],
                     "name": "--bot",
@@ -10136,9 +10192,6 @@
                     }
                 },
                 {
-                    "conflicts": [
-                        "--bot"
-                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -10405,7 +10458,6 @@
                 {
                     "conflicts": [
                         "--no-bot",
-                        "--profile",
                         "--own-folder",
                         "--no-repo",
                         "--worktree",
@@ -10430,9 +10482,6 @@
                     "value": null
                 },
                 {
-                    "conflicts": [
-                        "--bot"
-                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -12870,7 +12919,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b1a56105be2d6c7b7ce815a1817f005a380f129bdd3808418c59dcf4bcebe23a",
+    "digest": "sha256:e8295645af34f176bb61e1d877c58ddd3234f5ded211a7ffb3a46bfb3fcc9335",
     "envelopes": {
         "access": {
             "answer": "value",

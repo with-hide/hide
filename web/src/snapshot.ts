@@ -1755,10 +1755,22 @@ export type MissionWorker = { agent: string; profile?: string | null; model?: st
 /** The agent item, model and effort Hide started a node's worker with (`missions::NodeLaunch`): `profile` is the profile it started with, by its id on the worker's machine and its name then; none for the built-in default. */
 export type MissionNodeLaunch = { agent_id: string; agent: string; profile?: { id: string; name: string } | null; model?: string | null; effort?: string | null };
 
+/**
+ * An issue a node works on as its host's unit names it (`mission_issues::NodeIssue`, issue 3466): its label (`#12`),
+ * the path of its repository when that is not the mission project's, and its page, which none has while Hide has not read the
+ * project's repository.
+ */
+export type MissionIssue = { label: string; repository?: string | null; url?: string | null };
+
 /** One node of a mission's map, with what the map draws and nothing the shell works out (`NodeView`). */
 export type MissionNode = {
   key: string;
+  /** The title shown: the one a person gave (`hide mission rename`, the map's 이름 바꾸기, issue 3465), else the plan's. */
   title: string;
+  /** The plan's title while a person's stands instead; absent otherwise and from an older core. */
+  planned_title?: string | null;
+  /** The issues it works on, the project's own first; absent with none and from an older core. */
+  issues?: MissionIssue[];
   kind: MissionNodeKind;
   /** A general node's preset, and the icon key the core's preset table names for a general node (PRD node-presets D-02, D-08); absent on other nodes and from an older core. */
   preset?: MissionNodePreset | null;
@@ -1936,7 +1948,10 @@ export type RecentPlace =
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {
   id: string;
+  /** The title shown: the one a person gave, else the plan's (issue 3465). */
   title: string;
+  /** The plan's title while a person's stands instead; absent otherwise and from an older core. */
+  planned_title?: string | null;
   /** The external tool whose agent conducts it (PRD hide-external-control B30, D-15): listed and answered as any mission, its row and map head name the tool. */
   tool?: ToolWork;
   workspace_id: string;
@@ -3037,6 +3052,8 @@ export type WslDistribution = {
 export interface AgentDefinitions {
   rejected: { file: string; reason: string }[];
   unreadable: string | null;
+  /** The operator's copies of built-in agents, each with its definition's name; absent when there is none. */
+  copies?: { id: string; name: string }[];
 }
 
 /** `idle` before the first `ssh_hosts_list`, `loading` while one runs (the last answer stays), `ready` once it is in. */
@@ -3495,7 +3512,7 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 export type DeskChoice = { id: string; label: string };
 export type DeskMention = { kind: "session" | "project" | "thread"; id: string; name: string };
@@ -3520,7 +3537,15 @@ export type DeskAgent = {
   /** What the agent's last session offered; empty until one opened. */
   models: DeskChoice[];
   efforts: DeskChoice[];
+  /** Its profiles on this machine besides its built-in one, in the machine's order, each with why a bot cannot take it (mission-132); absent from a core before them. */
+  profiles?: DeskAgentProfile[];
 };
+
+/** Why a bot's session cannot open in a profile (`desk_profile_refusal`): gone from this machine, being removed, its account signed out, or a program of its own the agent's bot process has no place for. */
+export type DeskProfileRefusal = "gone" | "removing" | "signed_out" | "program";
+
+/** One profile of a Desk agent as a bot's box lists it (mission-132). */
+export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null };
 
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };
@@ -3538,6 +3563,8 @@ export type DeskItem =
    */
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
+  /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
+  | { kind: "profile"; id: number; name: string | null }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one
@@ -3742,7 +3769,7 @@ export type AutomationPauseReason = "operator" | "login_expired" | "folder_missi
  * absent to follow the bot's settings, and a registered project's folder (the core also takes its id, and shows the id it
  * keeps once no project has it), absent to follow the bot's default project.
  */
-export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null }; project?: string };
+export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null; /** The agent's profile by id, absent for its built-in one (mission-132). */ profile?: string | null }; project?: string };
 
 /** A bot automation's run's thread and its state now (PRD bot-automation B13); `state` null once the thread is gone. */
 /** A bot run's post: its thread, the bot whose room holds it (the run's own, whatever the automation writes to since), and its state now. */
@@ -3850,7 +3877,8 @@ export type AutomationsSection = {
 
 /** The `desk` section: absent until hided starts Desk. */
 export type DeskSection = {
-  selection: { agent: DeskAgentId | null; model: string | null; effort: string | null };
+  /** `profile` is the agent's profile by id, absent for its built-in one (mission-132). */
+  selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
   /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
   settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
@@ -3880,6 +3908,8 @@ export type DeskBot = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The agent's profile by id; null for its built-in one, absent from a core before profiles (mission-132). */
+  profile?: string | null;
   /** What its room's box picked for the next post. */
   selection: DeskSection["selection"];
   /** Where a session of a post that names no project starts (D-15, B9); `gone` once no registered project has its id. */
@@ -4114,6 +4144,8 @@ export type DeskThreadPage = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The profile its session opens in, by id; null for the built-in one, absent from a core before profiles (mission-132). */
+  profile?: string | null;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
@@ -4384,11 +4416,14 @@ export type SessionThreadSection = {
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };
 /** Where a find's hit stands: its page, named as a page is (`record`, `start`), and its update's place there. */
 export type ThreadFindHit = { record: string; start: number; update: number };
+/** A Hide Bot conversation a find reads in place of the open session's: one thread's replies, or one bot's room of posts. */
+export type BotConversation = { thread: number } | { room: string };
 /**
- * A find over the open thread's whole record (`session_thread_find`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
+ * A find over the open thread's whole record (`session_thread_find`), or over a Hide Bot conversation's (`bot`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
  * `truncated`: the record holds more than was searched, so the count is of its newer part. `unavailable_reason` (`unavailable`, `record_changed`) says why the search stopped short.
+ * A bot conversation's hit is `item`: a thread's item id (its first post's too), or a room's thread number.
  */
-export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit };
+export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit; bot?: BotConversation; item?: number };
 export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
 export type SessionSearchCursor = { at_unix_ms: number; device_id: string; agent: string; session_id: string };
 export type SessionSearchOptions = { request_id?: string | null; device_id?: string | null; project_root?: string | null; agent?: string | null; since_unix_ms?: number | null; until_unix_ms?: number | null; status?: SessionSearchStatus | null; include_titles?: boolean; include_flows?: boolean; cursor?: SessionSearchCursor | null };
@@ -4699,6 +4734,8 @@ export type SnapshotRest = {
     tab_rename?: { request_id: string; tab_id: string; label: string; phase: "pending" | "succeeded" | "failed" } | null;
     /** The answer to the last `session_rename` (`SessionNameField`). */
     session_rename?: { request_id: string; phase: "succeeded" | "failed" } | null;
+    /** The answer to the last `mission_rename` (`MissionTitleField`), with the refusal's code when it failed. */
+    mission_rename?: { request_id: string; phase: "succeeded" | "failed"; reason?: string | null } | null;
     pane_focus_request?: PaneFocusRequest | null;
     /** The answers to the latest `browser_open` events that named themselves, oldest first and bounded. */
     browser_opens?: import("./viewLayout").BrowserOpenReceipt[];

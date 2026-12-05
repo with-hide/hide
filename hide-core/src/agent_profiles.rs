@@ -393,8 +393,10 @@ impl InUse {
     pub(crate) fn starting(start: &crate::launch::holds::Start) -> Self {
         Self {
             pane_id: String::new(),
-            title: hide_agent_adapter::adapter(&start.kind)
-                .map_or_else(|| start.kind.clone(), |adapter| adapter.label.to_owned()),
+            title: hide_agent_adapter::copy_name(&start.kind).unwrap_or_else(|| {
+                hide_agent_adapter::builtin_adapter(&start.kind)
+                    .map_or_else(|| start.kind.clone(), |adapter| adapter.label.to_owned())
+            }),
             place: String::new(),
             asleep: false,
             starting: true,

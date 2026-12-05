@@ -11,6 +11,10 @@
 //! - its own CLI's ACP mode (`omp --mode acp`, `agy acp`, `grok agent
 //!   stdio`), which needs nothing installed.
 //!
+//! Either way it is the operator's own CLI that runs, the one Hide finds on
+//! the account's `PATH`: a vendor's adapter is told where it is
+//! ([`Pin::cli_variable`]).
+//!
 //! Each starts as it does in the operator's terminal (D-92): in its own
 //! default mode, with the operator's own settings, sign-in, instructions and
 //! extensions, and nothing Desk adds to make it ask. What it asks reaches
@@ -21,8 +25,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::{ADAPTERS, AgentAdapter, AgentId};
+use hide_platform::programs::{self, Start};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+
+use crate::session::OpenError;
 
 /// One of the catalog's agents Desk speaks ACP with, named on the wire and in
 /// Desk's store by its agent name (`claude`, `codex`, `pi`, `omp`, `agy`,
@@ -39,6 +46,14 @@ pub struct Pin {
     /// The package.json and package-lock.json `npm ci` installs from.
     pub manifest: &'static str,
     pub lock: &'static str,
+    /// The variable that names to the adapter the CLI it starts. Without it
+    /// the adapter runs one of its own choosing, which can be older than the
+    /// operator's and refuse a model theirs answers with (#3618).
+    pub cli_variable: &'static str,
+    /// Whether the adapter can start a Windows batch file, which is what an
+    /// npm or pnpm install puts on the `PATH`. One that cannot is given the
+    /// program the launcher runs.
+    pub starts_batch_files: bool,
 }
 
 /// How an agent speaks ACP.
@@ -106,15 +121,14 @@ impl AdapterId {
     }
 
     /// The agent's own CLI the process starts, which the operator installs:
-    /// the program itself for an agent with its own ACP mode, and Pi's,
-    /// which its adapter starts. Claude's and Codex's adapters carry theirs.
-    pub fn own_cli(self) -> Option<&'static str> {
-        match (self.route(), self.0) {
-            (Route::Native(_), _) | (Route::Package(_), AgentId::Pi) => {
-                self.catalog().executables.first().copied()
-            }
-            (Route::Package(_), _) => None,
-        }
+    /// the catalog's executable, run by itself for an agent with its own ACP
+    /// mode and by its vendor's adapter otherwise.
+    pub fn own_cli(self) -> &'static str {
+        self.catalog()
+            .executables
+            .first()
+            .copied()
+            .expect("every Desk agent has an executable")
     }
 
     /// What the operator runs in a terminal to sign in (B6): the agent's own
@@ -150,6 +164,23 @@ impl AdapterId {
         }
     }
 
+    /// Where a profile's own program (`hide agent profile`'s program, a
+    /// wrapper run in the agent's place) goes in this agent's Desk process
+    /// (mission-132, a bot's profile): the process itself for an agent
+    /// spoken to through its own CLI, the variable its vendor's adapter
+    /// starts the agent's CLI from ([`Pin::cli_variable`]) for Claude Code
+    /// and Pi, and none for Codex, whose adapter Hide gives no profile's
+    /// program.
+    pub fn program_slot(self) -> Option<ProgramSlot> {
+        match (self.route(), self.0) {
+            (Route::Native(_), _) => Some(ProgramSlot::Process),
+            (Route::Package(pin), AgentId::ClaudeCode | AgentId::Pi) => {
+                Some(ProgramSlot::Variable(pin.cli_variable))
+            }
+            (Route::Package(_), _) => None,
+        }
+    }
+
     /// Whether the agent tells how full its context is in a prompt's
     /// answer ([`crate::context::Usage::of_answer`]) rather than in ACP's
     /// `usage_update`: Grok sends no `usage_update` (grok 1.0.104,
@@ -158,6 +189,31 @@ impl AdapterId {
     pub fn context_in_reply(self) -> bool {
         matches!(self.0, AgentId::Grok)
     }
+}
+
+/// Where a profile's own program takes the agent's place in its Desk
+/// process ([`AdapterId::program_slot`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProgramSlot {
+    /// The process is the agent's own CLI: the program runs in its place,
+    /// its leading words before the CLI's ACP arguments.
+    Process,
+    /// The adapter starts the agent's CLI from this variable, which names
+    /// one file and takes no words before the agent's own.
+    Variable(&'static str),
+}
+
+/// The profile a Desk process runs with (mission-132), as its machine
+/// answered it just before the start (`hide_core::launch::resolve`, the
+/// one reading a pane's start takes too): its variables, the account's then
+/// its own, and its own program with that program's leading words. None of
+/// it is typed into a shell: the process is started with them.
+#[derive(Clone, Copy, Debug)]
+pub struct ProfileRun<'a> {
+    /// The profile's name, which a refusal names.
+    pub name: &'a str,
+    pub env: &'a [(String, String)],
+    pub program: Option<(&'a Path, &'a [String])>,
 }
 
 /// A `session_info_update` field that says the running turn failed: the
@@ -183,6 +239,8 @@ fn route(key: AgentId) -> Option<Route> {
             entry: "dist/index.js",
             manifest: include_str!("../../contracts/desk-adapters/claude/package.json"),
             lock: include_str!("../../contracts/desk-adapters/claude/package-lock.json"),
+            cli_variable: "CLAUDE_CODE_EXECUTABLE",
+            starts_batch_files: false,
         }),
         AgentId::Codex => Route::Package(Pin {
             package: "@agentclientprotocol/codex-acp",
@@ -190,6 +248,8 @@ fn route(key: AgentId) -> Option<Route> {
             entry: "dist/index.js",
             manifest: include_str!("../../contracts/desk-adapters/codex/package.json"),
             lock: include_str!("../../contracts/desk-adapters/codex/package-lock.json"),
+            cli_variable: "CODEX_PATH",
+            starts_batch_files: true,
         }),
         AgentId::Pi => Route::Package(Pin {
             package: "pi-acp",
@@ -197,6 +257,8 @@ fn route(key: AgentId) -> Option<Route> {
             entry: "dist/index.js",
             manifest: include_str!("../../contracts/desk-adapters/pi/package.json"),
             lock: include_str!("../../contracts/desk-adapters/pi/package-lock.json"),
+            cli_variable: "PI_ACP_PI_COMMAND",
+            starts_batch_files: true,
         }),
         AgentId::Omp => Route::Native(&["--mode", "acp"]),
         AgentId::Antigravity => Route::Native(&["acp"]),
@@ -226,7 +288,7 @@ pub struct Paths<'a> {
     /// package folder (`node_modules/<package>`) and the account's Node that
     /// runs it.
     pub package: Option<(&'a Path, &'a Path)>,
-    /// The agent's own CLI when the process needs one ([`AdapterId::own_cli`]).
+    /// The agent's own CLI ([`AdapterId::own_cli`]).
     pub own_cli: Option<&'a Path>,
     /// The folder `hide` is in, put first on the process's `PATH`.
     pub hide_dir: &'a Path,
@@ -246,6 +308,9 @@ pub struct Paths<'a> {
     /// a process that is never prompted, such as one that only reads the
     /// agent's commands ([`crate::read_ahead`]), so it can act on nothing.
     pub capability: Option<&'a Path>,
+    /// The profile the process runs with; none for the built-in default,
+    /// which starts as it always has.
+    pub profile: Option<ProfileRun<'a>>,
 }
 
 /// The program, arguments and environment one Desk process starts with.
@@ -269,25 +334,34 @@ pub fn work_dir(desk: &Path) -> PathBuf {
 }
 
 /// How `adapter`'s Desk process starts. Refused when a piece its route needs
-/// is not given.
-pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
+/// is not given, or when its profile's own program has no place in it
+/// ([`AdapterId::program_slot`]): never started without the program, which
+/// would run in an account or a wrapper the operator did not pick.
+pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError> {
+    let program = profile_program(adapter, paths.profile).map_err(OpenError::Failed)?;
     let mut search = OsString::from(paths.hide_dir.as_os_str());
     if let Some(account) = paths.search.filter(|path| !path.is_empty()) {
         search.push(if cfg!(windows) { ";" } else { ":" });
         search.push(account);
     }
-    let mut env: Vec<(OsString, OsString)> = vec![("PATH".into(), search)];
+    let mut env: Vec<(OsString, OsString)> = vec![("PATH".into(), search.clone())];
     if let Some(capability) = paths.capability {
         env.push(("HIDE_CAP_REF".into(), capability.into()));
     }
     let own_cli = || {
         paths
             .own_cli
-            .ok_or_else(|| format!("{} is not given", adapter.own_cli().unwrap_or("the CLI")))
+            .ok_or_else(|| OpenError::Failed(format!("{} is not given", adapter.own_cli())))
     };
-    if adapter.key() == AgentId::Pi {
-        // The Pi Hide found on the account's `PATH`, which pi-acp starts.
-        env.push(("PI_ACP_PI_COMMAND".into(), own_cli()?.into()));
+    if let Some(pin) = adapter.pin() {
+        // The profile's own program in the CLI's place, else the CLI Hide
+        // found on the `PATH`, as a pane runs.
+        let named = match program {
+            Some((file, _)) => file.to_path_buf(),
+            None if pin.starts_batch_files => own_cli()?.to_path_buf(),
+            None => program_of(adapter, programs::start(own_cli()?, &search))?,
+        };
+        env.push((pin.cli_variable.into(), named.into()));
     }
     if adapter.key() == AgentId::Codex {
         // codex-acp starts in a preset of its own, never in what the
@@ -297,29 +371,52 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
         // model answer instead (docs/INSTALL.md, Desk's Codex).
         env.push(("INITIAL_AGENT_MODE".into(), "workspace-write".into()));
     }
+    // The profile's variables, the account's then its own, as its machine
+    // answered them: over the account's environment, under Desk's own.
+    let profile: Vec<(OsString, OsString)> = paths
+        .profile
+        .map_or(&[][..], |profile| profile.env)
+        .iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .filter(|(name, _)| !env.iter().any(|(own, _)| crate::host::same_name(own, name)))
+        .collect();
     let mut account: Vec<(OsString, OsString)> = paths
         .account
         .unwrap_or_default()
         .iter()
         .filter(|(name, _)| {
             crate::host::from_account(name)
-                && !env.iter().any(|(own, _)| crate::host::same_name(own, name))
+                && !env
+                    .iter()
+                    .chain(&profile)
+                    .any(|(own, _)| crate::host::same_name(own, name))
         })
         .cloned()
         .collect();
+    account.extend(profile);
     account.extend(env);
     let env = account;
     let (program, args) = match adapter.route() {
         Route::Package(pin) => {
-            let (package, node) = paths
-                .package
-                .ok_or_else(|| format!("{}'s adapter is not installed", adapter.label()))?;
+            let (package, node) = paths.package.ok_or_else(|| {
+                OpenError::Failed(format!("{}'s adapter is not installed", adapter.label()))
+            })?;
             (node.to_path_buf(), vec![package.join(pin.entry).into()])
         }
-        Route::Native(args) => (
-            own_cli()?.to_path_buf(),
-            args.iter().map(OsString::from).collect(),
-        ),
+        Route::Native(args) => match program {
+            Some((file, leading)) => (
+                file.to_path_buf(),
+                leading
+                    .iter()
+                    .map(OsString::from)
+                    .chain(args.iter().map(OsString::from))
+                    .collect(),
+            ),
+            None => (
+                own_cli()?.to_path_buf(),
+                args.iter().map(OsString::from).collect(),
+            ),
+        },
     };
     Ok(Launch {
         program,
@@ -327,6 +424,51 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
         env,
         cwd: work_dir(paths.desk),
     })
+}
+
+/// The program to name to an adapter that cannot start a Windows batch file,
+/// from how `adapter`'s CLI starts ([`programs::start`]): npm's launcher
+/// read as the program it names, anything that takes its arguments itself as
+/// it is.
+fn program_of(adapter: AdapterId, start: Start) -> Result<PathBuf, OpenError> {
+    match start {
+        Start::Direct { program, leading } if leading.is_empty() => Ok(program),
+        Start::Direct { .. } | Start::Batch => Err(OpenError::Refused(format!(
+            "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
+             pnpm or Yarn launcher). Install it with its official installer or npm.",
+            adapter.label(),
+        ))),
+    }
+}
+
+/// The profile's own program as `adapter`'s process takes it, or why it
+/// cannot: an agent with no place for one, and a variable that names one
+/// file given a program that needs words before the agent's (npm's
+/// launcher read through on Windows).
+fn profile_program<'a>(
+    adapter: AdapterId,
+    profile: Option<ProfileRun<'a>>,
+) -> Result<Option<(&'a Path, &'a [String])>, String> {
+    let Some(profile) = profile else {
+        return Ok(None);
+    };
+    let Some((file, leading)) = profile.program else {
+        return Ok(None);
+    };
+    match adapter.program_slot() {
+        Some(ProgramSlot::Process) => Ok(Some((file, leading))),
+        Some(ProgramSlot::Variable(_)) if leading.is_empty() => Ok(Some((file, leading))),
+        Some(ProgramSlot::Variable(name)) => Err(format!(
+            "the profile {}'s program {} starts through words of its own, which {name} cannot carry",
+            profile.name,
+            file.display()
+        )),
+        None => Err(format!(
+            "the profile {} runs a program of its own, which {}'s adapter cannot run in its place",
+            profile.name,
+            adapter.label()
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +533,7 @@ mod tests {
             account: None,
             desk,
             capability: Some(Path::new("/state/pane-capabilities/desk.json")),
+            profile: None,
         }
     }
 
@@ -474,6 +617,7 @@ mod tests {
         let codex = launch(
             AdapterId::CODEX,
             &Paths {
+                own_cli: Some(Path::new("/opt/bin/codex")),
                 package: Some((
                     Path::new("/a/node_modules/@agentclientprotocol/codex-acp"),
                     Path::new("/usr/local/bin/node"),
@@ -494,5 +638,232 @@ mod tests {
 
         // Without its CLI the agent does not start.
         assert!(launch(AdapterId::ANTIGRAVITY, &paths(desk, None)).is_err());
+    }
+
+    /// A vendor's adapter carries a CLI of its own, or finds one itself,
+    /// which can be older than the operator's and refuse a model theirs
+    /// answers with (#3618).
+    #[test]
+    fn every_adapter_package_starts_the_cli_hide_found_never_one_of_its_own() {
+        let desk = Path::new("/state/desk");
+        let started = [
+            (AdapterId::CLAUDE, "claude", "CLAUDE_CODE_EXECUTABLE"),
+            (AdapterId::CODEX, "codex", "CODEX_PATH"),
+            (AdapterId::PI, "pi", "PI_ACP_PI_COMMAND"),
+        ];
+        let packages: Vec<AdapterId> = AdapterId::all()
+            .filter(|adapter| adapter.pin().is_some())
+            .collect();
+        assert_eq!(packages, started.map(|(adapter, ..)| adapter));
+        for (adapter, cli, variable) in started {
+            let account = [(OsString::from(variable), OsString::from("/elsewhere/cli"))];
+            let paths = || Paths {
+                package: Some((Path::new("/a/package"), Path::new("/usr/local/bin/node"))),
+                account: Some(&account),
+                ..paths(desk, None)
+            };
+            assert_eq!(adapter.own_cli(), cli);
+            let found = Path::new("/opt/bin").join(cli);
+            let launched = launch(
+                adapter,
+                &Paths {
+                    own_cli: Some(&found),
+                    ..paths()
+                },
+            )
+            .unwrap();
+            // The one a pane runs, whatever the account's variable says.
+            let named: Vec<&OsString> = launched
+                .env
+                .iter()
+                .filter(|(name, _)| name == variable)
+                .map(|(_, value)| value)
+                .collect();
+            assert_eq!(named, [found.as_os_str()], "{adapter:?}");
+
+            // Without it the agent does not start, rather than run another.
+            assert_eq!(
+                launch(adapter, &paths()),
+                Err(OpenError::Failed(format!("{cli} is not given"))),
+                "{adapter:?}"
+            );
+        }
+    }
+
+    /// Windows finds an npm or pnpm install as its `.cmd` launcher, which
+    /// codex-acp and pi-acp start through the command shell and Claude
+    /// Code's SDK cannot start at all.
+    #[test]
+    fn a_launcher_hide_cannot_read_is_refused_only_where_the_adapter_cannot_start_it() {
+        let root = tempfile::tempdir().unwrap();
+        let launcher = root.path().join("cli.cmd");
+        std::fs::write(&launcher, "@echo off\r\n").unwrap();
+        for (adapter, refused_on_windows) in [
+            (AdapterId::CLAUDE, true),
+            (AdapterId::CODEX, false),
+            (AdapterId::PI, false),
+        ] {
+            let launched = launch(
+                adapter,
+                &Paths {
+                    package: Some((Path::new("/a/package"), Path::new("/usr/local/bin/node"))),
+                    own_cli: Some(&launcher),
+                    ..paths(root.path(), None)
+                },
+            );
+            assert_eq!(
+                launched.is_err(),
+                cfg!(windows) && refused_on_windows,
+                "{adapter:?} {launched:?}"
+            );
+        }
+    }
+
+    /// A Windows launcher the adapter cannot start was found, so the refusal
+    /// says that and what to do, not that the CLI is missing.
+    #[test]
+    fn a_cli_installed_in_a_way_the_adapter_cannot_start_is_refused_with_why_and_the_fix() {
+        let exe = PathBuf::from("/opt/claude.exe");
+        let direct = |leading: &[&str]| Start::Direct {
+            program: exe.clone(),
+            leading: leading.iter().map(OsString::from).collect(),
+        };
+        // npm's launcher of a native program is read as that program.
+        assert_eq!(program_of(AdapterId::CLAUDE, direct(&[])), Ok(exe.clone()));
+        // A batch file nobody read, as pnpm's and Yarn's launchers are, and
+        // a launcher that runs a script through another program.
+        for unstartable in [Start::Batch, direct(&["/opt/cli.js"])] {
+            assert_eq!(
+                program_of(AdapterId::CLAUDE, unstartable),
+                Err(OpenError::Refused(
+                    "Claude Code was found, but it was installed in a way Hide Bot cannot \
+                     start (such as a pnpm or Yarn launcher). Install it with its official \
+                     installer or npm."
+                        .to_owned()
+                ))
+            );
+        }
+    }
+
+    /// mission-132: a bot's profile reaches its process as a pane's start
+    /// takes it, its variables over the account's and under Desk's own, and
+    /// its program where the agent's route has a place for one; Codex,
+    /// whose adapter is given no profile's program, refuses one rather
+    /// than start without it.
+    #[test]
+    fn a_profile_s_variables_and_program_reach_every_agent_s_process_or_refuse_it() {
+        let desk = Path::new("/state/desk");
+        let account = [
+            (
+                OsString::from("CLAUDE_CONFIG_DIR"),
+                OsString::from("/home/me/.claude"),
+            ),
+            (OsString::from("LANG"), OsString::from("C")),
+        ];
+        let env = [
+            ("CLAUDE_CONFIG_DIR".to_owned(), "/accounts/work".to_owned()),
+            ("CODEX_HOME".to_owned(), "/accounts/work-codex".to_owned()),
+            ("PATH".to_owned(), "/profile/bin".to_owned()),
+        ];
+        let wrapper = Path::new("/opt/wrap/agent-work");
+        let profile = |program: Option<(&'static Path, &'static [String])>| ProfileRun {
+            name: "work",
+            env: &env,
+            program,
+        };
+        let package = Path::new("/a/node_modules/adapter");
+        let node = Path::new("/usr/local/bin/node");
+        for adapter in AdapterId::all() {
+            let started = |program: Option<(&'static Path, &'static [String])>| {
+                launch(
+                    adapter,
+                    &Paths {
+                        package: Some((package, node)),
+                        own_cli: Some(Path::new("/opt/bin/own")),
+                        account: Some(&account),
+                        profile: Some(profile(program)),
+                        ..paths(desk, None)
+                    },
+                )
+            };
+            // Its variables win over the account's; Desk's own `PATH` wins
+            // over the profile's.
+            let plain = started(None).unwrap();
+            assert_eq!(
+                value(&plain, "CLAUDE_CONFIG_DIR").unwrap(),
+                OsString::from("/accounts/work"),
+                "{adapter:?}"
+            );
+            assert_eq!(
+                value(&plain, "CODEX_HOME").unwrap(),
+                OsString::from("/accounts/work-codex"),
+                "{adapter:?}"
+            );
+            assert_eq!(value(&plain, "LANG").unwrap(), OsString::from("C"));
+            assert!(
+                value(&plain, "PATH")
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("/Applications/hide.app"),
+                "{adapter:?}"
+            );
+            assert_eq!(
+                plain.env.iter().filter(|(name, _)| name == "PATH").count(),
+                1
+            );
+            let wrapped = started(Some((wrapper, &[])));
+            match adapter.program_slot() {
+                Some(ProgramSlot::Process) => {
+                    let wrapped = wrapped.unwrap();
+                    assert_eq!(wrapped.program, wrapper, "{adapter:?}");
+                    assert_eq!(wrapped.args, plain.args, "{adapter:?}");
+                }
+                Some(ProgramSlot::Variable(name)) => {
+                    let wrapped = wrapped.unwrap();
+                    assert_eq!(wrapped.program, node, "{adapter:?}");
+                    assert_eq!(
+                        value(&wrapped, name).unwrap(),
+                        OsString::from(wrapper),
+                        "{adapter:?}"
+                    );
+                }
+                None => {
+                    let Err(OpenError::Failed(refused)) = wrapped else {
+                        panic!("{adapter:?} {wrapped:?}");
+                    };
+                    assert!(refused.contains("work"), "{refused}");
+                }
+            }
+        }
+        assert_eq!(AdapterId::CODEX.program_slot(), None);
+        assert_eq!(
+            AdapterId::CLAUDE.program_slot(),
+            Some(ProgramSlot::Variable("CLAUDE_CODE_EXECUTABLE"))
+        );
+
+        // A program that needs words before the agent's (npm's launcher on
+        // Windows) runs in a native CLI's place with them, and is refused
+        // where only a variable naming one file takes it.
+        let leading = vec!["/npm/pi-work.js".to_owned()];
+        let with_words = |adapter| {
+            launch(
+                adapter,
+                &Paths {
+                    package: Some((package, node)),
+                    own_cli: Some(Path::new("/opt/bin/own")),
+                    profile: Some(ProfileRun {
+                        name: "work",
+                        env: &[],
+                        program: Some((node, &leading)),
+                    }),
+                    ..paths(desk, None)
+                },
+            )
+        };
+        let omp = with_words(AdapterId::OMP).unwrap();
+        assert_eq!(omp.program, node);
+        assert_eq!(omp.args, ["/npm/pi-work.js", "--mode", "acp"]);
+        assert!(with_words(AdapterId::PI).is_err());
+        assert!(with_words(AdapterId::CLAUDE).is_err());
     }
 }

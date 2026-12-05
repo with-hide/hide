@@ -1202,6 +1202,19 @@ pub(super) struct MissionEndPayload {
     pub(super) mission: String,
 }
 
+/// `mission_rename`: a person names a mission from its map, or with `node`
+/// one of its nodes, or goes back to the plan's title with `null`
+/// (with-hide/hide#3465), answered on `status.mission_rename`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionRenamePayload {
+    pub(super) request_id: String,
+    pub(super) mission: String,
+    #[serde(default)]
+    pub(super) node: Option<String>,
+    pub(super) title: Option<String>,
+}
+
 /// `mission_handover`: the operator's 이어받기 of a Conductor that is still
 /// there but let a raise reach them (PRD mission-node-simple B15): the
 /// session the screen starts next takes the mission with `token`.
@@ -2034,6 +2047,7 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
     MissionAttention(super::mission_health::MissionAttentionPayload),
@@ -2468,6 +2482,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
         "mission_attention" => decode!(
@@ -4657,6 +4672,7 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)
             }

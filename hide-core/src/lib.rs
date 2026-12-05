@@ -3,6 +3,8 @@ pub mod access;
 mod agent_adapter_contract_tests;
 mod agent_find;
 pub mod agent_profiles;
+#[cfg(test)]
+mod test_copies;
 /// The one spelling of an id the core scopes to a device.
 pub use hide_node_link::address;
 pub mod agent_hooks;
@@ -72,6 +74,7 @@ mod memory_pressure;
 pub mod mission_criteria;
 pub mod mission_events;
 mod mission_health;
+pub mod mission_issues;
 mod mission_record;
 mod mission_store;
 pub mod missions;

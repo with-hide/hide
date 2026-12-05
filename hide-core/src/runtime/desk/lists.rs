@@ -40,6 +40,7 @@ use std::thread::JoinHandle;
 use hide_agent_adapter::{AccountPath, NodeEnv, Place, Profile};
 use hide_desk::AdapterId;
 use hide_desk::read_ahead::{self, Bounds, Unread};
+use hide_desk::session::OpenError;
 
 use super::worker::{OpenSessions, Order, launch_for};
 use crate::agent_commands::{ReadMark, ReadMarks};
@@ -290,9 +291,13 @@ impl Thread {
         if open {
             return;
         }
-        let (launch, cli) = match launch_for(agent, &self.places, None) {
+        let (launch, cli) = match launch_for(agent, &self.places, None, None) {
             Ok(found) => found,
-            Err(why) => {
+            Err(error) => {
+                let why = match error {
+                    OpenError::Failed(why) | OpenError::Refused(why) => why,
+                    OpenError::Login => "the agent needs a sign-in".to_owned(),
+                };
                 // Gone since the worker looked (its next look says so), or
                 // a piece of its start missing: the menu says it failed.
                 self.schedule.gone(agent);

@@ -1408,6 +1408,11 @@ pub struct NodeState {
     /// --for`). No stall is raised on it, it cannot start, and it ends by
     /// itself (`Runtime::stall_missions`).
     pub hold: Option<NodeHold>,
+    /// The title a person gave the node from the map or `hide mission
+    /// rename` (with-hide/hide#3465), which every screen and Hide's own
+    /// texts show instead of the plan's until a plan gives the node another
+    /// title than the one before (`apply_plan`).
+    pub given_title: Option<String>,
 }
 
 /// One node of a mission, its plan and its run read together. It reads as
@@ -1432,6 +1437,15 @@ impl<'a> Node<'a> {
     /// on the mission's.
     pub fn runs_elsewhere(self) -> bool {
         self.plan.kind == NodeKind::Change && self.plan.delivery == Some(Delivery::Pr)
+    }
+
+    /// The title every screen shows: the one a person gave it, else the
+    /// plan's.
+    pub fn title(self) -> &'a str {
+        self.state
+            .given_title
+            .as_deref()
+            .unwrap_or(&self.plan.title)
     }
 }
 
@@ -1553,6 +1567,7 @@ impl NodeState {
             own_met_at_unix_ms: None,
             warnings: Vec::new(),
             hold: None,
+            given_title: None,
         }
     }
 
@@ -2034,6 +2049,10 @@ pub struct Mission {
     /// it was made for, while the Conductor it was made on holds the
     /// mission.
     pub handover: Option<Handover>,
+    /// The title a person gave the mission (with-hide/hide#3465), shown
+    /// instead of the plan's until a plan gives the mission another title
+    /// than the one before (`apply_plan`).
+    pub given_title: Option<String>,
 }
 
 /// How long the operator's handover waits for the session it started.
@@ -2094,6 +2113,12 @@ impl Mission {
             })
             .collect::<Vec<_>>()
             .join(";")
+    }
+
+    /// The title every screen and Hide's own texts show: the one a person
+    /// gave it, else the plan's.
+    pub fn title(&self) -> &str {
+        self.given_title.as_deref().unwrap_or(&self.blueprint.title)
     }
 
     /// Each node, its plan and its run together, in plan order.
@@ -2611,7 +2636,7 @@ impl ConductorSettings {
 
 /// Whether `agent` takes a model at its start, by its own declaration.
 pub(crate) fn takes_model(agent: &str) -> bool {
-    hide_agent_adapter::adapter(agent)
+    hide_agent_adapter::builtin_adapter(agent)
         .and_then(|row| row.start)
         .is_some_and(|dialect| !dialect.options().model.is_empty())
 }
@@ -2621,7 +2646,7 @@ pub(crate) fn takes_model(agent: &str) -> bool {
 /// can name one while the list is unread; none for an agent that takes no
 /// model or whose own CLI keeps that default.
 pub(crate) fn cli_default_model(agent: &str) -> Option<&'static str> {
-    let adapter = hide_agent_adapter::adapter(agent)?;
+    let adapter = hide_agent_adapter::builtin_adapter(agent)?;
     takes_model(agent)
         .then(|| hide_ai::ProviderId::for_agent(adapter.id))
         .flatten()
@@ -2636,7 +2661,7 @@ pub(crate) fn check_worker(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<(), String> {
-    let Some(dialect) = hide_agent_adapter::adapter(agent).and_then(|row| row.start) else {
+    let Some(dialect) = hide_agent_adapter::builtin_adapter(agent).and_then(|row| row.start) else {
         return Err("agent_unknown".into());
     };
     let options = dialect.options();
@@ -2692,7 +2717,7 @@ impl MissionLine {
     pub(crate) fn of(mission: &Mission) -> Self {
         Self {
             id: mission.id.clone(),
-            title: mission.blueprint.title.clone(),
+            title: mission.title().to_owned(),
             project: mission.project.clone(),
             device_id: mission.device_id.clone(),
             conductor: mission.conductor.clone(),
@@ -3003,6 +3028,20 @@ pub enum MissionCommand {
         #[serde(default)]
         handover: Option<String>,
     },
+    /// A person names the mission, or with `node` that node (`hide mission
+    /// rename`, the map's 이름 바꾸기, with-hide/hide#3465): `title` shows
+    /// instead of the plan's until a plan gives another title, and `None`
+    /// (`--clear`) goes back to the plan's.
+    Rename {
+        #[serde(default)]
+        mission: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+        /// Named every time: `null` goes back to the plan's title, so a
+        /// request that leaves it out is refused rather than read as one.
+        #[serde(deserialize_with = "present")]
+        title: Option<String>,
+    },
     /// The mission's view, or with `node` that node's with its worker's
     /// newest letters (with-hide/hide-private#552).
     Show {
@@ -3054,6 +3093,18 @@ impl MissionCommand {
                 id_ok(mission)
             }
             Self::Show { mission, node } => id_ok(mission) && id_ok(node),
+            // A title's words are `rename`'s to judge, with its way on.
+            Self::Rename {
+                mission,
+                node,
+                title,
+            } => {
+                id_ok(mission)
+                    && id_ok(node)
+                    && title
+                        .as_deref()
+                        .is_none_or(|title| title.len() <= GIVEN_TITLE_CHARS * 4)
+            }
             Self::Node { mission, node, .. } => id_ok(mission) && valid_key(node),
             // The evidence is `evidence_text`'s to judge, with its way on.
             Self::Record {
@@ -3258,8 +3309,12 @@ pub struct NodeInput {
     /// before.
     #[serde(default, alias = "external")]
     pub wait: Option<crate::waits::WaitInput>,
+    /// The issues the node works on (with-hide/hide#3466): a number or
+    /// `#12` of the project's own repository, `group/repo#12` of another
+    /// repository on the project's host, or an issue's address
+    /// (`mission_issues`).
     #[serde(default)]
-    pub issues: Vec<u32>,
+    pub issues: Vec<crate::mission_issues::WrittenIssue>,
     #[serde(default)]
     pub paths: Vec<String>,
     /// What a replan changed here and why (B18).
@@ -3588,6 +3643,52 @@ pub(crate) fn gate_asked(mission: &Mission) -> Option<Node<'_>> {
         .find(|node| asks_gate(Some(question), *node))
 }
 
+/// The longest title a person gives a mission or a node, in characters
+/// (with-hide/hide#3465).
+pub const GIVEN_TITLE_CHARS: usize = 200;
+
+/// `mission` with the title of `node`, or with no node its own, given by a
+/// person as `title` (with-hide/hide#3465), trimmed: one line of 1 to
+/// [`GIVEN_TITLE_CHARS`] characters. `None`, or the plan's own title, goes
+/// back to the plan's. Whether the title shown changed, or why it is
+/// refused.
+pub(crate) fn rename(
+    mission: &mut Mission,
+    node: Option<&str>,
+    title: Option<&str>,
+    now: u64,
+) -> Result<bool, String> {
+    let title = title.map(str::trim);
+    if title.is_some_and(|title| {
+        title.is_empty()
+            || title.chars().count() > GIVEN_TITLE_CHARS
+            || title.chars().any(char::is_control)
+    }) {
+        return Err("mission_title_invalid".into());
+    }
+    let (planned, given) = match node {
+        Some(key) => {
+            let at = mission
+                .nodes
+                .iter()
+                .position(|node| node.key == key)
+                .ok_or("mission_node_unknown")?;
+            (
+                &mission.blueprint.nodes[at].title,
+                &mut mission.nodes[at].given_title,
+            )
+        }
+        None => (&mission.blueprint.title, &mut mission.given_title),
+    };
+    let next = title.filter(|title| title != planned).map(str::to_owned);
+    if *given == next {
+        return Ok(false);
+    }
+    *given = next;
+    mission.updated_at_unix_ms = now;
+    Ok(true)
+}
+
 /// The plan `input` would make of `mission`, or why it is refused. A
 /// preset's default gate is written in `language`, the operator's.
 ///
@@ -3660,6 +3761,18 @@ pub(crate) fn apply_plan(
         next.question = None;
         next.answer = None;
         next.answer_failed = None;
+    }
+    // A person's title stands while the plan repeats the title it gave
+    // before; a plan that gives another one is the later name and wins, as
+    // a session's name does (with-hide/hide#3465).
+    for (plan, node) in blueprint.nodes.iter().zip(next.nodes.iter_mut()) {
+        let before = mission.blueprint.node(&plan.key).map(|was| &was.title);
+        if before.is_none_or(|title| *title != plan.title) {
+            node.given_title = None;
+        }
+    }
+    if blueprint.title != mission.blueprint.title {
+        next.given_title = None;
     }
     next.blueprint = blueprint;
     // What Hide read of each branch was read against the destination
@@ -4028,7 +4141,7 @@ pub(crate) fn overlaps(book: &MissionBook, mission: &Mission) -> Vec<Overlap> {
         if !shared_issues.is_empty() || !shared_paths.is_empty() {
             out.push(Overlap {
                 mission: other.id.clone(),
-                title: other.blueprint.title.clone(),
+                title: other.title().to_owned(),
                 issues: shared_issues.into_iter().collect(),
                 paths: shared_paths.into_iter().collect(),
             });
@@ -4181,6 +4294,12 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "mission_too_many_nodes" => "Plan at most 64 nodes; merge or split the work differently",
         "mission_node_unknown" => "Run hide mission show to see the plan's node keys",
+        "mission_title_invalid" => {
+            "Give a title of one line, 1 to 200 characters, or --clear to go back to the plan's title"
+        }
+        "mission_issue_invalid" => {
+            "Write each of the node's issues as a number or #N of the project's repository, owner/repo#N of another repository on the project's host (once Hide has read the project's repository), or the address of an issue's page on a host Hide reads (hide mission help)"
+        }
         "mission_ambiguous" => {
             "You work or check nodes of more than one open mission: name the one you mean with --mission <id> (hide mission list)"
         }
@@ -4949,6 +5068,7 @@ pub(crate) mod tests {
             attention_seq: 0,
             reopened_on: None,
             handover: None,
+            given_title: None,
         }
     }
 
@@ -5744,7 +5864,7 @@ pub(crate) mod tests {
         other.blueprint.title = "other".into();
         other.status = MissionStatus::Running;
         let mut theirs = node("x", NodeKind::Change, &[]);
-        theirs.issues = vec![12];
+        theirs.issues = vec![crate::mission_issues::WrittenIssue::Number(12)];
         theirs.paths = vec!["web/src".into()];
         other = apply_plan(&other, &plan(vec![theirs]), 2, InterfaceLanguage::Korean).unwrap();
         book.missions.push(other);

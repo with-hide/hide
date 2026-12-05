@@ -682,7 +682,7 @@ mod tests {
         let mut edit = settings;
         edit["id"] = json!("b2");
         for (kind, fields) in [
-            ("list", json!({"before": 9, "bot": "b2"})),
+            ("list", json!({"before": 9, "bot": "b2", "through": 3})),
             ("bot_create", create),
             ("bot_edit", edit),
             ("bot_delete", json!({"id": "b2"})),

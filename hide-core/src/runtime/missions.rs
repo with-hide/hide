@@ -47,7 +47,13 @@ pub struct MissionsSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MissionView {
     pub id: String,
+    /// The title shown: the one a person gave (`hide mission rename`, the
+    /// map), else the plan's.
     pub title: String,
+    /// The plan's title while a person's stands instead
+    /// (with-hide/hide#3465), so the Conductor reads both.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub planned_title: Option<String>,
     /// The external tool whose agent conducts the mission (PRD
     /// hide-external-control B30, D-15, D-36): while the tool keeps it
     /// (`owns`) it is listed, asks and is counted in the tool's cell only,
@@ -213,7 +219,15 @@ pub struct ConductorView {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NodeView {
     pub key: String,
+    /// The title shown, as `MissionView::title`.
     pub title: String,
+    /// The plan's title while a person's stands instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub planned_title: Option<String>,
+    /// The issues the node works on, the project's own first, as their
+    /// hosts name and address them (with-hide/hide#3466).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<crate::mission_issues::NodeIssue>,
     pub kind: NodeKind,
     /// A general node's preset and the icon key its row of `PRESETS` names,
     /// the one table the card, the panel and the phone draw it by (PRD
@@ -758,7 +772,7 @@ pub(crate) fn skipped_alone(mission: &Mission) -> Vec<SkippedAloneView> {
                     .filter(|by| by.role == crate::mission_criteria::Role::Conductor)?;
                 (line.state == CriterionState::Skipped).then(|| SkippedAloneView {
                     node: node.state.key.clone(),
-                    title: node.plan.title.clone(),
+                    title: node.title().to_owned(),
                     line: line.key.clone(),
                     kind: line.kind,
                     text: line.text.clone(),
@@ -1222,7 +1236,10 @@ pub(super) fn wake_words(
     let news = |what: String, act: &str| {
         format!(
             "{what} (mission {} \"{}\", node {}).\nRead the mission with `hide mission show {}` and act on it: {act}.",
-            mission.id, mission.blueprint.title, wake.node, mission.id
+            mission.id,
+            mission.title(),
+            wake.node,
+            mission.id
         )
     };
     // A wake about a node's review round or the plan rides `new_head`,
@@ -1282,16 +1299,19 @@ pub(super) fn wake_words(
         WakeEvent::OutsideDone => news(met(), "start the nodes that waited on it"),
         WakeEvent::Resumed => format!(
             "You conduct mission {} \"{}\" again: your pane had closed, and the operator brought your conversation back.\nRead `hide mission show {}` and `hide inbox`, check each worker's state, and go on from there.",
-            mission.id, mission.blueprint.title, mission.id
+            mission.id,
+            mission.title(),
+            mission.id
         ),
         WakeEvent::EndAsked => format!(
             "The operator asked from the map to end mission {} \"{}\".\nTreat it as the operator saying \"cancel\" and follow that item of `hide mission help`: ask about the open pull requests with `hide mission decide`, end the workers, then `hide mission close --as cancelled`.",
-            mission.id, mission.blueprint.title
+            mission.id,
+            mission.title()
         ),
         WakeEvent::MaterialAsked => format!(
             "The operator asks for something to look at before answering your decision on mission {} \"{}\": {}\nMake one page that starts with three lines (what changed, the 2-3 things to check, what good looks like), then ask again with `hide mission decide ... --show <page>`: Hide opens the page as a View and lists it on the decision.",
             mission.id,
-            mission.blueprint.title,
+            mission.title(),
             mission.decision.as_deref().unwrap_or("-")
         ),
         WakeEvent::GatePassed => {
@@ -1300,7 +1320,7 @@ pub(super) fn wake_words(
                 "The operator passed the gate on node {} of mission {} \"{}\" ({}): \"{}\".\nGo on with the node as its lines say, and start the nodes that waited on it.",
                 wake.node,
                 mission.id,
-                mission.blueprint.title,
+                mission.title(),
                 line.and_then(|line| line.via)
                     .map_or("-", crate::mission_criteria::GateVia::as_str),
                 line.and_then(|line| line.evidence.as_deref())
@@ -1314,15 +1334,25 @@ pub(super) fn wake_words(
             match &wake.to {
                 Some(_) => format!(
                     "The operator looked at your node {} of mission {} \"{}\" and asked for a fix: \"{words}\".\nIt is line {defect} of your node: fix it, record it with `hide mission record {} {defect} --pass --evidence <what shows it>`, and report to your Conductor as before.",
-                    wake.node, mission.id, mission.blueprint.title, wake.node
+                    wake.node,
+                    mission.id,
+                    mission.title(),
+                    wake.node
                 ),
                 None if node.is_some_and(|node| node.waits_to_start()) => format!(
                     "The operator answered the start gate on node {} of mission {} \"{}\" with a fix: \"{words}\".\nHide added it as line {defect}; the node has not started, so make the fix and record it with `hide mission record {} {defect} --pass --evidence <what shows it>`, and the start gate asks again.",
-                    wake.node, mission.id, mission.blueprint.title, wake.node
+                    wake.node,
+                    mission.id,
+                    mission.title(),
+                    wake.node
                 ),
                 None => format!(
                     "The operator answered the gate on node {} of mission {} \"{}\" with a fix: \"{words}\".\nHide added it as line {defect}, set the node to work and sent the words to its worker; the gate asks again once its lines are met. Read `hide mission show {} --mission {}`, and brief a worker if the node has none.",
-                    wake.node, mission.id, mission.blueprint.title, wake.node, mission.id
+                    wake.node,
+                    mission.id,
+                    mission.title(),
+                    wake.node,
+                    mission.id
                 ),
             }
         }
@@ -1398,13 +1428,16 @@ pub(super) fn wake_words(
             };
             format!(
                 "The operator settled what waited on node {} of mission {} \"{}\": they {how}.\nRead `hide mission show {}` and go on from there.",
-                wake.node, mission.id, mission.blueprint.title, mission.id
+                wake.node,
+                mission.id,
+                mission.title(),
+                mission.id
             )
         }
         WakeEvent::Closed => format!(
             "Hide closed mission {} \"{}\": every node is done or dropped ({}).\nRead `hide mission show {}`; `hide mission reopen` opens it again.",
             mission.id,
-            mission.blueprint.title,
+            mission.title(),
             match mission.status {
                 MissionStatus::MergeWait => "waiting for the operator's merges",
                 _ => "done",
@@ -1413,7 +1446,9 @@ pub(super) fn wake_words(
         ),
         WakeEvent::Reopened => format!(
             "The operator opened mission {} \"{}\" again from the map.\nRead `hide mission show {}` and `hide inbox`, and go on with what is left.",
-            mission.id, mission.blueprint.title, mission.id
+            mission.id,
+            mission.title(),
+            mission.id
         ),
         WakeEvent::Fix => {
             let what = match wake.why {
@@ -1434,7 +1469,9 @@ pub(super) fn wake_words(
             };
             format!(
                 "{pr} {what} (mission {} \"{}\", node {}).\n{act}.",
-                mission.id, mission.blueprint.title, wake.node
+                mission.id,
+                mission.title(),
+                wake.node
             )
         }
         WakeEvent::Warning if wake.warning == Some(WarningKind::ReviewFails) && node.is_some() => {
@@ -1499,7 +1536,9 @@ pub(super) fn wake_words(
             };
             format!(
                 "Node {} {what} (mission {} \"{}\").\n{read} and {ask}{stood}.",
-                wake.node, mission.id, mission.blueprint.title
+                wake.node,
+                mission.id,
+                mission.title()
             )
         }
     };
@@ -1706,7 +1745,9 @@ fn round_body(
     let short = |commit: &str| commit.get(..7).unwrap_or(commit).to_owned();
     let place = format!(
         "Node {} of mission {} \"{}\"",
-        wake.node, mission.id, mission.blueprint.title
+        wake.node,
+        mission.id,
+        mission.title()
     );
     let show = format!("`hide mission show {} --mission {}`", wake.node, mission.id);
     match (round, node) {
@@ -1792,7 +1833,9 @@ fn round_body(
             };
             format!(
                 "Your node {} of mission {} \"{}\": {line}.\nRead the findings in {show}. {act}",
-                wake.node, mission.id, mission.blueprint.title
+                wake.node,
+                mission.id,
+                mission.title()
             )
         }
         (RoundWake::WholeNodeWait, _) => {
@@ -2948,6 +2991,7 @@ impl Runtime {
                     attention_seq: 0,
                     reopened_on: None,
                     handover: None,
+                    given_title: None,
                 };
                 crate::diagnostic!(json!({
                     "component": "missions", "kind": "mission.created",
@@ -2969,6 +3013,7 @@ impl Runtime {
                     .cloned()
                     .ok_or("mission_unknown")?;
                 self.plan_profiles(&current, &mut plan)?;
+                self.plan_issues(&current, &mut plan)?;
                 // A plan opens nothing in the lane: the map opens only from
                 // the operator's press, and the shell shows a first plan on
                 // the Conductor pane's own chip (PRD mission-pane-chip D-02).
@@ -3321,6 +3366,17 @@ impl Runtime {
             } => {
                 let id = self.conducted_mission(&actor, mission.as_deref(), false)?;
                 let changed = self.close_mission(&id, end, report, "conductor", now)?;
+                Ok((json!({"mission": self.mission_view_of(&id)}), changed))
+            }
+            MissionCommand::Rename {
+                mission,
+                node,
+                title,
+            } => {
+                // The Conductor names what the operator asked it to, a closed
+                // mission's too; the operator's own rename is the map's event.
+                let id = self.conducted_mission(&actor, mission.as_deref(), false)?;
+                let changed = self.rename_mission(&id, node.as_deref(), title.as_deref(), now)?;
                 Ok((json!({"mission": self.mission_view_of(&id)}), changed))
             }
             MissionCommand::Reopen { mission } => {
@@ -3901,6 +3957,59 @@ impl Runtime {
             }
         }
         Ok(mission.id.clone())
+    }
+
+    /// Mission `id`, or its node `node`, named `title` by a person from the
+    /// map or `hide mission rename` (with-hide/hide#3465), `None` going back
+    /// to the plan's title. A mission no screen holds any more (shelved) is
+    /// reopened before it is changed. Whether the shown title changed.
+    pub(super) fn rename_mission(
+        &mut self,
+        id: &str,
+        node: Option<&str>,
+        title: Option<&str>,
+        now: u64,
+    ) -> Result<bool, String> {
+        let Some(mission) = self.missions.book.get_mut(id) else {
+            return Err(if self.missions.book.shelf(id).is_some() {
+                "mission_closed".into()
+            } else {
+                "mission_unknown".into()
+            });
+        };
+        let changed = crate::missions::rename(mission, node, title, now)?;
+        if changed {
+            self.save_missions();
+            self.note_feature_used(crate::product_analytics::Feature::MissionRename);
+        }
+        Ok(changed)
+    }
+
+    /// The map's rename, answered on `status.mission_rename` with the
+    /// refusal the field words.
+    pub(super) fn mission_rename_event(
+        &mut self,
+        payload: super::events::MissionRenamePayload,
+    ) -> bool {
+        let now = super::memory::now_ms();
+        let done = self.rename_mission(
+            &payload.mission,
+            payload.node.as_deref(),
+            payload.title.as_deref(),
+            now,
+        );
+        if let Err(code) = &done {
+            crate::diagnostic!(json!({
+                "component": "missions", "kind": "mission.rename_refused",
+                "mission": payload.mission, "node": payload.node, "code": code,
+            }));
+        }
+        self.snapshot.status.mission_rename = Some(crate::model::MissionRenameSnapshot {
+            request_id: payload.request_id,
+            phase: if done.is_ok() { "succeeded" } else { "failed" }.to_owned(),
+            reason: done.err(),
+        });
+        true
     }
 
     pub(super) fn reopen_mission(&mut self, id: &str, now: u64) -> Result<bool, String> {
@@ -4754,6 +4863,45 @@ impl Runtime {
             .map(Some)
     }
 
+    /// The repository `mission`'s project read named and its host: where a
+    /// node's `#12` is, and the host and server its `group/repo#12` is on;
+    /// `None` while Hide has not read the project's repository.
+    pub(super) fn mission_home<'a>(
+        &'a self,
+        mission: &'a Mission,
+    ) -> Option<(crate::code_host::Host, &'a crate::code_host::RepositoryRef)> {
+        let repository = self
+            .github_project_on(&mission.device_id, self.mission_pull_root(mission))?
+            .repository
+            .as_ref()?
+            .repository
+            .as_ref()?;
+        Some((self.code_hosts.of(repository)?, repository))
+    }
+
+    /// The plan `plan` for `mission` with each node's issues placed
+    /// (with-hide/hide#3466): the project's own as numbers, another
+    /// repository's as the address its host makes, and one no host reads
+    /// refused with the node (`mission_issue_invalid`), never its words.
+    pub(super) fn plan_issues(
+        &self,
+        mission: &Mission,
+        plan: &mut crate::missions::PlanInput,
+    ) -> Result<(), String> {
+        let home = self
+            .mission_home(mission)
+            .map(|(host, repository)| crate::mission_issues::Home { host, repository });
+        for node in &mut plan.nodes {
+            for issue in &mut node.issues {
+                *issue = crate::mission_issues::admissible(issue, home, self.code_hosts)
+                    .ok_or_else(|| {
+                        crate::coordination::refusal("mission_issue_invalid", &node.key)
+                    })?;
+            }
+        }
+        Ok(())
+    }
+
     /// The plan `plan` for `mission` with each worker's and checker's
     /// profile, which a plan names by the name `--profile` takes, as its id
     /// on the mission's machine, none for the built-in default (PRD
@@ -4804,7 +4952,7 @@ impl Runtime {
                 let Some(name) = worker.profile.take() else {
                     continue;
                 };
-                if hide_agent_adapter::adapter(&worker.agent)
+                if hide_agent_adapter::builtin_adapter(&worker.agent)
                     .and_then(|adapter| adapter.start)
                     .is_none()
                 {
@@ -5510,6 +5658,7 @@ impl Runtime {
         now: u64,
     ) -> MissionView {
         let github = self.github_project_on(&mission.device_id, self.mission_pull_root(mission));
+        let project = self.mission_home(mission);
         let blocked = mission.blocked();
         let conductor_present = self.conductor_present(&mission.conductor.actor);
         let operator_waits = self.operator_waits(mission);
@@ -5520,10 +5669,6 @@ impl Runtime {
                 .iter()
                 .find(|pull| pull.number == number)
         };
-        // The repository the project's read named and its host, found once.
-        let project = github
-            .and_then(|github| github.repository.as_ref()?.repository.as_ref())
-            .and_then(|repository| Some((self.code_hosts.of(repository)?, repository)));
         // A number of the mission's project as its host's unit names it: the
         // read's own reference, else the one the unit makes from the
         // repository the read named, so a change request the list does not
@@ -5583,7 +5728,17 @@ impl Runtime {
                 let criteria_skipped = count(|state| state == CriterionState::Skipped);
                 let mut view = NodeView {
                     key: node.key.clone(),
-                    title: node.plan.title.clone(),
+                    title: node.title().to_owned(),
+                    planned_title: node.given_title.is_some().then(|| node.plan.title.clone()),
+                    issues: crate::mission_issues::node_issues(
+                        &node.plan.issues,
+                        &node.plan.other_issues,
+                        project.map(|(host, repository)| crate::mission_issues::Home {
+                            host,
+                            repository,
+                        }),
+                        self.code_hosts,
+                    ),
                     kind: node.plan.kind,
                     preset: node.plan.preset,
                     icon: (node.plan.kind == NodeKind::General)
@@ -5785,7 +5940,11 @@ impl Runtime {
         });
         let mut view = MissionView {
             id: mission.id.clone(),
-            title: mission.blueprint.title.clone(),
+            title: mission.title().to_owned(),
+            planned_title: mission
+                .given_title
+                .is_some()
+                .then(|| mission.blueprint.title.clone()),
             tool: self.mission_tool(mission),
             workspace_id: mission.workspace_id.clone(),
             project: mission.project.clone(),
@@ -5901,7 +6060,7 @@ impl Runtime {
                                 crate::mission_health::held_of(mission, node)?;
                             Some(HeldNodeView {
                                 key: node.key.clone(),
-                                title: node.plan.title.clone(),
+                                title: node.title().to_owned(),
                                 reason,
                                 pr,
                                 reference: pr.and_then(reference_of),

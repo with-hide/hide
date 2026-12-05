@@ -122,7 +122,7 @@ impl Runtime {
                     mission.conductor.session.clone()?,
                     crate::links::session_brief::MissionMark {
                         id: mission.id.clone(),
-                        title: mission.blueprint.title.clone(),
+                        title: mission.title().to_owned(),
                     },
                 ))
             })

@@ -2,7 +2,8 @@
 // mission-destination D-19, D-20, D-58, B32, B33): the card's own title row
 // and the operator's band, then one row per fact under a grey label, each
 // drawn with the card's parts at the card's text size: its state and time,
-// its worker (agent, model, effort, a device away), its steps, where its
+// its worker (agent, model, effort, a device away), its steps, the issues it
+// works on by their whole names (issue 3466), where its
 // result goes as the whole branch line with the pull request's state, or a
 // node that changes no code its result, and who merges it. Each fact is said
 // once; a merge the plan moved away from Settings says Settings' owner and
@@ -12,7 +13,7 @@
 // left out. A mark on the card with its own hint (`!`, `⚠`, Hide's mark)
 // shows that hint alone: the card's stays shut while the pointer is on it.
 
-import type { PointerEvent, ReactNode } from "react";
+import { Fragment, type PointerEvent, type ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -24,6 +25,7 @@ import { PR_LOOK } from "../prMark";
 import type { Mission, MissionGate, MissionNode } from "../snapshot";
 import { DeviceChip } from "./device-chip";
 import { OperatorBand } from "./mission-gate";
+import { issueName } from "./mission-issues";
 import { BranchLineView, ResultLineView, WaitStateMark } from "./mission-line";
 import { StepCells, StepNow } from "./mission-node-card";
 import { Tooltip, TooltipContent, TooltipTrigger, useHintOpen } from "./ui/tooltip";
@@ -127,6 +129,16 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
           <Row label={t("mission.popover.waits")} data="wait" column>
             <span className="break-words text-foreground">{waitConditionWords(facts.wait.aim, t)}</span>
             {waitFootWords(facts.wait, t).length > 0 ? <span className="break-words text-muted-foreground">{waitFootWords(facts.wait, t).join(" · ")}</span> : null}
+          </Row>
+        ) : null}
+        {node.issues?.length ? (
+          <Row label={t("mission.issues")} data="issues">
+            {node.issues.map((issue, at) => (
+              <Fragment key={issueName(issue)}>
+                {at > 0 ? <span className="text-muted-foreground">·</span> : null}
+                <span className="tabular-nums text-foreground">{issueName(issue)}</span>
+              </Fragment>
+            ))}
           </Row>
         ) : null}
         {facts.branch ? (

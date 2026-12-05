@@ -122,6 +122,16 @@ pub struct Definition {
     pub based_on: Option<String>,
 }
 
+impl Definition {
+    /// The id of the agent whose hooks, adapter and session reader this
+    /// definition runs on: the built-in agent a copy (`based_on`) copied, and
+    /// its own id for every other. The one answer to which runtime a pane's
+    /// agent speaks; its own `id` stays what the agent is called and started by.
+    pub fn runtime_id(&self) -> &str {
+        self.based_on.as_deref().unwrap_or(&self.id)
+    }
+}
+
 /// A file of the operator's that was left out, and why, in one line that
 /// starts with the file's name.
 #[derive(Clone, Debug, Eq, PartialEq)]

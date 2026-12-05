@@ -16,7 +16,7 @@ import type { CycleItem } from "./recent";
 import type { NumberedFamily } from "./shortcuts";
 import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
-import { DESK_ROOM_CLOSED, leaveRoom, type DeskRoomWindow } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leaveRoom, type DeskFind, type DeskRoomWindow } from "./deskRoom";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
 import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
@@ -403,6 +403,8 @@ type UiStore = {
   /** Desk's room in this window: the session open beside Desk and Desk's desk (`deskRoom.ts`); its desk folds each time the room is left (PRD desk-2-ui B26), the session staying (`leaveRoom`). */
   deskRoom: DeskRoomWindow;
   setDeskRoom: (change: (room: DeskRoomWindow) => DeskRoomWindow) => void;
+  /** The conversation the find bar searches on Hide Bot's screen while `overlay` is `find` (`deskFindPlace`). */
+  deskFind: DeskFind | null;
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
   threadLease: ThreadLease | null;
@@ -473,6 +475,9 @@ type UiStore = {
   /** Where the mission screen stands (PRD mission-screen D-10). */
   missions: MissionPlace;
   setMissions: (patch: Partial<MissionPlace>) => void;
+  /** The mission's, or with `node` the node's, title that is a field now (issue 3465, `MissionTitleField`): one at a time, never sent. */
+  missionRenaming: { mission: string; node: string | null } | null;
+  setMissionRenaming: (renaming: { mission: string; node: string | null } | null) => void;
   /** Where the automation screen stands (PRD automations D-02). */
   automations: AutomationPlace;
   setAutomations: (patch: Partial<AutomationPlace>) => void;
@@ -734,6 +739,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   deskRoom: DESK_ROOM_CLOSED,
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
+  deskFind: null,
   paneConversation: null,
   threadLease: null,
   noticeFloor: 0,
@@ -855,6 +861,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
     set({ browserDevices: next });
   },
   setMissions: (patch) => set({ missions: { ...get().missions, ...patch } }),
+  missionRenaming: null,
+  setMissionRenaming: (missionRenaming) => set({ missionRenaming }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
   setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, bot: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),

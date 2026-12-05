@@ -22,7 +22,7 @@
     },
     {
       "surface": "missions",
-      "says": "The 내 차례 of the Missions screen, the mission map and the phone's Missions tab, with that tab's number"
+      "says": "The 내 차례 of the Missions screen, the mission map and the phone's Missions list"
     },
     {
       "surface": "phone",
@@ -30,7 +30,7 @@
     },
     {
       "surface": "phone_tab",
-      "says": "The number on the phone's agents tab"
+      "says": "The number on the phone's 알림 tab"
     },
     {
       "surface": "push",

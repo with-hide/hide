@@ -6,11 +6,11 @@ A wait or a check inside this conversation (watch CI every ten minutes until it 
 
 ```
 hide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]
-hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]
+hide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]
 hide automation list        hide automation show <id|name>        hide automation preview --schedule <when>
 hide automation run <id|name>        hide automation pause <id|name>        hide automation resume <id|name>
 hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]
-hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
+hide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)
 hide automation remove <id|name>
 ```
 
@@ -40,8 +40,8 @@ hide automation remove <id|name>
   `--worktree` gives each run a new worktree of that Git project; a run that changed nothing leaves none behind.
 - `--bot <id|name>` makes it write to one of the operator's Hide Bot bots instead of starting an agent: at each time Hide writes `--brief` as a new post in that bot's room, and the bot does the work as it does a post the operator writes, with its own settings, memory and words.
   Use it when the operator asks a bot by name ("have the triage bot sort the issues every morning"); `hide thread list` names the bots. It needs Hide Bot on in Settings › Labs (`automation_bot_off`).
-  With `--bot`, `--kind`, `--model` and `--effort` name the agent its posts take in place of the bot's own, as Hide Bot names agents (`claude`, `codex`, `agy`, ...); leave them out to follow the bot's settings.
-  `--repo` names the project the post goes to, as the room's `@` names one; leave it out for the bot's own project. `--profile` and `--worktree` are an agent automation's alone.
+  With `--bot`, `--kind`, `--profile`, `--model` and `--effort` name the agent its posts take in place of the bot's own, as Hide Bot names agents (`claude`, `codex`, `agy`, ...), the profile by its name on the machine that runs Hide; leave them out to follow the bot's settings. An edit with `--kind` replaces the whole pick, so give `--profile` again to keep one.
+  `--repo` names the project the post goes to, as the room's `@` names one; leave it out for the bot's own project. `--worktree` is an agent automation's alone.
   A bot automation's run ends once its post is placed and saved, and its record carries the thread's number (`thread`); read what the bot did with `hide thread read <n>`.
 - `--run-now` starts a run as soon as the automation is made, marked manual; do it when the operator wants to see one now.
 - Each run starts with the agent permissions the operator set in Settings › Agents, with no one watching: say so when the task writes outside its folder.

@@ -312,6 +312,91 @@ describe("Find over a pane that shows its conversation", () => {
   });
 });
 
+// mission-132 `find`: ⌘F on Hide Bot's screen opens the bar a session's conversation opens, over the conversation the
+// keyboard is in (`deskFindPlace`, the room's right side by `focusedPlace`): the room's posts, a thread's replies, or a
+// session standing there, each searched over its whole record by the core.
+describe("Find on Hide Bot's screen", () => {
+  it("opens the conversation's find bar where the keyboard is, searches that conversation on Enter, and ends it on close", async () => {
+    const { act, createElement } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { DeskFindBar } = await import("./Overlays");
+    const { DESK_ROOM_CLOSED } = await import("./deskRoom");
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const thread = { generation: 4, state: "ready", pane_id: "w1:p2", machine: "mac", failure: null, pane: "same", connected: true, has_older: true, older: "idle", tail: null, input: null, queue: null, choice: {} };
+    useShellStore.setState({ rest: null, find: null, sessionThread: thread as never, sessionThreadFind: null });
+    useUiStore.setState({ overlay: "none", deskFind: null, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7 } });
+    document.body.innerHTML = [
+      '<div data-desk-find-scope="room"><div data-room-bar></div><textarea data-desk-composer-input data-room-box></textarea></div>',
+      '<aside data-escape-place="true" data-desk-find-scope="side"><div data-thread-bar></div><div data-session-bar></div><textarea data-desk-composer-input data-side-box></textarea></aside>',
+    ].join("");
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    const finds = () => sent.filter((event) => event.kind === "session_thread_find").map((event) => event.payload);
+    const roots = [
+      ["[data-room-bar]", { bot: { room: "b2" } }],
+      ["[data-thread-bar]", { bot: { thread: 7 } }],
+      ["[data-session-bar]", { session: "w1:p2" }],
+    ].map(([host, place]) => {
+      const root = createRoot(document.querySelector(host as string)!);
+      act(() => root.render(createElement(TooltipProvider, null, createElement(DeskFindBar, { actions, place: place as never }))));
+      return root;
+    });
+    const bar = () => document.querySelector<HTMLElement>("[data-find-bar]");
+    const type = (term: string, shiftKey = false) => {
+      const input = bar()!.querySelector("input")!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, term);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true })); });
+    };
+    try {
+      // The keyboard in the room: the room's posts.
+      document.querySelector<HTMLElement>("[data-room-box]")!.focus();
+      act(() => actions.openFind());
+      expect(bar()?.dataset.findBar).toBe("room:b2");
+      expect(bar()!.querySelector("input")!.dataset.findConversation).toBe("true");
+      expect(document.activeElement).toBe(bar()!.querySelector("input"));
+      type("포트");
+      type("포트", true);
+      expect(finds()).toEqual([{ generation: 0, term: "포트", step: 1, bot: { room: "b2" } }, { generation: 0, term: "포트", step: -1, bot: { room: "b2" } }]);
+      const count = () => bar()!.querySelector<HTMLElement>("[data-find-count]")!.textContent;
+      // Another conversation's section counts nothing here; this room's does, as a session's find counts.
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 1, total: 3, truncated: false, searching: false, bot: { thread: 7 }, item: 12 } }));
+      expect(count()).toBe("");
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 2, total: 3, truncated: false, searching: false, bot: { room: "b2" }, item: 5 } }));
+      expect(count()).toBe("2/3");
+
+      // The keyboard moves to the thread at the right: the room's find ends and the thread's bar opens.
+      document.querySelector<HTMLElement>("[data-side-box]")!.focus();
+      act(() => actions.openFind());
+      expect(finds().at(-1)).toEqual({ generation: 0, term: "", step: 0, bot: { room: "b2" } });
+      expect(document.querySelectorAll("[data-find-bar]")).toHaveLength(1);
+      expect(bar()?.dataset.findBar).toBe("thread:7");
+      type("deploy");
+      expect(finds().at(-1)).toEqual({ generation: 0, term: "deploy", step: 1, bot: { thread: 7 } });
+      // × ends it and gives the keyboard back to the thread's box.
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="Close find"]')!.click());
+      expect(finds().at(-1)).toEqual({ generation: 0, term: "", step: 0, bot: { thread: 7 } });
+      expect(bar()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector("[data-side-box]"));
+
+      // A session beside the room: the session's own find, by its thread's generation.
+      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", session: "w1:p2" } });
+      act(() => actions.openFind());
+      expect(bar()?.dataset.findBar).toBe("session:w1:p2");
+      type("port");
+      expect(finds().at(-1)).toEqual({ generation: 4, term: "port", step: 1 });
+    } finally {
+      for (const root of roots) act(() => root.unmount());
+      document.body.innerHTML = "";
+      useUiStore.setState({ overlay: "none", deskFind: null, screen: null, deskRoom: DESK_ROOM_CLOSED });
+      useShellStore.setState({ rest: null, find: null, sessionThread: null, sessionThreadFind: null });
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 // The MacBook's window after the core moved to the Mac mini: its own checkout
 // is in the node's session, and the path a pane prints is the MacBook's.
 describe("a terminal link to a file of this window's own checkout", () => {

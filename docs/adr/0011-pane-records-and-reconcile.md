@@ -14,7 +14,9 @@ Format 1 running records remain readable and retain their format when updated.
 Format 2 can also carry the reservation's connection owner, logical request number, original request digest and recovery folder, without persisting its command or environment; `reserved` requires this metadata and names no process.
 The node exposes reserve, exact-incarnation start and cancel as typed pane calls, with the original request digest computed before shell integration changes its command.
 Only the worker changing that reservation from `reserved` to `preparing` expands the shell and starts its holder; an old incarnation or a cancelled request is refused before expansion.
-Cancel can precede reserve and writes a terminal record for that same intent, so a delayed reserve cannot recreate it.
+Cancel fences its request number under the records lock, so a reserve of it that comes later, or never reached the pane's record, is refused `pane_request_cancelled` and writes nothing.
+It ends the pane's record only when that record is this exact intent's, and leaves any other (none, another start's, another state folder's, or one this build cannot read) as it is, logging `pane_holder.cancel_unlanded`; before this a cancel whose reserve never landed was refused `pane_conflict` for as long as the node ran (with-hide/hide#3615).
+The fence lives in the connection's request state while the number is pending; retirement then makes it absence below the high-water mark, and a new owner admits none of the old owner's numbers once their workers have finished.
 Each connection issues increasing logical creation numbers, distinct from transport call IDs, and uses the same number for reserve, start and cancel.
 Holder renewal carries a number from that same issuer (`PaneCall::Renew`, protocol 93), admitted before any close or replacement and used through the replacement's reserve and start; the node never issues an independent number behind the core's counter.
 The core retires a renewal after a definite answer, including `current` and `kept`; an unknown answer or unsettled replacement retains its pending number until owner turnover, as a node-issued replacement did.
@@ -28,6 +30,8 @@ Only confirmed durable reservation permits publication; authority and parent exi
 One intent state serializes the cancellation claim with topology publication, so a cancellation selected before publication cannot leave a visible cancelled pane.
 Placement starts, completion and withdrawal belong to that same intent; callbacks run outside all engine locks, and cancellation waits for an in-flight callback before withdrawing exactly the successful placements and retiring the request.
 A placement still in flight at the existing start bound leaves cancellation unanswered and retains its admission until a later resolution observes actual cleanup.
+Each create and close tries every unresolved creation no layout shows once more and logs `engine.creation_unresolved` once per reason; one that stays unresolved holds back only what involves its own pane (a second start of its id, a close of its parent, of its whole workspace or of the pane itself), never another create or close, where before one cancel that could not settle held back every one (with-hide/hide#3615).
+An admission such creations fill is refused naming their panes and why.
 Closing selects and marks its panes in one topology hold before node I/O; a late split into a closing pane or a new tab in a wholly closing workspace is refused, while a pane published before selection is included in a tab or workspace close.
 The in-memory closing mark remains after an unresolved close, so another close resolves the original scope instead of admitting new children behind it.
 Cancellation and a late successful start both finish terminal-service cleanup before their request guards leave.

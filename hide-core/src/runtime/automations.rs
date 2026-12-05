@@ -999,6 +999,7 @@ impl Runtime {
         id: &str,
         bot: &str,
         agent: hide_desk::AdapterId,
+        profile: Option<&str>,
     ) {
         // A late refusal of a post to another bot or agent than the
         // automation writes to now says nothing about its next post.
@@ -1009,7 +1010,10 @@ impl Runtime {
         let Some(picked) = current else {
             return;
         };
-        if self.desk_post_selection(bot, picked).agent != Some(agent) {
+        // Each profile is its own account: a refusal in another one than
+        // the automation's pick says nothing of its sign-in (mission-132).
+        let selection = self.desk_post_selection(bot, picked);
+        if selection.agent != Some(agent) || selection.profile.as_deref() != profile {
             return;
         }
         let Some(automation) = self.automation_mut(id) else {
@@ -3306,10 +3310,14 @@ impl Runtime {
                         })
                         .transpose()
                 };
+                let agent = picked.agent.ok_or("automation_agent_unknown")?;
                 Some(crate::model::DeskSelection {
-                    agent: Some(picked.agent.ok_or("automation_agent_unknown")?),
+                    agent: Some(agent),
                     model: value(&picked.model)?,
                     effort: value(&picked.effort)?,
+                    // The form names a profile by id, the command line by
+                    // its name (mission-132).
+                    profile: self.desk_profile_named(agent, value(&picked.profile)?),
                 })
             }
         };
@@ -3970,7 +3978,7 @@ fn resume_arguments(conversation: &Conversation) -> Option<Vec<String>> {
     if !hide_session::valid_native_id(&conversation.id) {
         return None;
     }
-    let dialect = hide_agent_adapter::adapter(&conversation.kind)?.resume?;
+    let dialect = hide_agent_adapter::builtin_adapter(&conversation.kind)?.resume?;
     Some(vec![dialect.resume_flag().into(), conversation.id.clone()])
 }
 

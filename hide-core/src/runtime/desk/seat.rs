@@ -356,6 +356,10 @@ pub(super) struct Send {
     pub retell: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The agent and the profile its thread's session opens in
+    /// (mission-132), resolved as a pane's start is
+    /// (`crate::launch::resolve`) when the process opens.
+    pub profile: Box<crate::launch::Request>,
     /// Where Settings › Labs › Desk puts each task's work (B19).
     pub placement: hide_desk::Placement,
     /// Whether the message runs one of the agent's commands, which goes
@@ -519,6 +523,8 @@ struct Running {
     /// The identity this process acts as (`hide:desk:<grant>`).
     grant: u64,
     adapter: AdapterId,
+    /// The profile the process runs with, as its start named it.
+    profile: hide_agent_adapter::ProfileId,
     /// The thread whose session runs.
     thread: u64,
     session_id: String,
@@ -644,13 +650,15 @@ impl SeatWorker {
             });
             return;
         }
-        // A process runs one thread's session of one agent; it never
-        // deletes a session, so the thread it leaves loads it again (D-08).
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|running| running.adapter != send.adapter || running.thread != send.thread)
-        {
+        // A process runs one thread's session of one agent in one profile;
+        // it never deletes a session, so the thread it leaves loads it
+        // again (D-08), and a thread switched to another profile opens a
+        // new one in that profile's account (mission-132).
+        if self.running.as_ref().is_some_and(|running| {
+            running.adapter != send.adapter
+                || running.thread != send.thread
+                || running.profile != send.profile.target.profile
+        }) {
             self.end_process();
         }
         if self.running.is_none() {
@@ -759,12 +767,35 @@ impl SeatWorker {
         let adapter = send.adapter;
         let places = self.platform.places();
         let grant = self.grants.fetch_add(1, Ordering::SeqCst) + 1;
+        // The thread's profile as its machine answers for it now, by the
+        // one reading a pane's start takes (`launch::resolve`): a profile
+        // gone, being removed or refused there stops the turn with why,
+        // never opening in another account (mission-132).
+        let profiled = crate::launch::resolve(Some(send.node.as_ref()), &send.profile)
+            .map_err(|refusal| {
+                // A pane's refusal advises another start; a thread's way out
+                // is another profile in its own box.
+                OpenError::Failed(match send.profile.profile() {
+                    Some((_, name)) if refusal.code == crate::launch::PROFILE_GONE => format!(
+                        "{}'s profile {name} is gone; pick another profile in this thread's box",
+                        adapter.label()
+                    ),
+                    _ => refusal.detail,
+                })
+            })?
+            .desk_run()
+            .map_err(OpenError::Failed)?;
         let credential = self.platform.issue(grant).map_err(OpenError::Failed)?;
-        let launch = match launch_for(adapter, &places, Some(&credential.reference)) {
+        let launch = match launch_for(
+            adapter,
+            &places,
+            Some(&credential.reference),
+            profiled.as_ref(),
+        ) {
             Ok((launch, _)) => launch,
             Err(error) => {
                 self.platform.revoke(&credential);
-                return Err(OpenError::Failed(error));
+                return Err(error);
             }
         };
         self.signed_out.store(false, Ordering::SeqCst);
@@ -854,6 +885,7 @@ impl SeatWorker {
                 host,
                 grant,
                 adapter,
+                profile: send.profile.target.profile.clone(),
                 thread: send.thread,
                 session_id: opened.session_id,
                 credential,
@@ -1548,6 +1580,7 @@ pub(super) mod tests {
                 host,
                 grant,
                 adapter,
+                profile: hide_agent_adapter::ProfileId::default_profile(),
                 thread: 1,
                 session_id: "s1".into(),
                 credential: DeskCredential {
@@ -1834,6 +1867,56 @@ pub(super) mod tests {
             .expect("the message handed over after the end opened");
         drop(after_end);
         assert!(!after(&runtime).0, "the refused open ended its turn");
+    }
+
+    /// mission-132, c2: a thread switched to another profile ends the
+    /// process its seat holds in the old one, and the new profile is asked
+    /// of its machine as a pane's start asks it (`launch::resolve`): one the
+    /// machine refuses stops the turn with its reason, and nothing opens in
+    /// the built-in default instead.
+    #[test]
+    fn a_thread_in_another_profile_ends_the_old_process_and_never_opens_in_the_default() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        worker.platform = Arc::new(Issues(Mutex::new(issued)));
+        let host = &worker.running.as_ref().unwrap().host;
+        let process = (host.pid(), host.started());
+        {
+            let mut guard = runtime.lock().unwrap();
+            // The machine lists the profile; its node, asked when the seat
+            // opens, keeps no profiles (no state folder in this test).
+            listed(
+                &mut guard,
+                vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+            );
+            assert!(event(
+                &mut guard,
+                "desk_select",
+                json!({"thread": 1, "profile": "p-work"})
+            ));
+        }
+        let next = the_next_message(&runtime, &received, one);
+        assert_eq!(next.profile.target.profile.0, "p-work");
+        worker.handle(SeatOrder::Send(next));
+        assert!(gone(process), "the old profile's process still runs");
+        assert!(worker.running.is_none());
+        assert!(issues.try_recv().is_err(), "a process was started");
+        let runtime = runtime.lock().unwrap();
+        let said = super::super::tests::items(&runtime)
+            .into_iter()
+            .rev()
+            .find_map(|item| match item {
+                crate::model::DeskItem::Notice { detail, .. } => detail,
+                _ => None,
+            });
+        assert!(
+            said.as_deref()
+                .is_some_and(|detail| detail.contains("does not support profiles")),
+            "{said:?}"
+        );
     }
 
     /// S2, from the worker: a turn the agent answered past its cap ends

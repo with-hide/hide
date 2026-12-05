@@ -145,6 +145,8 @@ pub(crate) struct StoredNode {
     #[serde(default)]
     issues: Vec<u32>,
     #[serde(default)]
+    other_issues: Vec<crate::mission_issues::OtherIssue>,
+    #[serde(default)]
     paths: Vec<String>,
     #[serde(default)]
     started_at_unix_ms: Option<u64>,
@@ -198,6 +200,8 @@ pub(crate) struct StoredNode {
     hold: Option<NodeHold>,
     #[serde(default)]
     operator_merge: Option<String>,
+    #[serde(default)]
+    given_title: Option<String>,
 }
 
 /// A mission as the file holds it; its fields are documented on `Mission`
@@ -280,6 +284,8 @@ pub(crate) struct StoredMission {
     reopened_on: Option<String>,
     #[serde(default)]
     handover: Option<Handover>,
+    #[serde(default)]
+    given_title: Option<String>,
 }
 
 /// A node written as the file holds it, borrowed from its plan and its run.
@@ -322,6 +328,8 @@ struct NodeOut<'a> {
     #[serde(skip_serializing_if = "is_zero")]
     reopened: u8,
     issues: &'a [u32],
+    #[serde(skip_serializing_if = "slice_empty")]
+    other_issues: &'a [crate::mission_issues::OtherIssue],
     paths: &'a [String],
     started_at_unix_ms: Option<&'a u64>,
     finished_at_unix_ms: Option<&'a u64>,
@@ -373,6 +381,8 @@ struct NodeOut<'a> {
     hold: Option<&'a NodeHold>,
     #[serde(skip_serializing_if = "Option::is_none")]
     operator_merge: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_title: Option<&'a String>,
 }
 
 /// A mission written as the file holds it, borrowed from its blueprint
@@ -442,6 +452,8 @@ struct MissionOut<'a> {
     reopened_on: Option<&'a String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handover: Option<&'a Handover>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_title: Option<&'a String>,
 }
 
 impl<'a> NodeOut<'a> {
@@ -464,6 +476,7 @@ impl<'a> NodeOut<'a> {
             wait_target,
             wait_until_unix_ms,
             issues,
+            other_issues,
             paths,
             change,
             operator_merge,
@@ -509,6 +522,7 @@ impl<'a> NodeOut<'a> {
             own_met_at_unix_ms,
             warnings,
             hold,
+            given_title,
         } = state;
         Self {
             key,
@@ -537,6 +551,7 @@ impl<'a> NodeOut<'a> {
             wait_outcome: wait_outcome.as_ref(),
             reopened: *reopened,
             issues,
+            other_issues,
             paths,
             started_at_unix_ms: started_at_unix_ms.as_ref(),
             finished_at_unix_ms: finished_at_unix_ms.as_ref(),
@@ -564,6 +579,7 @@ impl<'a> NodeOut<'a> {
             warnings,
             hold: hold.as_ref(),
             operator_merge: operator_merge.as_ref(),
+            given_title: given_title.as_ref(),
         }
     }
 }
@@ -609,6 +625,7 @@ impl<'a> MissionOut<'a> {
             attention_seq,
             reopened_on,
             handover,
+            given_title,
         } = mission;
         let Blueprint {
             title,
@@ -669,6 +686,7 @@ impl<'a> MissionOut<'a> {
             attention_seq: *attention_seq,
             reopened_on: reopened_on.as_ref(),
             handover: handover.as_ref(),
+            given_title: given_title.as_ref(),
         }
     }
 }
@@ -691,6 +709,7 @@ impl StoredNode {
             wait_target: self.wait_target,
             wait_until_unix_ms: self.wait_until_unix_ms,
             issues: self.issues,
+            other_issues: self.other_issues,
             paths: self.paths,
             change: self.change,
             operator_merge: self.operator_merge,
@@ -736,6 +755,7 @@ impl StoredNode {
             own_met_at_unix_ms: self.own_met_at_unix_ms,
             warnings: self.warnings,
             hold: self.hold,
+            given_title: self.given_title,
         };
         (plan, state)
     }
@@ -780,6 +800,7 @@ impl From<StoredMission> for Mission {
             attention_seq: stored.attention_seq,
             reopened_on: stored.reopened_on,
             handover: stored.handover,
+            given_title: stored.given_title,
             blueprint: Blueprint {
                 title: stored.title,
                 scope: stored.scope,

@@ -66,6 +66,7 @@ import {
   sameDetailItem,
   visibleTab,
   type AgentRow,
+  type BotConversation,
   type ChangeRequestRef,
   type Checkout,
   type DeskAgentId,
@@ -104,7 +105,8 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { appendMention } from "./deskComposer";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, type BotSettingsOpen } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -2609,6 +2611,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     endMission(missionId: string) {
       dispatch({ schema_version: 2, kind: "mission_end", payload: { mission: missionId } });
     },
+    /** A person's title for a mission, or with `node` one of its nodes; `null` goes back to the plan's (issue 3465), answered on `status.mission_rename`. */
+    renameMission(missionId: string, node: string | null, title: string | null, requestId: string) {
+      dispatch({ schema_version: 2, kind: "mission_rename", payload: { request_id: requestId, mission: missionId, node, title } });
+    },
     /** 치우기 on a mission's 내 차례 row (operator decision 2026-11-20): the core keeps the row out until something newer asks the operator. */
     putAwayMission(missionId: string) {
       dispatch({ schema_version: 2, kind: "mission_put_away", payload: { mission: missionId } });
@@ -3262,16 +3268,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_commands_check", payload: { agent } });
     },
 
-    /** The agent, model or effort under the composer (B4, B8, B9); a model or effort left null keeps the current one. */
-    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null, bot?: string) {
+    /** The agent, its profile (`default` for its built-in one, mission-132), model or effort under the composer (B4, B8, B9); a model, effort or profile left null keeps the current one. */
+    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null, bot?: string, profile?: string) {
       // An older core refuses a field it does not know, so `bot` goes only to one that lists bots (PRD Hide Bot 2 B8).
       const named = bot !== undefined && useShellStore.getState().desk?.bots !== undefined;
-      dispatch({ schema_version: 2, kind: "desk_select", payload: named ? { bot, agent, model, effort } : { agent, model, effort } });
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { ...(named ? { bot } : {}), agent, model, effort, ...(profile !== undefined ? { profile } : {}) } });
     },
 
-    /** A thread's model or effort, in its own box (PRD hide-bot-threads D-10, B30): its agent never changes. */
-    deskThreadSelect(thread: number, model: string | null, effort: string | null) {
-      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort } });
+    /** A thread's model, effort or profile, in its own box (PRD hide-bot-threads D-10, B30; mission-132): its agent never changes, and a new profile opens its next turn in that profile's account, carrying the conversation. */
+    deskThreadSelect(thread: number, model: string | null, effort: string | null, profile?: string) {
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort, ...(profile !== undefined ? { profile } : {}) } });
     },
 
     /** `다시 받기` after an agent's adapter failed to install (B5). */
@@ -4339,11 +4345,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "session_thread_latest", payload: { generation } });
     },
     /**
-     * A find over the open thread's whole record: a term other than the find's searches it (sent on Enter, not on each
-     * key), the same term steps (`1` older, `-1` newer), and an empty term ends it.
+     * A find over the open thread's whole record, or over the Hide Bot conversation `bot` names in its place: a term
+     * other than the find's searches it (sent on Enter, not on each key), the same term steps (`1` older, `-1` newer),
+     * and an empty term ends it.
      */
-    findInThread(generation: number, term: string, step: -1 | 0 | 1) {
-      dispatch({ schema_version: 2, kind: "session_thread_find", payload: { generation, term, step } });
+    findInThread(generation: number, term: string, step: -1 | 0 | 1, bot?: BotConversation) {
+      dispatch({ schema_version: 2, kind: "session_thread_find", payload: bot ? { generation, term, step, bot } : { generation, term, step } });
     },
     closeThread() {
       dispatch({ schema_version: 2, kind: "session_thread_close", payload: {} });
@@ -4488,6 +4495,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * conversation opens the bar on the conversation's whole record.
      */
     openFind(target?: string) {
+      // On Hide Bot's screen the find is over the conversation where the keyboard is (`deskFindPlace`): another place
+      // ends the find standing and opens the bar there.
+      if (ui().screen?.kind === "desk" && target === undefined) {
+        const place = deskFindPlace(ui().deskRoom, focusedPlace(document.activeElement) !== null);
+        const was = ui().overlay === "find" ? ui().deskFind : null;
+        if (was && sameDeskFind(was, place)) {
+          document.querySelector<HTMLInputElement>("[data-find-bar] input")?.focus();
+          return;
+        }
+        if (was) this.endDeskFind(was);
+        useUiStore.setState({ deskFind: place });
+        ui().openOverlay("find");
+        return;
+      }
       if (ui().overlay === "find") {
         document.querySelector<HTMLInputElement>("[data-find-bar] input")?.focus();
         return;
@@ -4508,6 +4529,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         return;
       }
       ui().openOverlay("find");
+    },
+
+    /** Ends the find on Hide Bot's screen over `place`: its search in the core stops, and nothing stands lit. */
+    endDeskFind(place: DeskFind) {
+      if ("bot" in place) return this.findInThread(0, "", 0, place.bot);
+      const thread = useShellStore.getState().sessionThread;
+      if (thread?.pane_id === place.session) this.findInThread(thread.generation, "", 0);
     },
 
     /**

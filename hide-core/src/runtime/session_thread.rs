@@ -176,6 +176,8 @@ impl ThreadReference {
 pub(super) struct ThreadWork {
     generation: u64,
     open: Option<OpenThread>,
+    /// A find over a Hide Bot conversation, in place of the open thread's.
+    bot_find: Option<find::BotFind>,
     /// The model and effort a session input changed in a session whose pane
     /// keeps no launch record (an agent started by hand), by the session the
     /// agent reports, each with the count of the change that made it, at
@@ -983,7 +985,7 @@ impl Runtime {
         }
         let switch = hide_agent_adapter::definition::find(
             hide_agent_adapter::definition::builtins(),
-            &observation.actor.kind,
+            hide_agent_adapter::runtime_kind(&observation.actor.kind),
         )
         .map(|definition| &definition.switch);
         let Some(switch) = switch else {
@@ -3007,6 +3009,7 @@ mod tests {
             generation,
             term: term.to_owned(),
             step,
+            bot: None,
         });
     }
 

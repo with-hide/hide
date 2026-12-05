@@ -70,6 +70,10 @@ pub(super) struct Host {
 #[derive(Default)]
 pub(super) struct Seat {
     pub(super) thread: Option<u64>,
+    /// The profile its thread named when its process was asked to open
+    /// (mission-132): a turn of a thread that names another opens a new
+    /// process, so an open process is its thread's only in this one.
+    pub(super) profile: Option<String>,
     pub(super) host: Host,
     /// When its thread's last turn ended, which orders the quiet seats a
     /// new thread takes (D-08); zero before any.
@@ -113,6 +117,7 @@ impl Seat {
         self.grant = None;
         self.rss_bytes = None;
         self.untold = None;
+        self.profile = None;
     }
 }
 

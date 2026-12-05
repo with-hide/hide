@@ -20,7 +20,7 @@ function agent(pane: string, over: Partial<PhoneAgent>): PhoneAgent {
 // The phone dims an agent whose state is unknown, and only that one, as the desktop lists do (status-marks B16).
 it("dims an unknown row on the phone's list and leaves a sleeping one bright", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  patch({ screen: "app", groups: [{ group: "seen", count: 3, rows: [
+  patch({ screen: "app", tab: "agents", groups: [{ group: "seen", count: 3, rows: [
     agent("unknown", { mark: "unknown", status_code: "unknown", line: { text: "", mode: "kept", tone: "subtle" } }),
     agent("asleep", { mark: "asleep", status_code: "sleeping" }),
     agent("idle", {}),
@@ -68,7 +68,7 @@ it("leads a tool's row's second line with the tool's name, and the operator's ro
 it("says under the list how many agents the Mac left out of the frame", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const rows = [{ kind: "agent" as const, ...agent("idle", {}) }];
-  patch({ screen: "app", interfaceLanguage: "en" });
+  patch({ screen: "app", interfaceLanguage: "en", tab: "agents" });
   applyFrame({ type: "agents", groups: [{ group: "seen", count: 40, rows }], omitted: 39, devices: [], interface_language: "en", color_theme: null });
   const container = document.createElement("div");
   const root = createRoot(container);

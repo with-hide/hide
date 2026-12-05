@@ -7,21 +7,29 @@ import type { Mission } from "../snapshot";
 import { EntryDropdown, type MenuEntry } from "./entry-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { useMissionRenaming } from "./mission-title-field";
 
-// 미션 종료 at the end of an open mission's head, behind its ⋯ menu, since
-// ending is rare. A Conductor that holds the mission is asked to end it and
-// still asks about the open pull requests; a mission no Conductor holds is
-// cancelled by Hide at once, its pull requests, branches and workers left as
-// they are. Either is confirmed first: a cancelled mission never reopens.
+// A mission's ⋯ at the end of its head, on every mission: 이름 바꾸기…, which
+// turns the mission's title where the page shows it into its field
+// (issue 3465), and on an open mission 미션 종료…, rare enough to
+// wait behind the menu. A Conductor that holds the mission is asked to end it
+// and still asks about the open pull requests; a mission no Conductor holds
+// is cancelled by Hide at once, its pull requests, branches and workers left
+// as they are. Either end is confirmed first: a cancelled mission never
+// reopens.
 
-export function MissionEnd({ mission, actions }: { mission: Mission; actions: Actions }) {
+export function MissionMore({ mission, actions }: { mission: Mission; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const [confirm, setConfirm] = useState(false);
-  if (!missionOpen(mission)) return null;
+  const rename = useMissionRenaming(mission.id, null);
+  const open = missionOpen(mission);
   const held = mission.conductor.present;
   // A Conductor already asked has it in hand; once it is gone, the press cancels the mission itself.
   const unavailable = mission.stale ? t("mission.end.stale") : held && mission.end_asked ? t("mission.end.asked") : null;
-  const items: MenuEntry<"end">[] = [{ id: "end", label: t("mission.end.menu"), unavailable, destructive: true }];
+  const items: MenuEntry<"rename" | "end">[] = [
+    { id: "rename", label: t("mission.rename.menu"), unavailable: null },
+    ...(open ? [{ id: "end" as const, label: t("mission.end.menu"), unavailable, destructive: true, separated: true }] : []),
+  ];
   const way = held ? "ask" : "cancel";
   return (
     <>
@@ -29,7 +37,7 @@ export function MissionEnd({ mission, actions }: { mission: Mission; actions: Ac
         label={t("mission.more")}
         title={mission.title}
         items={items}
-        onSelect={() => setConfirm(true)}
+        onSelect={(id) => (id === "rename" ? rename.start() : setConfirm(true))}
         data-mission-more-menu={mission.id}
         trigger={
           <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("mission.more")} data-mission-more={mission.id}>

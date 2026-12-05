@@ -25,6 +25,7 @@ hide mission decide (--line <text> [--why <text>] [--option <text>]... [--recomm
 hide mission delay (--line <text> --for <30m|2h> | --clear)
 hide mission close --as done|merge_wait|cancelled [--report <text> | --report-file <path>]
 hide mission reopen
+hide mission rename (<title> | --clear) [--node <key>] [--mission <id>]
 hide mission take <id> [--handover <token>]
 hide mission show [<node>] [--mission <id>] [--json]
 hide mission list
@@ -93,13 +94,13 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   "strength_why": "the parser's stored format changes",
   "merge_order": ["api", "screen"],
   "nodes": [
-    {"key": "parser", "title": "#1232 parser (outside)", "kind": "wait", "wait": {"pr": 1232}},
-    {"key": "cause", "title": "#1487 find the cause", "kind": "general", "preset": "research",
+    {"key": "parser", "title": "parser (outside)", "kind": "wait", "wait": {"pr": 1232}},
+    {"key": "cause", "title": "find the cause", "kind": "general", "preset": "research", "issues": [1487],
      "criteria": ["the cause is named with the line that shows it"],
      "steps": ["Reproduce it on the real screen", "Find the line that loses the filter", "Write the cause down"],
      "worker": {"agent": "claude", "model": "opus", "effort": "high", "effort_auto": true}},
-    {"key": "fix-1487", "title": "#1487 fix", "kind": "change", "delivery": "pr", "depends_on": ["cause", "parser"],
-     "issues": [1487], "paths": ["web/src/TaskLens.tsx"],
+    {"key": "fix-1487", "title": "keep the lens filter", "kind": "change", "delivery": "pr", "depends_on": ["cause", "parser"],
+     "issues": [1487, "acme/ui#12"], "paths": ["web/src/TaskLens.tsx"],
      "criteria": ["the lens keeps its filter after a reload", "a test fails without the fix"],
      "steps": ["Choose where the filter is kept", "Keep it in the core", "Restore it on the screen after a reload", "A test that fails without the fix, then the PR"],
      "checks": [{"as": "review", "by": [{"agent": "claude", "model": "opus", "effort": "high"}]}],
@@ -189,7 +190,9 @@ Write the plan as JSON and set it with `hide mission plan --file plan.json`:
   They show on the node's card as one bar cell per step and in its panel as a list before anyone has started, so the operator reads how each node will be worked when they read the plan.
   The node's worker starts from them: it puts the same steps up with `hide task set` and changes one only when the work turns out different, which the panel marks as changed.
   Once the worker's plan exists it is the truth and your `steps` stay its starting point; a later plan that leaves `steps` out keeps them, and `"steps": []` clears them.
-- Declare the `issues` and `paths` a node touches, relative to the project with `/` between names, a folder standing for everything under it (Hide reads `./`, `..`, `\`, another letter case and an absolute path inside the project, a Windows share or drive included, as the same path); the plan's answer lists `overlaps`, the other missions of this project on the same issue or code paths.
+- Name the issues a node works on in its `issues`, never in its title: the map shows them under the title, and each opens its page from the node's panel.
+  Write each as a number or `#12` of the project's repository, `owner/repo#12` of another repository on the project's host and server (a GitLab group path too, `group/sub/repo#12`), or an issue's address on github.com, a GitHub Enterprise server Hide reads or gitlab.com; Hide keeps the project's own as numbers, and refuses one it cannot place, an `owner/repo#12` while it has not read the project's repository included (`mission_issue_invalid`, naming the node).
+- Declare the `issues` and `paths` a node touches, `paths` relative to the project with `/` between names, a folder standing for everything under it (Hide reads `./`, `..`, `\`, another letter case and an absolute path inside the project, a Windows share or drive included, as the same path); the plan's answer lists `overlaps`, the other missions of this project on the same issue of its repository or the same code paths.
   Order the nodes that change the same code, so they run one after the other instead of meeting at the merge.
   Inside the mission, give one of two change nodes whose paths overlap the other's key in `depends_on`, directly or through other nodes; a finish line such as `a:c1` does not order them, because their pull requests still meet at the merge, and Hide refuses the plan otherwise (`mission_paths_unordered`, naming both nodes and the paths).
   Across missions, a change node whose paths overlap a change node another open mission of this project is working on now depends on a waiting node on each of that node's open pull requests, such as `{"key": "after-x", "title": "After x", "kind": "wait", "wait": {"pr": 3117}}` with `"depends_on": ["after-x"]` on your node; only while that node has no open pull request, wait on the node itself, `{"mission": "<id>", "node": "<key>"}`.
@@ -356,6 +359,8 @@ Every worker's brief, code or general, says in its first line what the node is, 
 
 - A node is `planned` (the plan sets it), `working`, `done` or `dropped`; `--status` takes `working`, `done` or `dropped` and refuses any other value (`mission_status_refused`, which names the three).
   Writing code, CI, review and the merge wait are all `working`; what waits on you or the operator is the node's raise (below), not a status.
+- The operator may give the mission or a node a title of their own on the map, or ask you to: you name it with `hide mission rename "<title>" [--node <key>]` (`--clear` goes back to the plan's): it shows everywhere instead of the plan's, and `hide mission show` and the plan's answer give the plan's beside it (`named by a person · the plan's title …`, `planned_title` in `--json`).
+  A replan that gives a node, or the mission, the title it gave before keeps the person's; give another title only when the work itself changed, and it replaces theirs.
 - Keep each node's line current: `--line` says what it does now, its conclusion or its check's result; `--pr`, `--base-pr` and `--branch` name what it made.
   `--pr <n>` (a number, `#12`, gitlab.com's `!12`, or its address; `--base-pr` the same) adds a pull request to the node as its current one, keeping those it holds; `--no-pr` lets go of every one.
   A label or address of another host, or an address of another repository, than the mission's project is refused (`change_request_other_host`, `change_request_other_repository`), and while the project's repository is not read yet only a bare number is taken (`change_request_project_unknown`).

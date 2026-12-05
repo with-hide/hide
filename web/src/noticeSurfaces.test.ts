@@ -4,12 +4,12 @@ import { botGroupTurn } from "./threadTabs";
 import { botTileDot, botTiles } from "./deskBots";
 import { tileCounts } from "./devices";
 import { peerRows } from "./guestWork";
-import { missionEntry, turnCount } from "./missionList";
+import { missionEntry } from "./missionList";
 import { turnItems } from "./missions";
 import { missionEntries } from "./mobile/missionModel";
 import { asksOf, botAsksOf, looksOf, missionAsksOf } from "./mobile/gather";
 import { needsYouTotal, withOwnFrame, type OwnGroups as PhoneOwnGroups, type OwnKnown, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type ServerFrame } from "./mobile/protocol";
-import { agentsBadge, ownLines } from "./mobile/store";
+import { attentionBadge, ownLines } from "./mobile/store";
 import { automationRests, deskRests, ownAskGroup } from "./ownAsks";
 import type { AgentGroup as PhoneAgentGroup } from "./mobile/protocol";
 import type { Automation, DeskThreadsSection, Mission, SnapshotRest } from "./snapshot";
@@ -182,7 +182,7 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   }
   const missions = world.missions ?? [];
   const phoneMissions = (phone.missions ?? []) as unknown as PhoneMission[];
-  const turn = missions.some((one) => missionEntry(one, () => null).group === "turn") || turnCount(missionEntries(phoneMissions)) > 0;
+  const turn = missions.some((one) => missionEntry(one, () => null).group === "turn") || missionEntries(phoneMissions).some((entry) => entry.group === "turn");
   cells.missions = turn ? "needs_you" : null;
   if (family === "mission") cells.row_mark = missions.some((one) => turnItems(one, () => null).length > 0) ? "needs_you" : null;
   if (family === "thread") {
@@ -204,7 +204,7 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   }
   const groups = (phone.groups ?? []) as unknown as PhoneAgentGroup[];
   const lines = ownLines(OWN as PhoneOwnGroups, { desk_asks: phone.botAsks?.length ?? 0, automation_asks: phone.automationAsks?.length ?? 0, mission_asks: phone.missionAsks?.length ?? 0, automation_looks: phone.automationLooks?.length ?? 0 });
-  cells.phone_tab = agentsBadge(groups, lines) > 0 ? "counted" : null;
+  cells.phone_tab = attentionBadge(groups, lines) > 0 ? "counted" : null;
   cells.app_badge = (needsYouTotal(groups, phoneKnown(world), OWN as PhoneOwnGroups) ?? 0) > 0 ? "counted" : null;
   return cells;
 }

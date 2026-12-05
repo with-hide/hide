@@ -99,9 +99,9 @@ listed! {
         RowMark = "row_mark", "The status mark on the item's row, a mission's chip or a bot group's head";
         BotTile = "bot_tile", "The dot on a bot's tile in the sidebar";
         AutomationCount = "automation_count", "The number on the sidebar's automation line";
-        Missions = "missions", "The 내 차례 of the Missions screen, the mission map and the phone's Missions tab, with that tab's number";
+        Missions = "missions", "The 내 차례 of the Missions screen, the mission map and the phone's Missions list";
         Phone = "phone", "The phone's lists";
-        PhoneTab = "phone_tab", "The number on the phone's agents tab";
+        PhoneTab = "phone_tab", "The number on the phone's 알림 tab";
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
         AppBadge = "app_badge", "The number on the app icon and the phone's icon";
         DeviceTile = "device_tile", "The machine's tile on the device rail: its number or done dot";

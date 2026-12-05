@@ -1,4 +1,5 @@
 import type { StoredBuffer } from "./buffers";
+import { setAgentCopies } from "./agentAdapters";
 import type { PhoneAsk } from "./mobile/protocol";
 import type { TerminalFrame, UsageSnapshot } from "./generated/hided-ws";
 import { create } from "zustand";
@@ -855,6 +856,8 @@ export const useShellStore = create<Store>((set, get) => ({
               }
             : { ...previous, ...payload.rest, workspace_view: payload.rest?.workspace_view, desk_view: payload.rest?.desk_view };
       const rest = share(previous, incoming);
+      // Before any row is drawn: product names are read from it.
+      setAgentCopies(rest.status?.agent_definitions?.copies);
       const diagnostics: string[] = [];
       const agents =
         rest.navigator?.agents === previous?.navigator?.agents

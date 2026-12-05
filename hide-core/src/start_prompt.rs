@@ -45,7 +45,7 @@ pub(crate) fn launched(
     prompt: &str,
     form: Option<&StartForm>,
 ) -> Result<Option<Vec<String>>, Refusal> {
-    if !hide_agent_adapter::adapter(kind).is_some_and(|row| row.launch_prompt()) {
+    if !hide_agent_adapter::builtin_adapter(kind).is_some_and(|row| row.launch_prompt()) {
         return Ok(None);
     }
     let words = carried(kind, native, prompt)?;
@@ -200,7 +200,7 @@ fn windows_command_line(
 /// agent's own form, whatever its declaration: [`launched`]'s, and a launched
 /// record an earlier build saved without them.
 pub(crate) fn carried(kind: &str, native: &[String], prompt: &str) -> Result<Vec<String>, Refusal> {
-    let dialect = hide_agent_adapter::adapter(kind)
+    let dialect = hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| row.start)
         .ok_or_else(|| Refusal::Start(format!("{kind} has no start Hide makes")))?;
     if dialect.carries_prompt(native) {

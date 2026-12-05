@@ -345,6 +345,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("mission_handover", Screen),
     ("mission_material", Screen),
     ("mission_put_away", Screen),
+    ("mission_rename", Screen),
     ("mission_reopen", Screen),
     ("mission_shown", Screen),
     ("mission_view_reopen", Screen),

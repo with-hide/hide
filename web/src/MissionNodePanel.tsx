@@ -1,4 +1,4 @@
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
@@ -7,6 +7,9 @@ import { CheckerPopover, useCheckerStatus, VerdictReason, VERDICT_TONE } from ".
 import { CriterionMark } from "./components/criterion-mark";
 import { useMinuteClock } from "./components/elapsed";
 import { MapPanel, MapPanelHead } from "./components/map-page";
+import { EntryDropdown } from "./components/entry-menu";
+import { NodeIssueLinks } from "./components/mission-issues";
+import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
 import { MissionNodeMark } from "./components/mission-node-mark";
 import { MissionPrMark } from "./components/mission-pr";
 import { Badge } from "./components/ui/badge";
@@ -68,14 +71,17 @@ export function MissionNodePanel({ mission, node, events, end, onSelect, onClose
 
 /**
  * The panel's head, which stays at the top while the panel scrolls: the
- * node's mark (its state word on hover and in its name), its title, `터미널`
- * and `기록` beside ✕, and one line of facts: the worker's agent mark, model
- * and effort, how long it took, its attempt, how often a defect reopened it,
- * `↻ 재계획` with the replan's reason on hover, the worker's sleep or end, and
- * its branch.
+ * node's mark (its state word on hover and in its name), its title (a field
+ * while it is renamed), `터미널`, `기록` and ⋯ beside ✕, and one line of facts:
+ * the worker's agent mark, model and effort, how long it took, its attempt,
+ * how often a defect reopened it, `↻ 재계획` with the replan's reason on
+ * hover, the worker's sleep or end, the issues it works on as links, and its
+ * branch.
  */
 function Head({ mission, node, end, onClose, actions }: { mission: Mission; node: MissionNode; end: number; onClose: () => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
+  // ⋯ › 이름 바꾸기…, here or on the card's right-click, turns the title into its field (issue 3465).
+  const rename = useMissionRenaming(mission.id, node.key);
   const look = nodeLook(mission, node);
   const worker = useNodeRun(mission, node);
   const device = useMissionDeviceName(node.machine);
@@ -110,6 +116,8 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
         ]
       : []),
     ...(life ? [<span key="life" className="shrink-0" data-panel-worker-life={node.agent_runtime}>{life}</span>] : []),
+    // The issues it works on, each opening its page (issue 3466).
+    ...(node.issues?.length ? [<NodeIssueLinks key="issues" issues={node.issues} onOpen={(url, modifier) => actions.openClickedLink(url, modifier)} />] : []),
     ...(branch
       ? [
           <span key="branch" className="flex min-w-0 items-center gap-xxs font-mono" title={branch}>
@@ -123,7 +131,13 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
     <MapPanelHead
       mark={<MissionNodeMark look={look} label={markWord(node, look, t)} pace={nodePace(mission, node)} />}
       title={node.title}
-      ways={<WorkerWays mission={mission} node={node} actions={actions} />}
+      titleField={rename.renaming ? <MissionTitleField mission={mission} node={node} onDone={rename.end} actions={actions} className="text-subhead font-semibold" /> : undefined}
+      ways={
+        <>
+          <WorkerWays mission={mission} node={node} actions={actions} />
+          <NodeMore title={node.title} onRename={rename.start} />
+        </>
+      }
       close={t("mission.panel.close")}
       onClose={onClose}
       facts={parts.length > 0 ? parts : null}
@@ -131,6 +145,25 @@ function Head({ mission, node, end, onClose, actions }: { mission: Mission; node
   );
 }
 
+
+/** The node's ⋯ before ✕: 이름 바꾸기…, the one thing a person changes on a node from its map (issue 3465). */
+function NodeMore({ title, onRename }: { title: string; onRename: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <EntryDropdown
+      label={t("mission.node.more")}
+      title={title}
+      items={[{ id: "rename", label: t("mission.rename.menu"), unavailable: null }]}
+      onSelect={onRename}
+      data-node-more-menu="true"
+      trigger={
+        <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("mission.node.more")} data-node-more="true">
+          <EllipsisIcon />
+        </Button>
+      }
+    />
+  );
+}
 
 /**
  * The head's ways out (B31): the node's current pull request as its PR mark

@@ -615,26 +615,48 @@ pub(super) fn launch_for(
     adapter: AdapterId,
     places: &crate::desk::DeskPlaces,
     capability: Option<&std::path::Path>,
-) -> Result<(adapter::Launch, Option<std::path::PathBuf>), String> {
+    profile: Option<&crate::launch::DeskRun>,
+) -> Result<(adapter::Launch, Option<std::path::PathBuf>), OpenError> {
+    let missing = |what: &str| OpenError::Failed(what.to_owned());
+    let profile = profile.map(crate::launch::DeskRun::as_run);
     let package = match adapter.pin() {
         Some(_) => Some((
             install::installed(&places.adapters, adapter)
-                .ok_or("the agent's adapter is not installed")?,
+                .ok_or_else(|| missing("the agent's adapter is not installed"))?,
             programs::find_cli("node")
-                .ok_or("node is missing")?
+                .ok_or_else(|| missing("node is missing"))?
                 .into_path(),
         )),
         None => None,
     };
-    let own_cli = match adapter.own_cli() {
-        Some(cli) => Some(
-            programs::find_cli(cli)
-                .ok_or_else(|| format!("{cli} is missing"))?
+    // A profile's own program in the CLI's place needs no CLI of the
+    // agent's own (`adapter::ProgramSlot`).
+    let replaced = profile.is_some_and(|profile| profile.program.is_some());
+    // A profile that sets its own `PATH` searches it where the account's
+    // would be searched, as a pane's start of it does (`hide agent exec`):
+    // its agent's CLI is found there and the process runs with it, after
+    // Desk's own folder (mission-132).
+    let search = profile
+        .and_then(|profile| {
+            profile
+                .env
+                .iter()
+                .find(|(name, _)| hide_desk::host::same_name("PATH".as_ref(), name.as_ref()))
+                .map(|(_, value)| std::ffi::OsString::from(value))
+        })
+        .or_else(programs::account_path);
+    let own_cli = if replaced {
+        None
+    } else {
+        let cli = adapter.own_cli();
+        Some(
+            search
+                .as_deref()
+                .and_then(|search| programs::Program::find(search, cli))
+                .ok_or_else(|| missing(&format!("{cli} is missing")))?
                 .into_path(),
-        ),
-        None => None,
+        )
     };
-    let search = programs::account_path();
     // From the same login shell read as the search, kept until a startup
     // file changes, so a start asks no shell of its own.
     let account = programs::account_environment();
@@ -650,6 +672,7 @@ pub(super) fn launch_for(
             account: account.as_deref(),
             desk: &places.desk,
             capability,
+            profile,
         },
     )?;
     Ok((launch, own_cli))
@@ -670,9 +693,8 @@ fn look(
     cli_found: &dyn Fn(&str) -> bool,
     installed: &dyn Fn(AdapterId) -> bool,
 ) -> Look {
-    if let Some(cli) = adapter.own_cli()
-        && !cli_found(cli)
-    {
+    let cli = adapter.own_cli();
+    if !cli_found(cli) {
         return Look::State(DeskAgentState::CliMissing, Some(cli.to_owned()));
     }
     if adapter.pin().is_none() || installed(adapter) {
@@ -808,10 +830,18 @@ mod tests {
 
     #[test]
     fn an_agent_whose_own_cli_or_node_is_missing_says_which() {
-        let looked = looked(Err(InstallError::NodeMissing), &["omp", "pi"], &[]);
+        let looked = looked(Err(InstallError::NodeMissing), &["codex", "omp", "pi"], &[]);
+        assert_eq!(
+            looked[0],
+            ("claude", Look::State(DeskAgentState::NodeMissing, None))
+        );
+        // A vendor's adapter runs the account's own CLI, as Codex's does `codex`.
         assert_eq!(
             looked[1],
-            ("codex", Look::State(DeskAgentState::NodeMissing, None))
+            (
+                "codex",
+                Look::State(DeskAgentState::CliMissing, Some("codex".into()))
+            )
         );
         assert_eq!(
             looked[3],
