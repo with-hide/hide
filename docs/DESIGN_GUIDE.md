@@ -29,13 +29,13 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 | An icon action inside a row that lights on hover | `Button variant="row-action" size="icon-xs"` | `ghost` would light in the row's own hover color and vanish. |
 | A whole row that is one action | `RowButton` | You lay out its content; it spans the line, reads left to right and lights on hover. |
 | A row that is one action but holds controls of its own | `RowOverlayButton` behind the content | Content gets `pointer-events-none relative`, each control inside `pointer-events-auto`; `aria-label` names the row's action. |
-| One of a few options, all visible | `ToggleGroup type="single"` + `ToggleGroupItem` | Roving focus and arrow keys come with it; `size="sm"` for caption text, `"xs"` for micro text. `variant="pill"` on the group and each item draws loose rounded chips that wrap, for a filter over a list whose options vary in number (Add a project's sources). |
+| One of a few options, all visible | `ToggleGroup type="single"` + `ToggleGroupItem` | Roving focus and arrow keys come with it; `size="sm"` for caption text, `"xs"` for micro text. `variant="pill"` on the group and each item draws loose rounded chips that wrap, for a filter over a list whose options vary in number; `variant="chip"` is the same chips with the picked one in the light `--secondary` fill and an edge, for a filter beside a dialog's one primary button, which keeps the only strong colour (Add a project's sources). |
 | Panels switched by a strip | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | |
 | An on/off setting | `Switch` | |
 | Several independent choices | `Checkbox` | |
 | One of a short list, shown as rows | `RadioGroup`, `RadioGroupItem` | |
 | One of a long list | `Select` | |
-| A text field | `Input`; `Textarea` for several lines | `Textarea bare` inside a composer whose container is the frame. |
+| A text field | `Input`; `Textarea` for several lines | `start` puts a mark inside the field before the text (a search glass), `end` a small control after it (an `icon-xs` Button that picks a folder); `Textarea bare` inside a composer whose container is the frame. |
 | A range | `Slider` | |
 | A menu from a button | `DropdownMenu` | Hide's action menus are `EntryDropdown`, `EntryContextMenu` and `EntryPointMenu` in `components/entry-menu.tsx`. A choice among a few uses `DropdownMenuRadioItem`, whose dot marks the chosen row. |
 | A menu on right-click | `ContextMenu` | |

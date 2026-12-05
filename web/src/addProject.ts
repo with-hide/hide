@@ -1,8 +1,9 @@
 // Add a project's own rules: which hosts the dialog offers, how Browse folder
 // opens on each, what a line typed into the folder list asks for, the one
 // refusal the shell can tell from the snapshot before an event goes out, the
-// line a refusal is shown as, and Clone from URL's reading of a URL and its
-// default parent. Everything else about a path hided (this Mac) or the
+// line a refusal is shown as, Clone from URL's reading of a URL and its
+// default parent, and what a surface that opens the dialog for a project of
+// its own is handed. Everything else about a path hided (this Mac) or the
 // machine's node decides and answers, and the core parses a URL again before
 // Git sees it (`hide_host::clone`).
 
@@ -10,6 +11,17 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { machineName, ownMachineName, windowDeviceId, windowFirst } from "./screenMachine";
 import type { Device, WorkspaceRegistration } from "./snapshot";
+
+/**
+ * A surface that opens Add a project for a project of its own (`actions.openAddProject(device, opener)`).
+ * `purpose` is the line the dialog says under its title; `onAdded` is called once, with the first project
+ * the dialog adds while it is open, whichever way (Browse folder, Clone, Create, or the first row of an
+ * import that lands), or the project a chosen folder already was when the dialog goes to it instead.
+ */
+export type AddProjectOpener = {
+  purpose: "bot_start_folder";
+  onAdded: (project: WorkspaceRegistration) => void;
+};
 
 /** `offline`: a device that is not connected now, listed dimmed and not chosen (PRD device-add-project B31). */
 export type Host = { id: string; label: string; offline: boolean };

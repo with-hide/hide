@@ -11,15 +11,15 @@
 // for Clone from URL and Create new project (`mode` `pick`), opening on the
 // parent those views show and leaving the folder the core keeps alone.
 
-import { ArrowLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, GitBranchIcon } from "lucide-react";
+import { ChevronRightIcon, FileIcon, FolderIcon, GitBranchIcon, SearchIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { alreadyRegistered, childPath, filterEntries, folderCrumbs, TYPED_ASK_DELAY_MS, typedPlace, type TypedPlace } from "./addProject";
-import { DeviceChip } from "./components/device-chip";
+import { FolderPath, ViewFoot, ViewHead, type ViewDevice } from "./addProjectParts";
 import { Note, Status } from "./components/settings-rows";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
-import { DialogBody, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { DialogBody } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { Kbd } from "./components/ui/kbd";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -41,11 +41,9 @@ const NO_SUCH_FOLDER = new Set(["not_found", "not_a_directory", "invalid_path"])
 
 export type FolderBrowserProps = {
   actions: Actions;
-  /** The machine listed, and its name as the dialog shows it. */
+  /** The machine listed, and its name and mark as the head shows it (the laptop for the one this window runs on). */
   device: string;
-  deviceLabel: string;
-  /** The machine is the one this window runs on (the chip's laptop mark). */
-  local: boolean;
+  machine: ViewDevice;
   /** Where a WSL device shows the PC's drives, so a pasted `C:\` path is spelled as the device's own. */
   drives: string | null;
   /** A Windows device, whose field says it takes a `C:\` path. */
@@ -64,12 +62,12 @@ export type FolderBrowserProps = {
   onAdd: (path: string) => void;
   onPick: (label: string) => void;
   onBack: () => void;
-  /** What the registration says, under the footer. */
+  /** What the registration says, above the foot. */
   status?: ReactNode;
 };
 
 export function FolderBrowser(props: FolderBrowserProps) {
-  const { actions, device, deviceLabel, local, drives, windows, mode, start, remembered, registrations, offline, busy, onAdd, onPick, onBack, status } = props;
+  const { actions, device, machine, drives, windows, mode, start, remembered, registrations, offline, busy, onAdd, onPick, onBack, status } = props;
   const { t } = useInterfaceTranslation();
   const answers = useShellStore((s) => s.homeFolders);
   const [asked, setAsked] = useState<Asked>(() => ({ request: start, via: "start", after: useShellStore.getState().homeFolderSeq }));
@@ -203,46 +201,17 @@ export function FolderBrowser(props: FolderBrowserProps) {
 
   return (
     <>
-      <DialogHeader>
-        <Button type="button" variant="ghost" size="sm" className="-ml-sm mb-xs self-start" onClick={onBack} data-folder-browser-back="true">
-          <ArrowLeftIcon />
-          {t("common.back")}
-        </Button>
-        <DialogTitle>{mode === "pick" ? t("addProject.browse.pickTitle") : t("addProject.browseTitle")}</DialogTitle>
-      </DialogHeader>
+      <ViewHead title={mode === "pick" ? t("addProject.browse.pickTitle") : t("addProject.browseTitle")} device={machine} onBack={onBack} back={{ "data-folder-browser-back": "true" }} />
       <DialogBody className="flex min-w-0 flex-col gap-sm" data-folder-browser={device} data-folder-browser-mode={mode}>
-        <nav aria-label={t("addProject.browse.listLabel", { host: deviceLabel })} className="flex min-w-0 flex-wrap items-center gap-xxs text-body">
-          {listing
-            ? folderCrumbs(listing.label).map((crumb, at, all) => (
-                <span key={crumb.label} className="flex min-w-0 items-center gap-xxs">
-                  {at > 0 ? (
-                    <span aria-hidden="true" className="text-muted-foreground">
-                      /
-                    </span>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant="text"
-                    size="inline"
-                    className="max-w-full truncate"
-                    aria-current={at === all.length - 1 ? "location" : undefined}
-                    onClick={() => enter(crumb.label)}
-                    data-folder-crumb={crumb.label}
-                  >
-                    {crumb.label === "~" ? `~ ${t("addProject.browse.home")}` : crumb.name}
-                  </Button>
-                </span>
-              ))
-            : null}
-        </nav>
         <Input
           ref={fieldRef}
+          start={<SearchIcon />}
           value={text}
           role="combobox"
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={index >= 0 ? `${listId}-${index}` : undefined}
-          aria-label={t("addProject.browse.listLabel", { host: deviceLabel })}
+          aria-label={t("addProject.browse.listLabel", { host: machine.label })}
           placeholder={windows ? t("addProject.browse.placeholderWindows") : t("addProject.browse.placeholder")}
           autoComplete="off"
           spellCheck={false}
@@ -275,77 +244,86 @@ export function FolderBrowser(props: FolderBrowserProps) {
             {hint}
           </p>
         ) : null}
-        <div
-          id={listId}
-          role="listbox"
-          aria-label={t("addProject.browse.listLabel", { host: deviceLabel })}
-          className="h-(--size-folder-list-h) min-w-0 overflow-y-auto rounded-md border border-border p-xxs"
-          data-folder-list={listing?.label ?? ""}
-        >
-          {disconnected ? (
-            <ListState data-folder-list-state="disconnected">
-              <Status tone="error">{t("addProject.browse.disconnected")}</Status>
-            </ListState>
-          ) : loading ? (
-            <ListState data-folder-list-state="loading">
-              <Status tone="pending">{t("addProject.browse.loading")}</Status>
-            </ListState>
-          ) : failed ? (
-            <ListState data-folder-list-state="failed">
-              <Status tone="error">{t("addProject.browse.unreadable")}</Status>
-              <Button type="button" variant="secondary" size="sm" onClick={() => ask(asked.request, asked.via)} data-folder-list-retry="true">
-                {t("workspace.tryAgain")}
-              </Button>
-            </ListState>
-          ) : listing && items.length === 0 ? (
-            <ListState data-folder-list-state={filter ? "no-match" : "empty"}>
-              <Note tone="muted">{filter ? t("addProject.browse.noMatch") : t("addProject.browse.empty")}</Note>
-            </ListState>
-          ) : listing ? (
-            <>
-              {items.map((entry, at) => (
-                <FolderRow
-                  key={entry.name}
-                  id={`${listId}-${at}`}
-                  entry={entry}
-                  selected={at === index}
-                  added={entry.is_directory && alreadyRegistered(childPath(listing.path, entry.name), device, registrations)}
-                  onSelect={() => {
-                    setSelected(entry.name);
-                    fieldRef.current?.focus();
-                  }}
-                  onEnter={() => {
-                    if (entry.is_directory) enter(childPath(listing.label, entry.name));
-                  }}
-                />
-              ))}
-              {listing.truncated ? (
-                <p className="px-sm py-xs text-caption text-muted-foreground" data-folder-list-truncated="true">
-                  {t("addProject.browse.truncated")}
-                </p>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-        <div className="flex min-w-0 items-center gap-sm">
-          <span className="flex min-w-0 flex-1 items-center gap-xs text-caption text-muted-foreground" data-folder-browser-target={target?.path ?? ""}>
-            {target?.problem ? (
-              <span className="min-w-0 truncate" data-folder-browser-problem="true">
-                {target.problem}
-              </span>
-            ) : target ? (
+        {/* One box: where the list is, over the folders it holds. */}
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border">
+          <nav aria-label={t("addProject.browse.listLabel", { host: machine.label })} className="flex min-h-(--size-control) min-w-0 flex-wrap items-center gap-xxs border-b border-hairline px-sm py-xxs text-body">
+            {listing
+              ? folderCrumbs(listing.label).map((crumb, at, all) => (
+                  <span key={crumb.label} className="flex min-w-0 items-center gap-xxs">
+                    {at > 0 ? (
+                      <span aria-hidden="true" className="text-muted-foreground">
+                        /
+                      </span>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="text"
+                      size="inline"
+                      className="max-w-full truncate aria-[current=location]:text-foreground"
+                      aria-current={at === all.length - 1 ? "location" : undefined}
+                      onClick={() => enter(crumb.label)}
+                      data-folder-crumb={crumb.label}
+                    >
+                      {crumb.label === "~" ? `~ ${t("addProject.browse.home")}` : crumb.name}
+                    </Button>
+                  </span>
+                ))
+              : null}
+          </nav>
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={t("addProject.browse.listLabel", { host: machine.label })}
+            className="h-(--size-folder-list-h) min-w-0 overflow-y-auto p-xxs"
+            data-folder-list={listing?.label ?? ""}
+          >
+            {disconnected ? (
+              <ListState data-folder-list-state="disconnected">
+                <Status tone="error">{t("addProject.browse.disconnected")}</Status>
+              </ListState>
+            ) : loading ? (
+              <ListState data-folder-list-state="loading">
+                <Status tone="pending">{t("addProject.browse.loading")}</Status>
+              </ListState>
+            ) : failed ? (
+              <ListState data-folder-list-state="failed">
+                <Status tone="error">{t("addProject.browse.unreadable")}</Status>
+                <Button type="button" variant="secondary" size="sm" onClick={() => ask(asked.request, asked.via)} data-folder-list-retry="true">
+                  {t("workspace.tryAgain")}
+                </Button>
+              </ListState>
+            ) : listing && items.length === 0 ? (
+              <ListState data-folder-list-state={filter ? "no-match" : "empty"}>
+                <Note tone="muted">{filter ? t("addProject.browse.noMatch") : t("addProject.browse.empty")}</Note>
+              </ListState>
+            ) : listing ? (
               <>
-                <span className="min-w-0 truncate font-mono text-foreground">{target.label}</span>
-                <DeviceChip label={deviceLabel} local={local} variant="inline" className="shrink-0" />
-                {target.existing ? <span className="shrink-0" data-folder-browser-existing="true">{target.note}</span> : null}
+                {items.map((entry, at) => (
+                  <FolderRow
+                    key={entry.name}
+                    id={`${listId}-${at}`}
+                    entry={entry}
+                    selected={at === index}
+                    added={entry.is_directory && alreadyRegistered(childPath(listing.path, entry.name), device, registrations)}
+                    onSelect={() => {
+                      setSelected(entry.name);
+                      fieldRef.current?.focus();
+                    }}
+                    onEnter={() => {
+                      if (entry.is_directory) enter(childPath(listing.label, entry.name));
+                    }}
+                  />
+                ))}
+                {listing.truncated ? (
+                  <p className="px-sm py-xs text-caption text-muted-foreground" data-folder-list-truncated="true">
+                    {t("addProject.browse.truncated")}
+                  </p>
+                ) : null}
               </>
             ) : null}
-          </span>
-          <Button type="button" disabled={!ready} onClick={submit} data-folder-browser-submit={mode}>
-            {mode === "pick" ? t("addProject.browse.useLocation") : target?.existing ? t("addProject.browse.goTo") : t("common.add")}
-          </Button>
+          </div>
         </div>
-        {status}
+        {/* The keys, small under the list; Enter is the foot's button, which says what it does. */}
         <p className="flex flex-wrap items-center gap-x-sm gap-y-xxs text-caption text-muted-foreground" aria-hidden="true">
           <span>
             <Kbd>↑↓</Kbd> {t("addProject.browse.keyMove")}
@@ -359,11 +337,28 @@ export function FolderBrowser(props: FolderBrowserProps) {
           <span>
             <Kbd>Tab</Kbd> {t("addProject.browse.keyComplete")}
           </span>
-          <span>
-            <Kbd>Enter</Kbd> {mode === "pick" ? t("addProject.browse.keyUse") : t("common.add")}
-          </span>
         </p>
+        {status}
       </DialogBody>
+      <ViewFoot
+        data-folder-browser-target={target?.path ?? ""}
+        place={
+          target?.problem ? (
+            <span className="min-w-0 truncate" data-folder-browser-problem="true">
+              {target.problem}
+            </span>
+          ) : target ? (
+            <>
+              <FolderPath path={target.label} />
+              {target.existing ? <span className="shrink-0" data-folder-browser-existing="true">{target.note}</span> : null}
+            </>
+          ) : null
+        }
+      >
+        <Button type="button" disabled={!ready} onClick={submit} data-folder-browser-submit={mode}>
+          {mode === "pick" ? t("addProject.browse.useLocation") : target?.existing ? t("addProject.browse.goTo") : t("common.add")}
+        </Button>
+      </ViewFoot>
     </>
   );
 }

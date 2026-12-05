@@ -11,14 +11,13 @@
 // (`useRegistration`): the dialog closes when that project appears. Closing
 // the dialog leaves a running clone running; opening it again shows it here.
 
-import { ArrowLeftIcon, FolderOpenIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
 import { cloneUrlDraft, defaultProjectParent, folderLabel, parseCloneUrl, refusalText, trimFolder, TYPED_ASK_DELAY_MS } from "./addProject";
 import { Note, Status } from "./components/settings-rows";
+import { Field, FolderPath, LocationField, ViewFoot, ViewHead, type ViewDevice } from "./addProjectParts";
 import { Button } from "./components/ui/button";
-import { DialogBody, DialogDescription, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { DialogBody } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { RegistrationStatus, useRegistration } from "./registration";
 import type { RepositoryClone, WorkspaceRegistration } from "./snapshot";
@@ -41,13 +40,13 @@ export function cloneRunning(clone: RepositoryClone | null | undefined): boolean
 type Following = { id: number } | { after: number; at: number; path: string };
 
 /**
- * `device` is the machine the clone runs on and `hostLabel` its name;
+ * `device` is the machine the clone runs on and `machine` its name and mark;
  * `pickParent` opens that machine's folder picker at the parent the field
  * shows and answers the folder, or null when it was cancelled or the dialog's
  * own list took over.
  */
-export function CloneFromUrl({ actions, device, hostLabel, registrations, pickParent, onBack, draft, onDraft }: { actions: Actions; device: string; hostLabel: string; registrations: readonly WorkspaceRegistration[]; pickParent: (from: string) => Promise<string | null>; onBack: () => void; draft?: { url?: string; parent?: string }; onDraft?: (draft: { url?: string; parent?: string }) => void }) {
-  const { t, i18n } = useInterfaceTranslation();
+export function CloneFromUrl({ actions, device, machine, registrations, pickParent, onBack, draft, onDraft, onAdded }: { actions: Actions; device: string; machine: ViewDevice; registrations: readonly WorkspaceRegistration[]; pickParent: (from: string) => Promise<string | null>; onBack: () => void; draft?: { url?: string; parent?: string }; onDraft?: (draft: { url?: string; parent?: string }) => void; onAdded?: (project: WorkspaceRegistration) => void }) {
+  const { t } = useInterfaceTranslation();
   const slot = useShellStore((s) => s.rest?.repository_clone ?? null);
   const target = useShellStore((s) => s.cloneTarget);
   const pathRefusal = useShellStore((s) => s.pathRefusal);
@@ -67,7 +66,7 @@ export function CloneFromUrl({ actions, device, hostLabel, registrations, pickPa
   const running = cloneRunning(clone);
   const sentAt = following && "at" in following ? following.at : null;
   // The registration a finished clone makes; its refusal and its closing the dialog are `useRegistration`'s.
-  const registration = useRegistration(registrations);
+  const registration = useRegistration(registrations, onAdded);
   const cloneError = useErrorSince(sentAt, ["repository.clone", "workspace.control_unavailable"]);
   const hidedRefusal =
     following && "path" in following && pathRefusal?.kind === "clone_repository" && pathRefusal.path === following.path ? pathRefusal.reason : null;
@@ -104,20 +103,16 @@ export function CloneFromUrl({ actions, device, hostLabel, registrations, pickPa
     if (folder !== null) chooseParent(folder);
   };
 
+  // Where the clone lands, said by the foot: the parent and the folder the URL names.
+  const landing = name ? `${parentPath.replace(/\/+$/, "")}/${name}` : null;
+
   return (
     <>
-      <DialogHeader>
-        <Button type="button" variant="ghost" size="sm" className="-ml-sm mb-xs self-start" disabled={running} onClick={onBack} data-add-project-back="true">
-          <ArrowLeftIcon />
-          {t("common.back")}
-        </Button>
-        <DialogTitle>{t("addProject.wayClone")}</DialogTitle>
-        <DialogDescription>{t("addProject.wayCloneDetail", { host: hostLabel })}</DialogDescription>
-      </DialogHeader>
-      <DialogBody className="flex flex-col gap-md">
-        <label className="flex flex-col gap-xs">
-          <span className="text-body text-subtle-foreground">{t("addProject.clone.urlLabel")}</span>
+      <ViewHead title={t("addProject.wayClone")} device={machine} onBack={onBack} backDisabled={running} back={{ "data-add-project-back": "true" }} />
+      <DialogBody className="flex flex-col gap-lg">
+        <Field label={t("addProject.clone.urlLabel")} htmlFor="clone-url">
           <Input
+            id="clone-url"
             ref={urlRef}
             autoFocus
             mono
@@ -141,33 +136,21 @@ export function CloneFromUrl({ actions, device, hostLabel, registrations, pickPa
               {t(parsed.reason)}
             </Note>
           ) : null}
-        </label>
+        </Field>
         <div className="flex flex-col gap-xs">
-          <label htmlFor="clone-parent" className="text-body text-subtle-foreground">
-            {t("addProject.clone.parentLabel")}
-          </label>
-          <div className="flex items-center gap-sm">
-            <Input
-              id="clone-parent"
-              mono
-              value={parent}
-              disabled={running}
-              spellCheck={false}
-              data-clone-parent="true"
-              onChange={(event) => chooseParent(event.target.value)}
-            />
-            <Button variant="secondary" size="icon" disabled={running} aria-label={t("addProject.clone.chooseParent")} onClick={() => void browse()} data-clone-browse="true">
-              <FolderOpenIcon />
-            </Button>
-          </div>
+          <LocationField
+            id="clone-parent"
+            value={parent}
+            onChange={chooseParent}
+            onPick={() => void browse()}
+            disabled={running}
+            field={{ "data-clone-parent": "true" }}
+            pick={{ "data-clone-browse": "true" }}
+          />
           {name && answer?.reason ? (
             <Note tone="error" data-clone-target-reason={answer.reason}>
               {refusalText(answer.reason, t)}
             </Note>
-          ) : name ? (
-            <p className="break-all text-caption text-muted-foreground" data-clone-target={answer?.path ?? ""}>
-              <Trans i18n={i18n} t={t} i18nKey="addProject.clone.into" values={{ name }} components={{ name: <span className="font-mono text-foreground" /> }} />
-            </p>
           ) : null}
         </div>
         <CloneProgress clone={clone} following={following !== null} />
@@ -181,16 +164,18 @@ export function CloneFromUrl({ actions, device, hostLabel, registrations, pickPa
         {clone?.phase === "finished" && (refusal || registration.shown) ? (
           <Note data-clone-kept={clone.path}>{t("addProject.clone.kept")}</Note>
         ) : null}
+      </DialogBody>
+      <ViewFoot place={landing ? <FolderPath path={landing} data-clone-target={answer?.path ?? ""} /> : null}>
         {running && clone ? (
-          <Button variant="secondary" size="lg" disabled={clone.phase === "cancelling"} onClick={() => actions.cancelRepositoryClone(clone.id)} data-clone-cancel="true">
+          <Button variant="secondary" disabled={clone.phase === "cancelling"} onClick={() => actions.cancelRepositoryClone(clone.id)} data-clone-cancel="true">
             {clone.phase === "cancelling" ? t("addProject.clone.cancelling") : t("common.cancel")}
           </Button>
         ) : (
-          <Button size="lg" disabled={!canClone} onClick={start} data-clone-submit="true">
+          <Button disabled={!canClone} onClick={start} data-clone-submit="true">
             {t("addProject.clone.submit")}
           </Button>
         )}
-      </DialogBody>
+      </ViewFoot>
     </>
   );
 }
@@ -210,21 +195,28 @@ function CloneProgress({ clone, following }: { clone: RepositoryClone | null; fo
   if (clone.phase === "cloning" || clone.phase === "cancelling") {
     return (
       <div className="flex flex-col gap-xs" data-clone-phase={clone.phase}>
-        <Status tone="pending">
-          {clone.phase === "cancelling" ? t("addProject.clone.cancellingNamed", { name }) : t("addProject.clone.cloning", { name, host: clone.host })}
-        </Status>
+        <div className="flex min-w-0 items-center gap-sm">
+          <Status tone="pending">
+            {clone.phase === "cancelling" ? t("addProject.clone.cancellingNamed", { name }) : t("addProject.clone.cloning", { name, host: clone.host })}
+          </Status>
+          {clone.percent === null ? null : (
+            <span className="ml-auto shrink-0 text-caption tabular-nums text-subtle-foreground" data-clone-percent={clone.percent}>
+              {clone.percent}%
+            </span>
+          )}
+        </div>
         <div
           role="progressbar"
           aria-label={clone.stage ? cloneStageText(clone.stage, t) : t("addProject.clone.stageFallback")}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={clone.percent ?? undefined}
-          className="h-xxs overflow-hidden rounded-full bg-secondary"
+          className="h-xs overflow-hidden rounded-full bg-secondary"
         >
           <div className="h-full bg-primary transition-[width]" style={{ width: `${clone.percent ?? 0}%` }} />
         </div>
         <span className="text-caption text-muted-foreground" data-clone-stage={clone.stage ?? ""}>
-          {clone.stage ? `${cloneStageText(clone.stage, t)}${clone.percent === null ? "" : ` ${clone.percent}%`}` : t("settings.connection.connecting")}
+          {clone.stage ? cloneStageText(clone.stage, t) : t("settings.connection.connecting")}
         </span>
       </div>
     );
@@ -233,7 +225,7 @@ function CloneProgress({ clone, following }: { clone: RepositoryClone | null; fo
     return (
       <div role="alert" className="flex min-w-0 flex-col gap-xxs" data-clone-phase="failed" data-core-error={clone.failure ?? undefined}>
         <Status tone="error">{cloneFailureText(clone.failure, t)}</Status>
-        {clone.failure === "git" && clone.git_line ? <QuotedLine line={clone.git_line} /> : null}
+        {clone.failure === "git" && clone.git_line ? <QuotedLine line={clone.git_line} boxed /> : null}
       </div>
     );
   }

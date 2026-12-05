@@ -45,13 +45,17 @@ export type Registration = {
   reset: () => void;
 };
 
-export function useRegistration(registrations: readonly WorkspaceRegistration[]): Registration {
+/**
+ * `onAdded` hears the project the registration added, as the dialog closes on it, for a surface that opened
+ * the dialog to take the project (`AddProjectOpener`).
+ */
+export function useRegistration(registrations: readonly WorkspaceRegistration[], onAdded?: (project: WorkspaceRegistration) => void): Registration {
   const { t } = useInterfaceTranslation();
   const pathRefusal = useShellStore((s) => s.pathRefusal);
   const [sent, setSent] = useState<Sent | null>(null);
   const [shellRefusal, setShellRefusal] = useState<{ path: string; reason: string } | null>(null);
   const coreError = useErrorSince(sent?.at ?? null, ["workspace.create", "workspace.remove_in_flight", "workspace.control_unavailable"]);
-  const added = sent !== null && registrations.some((row) => row.device_id === sent.device && !sent.known.has(row.id));
+  const added = sent === null ? undefined : registrations.find((row) => row.device_id === sent.device && !sent.known.has(row.id));
 
   const hided = sent && pathRefusal?.kind === "create_workspace" && pathRefusal.path === sent.path ? pathRefusal : null;
   const shown = shellRefusal
@@ -68,8 +72,11 @@ export function useRegistration(registrations: readonly WorkspaceRegistration[])
 
   // The project appearing is the answer; the dialog closes on it.
   useEffect(() => {
-    if (added) useUiStore.getState().closeOverlay("add_project");
-  }, [added]);
+    if (!added) return;
+    onAdded?.(added);
+    useUiStore.getState().closeOverlay("add_project");
+    // Once per project added: the callback is the holder's and may be a new function each render.
+  }, [added?.id]);
 
   return {
     sent,
@@ -117,16 +124,17 @@ export function RegistrationStatus({
         </Status>
       ) : null}
       {shown && shown.reason === "needs_confirmation" && onConfirm ? (
-        <div className="flex min-w-0 flex-col gap-xs" data-registration-confirm={shown.path}>
+        // One light box: the question, then the path with its Add, the question's primary action, at the right.
+        <div className="flex min-w-0 flex-col gap-xs rounded-md bg-secondary p-md" data-registration-confirm={shown.path}>
           <Status tone="warn">{shown.text}</Status>
-          <span className="break-all font-mono text-caption text-muted-foreground">{shown.path}</span>
           {onCDrive(shown.path, drives) ? (
             <span className="text-body text-muted-foreground" data-registration-slow="true">
               {t("addProject.slowDrive")}
             </span>
           ) : null}
-          <div>
-            <Button variant="secondary" size="sm" autoFocus onClick={() => onConfirm(shown.path)} data-registration-confirm-add="true">
+          <div className="flex min-w-0 items-center gap-sm">
+            <span className="min-w-0 flex-1 break-all font-mono text-caption text-muted-foreground">{shown.path}</span>
+            <Button autoFocus onClick={() => onConfirm(shown.path)} data-registration-confirm-add="true">
               {t("common.add")}
             </Button>
           </div>

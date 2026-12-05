@@ -71,7 +71,7 @@ export function OverviewBacklog({ projects, actions }: { projects: readonly Boar
       </div>
       </div>
       <div className="flex min-w-0 items-center gap-sm">
-      <div className="relative flex min-w-0 flex-1 items-center"><SearchIcon aria-hidden="true" className="pointer-events-none absolute left-sm size-(--size-icon-sm) text-muted-foreground" /><Input value={query} onChange={(event) => useUiStore.getState().setOverview({ backlogQuery: event.target.value })} placeholder={t("backlogView.search")} aria-label={t("backlogView.search")} className="min-w-0 pl-[calc(var(--spacing-sm)+var(--size-icon-sm)+var(--spacing-xs))]" data-backlog-query="true" /></div>
+      <div className="flex min-w-0 flex-1"><Input start={<SearchIcon />} value={query} onChange={(event) => useUiStore.getState().setOverview({ backlogQuery: event.target.value })} placeholder={t("backlogView.search")} aria-label={t("backlogView.search")} data-backlog-query="true" /></div>
       <Popover>
         <PopoverTrigger asChild><Button size="sm" variant="ghost" data-backlog-filters="true"><ListFilterIcon />{t("backlogView.filters")}{labels.length || filters.author || filters.assignee || filters.status === "closed" ? <span aria-hidden="true">·</span> : null}</Button></PopoverTrigger>
         <PopoverContent align="start" className="flex flex-col gap-md">
