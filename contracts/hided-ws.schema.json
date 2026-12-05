@@ -312,7 +312,7 @@
           "minimum": 0
         },
         "bots": {
-          "description": "Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. Amounts are millionths of a dollar.",
+          "description": "Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. A thread keeps one session of its own agent, so the calls of a session that could not be loaded and was replaced leave the week unmarked. Amounts are millionths of a dollar.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/botWeek"
@@ -323,7 +323,7 @@
     "botWeek": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["bot", "micro_usd", "tokens", "days", "models", "projects", "costly", "threads", "replies", "sessions", "worked_ms", "missions", "missions_ended", "unpriced_agents", "partial", "waiting", "stale", "limited"],
+      "required": ["bot", "micro_usd", "tokens", "days", "models", "models_more", "projects", "projects_more", "costly", "threads", "replies", "sessions", "worked_ms", "missions", "missions_ended", "unpriced_agents", "partial", "waiting", "stale", "limited"],
       "properties": {
         "bot": { "type": "string" },
         "micro_usd": { "type": "integer", "minimum": 0 },
@@ -348,6 +348,8 @@
             "properties": { "agent": { "type": "string" }, "model": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
           }
         },
+        "models_more": { "description": "The priced models past the sixteen models names.", "type": "integer", "minimum": 0 },
+        "projects_more": { "description": "The priced projects past the sixteen projects names.", "type": "integer", "minimum": 0 },
         "projects": {
           "description": "Each project's priced amount, largest first; workspace_id null is the calls outside every project.",
           "type": "array",

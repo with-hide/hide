@@ -287,7 +287,7 @@ export interface NodeUsage {
    */
   hide_ai_week_micro_usd?: number;
   /**
-   * Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. Amounts are millionths of a dollar.
+   * Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. A thread keeps one session of its own agent, so the calls of a session that could not be loaded and was replaced leave the week unmarked. Amounts are millionths of a dollar.
    */
   bots?: BotWeek[];
 }
@@ -711,6 +711,14 @@ export interface BotWeek {
     model: string | null;
     micro_usd: number;
   }[];
+  /**
+   * The priced models past the sixteen models names.
+   */
+  models_more: number;
+  /**
+   * The priced projects past the sixteen projects names.
+   */
+  projects_more: number;
   /**
    * Each project's priced amount, largest first; workspace_id null is the calls outside every project.
    *

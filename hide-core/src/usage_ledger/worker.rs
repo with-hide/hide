@@ -1192,10 +1192,11 @@ impl Engine {
             return self.costs.published();
         };
         // The first build runs with no project named too: the sessions'
-        // weeks need none.
+        // weeks need none. Once tried, a failed one waits `COST_REBUILD`
+        // like any other.
         let moved = *self.costs.projects != **projects
             || self.costs.today != today
-            || self.costs.sessions.is_none();
+            || (self.costs.built.is_none() && self.costs.sessions.is_none());
         let due = self.costs.dirty
             && self
                 .costs

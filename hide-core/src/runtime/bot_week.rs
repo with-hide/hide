@@ -7,18 +7,19 @@
 //! started brings its workers and checkers. Each session counts once, in the
 //! bot and thread of the first root above it. Built from the ledger
 //! worker's session weeks, which are this machine's calls, as a project's
-//! cost is; built on the runtime when the worker reports or the record's
-//! parents or the missions move, reading no file and running nothing.
+//! cost is; built on the runtime when the worker reports, the record's
+//! parents or the missions move, or Desk's threads section does, reading no
+//! file and running nothing. A thread keeps one session of its own agent: a
+//! session that could not be loaded and was replaced leaves the week with
+//! the calls it made, and nothing marks that.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::Serialize;
 
 use super::Runtime;
-use crate::usage_ledger::project_cost::{DayCost, ModelCost, SessionWeeks};
-
-/// How far up a session's parents are followed, as a task's are.
-const DEPTH_LIMIT: usize = 32;
+use crate::usage_ledger::project_cost::{DayCost, ModelCost, SessionWeeks, largest, left_short};
+use crate::usage_ledger::tasks::lineage;
 /// The costliest threads a bot's week names.
 pub const THREAD_LIMIT: usize = 3;
 /// The projects and models a bot's week names, costliest first.
@@ -59,9 +60,13 @@ pub struct BotWeek {
     pub days: Vec<DayCost>,
     /// Each model's priced amount, largest first, at most `ROW_LIMIT`.
     pub models: Vec<ModelCost>,
+    /// The priced models past `ROW_LIMIT`, which `models` leaves out.
+    pub models_more: u32,
     /// Each project's priced amount, largest first, at most `ROW_LIMIT`;
     /// `workspace_id` none is the calls outside every project.
     pub projects: Vec<BotProjectCost>,
+    /// The priced projects past `ROW_LIMIT`, which `projects` leaves out.
+    pub projects_more: u32,
     /// The costliest threads, at most `THREAD_LIMIT`.
     pub costly: Vec<BotThreadCost>,
     /// The bot's threads that moved in the seven days, and their replies.
@@ -154,14 +159,15 @@ pub fn build(
             *day = day.saturating_add(*amount);
         }
         for (model, amount) in &week.models {
-            add(
-                &mut gathered.models,
-                (week.agent.clone(), model.clone()),
-                *amount,
-            );
+            let sum = gathered
+                .models
+                .entry((week.agent.clone(), model.clone()))
+                .or_default();
+            *sum = sum.saturating_add(*amount);
         }
         for (project, amount) in &week.projects {
-            add(&mut gathered.projects, project.clone(), *amount);
+            let sum = gathered.projects.entry(project.clone()).or_default();
+            *sum = sum.saturating_add(*amount);
         }
         let spent = gathered.threads.entry(thread).or_default();
         spent.0 = spent.0.saturating_add(week.micro_usd);
@@ -185,21 +191,21 @@ pub fn build(
                     micro_usd: gathered.days.get(index).copied().unwrap_or(0),
                 })
                 .collect();
-            week.models = largest(gathered.models, ROW_LIMIT)
-                .into_iter()
-                .map(|((agent, model), micro_usd)| ModelCost {
+            week.models_more = more(&gathered.models);
+            week.models = largest(gathered.models, ROW_LIMIT, |(agent, model), micro_usd| {
+                ModelCost {
                     agent,
                     model: (model != hide_session::usage::UNNAMED_MODEL).then_some(model),
                     micro_usd,
-                })
-                .collect();
-            week.projects = largest(gathered.projects, ROW_LIMIT)
-                .into_iter()
-                .map(|(workspace_id, micro_usd)| BotProjectCost {
+                }
+            });
+            week.projects_more = more(&gathered.projects);
+            week.projects = largest(gathered.projects, ROW_LIMIT, |workspace_id, micro_usd| {
+                BotProjectCost {
                     workspace_id,
                     micro_usd,
-                })
-                .collect();
+                }
+            });
             let mut costly: Vec<BotThreadCost> = gathered
                 .threads
                 .into_iter()
@@ -223,12 +229,9 @@ pub fn build(
                     week.missions_ended += u32::from(mission.ended);
                 }
             }
-            // An agent with a priced amount and an unpriced call leaves the
-            // total short, as a project's cost says.
-            week.partial |= gathered
-                .unpriced
-                .iter()
-                .any(|agent| gathered.priced.contains(agent));
+            week.partial |= left_short(gathered.unpriced.iter().copied(), |agent| {
+                gathered.priced.contains(agent)
+            });
             week.unpriced_agents = gathered.unpriced.into_iter().map(str::to_owned).collect();
             week
         })
@@ -248,36 +251,39 @@ struct Gathered<'a> {
 }
 
 /// The bot and thread of the first root at or above `session`, following
-/// its recorded parents up to `DEPTH_LIMIT`.
+/// its recorded parents as a task's are.
 fn root_of<'a>(
     session: &'a str,
     roots: &HashMap<&str, (&'a str, u64)>,
     parents: &'a HashMap<String, String>,
 ) -> Option<(&'a str, u64)> {
-    let mut current = session;
-    for _ in 0..=DEPTH_LIMIT {
-        if let Some(found) = roots.get(current) {
-            return Some(*found);
-        }
-        current = parents.get(current)?;
-    }
-    None
+    lineage(session, |current| parents.get(current).map(String::as_str))
+        .find_map(|current| roots.get(current).copied())
 }
 
-fn add<K: Ord>(into: &mut BTreeMap<K, u64>, key: K, amount: u64) {
-    let sum = into.entry(key).or_default();
-    *sum = sum.saturating_add(amount);
-}
-
-/// The `limit` largest nonzero amounts, largest first, ties by key.
-fn largest<K: Ord + Clone>(amounts: BTreeMap<K, u64>, limit: usize) -> Vec<(K, u64)> {
-    let mut sorted: Vec<_> = amounts.into_iter().filter(|(_, v)| *v > 0).collect();
-    sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    sorted.truncate(limit);
-    sorted
+/// The nonzero amounts past the `ROW_LIMIT` a week names.
+fn more<K>(amounts: &BTreeMap<K, u64>) -> u32 {
+    let named = amounts.values().filter(|amount| **amount > 0).count();
+    u32::try_from(named.saturating_sub(ROW_LIMIT)).unwrap_or(u32::MAX)
 }
 
 impl Runtime {
+    /// Builds the bots' weeks again when Desk's threads section moved since
+    /// the last build, so a new thread or reply is counted before the
+    /// ledger's next report. One pointer compare when nothing moved.
+    pub(super) fn refresh_bot_weeks(&mut self) {
+        let threads = self.snapshot.desk_threads.as_ref();
+        let same = match (threads, self.bot_weeks_threads.as_ref()) {
+            (Some(now), Some(then)) => Arc::ptr_eq(now, then),
+            (now, then) => now.is_none() && then.is_none(),
+        };
+        if same {
+            return;
+        }
+        self.bot_weeks_threads = threads.cloned();
+        self.publish_bot_weeks();
+    }
+
     /// Builds every bot's week from the ledger's last session weeks and
     /// puts it on the usage frame; true when the frame changed. Nothing is
     /// published until the worker built the weeks once, so a week not read

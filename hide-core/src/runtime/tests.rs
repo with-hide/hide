@@ -42,6 +42,7 @@ mod automations;
 mod backlog;
 #[path = "tests/beside_spawn.rs"]
 mod beside_spawn;
+mod bot_week;
 #[path = "tests/birth_cwd.rs"]
 mod birth_cwd;
 #[path = "tests/blocked_children.rs"]

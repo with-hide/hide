@@ -414,9 +414,9 @@ impl<'a> Preparation<'a> {
                     agent,
                     micro_usd,
                 });
-                // An agent with a priced amount and an unpriced call leaves the
-                // total short, as a partly priced call does.
-                cost.partial |= unpriced.iter().any(|agent| agents_priced.contains(agent));
+                cost.partial |= left_short(unpriced.iter().map(String::as_str), |agent| {
+                    agents_priced.contains(agent)
+                });
                 cost.unpriced_agents = unpriced.into_iter().collect();
                 Ok(cost)
             })
@@ -561,8 +561,17 @@ fn add(sum: &mut u64, value: u64) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether an agent with a priced amount also made a call with no price,
+/// which leaves the total short, as a partly priced call does.
+pub(crate) fn left_short<'a>(
+    unpriced: impl IntoIterator<Item = &'a str>,
+    priced: impl Fn(&str) -> bool,
+) -> bool {
+    unpriced.into_iter().any(priced)
+}
+
 /// The `limit` largest nonzero amounts, largest first, ties by key.
-fn largest<K: Ord + Clone, T>(
+pub(crate) fn largest<K: Ord + Clone, T>(
     amounts: BTreeMap<K, u64>,
     limit: usize,
     make: impl Fn(K, u64) -> T,

@@ -3990,6 +3990,63 @@ impl Runtime {
         self.desk.bots.list.bots.push(bot);
     }
 
+    /// A bot being deleted, whose threads leave with it.
+    pub(in crate::runtime) fn test_bot_leaving(&mut self, id: &str) {
+        self.desk
+            .bots
+            .list
+            .bots
+            .iter_mut()
+            .find(|bot| bot.id == id)
+            .expect("a made bot")
+            .deleting = true;
+    }
+
+    /// A new thread of `bot` (none for the default bot's) whose own agent ran
+    /// `session`, which last moved at `last_at_ms` with `replies` replies and
+    /// kept the sessions `spawned` started, each `(device, session)` as its
+    /// pane was seen.
+    pub(in crate::runtime) fn test_bot_thread(
+        &mut self,
+        bot: Option<&str>,
+        session: &str,
+        spawned: &[(&str, &str)],
+        last_at_ms: u64,
+        replies: u32,
+    ) -> u64 {
+        let thread = self.test_new_thread();
+        let line = self.desk.threads.line_mut(thread).expect("a thread");
+        line.bot = bot.map(str::to_owned);
+        line.session = Some(session.to_owned());
+        line.last_at_ms = last_at_ms;
+        line.replies = replies;
+        line.spawned = spawned
+            .iter()
+            .map(|(device, id)| crate::desk::thread_store::ThreadSpawned {
+                intent: format!("intent-{id}"),
+                at_ms: last_at_ms,
+                session: Some(crate::desk::NamedSession {
+                    pane_id: format!("pane-{id}"),
+                    session: crate::links::ledger::SessionIdentity {
+                        device_id: (*device).to_owned(),
+                        agent: "claude".into(),
+                        session_id: (*id).to_owned(),
+                    },
+                    agent_kind: "claude".into(),
+                    thread: None,
+                }),
+                project: None,
+            })
+            .collect();
+        thread
+    }
+
+    /// Thread `thread` now has `replies` replies, as Desk's section reads it.
+    pub(in crate::runtime) fn test_bot_thread_replies(&mut self, thread: u64, replies: u32) {
+        self.desk.threads.line_mut(thread).expect("a thread").replies = replies;
+        self.compose_desk_threads();
+    }
+
     /// Thread `thread` started the session `intent`, as its admission
     /// records it; `bot` is the bot whose room it is in, none for the
     /// default bot's.

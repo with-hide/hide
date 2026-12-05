@@ -249,3 +249,37 @@ fn a_looping_parent_chain_reaches_no_bot() {
     );
     assert_eq!(built[0].micro_usd, 0);
 }
+
+/// A week names the sixteen costliest models and counts the ones past them,
+/// so the screen says more exist.
+#[test]
+fn a_week_names_sixteen_models_and_counts_the_rest() {
+    let names: Vec<String> = (0..18).map(|index| format!("s{index}")).collect();
+    let weeks = SessionWeeks {
+        days: days(),
+        weeks: names
+            .iter()
+            .enumerate()
+            .map(|(index, session)| {
+                week(
+                    "claude",
+                    session,
+                    100 + index as u64,
+                    6,
+                    &format!("m{index}"),
+                    None,
+                    1,
+                )
+            })
+            .collect(),
+        limited: false,
+    };
+    let sessions: Vec<&str> = names.iter().map(String::as_str).collect();
+    let threads = [thread("a", 1, NOW - HOUR, 0, &sessions)];
+    let [a] = build(&weeks, &threads, &HashMap::new(), &[], NOW)
+        .try_into()
+        .expect("one bot");
+    assert_eq!((a.models.len(), a.models_more), (16, 2));
+    assert_eq!(a.models[0].model.as_deref(), Some("m17"), "costliest first");
+    assert_eq!((a.projects.len(), a.projects_more), (1, 0));
+}

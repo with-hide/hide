@@ -2147,6 +2147,9 @@ pub struct Runtime {
     /// Every session's seven days as the ledger worker last built them;
     /// `publish_bot_weeks` makes the bots' weeks from them.
     ledger_sessions: Option<Arc<crate::usage_ledger::project_cost::SessionWeeks>>,
+    /// Desk's threads section the bots' weeks were last built with, so a new
+    /// thread or reply rebuilds them (`refresh_bot_weeks`).
+    bot_weeks_threads: Option<Arc<crate::model::DeskThreadsSection>>,
     /// The projects whose last task build crossed a cap, so the crossing is
     /// logged once (`project_tasks_capacity`).
     tasks_capped: HashSet<String>,
@@ -2915,6 +2918,7 @@ impl Runtime {
             turn_working_panes: HashSet::new(),
             ledger_spends: None,
             ledger_sessions: None,
+            bot_weeks_threads: None,
             tasks_capped: HashSet::new(),
             tasks_built: HashMap::new(),
             tasks_scope_input: 0,
