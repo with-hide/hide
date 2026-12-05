@@ -206,17 +206,18 @@ describe("the output a session's own line names (B27)", () => {
   });
 });
 
-// PRD hide-bot-threads D-15, B11, B13, B15: a thread stands at the right on its replies tab or one of its session tabs;
-// a session no thread holds opens with no tab row, closing the thread; closing either brings 한눈에 back.
+// PRD hide-bot-threads D-15, B11, B15; final.html ⑥: a thread stands at the right with its replies, and a session it
+// started lives in the Workspace, so a session opened beside the room closes the thread, a quick view out of it keeping
+// the way back; closing either brings 한눈에 back.
 describe("a thread at the right", () => {
-  it("opens on its replies tab, and its session tab keeps the thread", () => {
+  it("opens on its replies, and a session beside the room never stands inside it", () => {
     const replies = openThread(DESK_ROOM_CLOSED, 12);
     expect(replies).toMatchObject({ thread: 12, session: null });
     expect(rightSide(replies, true)).toBe("thread");
-    const tab = openSession(replies, "p4", { thread: 12 });
-    expect(tab).toMatchObject({ thread: 12, session: "p4" });
-    expect(rightSide(tab, false)).toBe("thread");
-    expect(openThread(tab, 12)).toMatchObject({ thread: 12, session: null, terminal: false });
+    const quick = openSession(replies, "p4", { from: 12 });
+    expect(quick).toMatchObject({ thread: null, session: "p4", from: 12 });
+    expect(rightSide(quick, false)).toBe("session");
+    expect(openThread(quick, 12)).toMatchObject({ thread: 12, session: null, from: null, terminal: false });
   });
 
   it("closes the thread when a session no thread holds opens", () => {
@@ -234,20 +235,20 @@ describe("a thread at the right", () => {
     expect(takeReply(asked, 12).reply).toBeNull();
     expect(takeReply(asked, 3)).toBe(asked);
     expect(openThread(asked, 3).reply).toBeNull();
-    expect(openSession(asked, "p4", { thread: 12 }).reply).toBeNull();
+    expect(openSession(asked, "p4", { from: 12 }).reply).toBeNull();
     expect(closeSession(asked).reply).toBeNull();
     expect(leaveRoom(asked).reply).toBeNull();
   });
 
   // Operator decision 2026-12-04: each thread has its own desk, and moving back to one shows it as it was left, shown
-  // or folded and covering the chat or not; the same thread's replies and session tabs leave it as it is.
-  it("shows each thread's desk as it was left, and keeps it between one thread's tabs", () => {
+  // or folded and covering the chat or not; a quick view out of a thread and back leaves it as it is.
+  it("shows each thread's desk as it was left, and keeps it for a quick view out of the thread", () => {
     const shown = showDesk(openThread(DESK_ROOM_CLOSED, 12));
-    expect(openSession(shown, "p4", { thread: 12 }).desk, "its session tab").toBe(true);
-    expect(openThread(openSession(shown, "p4", { thread: 12 }), 12).desk, "back to its replies").toBe(true);
+    expect(openSession(shown, "p4", { from: 12 }).desk, "a quick view out of it").toBe(true);
+    expect(openThread(openSession(shown, "p4", { from: 12 }), 12).desk, "back to its replies").toBe(true);
     const other = openThread(shown, 3);
     expect(other.desk, "another thread's desk never shown comes folded").toBe(false);
-    expect(openSession(shown, "p9", { thread: 3 }).desk, "another thread's session tab").toBe(false);
+    expect(openSession(shown, "p9", { from: 3 }).desk, "a quick view out of another thread").toBe(false);
     expect(openThread(other, 12), "back to the first thread: its desk shows again").toMatchObject({ desk: true, expanded: false });
     const wide = toggleExpanded(showDesk(other));
     expect(openThread(openThread(wide, 12), 3), "a desk that covered the chat comes back covering it").toMatchObject({ desk: true, expanded: true });
@@ -305,14 +306,14 @@ describe("a thread at the right", () => {
     expect(toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0), "개요's row lists it on the room's own desk").toMatchObject({ thread: null, desk: true, explorer: true, folder: "ws-app" });
     const settings = openSettings(DESK_ROOM_CLOSED, { id: "hide" });
     expect(toggleProjectFiles(settings, "ws-app", 0), "the bot settings have none").toBe(settings);
-    const tab = openSession(replies, "p4", { thread: 12 });
-    expect(toggleProjectFiles(tab, "ws-app", 0), "a session tab has its own").toBe(tab);
-    for (const moved of [openSession(open, "p4", { thread: 12 }), openThread(open, 3), closeSession(open), hideDesk(open), leaveRoom(open), openBot(open, "creator")]) expect(moved.folder).toBeNull();
+    const quick = openSession(replies, "p4", { from: 12 });
+    expect(toggleProjectFiles(quick, "ws-app", 0), "a session has its own").toBe(quick);
+    for (const moved of [openSession(open, "p4", { from: 12 }), openThread(open, 3), closeSession(open), hideDesk(open), leaveRoom(open), openBot(open, "creator")]) expect(moved.folder).toBeNull();
   });
 
-  it("brings 한눈에 back when the thread closes, from either tab", () => {
+  it("brings 한눈에 back when the thread or a quick view out of it closes", () => {
     expect(rightSide(closeSession(openThread(DESK_ROOM_CLOSED, 3)), false)).toBe("glance");
-    expect(closeSession(openSession(openThread(DESK_ROOM_CLOSED, 3), "p4", { thread: 3 }))).toMatchObject({ thread: null, session: null });
+    expect(closeSession(openSession(openThread(DESK_ROOM_CLOSED, 3), "p4", { from: 3 }))).toMatchObject({ thread: null, session: null });
   });
 });
 

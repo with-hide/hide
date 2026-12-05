@@ -4313,7 +4313,7 @@ impl Runtime {
         &self,
         mission: &Mission,
     ) -> &'static dyn crate::code_host::CodeHost {
-        self.github_project_on(&mission.device_id, &mission.project)
+        self.github_project_on(&mission.device_id, self.mission_pull_root(mission))
             .map_or(
                 &crate::github::host::GITHUB as &dyn crate::code_host::CodeHost,
                 |project| project.status.unit(),
@@ -5077,7 +5077,7 @@ impl Runtime {
             if mission.device_id != device {
                 continue;
             }
-            let Some(project) = github.project(&mission.project) else {
+            let Some(project) = github.project(self.mission_pull_root(mission)) else {
                 continue;
             };
             if !project.pulls_current() {
@@ -5509,7 +5509,7 @@ impl Runtime {
         ledger: Option<&crate::delivery::ledger::Ledger>,
         now: u64,
     ) -> MissionView {
-        let github = self.github_project_on(&mission.device_id, &mission.project);
+        let github = self.github_project_on(&mission.device_id, self.mission_pull_root(mission));
         let blocked = mission.blocked();
         let conductor_present = self.conductor_present(&mission.conductor.actor);
         let operator_waits = self.operator_waits(mission);

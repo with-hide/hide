@@ -27,7 +27,7 @@ import { Hint } from "./components/ui/tooltip";
 import { PaneConversation } from "./PaneConversation";
 import { FindBar } from "./Overlays";
 import { useUiStore } from "./ui";
-import { PaneDeskReturn } from "./DeskScreen";
+import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { MadeParts } from "./components/made-parts";
@@ -500,7 +500,7 @@ export const PaneView = memo(function PaneView({
             </Button>
           </Hint>
         ) : null}
-        <PaneDeskReturn paneId={paneId} actions={actions} />
+        <PaneThreadChip paneId={paneId} actions={actions} turnRow={false} />
         {agentKind ? <PaneHeadChildren paneId={paneId} actions={actions} /> : null}
         <PaneConnectionChip pane={pane} agentKind={agentKind} actions={actions} local={local} />
         {zoomed ? (

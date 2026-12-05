@@ -12514,6 +12514,14 @@
                     }
                 },
                 {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
                     "name": "--json",
                     "required": false,
                     "requires": [],
@@ -12854,7 +12862,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4ee1c9cd84aaef01a52cff1ce02969d4e0e07f78015a6e6a26ad704fe2dce83f",
+    "digest": "sha256:28ec6447f1c78f4aa4b0fa83756452ca87fed7c5e7a582fe70dbc404af4cb8a6",
     "envelopes": {
         "access": {
             "answer": "value",

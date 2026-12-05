@@ -7,24 +7,28 @@
 // and pick their parent with the same two. Every way sends one
 // `create_workspace` and reads its answer through `useRegistration`; a folder
 // outside home is asked about once and sent again with the operator's
-// confirmation of that path (PRD wsl-device B15).
+// confirmation of that path (PRD wsl-device B15). A surface that opened the
+// dialog for a project of its own (`AddProjectOpener`, a bot's start folder)
+// is told why under the title and handed the first project added.
 
-import { FolderOpenIcon, FolderPlusIcon, LinkIcon, type LucideIcon } from "lucide-react";
+import { FolderOpenIcon, FolderPlusIcon, LaptopIcon, LinkIcon, ServerIcon, type LucideIcon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useEffect, useRef, useState, type ComponentProps, type Ref } from "react";
+import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
-import { addProjectHosts, folderLabel, hostWays, initialHost, registeredProject, rememberedFolder, trimFolder } from "./addProject";
+import { addProjectHosts, folderLabel, hostWays, initialHost, registeredProject, rememberedFolder, trimFolder, type AddProjectOpener } from "./addProject";
 import { CloneFromUrl, cloneRunning } from "./CloneFromUrl";
 import { CreateProjectView } from "./CreateProjectView";
 import { FolderBrowser } from "./FolderBrowser";
-import { ImportableProjects } from "./ImportableProjects";
-import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { ImportableProjects, ImportFoot, useImportList } from "./ImportableProjects";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Button } from "./components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./components/ui/select";
 import { RegistrationStatus, useRegistration } from "./registration";
 import type { MessageKey } from "./i18n/catalogs";
 import { useInterfaceTranslation } from "./i18n/client";
 import { localDeviceId, type FirstRunProjectForm, type WorkspaceRegistration } from "./snapshot";
+import type { ViewDevice } from "./addProjectParts";
 import { hostBridge } from "./host";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -40,8 +44,18 @@ export function AddProjectDialog({ actions }: { actions: Actions }) {
 function AddProject({ actions }: { actions: Actions }) {
   const close = () => useUiStore.getState().closeOverlay("add_project");
   const [host, setHost] = useState<string | null>(null);
-  // Read once at mount: the surface that opened the dialog may have named the device to add to.
+  // Read once at mount: the surface that opened the dialog may have named the device to add to, and asked for the project.
   const [device] = useState(() => useUiStore.getState().addProjectDevice);
+  const [opener] = useState(() => useUiStore.getState().addProjectOpener);
+  const handed = useRef(false);
+  // The opener is this opening's alone: a later opening that names none has none.
+  useEffect(() => () => useUiStore.getState().setAddProjectOpener(null), []);
+  // Only the first project added goes to the opener, however many an import adds (operator 12-05).
+  const onAdded = (project: WorkspaceRegistration) => {
+    if (handed.current || !opener) return;
+    handed.current = true;
+    opener.onAdded(project);
+  };
   return (
     <Dialog open onOpenChange={(next) => { if (!next) close(); }}>
       <DialogContent
@@ -51,7 +65,15 @@ function AddProject({ actions }: { actions: Actions }) {
         // The views hand the keyboard to their own primary control once mounted.
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <AddProjectViews actions={actions} title={(t) => t("addProject.title")} onLeave={close} onHost={setHost} draft={device ? { device } : undefined} />
+        <AddProjectViews
+          actions={actions}
+          title={(t) => t("addProject.title")}
+          onLeave={close}
+          onHost={setHost}
+          draft={device ? { device } : undefined}
+          purpose={opener?.purpose}
+          onAdded={opener ? onAdded : undefined}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -86,6 +108,8 @@ export function AddProjectViews({
   onHost,
   draft,
   onDraft,
+  purpose,
+  onAdded,
 }: {
   actions: Actions;
   title: (t: TFunction<"translation">) => string;
@@ -94,8 +118,12 @@ export function AddProjectViews({
   onHost?: (host: string) => void;
   draft?: { device?: string | null; form?: FirstRunProjectForm };
   onDraft?: (draft: { project_device?: string; project_form?: FirstRunProjectForm }) => void;
+  /** Why the surface that opened the dialog asks for a project, said under the title. */
+  purpose?: AddProjectOpener["purpose"];
+  /** Hears each project the dialog adds, or the one it goes to; the holder hands the first to its opener. */
+  onAdded?: (project: WorkspaceRegistration) => void;
 }) {
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const focused = useShellStore((s) => s.rest?.navigator?.focused_device_id);
   const uiState = useShellStore((s) => s.rest?.ui_state);
@@ -120,7 +148,7 @@ export function AddProjectViews({
     setForm(next);
     onDraft?.({ project_form: next });
   };
-  const registration = useRegistration(registrations);
+  const registration = useRegistration(registrations, onAdded);
   const { pending } = registration;
   const browseRef = useRef<HTMLButtonElement>(null);
   const hostChanged = useRef(false);
@@ -131,6 +159,7 @@ export function AddProjectViews({
     // A folder that already is a project is not added again: the dialog goes to it, so the operator is where they meant to be.
     const existing = registeredProject(path, host.id, registrations);
     if (existing) {
+      onAdded?.(existing);
       actions.openProjectById(existing.device_id, existing.id);
       onLeave?.();
       return;
@@ -171,6 +200,9 @@ export function AddProjectViews({
     return folder === null ? null : trimFolder(folder);
   };
 
+  const machine: ViewDevice = { label: host.label, local: ways.own };
+  const importList = useImportList({ actions, device: host.id, registrations, offline, busy: pending, onAdded });
+
   useEffect(() => onHost?.(host.id), [onHost, host.id]);
   // The keyboard starts on Browse folder, the primary row.
   useEffect(() => {
@@ -188,8 +220,7 @@ export function AddProjectViews({
       <FolderBrowser
         actions={actions}
         device={host.id}
-        deviceLabel={host.label}
-        local={ways.own}
+        machine={machine}
         drives={drives}
         windows={windows}
         mode={browsing.mode}
@@ -212,13 +243,13 @@ export function AddProjectViews({
   return (
       <>
         {view === "create" ? (
-          <CreateProjectView actions={actions} device={host.id} hostLabel={host.label} registrations={registrations} pickParent={(from) => pickParent("create", from)} onBack={() => open("add")} draft={form} onDraft={saveForm} />
+          <CreateProjectView actions={actions} device={host.id} machine={machine} registrations={registrations} pickParent={(from) => pickParent("create", from)} onBack={() => open("add")} draft={form} onDraft={saveForm} onAdded={onAdded} />
         ) : view === "clone" ? (
-          <CloneFromUrl actions={actions} device={host.id} hostLabel={host.label} registrations={registrations} pickParent={(from) => pickParent("clone", from)} onBack={() => open("add")} draft={form} onDraft={saveForm} />
+          <CloneFromUrl actions={actions} device={host.id} machine={machine} registrations={registrations} pickParent={(from) => pickParent("clone", from)} onBack={() => open("add")} draft={form} onDraft={saveForm} onAdded={onAdded} />
         ) : (
           <>
-            <DialogHeader>
-              <div className="flex min-w-0 items-center gap-sm pr-xl">
+            <DialogHeader data-add-project-head="first">
+              <div className="flex min-w-0 items-center gap-xs pr-xl">
                 <DialogTitle>{title(t)}</DialogTitle>
                 <Select
                   value={host.id}
@@ -235,7 +266,9 @@ export function AddProjectViews({
                     hostChanged.current = true;
                   }}
                 >
-                  <SelectTrigger size="sm" className="w-auto min-w-0" aria-label={t("addProject.host")} data-add-project-host="true">
+                  {/* The machine reads as part of the title, `프로젝트 추가 · 이 Mac`: its mark, its name and a chevron, no box. */}
+                  <SelectTrigger size="sm" variant="ghost" className="w-auto min-w-0 text-title font-normal" aria-label={t("addProject.host")} data-add-project-host="true">
+                    {ways.own ? <LaptopIcon aria-hidden="true" /> : <ServerIcon aria-hidden="true" />}
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent
@@ -264,8 +297,13 @@ export function AddProjectViews({
                   </SelectContent>
                 </Select>
               </div>
+              {purpose === "bot_start_folder" ? (
+                <DialogDescription data-add-project-purpose={purpose}>
+                  <Trans i18n={i18n} t={t} i18nKey="addProject.purpose.botStartFolder" components={{ strong: <strong className="font-medium text-foreground" /> }} />
+                </DialogDescription>
+              ) : null}
             </DialogHeader>
-            <DialogBody className="flex flex-col gap-lg">
+            <DialogBody className="flex flex-col gap-xl">
               <div className="grid grid-cols-3 gap-sm" data-add-project-other-ways="true">
                 <WayButton
                   ref={(row: HTMLButtonElement | null) => {
@@ -299,20 +337,22 @@ export function AddProjectViews({
                 ))}
               </div>
               <RegistrationStatus registration={registration} drives={drives} onConfirm={(path) => add(path, true)} />
-              <ImportableProjects actions={actions} device={host.id} hostLabel={host.label} registrations={registrations} offline={offline} busy={pending} />
+              <ImportableProjects list={importList} hostLabel={host.label} />
             </DialogBody>
+            <ImportFoot list={importList} />
           </>
         )}
       </>
   );
 }
 
-/** One way to add, as a tile: its icon over its name. Browse folder, the first, holds the keyboard so Enter picks a folder. */
+/** One way to add, as a tile: its large icon over its name. Browse folder, the first, holds the keyboard so Enter picks a folder. */
 function WayButton({ icon: Icon, label, ref, ...props }: { icon: LucideIcon; label: string; ref?: Ref<HTMLButtonElement> } & Omit<ComponentProps<typeof Button>, "children">) {
   return (
-    <Button ref={ref} variant="secondary" className="h-auto min-w-0 flex-col gap-xs whitespace-normal px-sm py-md text-center" {...props}>
-      <Icon />
-      <span className="min-w-0 text-body">{label}</span>
+    <Button ref={ref} variant="secondary" className="h-auto min-w-0 flex-col gap-sm whitespace-normal px-sm py-lg text-center" {...props}>
+      <Icon className="size-(--size-icon-lg)" />
+      {/* One line in Korean; a longer English name wraps rather than losing its end. */}
+      <span className="min-w-0 max-w-full text-balance text-body">{label}</span>
     </Button>
   );
 }

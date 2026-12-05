@@ -21,6 +21,7 @@ import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLef
 import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
 import type { DeskMention } from "./desk";
+import type { AddProjectOpener } from "./addProject";
 import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
 import type { Tool } from "./laneTools";
@@ -405,9 +406,6 @@ type UiStore = {
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
   threadLease: ThreadLease | null;
-  /** The pane opened from Desk, whose explicit return button brings Desk back. */
-  deskReturn: string | null;
-  setDeskReturn: (pane: string | null) => void;
   /** How far above the window's foot the corner's notices stand: the top of the input boxes drawn there (`noticeFloor.ts`). */
   noticeFloor: number;
   setNoticeFloor: (floor: number) => void;
@@ -535,6 +533,8 @@ type UiStore = {
   workspaceDialog: WorkspaceDialog | null;
   /** The device Add a project opens on, set by the surface that opened it (the start panel's empty device); null follows the focused device. */
   addProjectDevice: string | null;
+  /** The surface that opened Add a project for a project of its own (a bot's start folder), handed the project the dialog adds; null for every other opening. */
+  addProjectOpener: AddProjectOpener | null;
   /** The pane whose plan chip is pinned open by its press or ⇧⌘U (PRD hide-plan B7). */
   planPane: string | null;
   /**
@@ -636,6 +636,7 @@ type UiStore = {
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
   setWorkspaceDialog: (dialog: WorkspaceDialog | null) => void;
   setAddProjectDevice: (device: string | null) => void;
+  setAddProjectOpener: (opener: AddProjectOpener | null) => void;
   setPlanPane: (paneId: string | null) => void;
   setWatchedTask: (id: number | null) => void;
   setFocusWhenListed: (paneId: string | null) => void;
@@ -735,8 +736,6 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
   paneConversation: null,
   threadLease: null,
-  deskReturn: null,
-  setDeskReturn: (deskReturn) => set({ deskReturn }),
   noticeFloor: 0,
   setNoticeFloor: (noticeFloor) => set({ noticeFloor }),
   overviewOpen: false,
@@ -801,6 +800,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   notices: [],
   workspaceDialog: null,
   addProjectDevice: null,
+  addProjectOpener: null,
   planPane: null,
   watchedTask: null,
   focusWhenListed: null,
@@ -908,6 +908,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),
   setAddProjectDevice: (addProjectDevice) => set({ addProjectDevice }),
+  setAddProjectOpener: (addProjectOpener) => set({ addProjectOpener }),
   setPlanPane: (planPane) => set({ planPane }),
   setWatchedTask: (watchedTask) => set({ watchedTask }),
   setFocusWhenListed: (focusWhenListed) => set({ focusWhenListed }),
@@ -935,14 +936,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
 // Desk's room is this window's and folds its desk whenever the screen leaves
 // Desk (PRD desk-2-ui B26), whichever way the screen moved: a setter, a
 // restore or a direct `setState`; the session beside Desk stays for the
-// return (`leaveRoom`). Coming back to Desk, by ⌘J or any other way, spends
-// the pane `터미널 ⌘J` left for: its `Desk로` and ⌘J are one round trip (B7).
+// return (`leaveRoom`).
 useUiStore.subscribe((state, previous) => {
   if (previous.screen?.kind === "desk" && state.screen?.kind !== "desk") {
     const left = leaveRoom(state.deskRoom);
     if (left !== state.deskRoom) useUiStore.setState({ deskRoom: left });
-  }
-  if (previous.screen?.kind !== "desk" && state.screen?.kind === "desk" && state.deskReturn !== null) {
-    useUiStore.setState({ deskReturn: null });
   }
 });

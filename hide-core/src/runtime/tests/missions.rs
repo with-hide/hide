@@ -3339,6 +3339,120 @@ fn a_plain_folder_project_runs_a_mission_of_general_nodes_and_refuses_code_nodes
     );
 }
 
+/// A plain-folder mission's general node whose worker was started in a Git
+/// project (`hide agent spawn --repo`) opens its pull request there: the
+/// mission reads that pull request and its CI from that project's GitHub
+/// read rather than leaving it unread for its Conductor to skip. Workers in
+/// two Git projects leave the mission's own folder, which reads nothing.
+#[test]
+fn a_plain_folder_missions_pull_request_is_read_from_its_workers_project() {
+    const APP: &str = "/checkouts/app";
+    const WORKTREE: &str = "/worktrees/app/deploy";
+    const OTHER: &str = "/checkouts/other";
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    runtime.worktree_catalog.projects.clear();
+    runtime.catalog_paths = path_read(PROJECT, Some(hide_project::ProjectKind::Folder));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "배포"}),
+    )
+    .unwrap();
+    assert!(runtime.missions.book.get("mission-1").unwrap().plain_folder);
+    let general = |key: &str| {
+        json!({"key": key, "title": key, "kind": "general", "preset": "deploy",
+            "criteria": [format!("{key} is deployed")], "gate": null})
+    };
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "plan", "plan": {"nodes": [general("deploy"), general("docs")]}}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    with_worker_and_reviewer(&mut runtime);
+    // The worker was started in a worktree of the Git project `APP`, and the
+    // reviewer in the Git project `OTHER`.
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    for row in &mut ledger.agents {
+        match row.id.as_str() {
+            "agent-2" => row.project = Some(WORKTREE.into()),
+            "agent-3" => row.project = Some(OTHER.into()),
+            _ => {}
+        }
+    }
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+    for (root, worktree) in [(APP, Some(WORKTREE)), (OTHER, None)] {
+        runtime
+            .worktree_catalog
+            .projects
+            .push(crate::model::ProjectWorktreesSnapshot {
+                root_path: root.into(),
+                worktrees: worktree
+                    .map(|path| crate::model::WorktreeSnapshot {
+                        path: path.into(),
+                        ..Default::default()
+                    })
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            });
+    }
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "deploy", "patch": {"status": "working", "agent_id": "agent-2", "pr": 17}}),
+    )
+    .unwrap();
+    let head = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    let mut read = github(vec![pull(17, head, PullRequestBadge::Open, None)], false);
+    read.projects[0].root_path = APP.into();
+    let mut other = github(Vec::new(), false);
+    other.projects[0].root_path = OTHER.into();
+    read.projects.extend(other.projects);
+    // The read is noted before the runtime keeps it, as a GitHub answer is.
+    runtime.note_mission_pulls(crate::node::TEST_NODE, &read);
+    runtime.github = read.clone();
+
+    let deploy = |runtime: &Runtime| {
+        let view = runtime.mission_view_of("mission-1").unwrap();
+        let node = view
+            .nodes
+            .into_iter()
+            .find(|node| node.key == "deploy")
+            .unwrap();
+        let ci = node
+            .criteria
+            .iter()
+            .find(|line| line.kind == crate::mission_criteria::CriterionKind::Ci)
+            .map(|line| line.state);
+        (node.pr_url, ci)
+    };
+    assert_eq!(
+        deploy(&runtime),
+        (
+            Some("https://github.com/acme/project/pull/17".to_owned()),
+            Some(CriterionState::Pass)
+        ),
+        "the pull request and its CI are read from the worker's project"
+    );
+
+    // A second node's worker in another Git project leaves the mission no
+    // one project to read from.
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "docs", "patch": {"status": "working", "agent_id": "agent-3", "pr": 4}}),
+    )
+    .unwrap();
+    assert_eq!(
+        runtime.mission_pull_root(runtime.missions.book.get("mission-1").unwrap()),
+        PROJECT
+    );
+    assert_eq!(deploy(&runtime).0, None);
+}
+
 #[test]
 fn a_mission_book_that_cannot_be_read_is_never_written_over() {
     let fixture = conducting();
