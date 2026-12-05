@@ -12,7 +12,7 @@ import { cn } from "../lib/utils";
  * Hide가 있는 컴퓨터).
  */
 export function DeviceTile({ icon: Icon, letters, compact = false, lit = false }: { icon?: LucideIcon; letters?: string; compact?: boolean; lit?: boolean }) {
-  return <span aria-hidden="true" className={cn("flex shrink-0 items-center justify-center rounded-sm bg-secondary text-subtle-foreground", compact ? "size-(--size-control)" : "size-(--size-control-lg)", lit && "text-foreground ring-1 ring-primary", letters !== undefined && "font-mono text-caption font-semibold")} data-device-tile-lit={lit ? "true" : undefined} data-device-tile-letters={letters}>
+  return <span aria-hidden="true" className={cn("flex shrink-0 items-center justify-center rounded-sm bg-secondary text-subtle-foreground", compact ? "size-(--size-control)" : "size-(--size-control-lg)", lit && "text-foreground ring-1 ring-primary", letters !== undefined && "text-caption font-semibold")} data-device-tile-lit={lit ? "true" : undefined} data-device-tile-letters={letters}>
     {Icon ? <Icon className={compact ? "size-(--size-icon)" : "size-(--size-icon-lg)"} /> : letters}
   </span>;
 }

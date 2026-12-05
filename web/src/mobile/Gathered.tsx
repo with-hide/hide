@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, Loader2Icon, PlusIcon } from "lucide-react";
-import { tileMonogram } from "../devices";
+import { tileMonogram } from "../tileMonogram";
 import { DeviceTile } from "../components/device-tile";
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";

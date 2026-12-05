@@ -8,7 +8,7 @@ import { StatusMark } from "../components/status-mark";
 import { RevisitStarShape } from "../components/revisit-mark";
 import { DeviceChip } from "../components/device-chip";
 import { Badge } from "../components/ui/badge";
-import { tileMonogram } from "../devices";
+import { tileMonogram } from "../tileMonogram";
 import { HumanTurnCopy } from "../components/human-turn-copy";
 import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
@@ -72,7 +72,8 @@ export function AgentTitle({ agent }: { agent: PhoneAgent }) {
  */
 export function DeviceTag({ label, computer = false }: { label: string; computer?: boolean }) {
   if (computer) {
-    return <Badge aria-hidden="true" variant="secondary" className="font-mono font-semibold" data-phone-computer={label}>{tileMonogram(label)}</Badge>;
+    // The rail tile's face at the line's size: its fill, its weight and its colour, without the badge's border.
+    return <Badge aria-hidden="true" variant="secondary" className="border-transparent font-semibold" data-phone-computer={label}>{tileMonogram(label)}</Badge>;
   }
   return (
     <span className="flex min-w-0 max-w-2/5 shrink-0" data-phone-device={label}>
