@@ -1889,6 +1889,7 @@ mod tests {
         }
     }
 
+    /// The list of one task in `group`, which its root row stands in too.
     fn list(group: &str, demand: &str) -> Arc<Projection> {
         Arc::new(hide_core::agent_state::phone::project(
             &json!({
@@ -1902,7 +1903,9 @@ mod tests {
                     "workspaces": [{"label": "shop-api", "is_git": true, "checkouts": [
                         {"label": "main", "branch": "main", "tabs": [{"panes": [{"id": "w1:p1"}]}]},
                     ]}],
-                    "devices": [{"id": "node", "label": null}],
+                    "devices": [{"id": "node", "label": null, "agent_scope": {"tasks": {"cards": [
+                        {"root": "w1:p1", "state": group, "group": group, "members": ["w1:p1"], "checkouts": [], "recency": ""},
+                    ]}}}],
                 },
             }),
             "node",

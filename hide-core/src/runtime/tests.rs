@@ -156,6 +156,8 @@ mod own_screen;
 mod pane_geometry;
 pub(super) mod pane_move;
 mod pane_viewing;
+#[path = "tests/phone_task_list.rs"]
+mod phone_task_list;
 #[path = "tests/phone_viewing.rs"]
 mod phone_viewing;
 mod plans;

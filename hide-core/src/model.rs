@@ -11410,6 +11410,28 @@ mod wire_enum_tests {
         assert_wire(&contract, "task_state", &task_states);
         checked.insert("task_state");
 
+        use crate::agent_state::tally::tasks::TaskGroup;
+        let task_groups = [
+            TaskGroup::NeedsYou,
+            TaskGroup::Done,
+            TaskGroup::Revisit,
+            TaskGroup::Working,
+            TaskGroup::Resting,
+            TaskGroup::Cleanup,
+        ];
+        for variant in task_groups {
+            match variant {
+                TaskGroup::NeedsYou
+                | TaskGroup::Done
+                | TaskGroup::Revisit
+                | TaskGroup::Working
+                | TaskGroup::Resting
+                | TaskGroup::Cleanup => {}
+            }
+        }
+        assert_wire(&contract, "task_group", &task_groups);
+        checked.insert("task_group");
+
         use crate::model::{BacklogFailure, BacklogPhase};
         let backlog_phases = [
             BacklogPhase::Waiting,

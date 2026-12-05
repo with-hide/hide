@@ -153,10 +153,19 @@ export type CloseSubtree = {
 /** Where a task stands, in the order its project's section draws it (`TaskState`, B7). */
 export type TaskState = "needs_you" | "blocked" | "working" | "waiting" | "done" | "revisit" | "resting" | "cleanup";
 
+/**
+ * The group of the 태스크 list a task stands in (`tasks::TaskGroup`): the core's one rule, which the phone's list is cut by too.
+ * 내 차례 holds a block, 작업 중 a wait; 쉬는 중 and 정리할 것 are folds.
+ */
+export type TaskGroup = "needs_you" | "done" | "revisit" | "working" | "resting" | "cleanup";
+
 /** One task: a lineage root and every descendant on any device (`tasks::Card`, B8-B10). */
 export type TaskCardScope = {
   root: string;
   state: TaskState;
+  group: TaskGroup;
+  /** The time the task stands by in its group, which the core orders the cards by (`tasks::Standing`); absent where its recency orders. */
+  since_unix_ms?: number;
   /** `작업 → PR → 검토 → 머지` filled up to here; absent for a conversation with no worktree and no PR. */
   stage?: 1 | 2 | 3 | 4;
   /** In 내 차례 for an ask the operator read and has not answered, drawn dimmed; it calls for no notification (needs-you-cleanup D-10). */

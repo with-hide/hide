@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { OwnGroups, TaskCardScope, TaskState } from "./agentScope";
+import type { OwnGroups, TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 import type { MissionAsk } from "./missions";
 import { automationOwnAsks, deskRests, missionOwnAsks, ownAskGroup, type AutomationLook, type OwnAsk } from "./ownAsks";
 import type { AgentRow, DeskThreadsSection, Workspace } from "./snapshot";
@@ -12,7 +12,8 @@ import { taskList } from "./taskList";
 
 const project = { id: "p", label: "repo", device_id: "local", path: "/repo", checkouts: [{ id: "c", path: "/repo" }] } as unknown as Workspace;
 const agent = (pane: string): AgentRow => ({ pane_id: pane, identity_label: pane, agent_kind: "claude", state: { request_since: null } }) as unknown as AgentRow;
-const card = (root: string, state: TaskState): TaskCardScope => ({ root, state, members: [root], checkouts: ["c"], recency: "" }) as unknown as TaskCardScope;
+/** A card in `group`, whose state is the group's own unless a block or a wait says otherwise. */
+const card = (root: string, group: TaskGroup, state: TaskState = group): TaskCardScope => ({ root, state, group, members: [root], checkouts: ["c"], recency: "" });
 const groups: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" };
 const missionAsk = { mission: { id: "m1", title: "Ship it", workspace_id: "p", device_id: "local" }, since_unix_ms: 5 } as unknown as MissionAsk;
 const lookAsk = { automation: { id: "once" }, run: null, since_unix_ms: 4, device_id: "local" } as unknown as AutomationLook;

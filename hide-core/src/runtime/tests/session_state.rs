@@ -745,16 +745,17 @@ fn a_new_conversation_in_the_pane_drops_its_mark() {
 }
 
 #[test]
-fn the_phone_rests_a_read_question_read_and_lists_a_starred_one_in_revisit() {
+fn the_phone_row_carries_a_read_question_read_and_the_operators_star() {
     // needs-you-cleanup B13: ☆ puts a read question off to 다시 볼 것; read
-    // and not put off, it rests read, out of 내 차례 as on the desktop
-    // (operator decision 2026-11-23, replacing B11).
+    // and not put off, it is drawn read (operator decision 2026-11-23,
+    // replacing B11). Where the task stands is its card's, the desktop's and
+    // the phone's alike (`runtime/tests/phone_task_list.rs`).
     let mut runtime = with_read_question();
     let row = &runtime.snapshot.navigator.agents[0];
     let phone =
         crate::agent_state::phone::project(&json!({"navigator": {"agents": [row]}}), "local");
     let listed = phone.agents().next().unwrap();
-    assert_eq!((listed.group.as_str(), listed.read), ("seen", true));
+    assert!(listed.read);
     // Only the operator's ★ draws a star on the phone, and a row without one says nothing of it.
     assert!(!listed.starred);
     assert!(
@@ -769,24 +770,10 @@ fn the_phone_rests_a_read_question_read_and_lists_a_starred_one_in_revisit() {
     let phone =
         crate::agent_state::phone::project(&json!({"navigator": {"agents": [row]}}), "local");
     let listed = phone.agents().next().unwrap();
-    assert_eq!((listed.group.as_str(), listed.read), ("revisit", false));
+    assert_eq!((listed.read, listed.starred), (false, true));
     assert_eq!(
         serde_json::to_value(listed).unwrap()["starred"],
         json!(true)
-    );
-    // A starred row that waits on proven work keeps its group (operator
-    // decision 2026-11-11): the ★ lifts a row only from rest.
-    let mut waiting = serde_json::to_value(row).unwrap();
-    waiting["group"] = json!("working");
-    waiting["activity"] = json!("stopped");
-    waiting["revisit"] = json!({"starred": true, "read_ask": false, "since_unix_ms": 1});
-    let phone =
-        crate::agent_state::phone::project(&json!({"navigator": {"agents": [waiting]}}), "local");
-    let listed = phone.agents().next().unwrap();
-    assert_eq!((listed.group.as_str(), listed.starred), ("working", true));
-    assert_eq!(
-        crate::agent_state::phone::GROUP_ORDER,
-        ["needs_you", "done", "revisit", "working", "seen"]
     );
 }
 

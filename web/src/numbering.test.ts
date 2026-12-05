@@ -7,7 +7,7 @@ import { numberedTarget } from "./keyboard";
 import { computerTiles, numberedComputers } from "./computers";
 import { agentListOrder, numberedPanes, numberedTabs, numberOf, sidebarAgentNumbers, sidebarNumbers, taskListOrder } from "./numbering";
 import type { AgentLayout } from "./agentLayout";
-import type { TaskCardScope } from "./agentScope";
+import type { TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 
 import type { AgentRow, Checkout, SnapshotRest, Workspace } from "./snapshot";
 
@@ -223,8 +223,9 @@ describe("⌥n over the 태스크 list (sidebar-task-lens)", () => {
   // The core's cards in its order; the list regroups them by state, puts a waiting task after the working ones and folds the resting one.
   const panes = ["works", "ask", "waits", "rest", "parent", "child"];
   const rows = [agent("works"), agent("ask", { group: "needs_you" }), agent("waits"), agent("rest"), agent("parent", { lineage_child_pane_ids: ["child"] }), agent("child", { delegated: true, lineage_parent_pane_id: "parent" })];
-  const card = (root: string, state: TaskCardScope["state"], members = [root]): TaskCardScope => ({ root, state, members, checkouts: ["c1"], recency: "" });
-  const cards = [card("works", "working"), card("ask", "needs_you"), card("waits", "waiting"), card("rest", "resting"), card("parent", "working", ["parent", "child"])];
+  const card = (root: string, group: TaskGroup, members = [root], state: TaskState = group): TaskCardScope => ({ root, state, group, members, checkouts: ["c1"], recency: "" });
+  // In the core's order (`tasks::Standing`): by state, a wait after the work.
+  const cards = [card("ask", "needs_you"), card("works", "working"), card("parent", "working", ["parent", "child"]), card("waits", "working", ["waits"], "waiting"), card("rest", "resting")];
   const checkout = { ...checkoutWith(["t1"]), tabs: [{ id: "t1", label: "t1", panes: panes.map((id) => ({ id })) }] };
   // The legacy projector rebuilds every device scope, so the device's tasks go on after it, the way the core sends them.
   const rest = (lens: "projects" | "tasks") => {

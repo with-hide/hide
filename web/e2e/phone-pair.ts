@@ -60,6 +60,20 @@ export async function recordPhoneFrames(context: BrowserContext): Promise<void> 
   });
 }
 
+/**
+ * The phone list's row of the agent in `pane`, as a person finds it: a task at rest stands in 쉬는 중, which comes folded as the
+ * desktop 태스크 list folds it (mission-131 list-rules), so its fold is opened first when the row is behind it.
+ */
+export async function phoneRow(phone: Page, pane: string): Promise<Locator> {
+  const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
+  const fold = phone.locator('[data-phone-fold="group:seen"]');
+  // The list is drawn: the row, or the fold it rests behind, as a tap on the row waited for before.
+  await row.or(fold).first().waitFor();
+  if ((await row.count()) === 0) await fold.tap();
+  await expect(row).toBeVisible();
+  return row;
+}
+
 /** What the phone was told on this page so far, oldest first (`recordPhoneFrames`). */
 export function phoneFrames(phone: Page): Promise<string[]> {
   return phone.evaluate(() => [...(window as unknown as { phoneFrames: string[] }).phoneFrames]);

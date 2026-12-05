@@ -375,7 +375,7 @@ function tasks(model: AgentsModel, nowMs: number): ProjectTasksScope {
   const at = (minutes: number) => new Date(nowMs - minutes * MINUTE).toISOString();
   const card = (role: Role, state: "needs_you" | "working" | "done" | "resting", minutes: number, extra: { read?: true } = {}) => {
     const pane = paneOf(model, role);
-    return pane ? [{ root: pane.id, state, members: [pane.id], checkouts: [CHECKOUT], recency: at(minutes), stage: 1 as const, ...extra }] : [];
+    return pane ? [{ root: pane.id, state, group: state, members: [pane.id], checkouts: [CHECKOUT], recency: at(minutes), stage: 1 as const, ...extra }] : [];
   };
   const stage = model.stage;
   const rev = stage === 3 ? (model.looked ? card("rev", "resting", 0, { read: true }) : card("rev", "needs_you", 0)) : stage === 5 ? card("rev", "needs_you", 0) : stage === 6 ? card("rev", "resting", 0) : card("rev", "working", 1);

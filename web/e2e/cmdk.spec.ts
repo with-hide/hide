@@ -475,6 +475,7 @@ test("⌘K lists a typed URL as unavailable in a browser tab, and opens it as a 
         platform,
         onCommand: () => () => undefined,
         reportBindings: () => undefined,
+        reportLanguage: () => undefined,
         revealPath: () => undefined,
         pickFolder: async () => null,
         probePaths: async () => [],

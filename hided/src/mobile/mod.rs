@@ -2623,7 +2623,7 @@ impl Mobile {
                     .send_replace(Arc::new(start::Catalog::default()));
                 self.answers.send_replace(Arc::new(Vec::new()));
                 self.projection.send_if_modified(|current| {
-                    if current.groups.is_empty() {
+                    if **current == Projection::default() {
                         false
                     } else {
                         *current = Arc::new(Projection::default());

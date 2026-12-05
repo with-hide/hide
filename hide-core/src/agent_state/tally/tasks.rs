@@ -7,13 +7,15 @@
 //! rebuilt only with the scope cache's compared input. The shell draws the
 //! rows, titles and PR marks from the agent rows it already holds.
 use crate::model::{PrState, SidebarAgentSnapshot, WorkspaceSnapshot};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Where a task stands, in the order the 태스크 list draws it (B4, B9):
 /// Needs You, 막힘, 일하는 중 (working, then waiting), 끝남, 다시 볼 것 (PRD
 /// revisit-group D-01), then the folded 쉬는 중 and 정리할 것.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskState {
     NeedsYou,
@@ -29,6 +31,116 @@ pub enum TaskState {
     /// Resting, every pull request merged and a worktree still on disk:
     /// folded under `정리할 것 N`.
     Cleanup,
+}
+
+/// The group of the 태스크 list a task stands in, in the order the list
+/// draws them (status-marks D-22, B32): 내 차례 (a question, an approval or a
+/// block), 읽을 것, 다시 볼 것 (PRD revisit-group D-01), 작업 중 (a working task,
+/// then one that waits on proven work), then the folds 쉬는 중 and 정리할 것.
+/// The one rule every list of tasks is cut by: the desktop's 태스크 list reads
+/// it off each card (`web/src/taskList.ts`) and the phone's list off the same
+/// cards (`phone::project`), so the two never place a task apart.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskGroup {
+    NeedsYou,
+    Done,
+    Revisit,
+    Working,
+    Resting,
+    Cleanup,
+}
+
+impl TaskGroup {
+    /// Whether the list folds the group behind its count, opened in place
+    /// (PRD sidebar-task-lens B5), rather than listing every task of it.
+    pub fn folded(self) -> bool {
+        matches!(self, Self::Resting | Self::Cleanup)
+    }
+}
+
+impl TaskState {
+    /// The group the task stands in: a block is the operator's turn, and a
+    /// wait is work in progress (B32).
+    pub fn group(self) -> TaskGroup {
+        match self {
+            Self::NeedsYou | Self::Blocked => TaskGroup::NeedsYou,
+            Self::Working | Self::Waiting => TaskGroup::Working,
+            Self::Done => TaskGroup::Done,
+            Self::Revisit => TaskGroup::Revisit,
+            Self::Resting => TaskGroup::Resting,
+            Self::Cleanup => TaskGroup::Cleanup,
+        }
+    }
+}
+
+/// Where a task stands inside its group (B9), the one order every list of
+/// tasks keeps: by state first (a working task above a waiting one), then
+/// 내 차례 newest ask first (operator decision 2026-11-14), 다시 볼 것 longest
+/// waiting first (PRD revisit-group D-06), 쉬는 중 by the time each row shows,
+/// newest first and an unknown time last (operator decision 2026-11-26), and
+/// every other group most recent first. The phone orders the tasks of every
+/// device it mixes by it too.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Standing<'a> {
+    pub state: TaskState,
+    /// The time the task stands by in its group (`Card::since_unix_ms`).
+    since: Option<u64>,
+    /// The latest activity of any member (`Card::recency`).
+    recency: Cow<'a, str>,
+}
+
+impl<'a> Standing<'a> {
+    /// A task's standing from what its card publishes, its state, the time it
+    /// stands by and its recency, so every list orders by the card alone.
+    pub fn new(state: TaskState, since: Option<u64>, recency: Cow<'a, str>) -> Self {
+        Self {
+            state,
+            since,
+            recency,
+        }
+    }
+
+    fn of(card: &'a Card) -> Self {
+        Self::new(card.state, card.since_unix_ms, Cow::Borrowed(&card.recency))
+    }
+
+    pub fn order(&self, other: &Self) -> Ordering {
+        self.state.cmp(&other.state).then_with(|| match self.state {
+            TaskState::NeedsYou => other.since.cmp(&self.since),
+            TaskState::Revisit => self.since.cmp(&other.since),
+            TaskState::Resting => {
+                newest_first(self.since, other.since).then_with(|| other.recency.cmp(&self.recency))
+            }
+            _ => other.recency.cmp(&self.recency),
+        })
+    }
+}
+
+/// The time a task stands by in its group (B9): in 내 차례 when its ask
+/// began (`RowState::request_since`), in 다시 볼 것 since when it waits there
+/// (`Revisit::since_unix_ms`), and in 쉬는 중 the time its row shows, a read
+/// ask's since it was asked (operator decision 2026-11-14) and every other
+/// its latest actual prompt; none where the latest activity orders.
+fn since(state: TaskState, read: bool, agent: &SidebarAgentSnapshot) -> Option<u64> {
+    let revisit = agent.revisit.map(|revisit| revisit.since_unix_ms);
+    match state {
+        TaskState::NeedsYou => agent.state.request_since,
+        TaskState::Revisit => revisit,
+        TaskState::Resting if read => revisit.or(agent.last_prompt_at_unix_ms),
+        TaskState::Resting => agent.last_prompt_at_unix_ms,
+        _ => None,
+    }
+}
+
+/// The later time first and an unknown one last.
+fn newest_first(left: Option<u64>, right: Option<u64>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => right.cmp(&left),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
 }
 
 /// A device another one delegated part of the task to (`→ mini`).
@@ -53,12 +165,18 @@ pub struct Card {
     /// The root agent's pane.
     pub root: String,
     pub state: TaskState,
+    /// The group it stands in (`TaskState::group`).
+    pub group: TaskGroup,
     /// In `Resting` for an ask the operator read and has not answered: the
     /// list stands it first under 쉬는 중 with a hollow `!`, as every list
     /// leaves a read ask out of 내 차례 (operator decision 2026-11-23,
     /// replacing needs-you-cleanup D-04 and D-10).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read: bool,
+    /// The time the task stands by in its group (`since`), which every list
+    /// of tasks orders it by (`Standing`); absent where its recency orders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_unix_ms: Option<u64>,
     /// `작업 → PR → 검토 → 머지` filled up to here (1 to 4); absent for a
     /// task that is only a conversation, with no worktree and no PR (B9).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -222,31 +340,11 @@ impl<'a> Forest<'a> {
         result
     }
 
-    /// The order inside each group (B9): Needs You newest ask first
-    /// (operator decision 2026-11-14), 다시 볼 것 longest waiting first,
-    /// every other group most recent first; and the totals. The shell orders
-    /// the rows of 쉬는 중 by what each row shows (`web/src/taskList.ts`).
+    /// The order inside each group (`Standing`) and the totals.
     fn settle(&self, tasks: &mut Tasks) {
-        tasks.cards.sort_by(|a, b| {
-            a.state.cmp(&b.state).then_with(|| match a.state {
-                TaskState::NeedsYou => {
-                    let since =
-                        |card: &Card| self.places[card.root.as_str()].agent.state.request_since;
-                    since(b).cmp(&since(a))
-                }
-                // Longest waiting first (PRD revisit-group D-06).
-                TaskState::Revisit => {
-                    let since = |card: &Card| {
-                        self.places[card.root.as_str()]
-                            .agent
-                            .revisit
-                            .map(|revisit| revisit.since_unix_ms)
-                    };
-                    since(a).cmp(&since(b))
-                }
-                _ => b.recency.cmp(&a.recency),
-            })
-        });
+        tasks
+            .cards
+            .sort_by(|a, b| Standing::of(a).order(&Standing::of(b)));
         tasks.needs_you = tasks
             .cards
             .iter()
@@ -296,10 +394,13 @@ impl<'a> Forest<'a> {
         }
         let stage = stage(&rows);
         let state = state(root, stage, &rows);
+        let read = state == TaskState::Resting && read_ask(root.agent);
         Card {
             root: root.agent.pane_id.clone(),
             state,
-            read: state == TaskState::Resting && read_ask(root.agent),
+            group: state.group(),
+            read,
+            since_unix_ms: since(state, read, root.agent),
             stage,
             members: members.iter().map(|id| (*id).to_owned()).collect(),
             checkouts,

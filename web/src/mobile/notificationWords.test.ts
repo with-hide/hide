@@ -26,8 +26,8 @@ const keepMarkers = (key: Parameters<typeof translate>[0]): string => String(tra
 
 function catalog(): Record<string, string> {
   return {
-    needs_you: translate("mobile.group.needs_you"),
-    done: translate("mobile.group.done"),
+    needs_you: translate("taskLens.group.needs_you"),
+    done: translate("taskLens.group.done"),
     observer_unconfirmed: translate("mobile.notice.observerUnconfirmed"),
     letter_undelivered: translate("mobile.notice.letterUndelivered"),
     phone_paired: translate("mobile.notice.phonePaired"),

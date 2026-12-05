@@ -467,30 +467,30 @@ const HERO_STATUS = {
 const HERO_DOTS = ["clean", "changed", "changed", "unpushed", "clean", "removable"] as const;
 
 /** Which state each of the story's lineage roots is in on the 태스크 list, and how far its pull request got. */
-const TASK_STATES: Record<string, { state: TaskCardScope["state"]; stage?: TaskCardScope["stage"] }> = {
-  a3: { state: "needs_you", stage: 3 },
-  q1: { state: "needs_you", stage: 1 },
-  a1: { state: "waiting", stage: 2 },
-  q2: { state: "done", stage: 2 },
-  e1: { state: "working", stage: 1 },
-  a2: { state: "revisit" },
-  tn1: { state: "revisit" },
+const TASK_STATES: Record<string, Pick<TaskCardScope, "state" | "group" | "stage">> = {
+  a3: { state: "needs_you", group: "needs_you", stage: 3 },
+  q1: { state: "needs_you", group: "needs_you", stage: 1 },
+  a1: { state: "waiting", group: "working", stage: 2 },
+  q2: { state: "done", group: "done", stage: 2 },
+  e1: { state: "working", group: "working", stage: 1 },
+  a2: { state: "revisit", group: "revisit" },
+  tn1: { state: "revisit", group: "revisit" },
 };
 
 /** Where a root stands with Hide AI off instead: the release notes' question was only in plain text, so it is not waited on. */
-const TASK_STATES_WITHOUT_AI: typeof TASK_STATES = { a2: { state: "working" } };
+const TASK_STATES_WITHOUT_AI: typeof TASK_STATES = { a2: { state: "working", group: "working" } };
 
 /** The device's tasks as the core lists them: each of the story's lineage roots with everything it started, in the checkouts it works in. */
 export function landingTasks(agents: AgentRow[], workspaces: Workspace[], nowMs: number, ai = true): { cards: TaskCardScope[]; needs_you: number; recency: string } {
   const where = new Map(workspaces.flatMap((project) => project.checkouts.flatMap((checkout) => checkout.tabs.flatMap((tab) => tab.panes.map((pane) => [pane.id, checkout.id] as const)))));
   const descendants = (pane: string): string[] => agents.filter((row) => row.lineage_parent_pane_id === pane).flatMap((row) => [row.pane_id, ...descendants(row.pane_id)]);
   const states = ai ? TASK_STATES : { ...TASK_STATES, ...TASK_STATES_WITHOUT_AI };
-  const cards = Object.entries(states).flatMap(([root, { state, stage }], index) => {
+  const cards = Object.entries(states).flatMap(([root, { state, group, stage }], index) => {
     const checkout = where.get(root);
     if (!checkout) return [];
     const members = [root, ...descendants(root)];
     const checkouts = [...new Set(members.map((pane) => where.get(pane)).filter((id): id is string => id !== undefined))];
-    return [{ root, state, members, checkouts, recency: new Date(nowMs - index * 4 * MINUTE).toISOString(), ...(stage ? { stage } : {}) }];
+    return [{ root, state, group, members, checkouts, recency: new Date(nowMs - index * 4 * MINUTE).toISOString(), ...(stage ? { stage } : {}) }];
   });
   return { cards, needs_you: cards.filter((card) => card.state === "needs_you").length, recency: cards[0]?.recency ?? "" };
 }

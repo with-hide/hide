@@ -44,6 +44,14 @@ describe("gatherGroups", () => {
     expect(gatherGroups([{ host: mac, here: true, groups: [] }])).toEqual([]);
   });
 
+  it("keeps each computer's rows in the order its core stood them, whenever each moved", () => {
+    const gathered = gatherGroups([
+      { host: mac, here: true, groups: [{ group: "needs_you", count: 2, rows: [row("asked-last", 100), row("asked-first", 300)] }] },
+      { host: mini, here: false, groups: [{ group: "needs_you", count: 1, rows: [row("mini", 200)] }] },
+    ]);
+    expect(panes(gathered[0]!.rows)).toEqual(["mini", "asked-last", "asked-first"]);
+  });
+
   it("puts a row the core has no time for after every timed one", () => {
     const gathered = gatherGroups([
       { host: mac, here: true, groups: [{ group: "needs_you", count: 1, rows: [row("untimed", null)] }] },

@@ -103,20 +103,20 @@ function snapshot(lens: SidebarLens, view: TaskView = "status", chosen: SidebarP
     ...emptyScope(),
     listed,
     raised: [{ group: "needs_you", shown: [{ pane_id: "mine", occurrence: 0 }], more: [] }],
-    tasks: { cards: [{ root: "mine", state: "needs_you", members: ["mine"], checkouts: ["alpha-main"], recency: "" }, { root: "theirs", state: "working", members: ["theirs"], checkouts: ["beta-main"], recency: "" }], needs_you: 1, recency: "" },
+    tasks: { cards: [{ root: "mine", state: "needs_you", group: "needs_you", members: ["mine"], checkouts: ["alpha-main"], recency: "" }, { root: "theirs", state: "working", group: "working", members: ["theirs"], checkouts: ["beta-main"], recency: "" }], needs_you: 1, recency: "" },
   };
   const cell: ToolCell = {
     connection: TOOL.connection, name: TOOL.name, turn: 0,
     devices: [{
       device_id: "local",
-      tasks: { cards: [{ root: "tool-root", state: "working", members: ["tool-root", "tool-child"], checkouts: ["alpha-tool"], recency: "" }], needs_you: 0, recency: "" },
+      tasks: { cards: [{ root: "tool-root", state: "working", group: "working", members: ["tool-root", "tool-child"], checkouts: ["alpha-tool"], recency: "" }], needs_you: 0, recency: "" },
       members: [{ pane_id: "tool-root", project_id: "alpha", checkout_id: "alpha-tool" }, { pane_id: "tool-child", project_id: "alpha", checkout_id: "alpha-tool" }],
       checkouts: [{ project_id: "alpha", checkout_id: "alpha-tool", sidebar_tree: tree([["tool-root", 0], ["tool-child", 1]]), marks: { turn: 0, going: 2, done: 0, unread: 0 } }],
     }],
   };
   if (wide) {
     const own = cell.devices[0]!;
-    own.tasks = { cards: [...own.tasks.cards, { root: "tool-two", state: "needs_you", members: ["tool-two"], checkouts: ["beta-tool"], recency: "" }], needs_you: 1, recency: "" };
+    own.tasks = { cards: [...own.tasks.cards, { root: "tool-two", state: "needs_you", group: "needs_you", members: ["tool-two"], checkouts: ["beta-tool"], recency: "" }], needs_you: 1, recency: "" };
     own.members = [...own.members, { pane_id: "tool-two", project_id: "beta", checkout_id: "beta-tool" }];
     own.checkouts = [...own.checkouts!, { project_id: "beta", checkout_id: "beta-tool", sidebar_tree: tree([["tool-two", 0]]), marks: { turn: 1, going: 0, done: 0, unread: 0 } }];
   }

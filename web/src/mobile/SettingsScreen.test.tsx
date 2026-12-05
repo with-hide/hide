@@ -49,17 +49,17 @@ describe("the phone's Settings tab", () => {
 
   it("changes the language at once, over the Mac's, keeps it and closes the sheet", async () => {
     await act(async () => patch({ interfaceLanguage: "ja" }));
-    expect(translate("mobile.group.done")).toBe("未読");
+    expect(translate("taskLens.group.done")).toBe("未読");
     await open("language");
     await act(async () => option("language", "ko").click());
     expect(document.querySelector("[data-phone-settings-sheet]")).toBeNull();
-    expect(translate("mobile.group.done")).toBe("읽을 것");
+    expect(translate("taskLens.group.done")).toBe("읽을 것");
     expect(usePhoneSettings.getState().language).toBe("ko");
     expect(JSON.parse(localStorage.getItem("hide.phone.settings")!)).toEqual({ language: "ko", theme: "system" });
     expect(document.body.textContent).toContain("이 폰에만 저장돼요");
     await open("language");
     await act(async () => option("language", "follow").click());
-    expect(translate("mobile.group.done")).toBe("未読");
+    expect(translate("taskLens.group.done")).toBe("未読");
   });
 
   it("changes the appearance at once and keeps it", async () => {

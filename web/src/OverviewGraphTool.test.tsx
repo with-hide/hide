@@ -166,8 +166,8 @@ it("leads the operator's Waiting on you card and the node's line with the tool's
 
 it("words and counts a tool's map filter as the tool's cell does: its turn is what waits on the tool", async () => {
   const cell: ToolCell = { ...TOOL, mission_asks: [], devices: [{ device_id: "local", members: [], tasks: { needs_you: 1, recency: "", cards: [
-    { root: "q", state: "needs_you", members: ["q"], checkouts: ["alpha-main"], recency: "" },
-    { root: "h", state: "waiting", members: ["h"], checkouts: ["alpha-main"], recency: "" },
+    { root: "q", state: "needs_you", group: "needs_you", members: ["q"], checkouts: ["alpha-main"], recency: "" },
+    { root: "h", state: "waiting", group: "working", members: ["h"], checkouts: ["alpha-main"], recency: "" },
   ] } }] };
   cell.devices[0]!.members = ["q", "h"].map((pane_id) => ({ pane_id, project_id: "alpha", checkout_id: "alpha-main" }));
   const seen = await map([ASKING_TOOL, WAITING_ON_PERSON], cell);
