@@ -3573,7 +3573,6 @@ fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
 }
 
-#[cfg(test)]
 impl SidebarAgentSnapshot {
     /// What the agent is called and started by: its copy's own id, else its
     /// kind. `agent_kind` names the runtime it speaks, which is what an
@@ -3581,7 +3580,10 @@ impl SidebarAgentSnapshot {
     pub fn definition_id(&self) -> &str {
         self.agent_copy.as_deref().unwrap_or(&self.agent_kind)
     }
+}
 
+#[cfg(test)]
+impl SidebarAgentSnapshot {
     /// Sets a hand-made row's activity with the turn phase the core shows
     /// beside it, since every reader asks the turn (ADR 0064).
     pub(crate) fn set_activity(&mut self, activity: impl AsRef<str>) {
