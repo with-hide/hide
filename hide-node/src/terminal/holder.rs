@@ -26,7 +26,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{EndReason, PaneRecord, Phase};
+use hide_holder_protocol::record::{EndReason, Liveness, PaneRecord, Phase};
 use hide_holder_protocol::{
     Answer, Ask, Capability, ClientMessage, CloseReason, Closed, HolderMessage, Key, MAX_INPUT,
     MAX_KEYS, MAX_PASTE, Modifiers, OLDEST_HOLDER_VERSION, OpenError, PROTOCOL_VERSION, Scroll,
@@ -997,7 +997,7 @@ impl Holders {
             Ok(None) => return Err(Renewal::Closed(format!("pane {pane} has no record"))),
             Err(why) => return Err(Renewal::Unsettled(format!("pane {pane}'s record: {why}"))),
         };
-        if !running(&record) {
+        if !running(&self.state_dir, &record) {
             let why = format!(
                 "pane {pane}'s holder is {:?}, {:?}",
                 record.phase, record.end
@@ -1121,7 +1121,7 @@ impl Holders {
                 let now = self.panes.record(&holder);
                 if let Ok(Some(now)) = &now
                     && now.incarnation == record.incarnation
-                    && running(now)
+                    && running(&self.state_dir, now)
                 {
                     self.watches.watch(pane, socket);
                     return Renewal::Kept {
@@ -1437,7 +1437,7 @@ impl Holders {
         for (holder, judgment) in judged {
             let pane = core_pane(&holder);
             let interrupted = match &judgment {
-                Judgment::Recoverable(record) => Some(record),
+                Judgment::Recoverable(record) | Judgment::Unconfirmed(record, _) => Some(record),
                 Judgment::Ended(record) if !finished(record.end.as_ref().map(|end| end.reason)) => {
                     Some(record)
                 }
@@ -1472,6 +1472,10 @@ impl Holders {
                     self.watches.unsupported(&pane, None, record.protocol);
                     recovered.unsupported.push(pane);
                 }
+                // Its restart is asked for and refused (`holder_unconfirmed`)
+                // while its holder may still run, so the pane shows why it
+                // failed and starts once that holder is gone.
+                Judgment::Unconfirmed(..) => recovered.ended.push((pane, None)),
                 Judgment::Pending(_) | Judgment::Starting(_) => waiting.push(pane),
                 other => recovered.unjudged.push((pane, format!("{other:?}"))),
             }
@@ -1745,10 +1749,13 @@ fn finished(reason: Option<EndReason>) -> bool {
 /// Whether `record` names a holder that runs its pane now: the state a
 /// renewal ends a holder from, and the one a close that never took the pane
 /// leaves.
-fn running(record: &PaneRecord) -> bool {
+fn running(state_dir: &Path, record: &PaneRecord) -> bool {
+    let socket = hide_kit::layout::holder_socket(state_dir, &record.pane);
     record.phase == Phase::Running
         && record.end.is_none()
-        && record.holder.is_some_and(|holder| holder.runs())
+        && record
+            .holder
+            .is_some_and(|holder| holder.judge_holder(&socket) == Liveness::Runs)
 }
 
 /// Takes one reconcile round's judgments into `judged` and answers how many

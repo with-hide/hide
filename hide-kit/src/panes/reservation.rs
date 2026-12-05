@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use hide_holder_protocol::PROTOCOL_VERSION;
 use hide_holder_protocol::record::{
-    self, End, EndReason, PaneRecord, Phase, RECORD_FORMAT, Reservation,
+    self, End, EndReason, Liveness, PaneRecord, Phase, RECORD_FORMAT, Reservation,
 };
 
 use super::{HOLDER_CAP, Panes, StartRefusal, StartRequest, StartStages, Started, spec_of};
@@ -62,14 +62,15 @@ impl Panes {
                 ));
             }
             // Replacing an unclaimed attempt fences a late holder's Claim.
-            // A named holder must be established dead, not merely unreadable.
+            // A named holder must be established dead, not merely unreadable;
+            // nothing of another boot runs in this one.
             if let Some(holder) = existing.holder
-                && hide_platform::process::is_alive(holder.pid)
+                && !self.of_another_boot(&existing)
             {
-                match hide_platform::process::start_time(holder.pid) {
-                    Ok(started) if started != holder.started => {}
-                    Ok(_) => return Err(StartRefusal::EarlierRuns(vec![holder.pid])),
-                    Err(error) => return Err(StartRefusal::Uncertain(error.to_string())),
+                match self.holder_liveness(pane, holder) {
+                    Liveness::Gone => {}
+                    Liveness::Runs => return Err(StartRefusal::EarlierRuns(vec![holder.pid])),
+                    Liveness::Unknown(why) => return Err(StartRefusal::HolderUnconfirmed(why)),
                 }
             }
             let left = self.still_running(&existing);
@@ -335,6 +336,7 @@ fn validate(pane: &str, digest: &str, cwd: &str) -> Result<(), StartRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Judgment;
     use super::*;
     use std::time::Duration;
 
@@ -393,6 +395,102 @@ mod tests {
         drop(first);
         assert!(owner.retire(owner.incarnation(), number).unwrap());
         earlier
+    }
+
+    /// with-hide/hide#3615: a holder whose process the system will not
+    /// describe is judged by its listener's lock, alike by the start that
+    /// would replace it and by the reconcile that would end it: held, it
+    /// runs; free, it is gone; a lock that cannot be read leaves it unknown,
+    /// and an unknown holder is neither ended as lost nor given a second
+    /// holder beside it, and its record stays as it was.
+    #[test]
+    fn a_holder_the_system_will_not_describe_is_judged_by_its_listener_alike_by_start_and_reconcile()
+     {
+        use hide_platform::ipc::LocalListener;
+
+        #[derive(Clone, Copy, Debug)]
+        enum Lock {
+            Held,
+            Free,
+            Unreadable,
+        }
+        for (row, lock) in [Lock::Held, Lock::Free, Lock::Unreadable]
+            .into_iter()
+            .enumerate()
+        {
+            let pid = 4_000_000_000 + row as u32;
+            super::super::tests::refuse_to_describe(pid);
+            // One folder for the start and one for the reconcile, so each
+            // judges the record as the other found it.
+            let judged = [(), ()].map(|()| {
+                let home = crate::short_tempdir();
+                let panes = Panes::open(home.path(), &home.path().join("s"), |_| {}).unwrap();
+                let owner = panes.acquire(Duration::ZERO).unwrap();
+                let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+                let mut running = ended_start(&panes, &owner, &cwd);
+                running.phase = Phase::Running;
+                running.end = None;
+                running.holder = Some(record::Identity { pid, started: 1 });
+                {
+                    let _lock = panes.lock().unwrap();
+                    record::write(&layout::pane_record(&panes.state_dir, "p1"), &running).unwrap();
+                }
+                let socket = panes.socket("p1");
+                let mut lock_path = socket.clone().into_os_string();
+                lock_path.push(".lock");
+                let listener = match lock {
+                    Lock::Held => Some(LocalListener::bind(&socket).unwrap()),
+                    Lock::Free => None,
+                    Lock::Unreadable => {
+                        std::fs::create_dir_all(&lock_path).unwrap();
+                        None
+                    }
+                };
+                (home, panes, owner, cwd, running, listener)
+            });
+            let [start, reconcile] = judged;
+
+            let (_home, panes, owner, cwd, running, _listener) = &start;
+            let replacement = owner.issue("p1", DIGEST).unwrap();
+            let started = panes.reserve(&replacement, "p1", DIGEST, cwd, Some(running.incarnation));
+            match (lock, &started) {
+                (Lock::Held, Err(StartRefusal::EarlierRuns(left))) => assert_eq!(left, &[pid]),
+                (Lock::Free, Ok(reserved)) => assert!(reserved.incarnation > running.incarnation),
+                (Lock::Unreadable, Err(StartRefusal::HolderUnconfirmed(why))) => {
+                    assert!(why.contains("cannot be read"), "{why}");
+                }
+                _ => panic!("{lock:?}: the start answered {started:?}"),
+            }
+            if !matches!(lock, Lock::Free) {
+                assert_eq!(
+                    panes.record("p1").unwrap().as_ref(),
+                    Some(running),
+                    "{lock:?}"
+                );
+            }
+
+            let (_home, panes, owner, _cwd, running, _listener) = &reconcile;
+            let found = panes.reconcile(owner, Duration::from_secs(30));
+            let judgment = &found.panes["p1"];
+            match (lock, judgment) {
+                (Lock::Held, Judgment::Alive(_)) => {}
+                (Lock::Free, Judgment::Ended(ended)) => assert_eq!(
+                    ended.end.as_ref().map(|end| end.reason),
+                    Some(EndReason::HolderLost)
+                ),
+                (Lock::Unreadable, Judgment::Unconfirmed(_, why)) => {
+                    assert!(why.contains("cannot be read"), "{why}");
+                }
+                _ => panic!("{lock:?}: the reconcile judged {judgment:?}"),
+            }
+            if !matches!(lock, Lock::Free) {
+                assert_eq!(
+                    panes.record("p1").unwrap().as_ref(),
+                    Some(running),
+                    "{lock:?}"
+                );
+            }
+        }
     }
 
     /// with-hide/hide#3615: a restart's replacement whose reserve answered

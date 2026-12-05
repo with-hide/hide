@@ -10,7 +10,9 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{self, EndReason, Identity, PaneRecord, Phase, RECORD_FORMAT};
+use hide_holder_protocol::record::{
+    self, EndReason, Identity, Liveness, PaneRecord, Phase, RECORD_FORMAT,
+};
 use hide_holder_protocol::{PROTOCOL_VERSION, Size};
 use hide_kit::layout;
 use hide_kit::panes::{
@@ -187,7 +189,7 @@ impl Drop for Folder {
                 continue;
             };
             if let Some(holder) = record.holder
-                && holder.runs()
+                && holder.judge() == Liveness::Runs
             {
                 let _ = hide_platform::process::kill_tree(holder.pid);
             }
@@ -298,7 +300,7 @@ fn starts_of_one_pane_at_once_converge_on_one_holder_which_ends_when_closed() {
     let ended = folder.panes.close(folder.owner(), "p1").unwrap();
     assert_eq!(ended.phase, Phase::Ended, "{ended:?}");
     assert_eq!(end_reason(&ended), EndReason::Terminated, "{ended:?}");
-    assert!(!holder.runs());
+    assert!(holder.judge() == Liveness::Gone);
 
     // The original request stays fenced. A deliberate replacement names
     // the exact ended incarnation instead of retrying the original start.
@@ -560,7 +562,7 @@ fn a_killed_holders_pane_is_settled_by_the_next_reconcile() {
     // SAFETY: a plain call naming the holder this test started, still
     // running as it was recorded.
     unsafe {
-        assert!(holder.runs());
+        assert!(holder.judge() == Liveness::Runs);
         libc::kill(holder.pid as libc::pid_t, libc::SIGKILL);
     }
     #[cfg(windows)]
@@ -738,7 +740,7 @@ fn a_reconcile_past_its_budget_leaves_the_rest_to_the_next() {
         // SAFETY: a plain call naming a holder this test started, still
         // running as it was recorded.
         unsafe {
-            assert!(holder.runs());
+            assert!(holder.judge() == Liveness::Runs);
             libc::kill(holder.pid as libc::pid_t, libc::SIGKILL);
         }
         #[cfg(windows)]
@@ -849,7 +851,10 @@ fn a_closing_pane_requires_cleanup_before_an_explicit_replacement() {
         folder.panes.start(folder.owner(), &request, &source()),
         Err(StartRefusal::Uncertain(_))
     ));
-    assert!(holder.runs(), "a late original request performed cleanup");
+    assert!(
+        holder.judge() == Liveness::Runs,
+        "a late original request performed cleanup"
+    );
     let intent = first.reservation.as_ref().unwrap();
     let replacement = folder.owner().issue("p1", &intent.request).unwrap();
     let reserve = || {
@@ -868,7 +873,10 @@ fn a_closing_pane_requires_cleanup_before_an_explicit_replacement() {
     assert_eq!(folder.record("p1").incarnation, first.incarnation);
     let ended = folder.panes.close(folder.owner(), "p1").unwrap();
     assert_eq!(ended.phase, Phase::Ended);
-    assert!(!holder.runs(), "cleanup must finish before replacement");
+    assert!(
+        holder.judge() == Liveness::Gone,
+        "cleanup must finish before replacement"
+    );
     let reserved = reserve().unwrap();
     let again = match folder.panes.start_reserved(
         &replacement,
@@ -882,7 +890,7 @@ fn a_closing_pane_requires_cleanup_before_an_explicit_replacement() {
         other => panic!("the explicit replacement did not start: {other:?}"),
     };
     assert!(again.incarnation > first.incarnation, "{again:?}");
-    assert!(!holder.runs());
+    assert!(holder.judge() == Liveness::Gone);
     assert_ne!(again.holder, Some(holder));
     let number = replacement.number();
     drop(replacement);

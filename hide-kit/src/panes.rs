@@ -36,7 +36,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use hide_holder_protocol::record::{self, End, EndReason, Identity, PaneRecord, Phase, Unreadable};
+use hide_holder_protocol::record::{
+    self, End, EndReason, Identity, Liveness, PaneRecord, Phase, Unreadable,
+};
 use hide_holder_protocol::{
     ClientMessage, CloseReason, FrameError, HolderMessage, OLDEST_HOLDER_VERSION, OpenError,
     PROTOCOL_VERSION, Size, Theme, read_holder, write_client,
@@ -127,8 +129,12 @@ pub fn live_holders(state_dir: &Path) -> Vec<u32> {
         .take(MAX_RECORD_FILES)
         .filter_map(|entry| record::read(&entry.path()).ok().flatten())
         .filter(|record| record.phase != Phase::Ended)
-        .filter_map(|record| record.holder)
-        .filter(Identity::runs)
+        .filter_map(|record| {
+            let socket = layout::holder_socket(state_dir, &record.pane);
+            record
+                .holder
+                .filter(|holder| holder.judge_holder(&socket) == Liveness::Runs)
+        })
         .map(|holder| holder.pid)
         .collect()
 }
@@ -202,6 +208,9 @@ pub enum StartRefusal {
     EarlierRuns(Vec<u32>),
     /// The request was cancelled; nothing of it is written any more.
     Cancelled,
+    /// The earlier start's holder can be told neither running nor gone
+    /// ([`Liveness::Unknown`]), so the pane is not started again; why.
+    HolderUnconfirmed(String),
 }
 
 impl std::fmt::Display for StartRefusal {
@@ -230,6 +239,10 @@ impl std::fmt::Display for StartRefusal {
                 "an earlier start of the pane is over and {left:?} of it still run"
             ),
             Self::Cancelled => write!(f, "the pane request was cancelled"),
+            Self::HolderUnconfirmed(why) => write!(
+                f,
+                "the pane's earlier holder may still run, so it is not started again: {why}"
+            ),
         }
     }
 }
@@ -265,6 +278,10 @@ pub enum Judgment {
     /// Not judged within the reconcile's budget; the next reconcile judges
     /// it.
     Pending(PaneRecord),
+    /// Its holder can be told neither running nor gone
+    /// ([`Liveness::Unknown`]): the record is kept as it is, and the pane is
+    /// neither adopted nor started again; why.
+    Unconfirmed(PaneRecord, String),
 }
 
 /// What a reconcile found and did.
@@ -584,6 +601,7 @@ impl Panes {
                     settled = true;
                     self.settle_earlier(owner, &existing);
                 }
+                Earlier::Unconfirmed(why) => return Err(StartRefusal::HolderUnconfirmed(why)),
                 Earlier::Over | Earlier::Unsettled => break Some(existing.incarnation),
             }
         };
@@ -683,9 +701,12 @@ impl Panes {
     /// Settle a legacy start before explicitly replacing its incarnation.
     fn settle_earlier(&self, owner: &Owner, existing: &PaneRecord) {
         match existing.holder {
-            Some(holder) if existing.phase == Phase::Ended && holder.runs() => {
+            Some(holder)
+                if existing.phase == Phase::Ended
+                    && self.holder_liveness(&existing.pane, holder) == Liveness::Runs =>
+            {
                 self.end_unconfirmed_start(existing);
-                wait_gone(holder, START_LIMIT);
+                wait_gone(|| self.holder_liveness(&existing.pane, holder), START_LIMIT);
             }
             _ => {
                 let _ = self.judge(owner, existing);
@@ -703,8 +724,15 @@ impl Panes {
     /// Whether an earlier start of a pane still holds its id. Read under the
     /// lock, so it looks only at the record and the processes it names.
     fn state_of(&self, existing: &PaneRecord) -> Earlier {
-        let runs = existing.holder.is_some_and(|holder| holder.runs());
         let other_boot = self.of_another_boot(existing);
+        let holder = existing
+            .holder
+            .filter(|_| !other_boot)
+            .map(|holder| self.holder_liveness(&existing.pane, holder));
+        if let Some(Liveness::Unknown(why)) = holder {
+            return Earlier::Unconfirmed(why);
+        }
+        let runs = holder == Some(Liveness::Runs);
         match existing.phase {
             Phase::Reserved => Earlier::Lives,
             Phase::Ended if self.still_running(existing).is_empty() => Earlier::Over,
@@ -746,7 +774,7 @@ impl Panes {
         };
         let mut running: Vec<u32> = existing
             .holder
-            .filter(|holder| holder.runs())
+            .filter(|holder| self.holder_liveness(&existing.pane, *holder) != Liveness::Gone)
             .map(|holder| holder.pid)
             .into_iter()
             .collect();
@@ -898,13 +926,13 @@ impl Panes {
             Report::Line(line) => {
                 let reason = line.strip_prefix("failed ").unwrap_or(&line).to_owned();
                 if let Some(holder) = holder {
-                    wait_gone(holder, START_LIMIT);
+                    wait_gone(|| self.holder_liveness(&request.pane, holder), START_LIMIT);
                 }
                 self.settle_failed_start(reserved, holder, reason)
             }
             Report::Closed => {
                 if let Some(holder) = holder {
-                    wait_gone(holder, START_LIMIT);
+                    wait_gone(|| self.holder_liveness(&request.pane, holder), START_LIMIT);
                 }
                 let reason = "the holder ended before it said it was ready or why".to_owned();
                 self.settle_failed_start(reserved, holder, reason)
@@ -961,7 +989,9 @@ impl Panes {
                 return Ok(FailedStart::MovedOn);
             }
             let holder = current.holder.or(holder);
-            match holder.filter(|holder| holder.runs()) {
+            match holder
+                .filter(|holder| self.holder_liveness(&reserved.pane, *holder) != Liveness::Gone)
+            {
                 None => {
                     if current.reservation.is_some() {
                         current.phase = Phase::Ended;
@@ -984,7 +1014,9 @@ impl Panes {
         let left = match &decided {
             // Ended outside the lock: the record no longer reserves its start,
             // so nothing writes it in meanwhile.
-            Ok(FailedStart::Unconfirmed(holder)) => end_holder_tree(*holder).err(),
+            Ok(FailedStart::Unconfirmed(holder)) => {
+                end_holder_tree(*holder, &self.socket(&reserved.pane)).err()
+            }
             // No record names the pane now, so its socket goes with the
             // reservation.
             Ok(FailedStart::Removed | FailedStart::Recorded) => {
@@ -1099,7 +1131,7 @@ impl Panes {
             ));
         }
         if let Some(holder) = current.holder
-            && holder.runs()
+            && self.holder_liveness(pane, holder) != Liveness::Gone
         {
             return Err(ForgetRefusal::HolderRuns(holder));
         }
@@ -1175,7 +1207,10 @@ impl Panes {
             ended.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
             for (_, pane, record) in &ended[..ended.len() - ENDED_KEPT] {
                 // A holder still exiting keeps its record until it is gone.
-                if let Some(holder) = record.holder.filter(|holder| holder.runs()) {
+                if let Some(holder) = record
+                    .holder
+                    .filter(|holder| self.holder_liveness(pane, *holder) != Liveness::Gone)
+                {
                     self.emit(
                         "pane_holder.ended_kept",
                         json!({ "pane": pane, "holder": holder.pid, "reason": "holder_runs" }),
@@ -1347,8 +1382,9 @@ impl Panes {
     }
 
     /// Whether `pane`'s record still says its holder runs while the holder's
-    /// pid and start time are confirmed gone (`Identity::gone`; a process table
-    /// that cannot be read is not proof): the holder was killed or crashed
+    /// pid and start time, or its listener's lock, confirm it gone
+    /// (`Identity::judge_holder`; a process table that cannot be read is not
+    /// proof): the holder was killed or crashed
     /// without saying why. It reads and changes nothing, and a record that is
     /// not `running`, is another folder's, or names a holder that runs (one
     /// that is only slow or busy) answers `false`; the next start of a node
@@ -1358,7 +1394,9 @@ impl Panes {
             current.phase == Phase::Running
                 && current.end.is_none()
                 && current.owner == self.owner
-                && current.holder.is_some_and(|holder| holder.gone())
+                && current
+                    .holder
+                    .is_some_and(|holder| self.holder_liveness(pane, holder) == Liveness::Gone)
         })
     }
 
@@ -1451,15 +1489,21 @@ impl Panes {
             let mut closing = current.clone();
             closing.phase = Phase::Closing;
             match self.write_if_unchanged(current, &closing) {
-                Ok(()) => match closing.holder {
-                    Some(holder) if holder.runs() => self.end_closing(&pane, holder),
+                Ok(()) => match closing
+                    .holder
+                    .map(|holder| (holder, self.holder_liveness(&pane, holder)))
+                {
+                    Some((holder, Liveness::Runs)) => self.end_closing(&pane, holder),
+                    Some((_, Liveness::Unknown(why))) => self.unconfirmed(&closing, why),
                     _ => self.settle_lost(&closing),
                 },
                 Err(why) => Judgment::Unsettled(why),
             }
         } else if current.phase == Phase::Ended {
             self.end_unconfirmed_start(current);
-            let gone = current.holder.is_none_or(|holder| !holder.runs());
+            let gone = current
+                .holder
+                .is_none_or(|holder| self.holder_liveness(&pane, holder) == Liveness::Gone);
             self.remove_stale_socket(&pane, if gone { LOCK_RELEASE } else { Duration::ZERO });
             Judgment::Ended(current.clone())
         } else if matches!(current.phase, Phase::Reserved | Phase::Preparing)
@@ -1475,13 +1519,17 @@ impl Panes {
             // Only explicit cancellation or a fenced recovery consumes it.
             Judgment::Starting(current.clone())
         } else {
-            match current.holder {
+            match current
+                .holder
+                .map(|holder| (holder, self.holder_liveness(&pane, holder)))
+            {
                 // A close a node asked for and did not see through.
-                Some(holder) if holder.runs() && current.phase == Phase::Closing => {
+                Some((holder, Liveness::Runs)) if current.phase == Phase::Closing => {
                     self.end_closing(&pane, holder)
                 }
-                Some(holder) if holder.runs() => Judgment::Alive(current.clone()),
-                Some(_) => self.settle_lost(current),
+                Some((_, Liveness::Runs)) => Judgment::Alive(current.clone()),
+                Some((_, Liveness::Unknown(why))) => self.unconfirmed(current, why),
+                Some((_, Liveness::Gone)) => self.settle_lost(current),
                 None if current.cancelled() => self.settle_lost(current),
                 None => {
                     let age = record::now_unix_ms().saturating_sub(current.reserved_at_unix_ms);
@@ -1520,7 +1568,9 @@ impl Panes {
             Ok(Some(after)) if after.phase == Phase::Ended && !after.cancelled() => {
                 Judgment::Ended(after)
             }
-            Ok(Some(after)) if !holder.runs() => self.settle_lost(&after),
+            Ok(Some(after)) if self.holder_liveness(pane, holder) == Liveness::Gone => {
+                self.settle_lost(&after)
+            }
             Ok(Some(after)) => {
                 let why = refused.unwrap_or_else(|| {
                     format!(
@@ -1558,13 +1608,18 @@ impl Panes {
             .as_ref()
             .is_some_and(|end| end.reason == EndReason::StartUnconfirmed);
         let this_boot = current.boot.is_none() || current.boot == self.boot;
-        let Some(holder) = current.holder.filter(|holder| holder.runs()) else {
-            return;
-        };
         if !unconfirmed || !this_boot {
             return;
         }
-        let left = end_holder_tree(holder).err().unwrap_or_default();
+        let Some(holder) = current
+            .holder
+            .filter(|holder| self.holder_liveness(&current.pane, *holder) == Liveness::Runs)
+        else {
+            return;
+        };
+        let left = end_holder_tree(holder, &self.socket(&current.pane))
+            .err()
+            .unwrap_or_default();
         self.emit(
             "pane_holder.unconfirmed_start_ended",
             json!({ "pane": current.pane, "incarnation": current.incarnation, "holder": holder.pid, "left": left }),
@@ -1638,6 +1693,36 @@ impl Panes {
         }
     }
 
+    fn socket(&self, pane: &str) -> PathBuf {
+        layout::holder_socket(&self.state_dir, pane)
+    }
+
+    /// Whether `pane`'s holder `holder` runs, by the one judgment every
+    /// reader of a record makes ([`Identity::judge_holder`]).
+    fn holder_liveness(&self, pane: &str, holder: Identity) -> Liveness {
+        #[cfg(test)]
+        if let Some(why) = tests::unreadable(holder.pid) {
+            return Liveness::Unknown(why).or_listener(&self.socket(pane));
+        }
+        holder.judge_holder(&self.socket(pane))
+    }
+
+    /// A record whose holder can be told neither running nor gone: kept as
+    /// it is, never ended as lost, so its pane is not started a second
+    /// holder while the first may run.
+    fn unconfirmed(&self, current: &PaneRecord, why: String) -> Judgment {
+        self.emit(
+            "pane_holder.holder_unconfirmed",
+            json!({
+                "pane": current.pane,
+                "incarnation": current.incarnation,
+                "holder": current.holder.map(|holder| holder.pid),
+                "why": why,
+            }),
+        );
+        Judgment::Unconfirmed(current.clone(), why)
+    }
+
     /// Removes the pane's socket when no listener holds it, waiting up to
     /// `wait` for the lock of a holder known to have ended.
     fn remove_stale_socket(&self, pane: &str, wait: Duration) {
@@ -1697,7 +1782,7 @@ impl Panes {
                 Asked::Again(why) => why,
                 Asked::Refused(why) => return Err(NotAsked::Refused(why)),
             };
-            if Instant::now() >= deadline || !holder.runs() {
+            if Instant::now() >= deadline || holder.judge_holder(&socket) == Liveness::Gone {
                 return Err(NotAsked::Refused(why));
             }
             self.emit(
@@ -1712,11 +1797,11 @@ impl Panes {
     fn end_closing(&self, pane: &str, holder: Identity) -> Judgment {
         match self.terminate(pane, holder) {
             Ok(_) => {
-                wait_gone(holder, CLOSE_LIMIT);
+                wait_gone(|| self.holder_liveness(pane, holder), CLOSE_LIMIT);
                 self.after_close(pane, holder, None)
             }
             Err(NotAsked::Unreachable(why)) => {
-                let left = end_holder_tree(holder).err();
+                let left = end_holder_tree(holder, &self.socket(pane)).err();
                 self.emit(
                     "pane_holder.closed_by_pids",
                     json!({ "pane": pane, "holder": holder.pid, "why": why, "left": left }),
@@ -1846,6 +1931,8 @@ enum Earlier {
     /// It is closing, over but not written so, or something of it still
     /// runs.
     Unsettled,
+    /// Its holder can be told neither running nor gone; why.
+    Unconfirmed(String),
 }
 
 /// What a start that did not say it was ready left in its record.
@@ -1891,8 +1978,9 @@ fn unreachable(error: &std::io::Error, socket: &Path) -> bool {
 /// session and each session its children lead (the pane's program leads
 /// one), whose members are found by their session id even once reparented;
 /// on Windows the holder's tree, and its job ends the rest.
-fn end_holder_tree(holder: Identity) -> Result<(), Vec<u32>> {
-    if !holder.runs() {
+fn end_holder_tree(holder: Identity, socket: &Path) -> Result<(), Vec<u32>> {
+    let liveness = || holder.judge_holder(socket);
+    if liveness() == Liveness::Gone {
         return Ok(());
     }
     #[cfg(unix)]
@@ -1919,7 +2007,7 @@ fn end_holder_tree(holder: Identity) -> Result<(), Vec<u32>> {
         for child in children {
             end(child);
         }
-        if holder.runs() {
+        if liveness() != Liveness::Gone {
             left.push(holder.pid);
         }
         left.sort_unstable();
@@ -1933,18 +2021,20 @@ fn end_holder_tree(holder: Identity) -> Result<(), Vec<u32>> {
             return Err(vec![holder.pid]);
         };
         let tree: Vec<Identity> = tree.into_iter().filter_map(Identity::of).collect();
-        if holder.runs() {
+        if liveness() == Liveness::Runs {
             let _ = hide_platform::process::kill_tree(holder.pid);
         }
-        wait_gone(holder, LEFTOVER_LIMIT);
-        let left: Vec<u32> = std::iter::once(holder)
-            .chain(tree)
-            .filter(|member| {
-                wait_gone(*member, LEFTOVER_LIMIT);
-                member.runs()
-            })
-            .map(|member| member.pid)
-            .collect();
+        wait_gone(liveness, LEFTOVER_LIMIT);
+        let mut left = Vec::new();
+        if liveness() != Liveness::Gone {
+            left.push(holder.pid);
+        }
+        for member in tree {
+            wait_gone(|| member.judge(), LEFTOVER_LIMIT);
+            if member.judge() != Liveness::Gone {
+                left.push(member.pid);
+            }
+        }
         if left.is_empty() { Ok(()) } else { Err(left) }
     }
 }
@@ -1974,11 +2064,12 @@ fn end_leftovers(current: &PaneRecord, end: &mut End) {
 #[cfg(windows)]
 fn end_leftovers(_current: &PaneRecord, _end: &mut End) {}
 
-/// Waits up to `limit` for `process` to end.
+/// Waits up to `limit` for `judge` to say the process is gone; one it
+/// cannot tell is waited for to the end.
 #[allow(clippy::disallowed_methods)] // a production wait for a process, bounded
-fn wait_gone(process: Identity, limit: Duration) {
+fn wait_gone(judge: impl Fn() -> Liveness, limit: Duration) {
     let deadline = Instant::now() + limit;
-    while process.runs() && Instant::now() < deadline {
+    while judge() != Liveness::Gone && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -2087,6 +2178,23 @@ mod tests {
         }
     }
 
+    /// Pids the system is taken to refuse to describe, as Windows refuses a
+    /// process of another account or an elevated one; see
+    /// [`Panes::holder_liveness`]. Each test names its own pids.
+    static UNREADABLE: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+
+    pub(super) fn unreadable(pid: u32) -> Option<String> {
+        UNREADABLE.lock().unwrap().get(&pid).cloned()
+    }
+
+    /// Makes the system refuse to describe `pid` for the rest of the run.
+    pub(super) fn refuse_to_describe(pid: u32) {
+        UNREADABLE.lock().unwrap().insert(
+            pid,
+            format!("process {pid} cannot be read: Access is denied"),
+        );
+    }
+
     fn reserved(panes: &Panes, holder: Option<Identity>, phase: Phase) -> PaneRecord {
         PaneRecord {
             format: RECORD_FORMAT,
@@ -2168,7 +2276,7 @@ mod tests {
             "{answer:?}"
         );
         assert_eq!(panes.record("p1").unwrap(), Some(running));
-        assert!(holder.runs());
+        assert!(holder.judge() == Liveness::Runs);
     }
 
     #[test]
@@ -2204,7 +2312,10 @@ mod tests {
             };
             assert_eq!(ended.phase, Phase::Ended);
             assert!(ended.cancelled());
-            assert!(holder.runs(), "a previous boot does not own this process");
+            assert!(
+                holder.judge() == Liveness::Runs,
+                "a previous boot does not own this process"
+            );
         }
     }
 
@@ -2237,7 +2348,10 @@ mod tests {
         let kept = panes.record("p1").unwrap().unwrap();
         assert_eq!(kept.owner, panes.owner(), "the record is this folder's now");
         assert_eq!(kept.phase, Phase::Ended);
-        assert!(holder.runs(), "a process of this boot is not the record's");
+        assert!(
+            holder.judge() == Liveness::Runs,
+            "a process of this boot is not the record's"
+        );
     }
 
     /// A replacement that finds its record gone starts afresh, so a record
@@ -2319,7 +2433,7 @@ mod tests {
                 record::write(&layout::pane_record(&panes.state_dir, "p1"), &current).unwrap();
             }
             assert_eq!(current.phase, Phase::Closing);
-            assert!(holder.runs());
+            assert!(holder.judge() == Liveness::Runs);
             if cleanup_refused {
                 // Inject a cleanup refusal at its production result boundary;
                 // the actual stand-in stays alive and must never be closed.
@@ -2343,7 +2457,7 @@ mod tests {
             let Judgment::Ended(ended) = panes.judge(&owner, &current) else {
                 panic!("the successor did not finish the cancelled holder");
             };
-            assert!(!holder.runs());
+            assert!(holder.judge() == Liveness::Gone);
             assert_eq!(ended.end.unwrap().reason, EndReason::Terminated);
         }
     }

@@ -73,25 +73,64 @@ impl Identity {
         let started = hide_platform::process::start_time(pid).ok()?;
         hide_platform::process::is_alive(pid).then_some(Self { pid, started })
     }
+}
 
-    /// Whether the process it names still runs.
-    pub fn runs(&self) -> bool {
-        hide_platform::process::is_alive(self.pid)
-            && hide_platform::process::start_time(self.pid).ok() == Some(self.started)
-    }
+/// Whether a process named by its [`Identity`] still runs, as every reader
+/// of a record asks it. A process this account may not read is `Unknown`,
+/// never `Gone`: a holder taken for gone is ended as lost and started again,
+/// which would make a second holder of a pane whose first still runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Liveness {
+    Runs,
+    /// Nothing runs under its pid, or something that started at another
+    /// time does.
+    Gone,
+    /// Neither could be told; why, in words for the operator.
+    Unknown(String),
 }
 
 impl Identity {
-    /// Whether the process it names is confirmed gone: nothing runs under
-    /// its pid, or something that started at another time does. A process
-    /// table that cannot be read says nothing, so it is not gone.
-    pub fn gone(&self) -> bool {
+    /// By its pid and start time: the judgment for any process a record
+    /// names. A pane's holder is judged by [`Self::judge_holder`].
+    pub fn judge(&self) -> Liveness {
         if !hide_platform::process::is_alive(self.pid) {
-            return true;
+            return Liveness::Gone;
         }
         match hide_platform::process::start_time(self.pid) {
-            Ok(started) => started != self.started,
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            Ok(started) if started == self.started => Liveness::Runs,
+            Ok(_) => Liveness::Gone,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Liveness::Gone,
+            Err(error) => {
+                Liveness::Unknown(format!("process {} cannot be read: {error}", self.pid))
+            }
+        }
+    }
+
+    /// A pane's holder, listening at `socket`: by its pid and start time,
+    /// and, when the system will not say, by its listener
+    /// ([`Liveness::or_listener`]).
+    pub fn judge_holder(&self, socket: &Path) -> Liveness {
+        self.judge().or_listener(socket)
+    }
+}
+
+impl Liveness {
+    /// What a pid that could not say is told by the lock of the listener at
+    /// `socket`, which a pane's holder takes before it binds and the system
+    /// releases when it ends (`hide_platform::ipc::listener_lives`). Held, a
+    /// listener lives at the pane's socket, and one at a time can; free, none
+    /// does, and a holder that has not bound yet loses the bind to any other
+    /// start, before it starts its program. Asking never makes a bind fail.
+    pub fn or_listener(self, socket: &Path) -> Self {
+        let Self::Unknown(why) = self else {
+            return self;
+        };
+        match hide_platform::ipc::listener_lives(socket) {
+            Ok(true) => Self::Runs,
+            Ok(false) => Self::Gone,
+            Err(error) => Self::Unknown(format!(
+                "its holder's {why}, and its listener's lock cannot be read: {error}"
+            )),
         }
     }
 }
