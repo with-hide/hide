@@ -35,9 +35,10 @@ export function ToolMark({ tool, className }: { tool: ToolWork | undefined; clas
 
 /**
  * The same name where a sidebar row's first line has no room for the badge (the 태스크 list's and the projects
- * list's rows, operator decision 2026-11-14): muted words leading the row's second line, `nightly · …`.
+ * list's rows, operator decision 2026-11-14): muted words where the row's project stands on its third line
+ * (mission-132 ②), and leading a line elsewhere, `nightly · …`.
  */
-export function ToolLabel({ tool, className }: { tool: ToolWork | undefined; className?: string }) {
+export function ToolLabel({ tool, separated = true, className }: { tool: ToolWork | undefined; /** Ends in `·` before the words it leads; a row's third line sets it apart by its gap instead. */ separated?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
   const inCell = useContext(InToolCell);
   if (!tool || inCell) return null;
@@ -46,7 +47,7 @@ export function ToolLabel({ tool, className }: { tool: ToolWork | undefined; cla
     <span className={cn("flex min-w-0 max-w-2/5 shrink-0 items-center gap-xs text-muted-foreground", className)} title={label}>
       <BotFace name={tool.name} size="line" />
       <span className="min-w-0 truncate" data-tool-mark={tool.connection} data-tool-mark-owns={tool.owns ? "" : undefined}>{tool.name}</span>
-      <span aria-hidden="true">·</span>
+      {separated ? <span aria-hidden="true">·</span> : null}
     </span>
   );
 }

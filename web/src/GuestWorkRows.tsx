@@ -6,7 +6,7 @@ import { StatusMark } from "./components/status-mark";
 import { RowButton } from "./components/ui/row-button";
 import { AgentRowMark } from "./AgentRowMark";
 import { Elapsed } from "./components/elapsed";
-import { SessionRowBody } from "./components/session-row";
+import { RowPlace, SessionRowBody } from "./components/session-row";
 import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
 import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerReasonKey, peerRows, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerRow } from "./guestWork";
 import { ownWindow } from "./pairing";
@@ -180,9 +180,9 @@ const NO_PEER_ROWS: PeerRow[] = [];
  * computer's, one machine's rows together in the order the machines told
  * them. Each row is drawn as this computer's own are: the status mark and the
  * agent's logo as the logo view mode says, the title and the time since it
- * changed, then where it runs and why it waits, and its second line ends with
- * the machine's chip, the one another device's row in 내 차례 wears (operator
- * review 2026-11-23). This computer rings nothing for them; the machine that
+ * changed, then why it waits on its second line, and where it runs and the
+ * machine's chip, the one another device's row in 내 차례 wears (operator
+ * review 2026-11-23), on its third (mission-132 ②). This computer rings nothing for them; the machine that
  * owns the work picks where its notice goes.
  */
 export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "needs_you" | "done"; actions: Actions; /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */ treeIndent?: boolean }) {
@@ -200,7 +200,7 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
               data-peer-row={`${deviceId}:${row.id}`}
               data-peer-group={group}
               data-task-focus="row"
-              className={cn("items-start py-xs text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "min-h-(--size-control-lg) rounded-sm px-sm")}
+              className={cn("items-start text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "min-h-(--size-control-lg) rounded-sm px-sm")}
               // That computer's work opens on its own screen with the work chosen (D-78, D-81); without a desktop to draw it, its tile.
               onClick={() => actions.openComputerAgent(deviceId, row.id)}
             >
@@ -214,18 +214,13 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
                   <span className={cn("min-w-0 flex-1 truncate text-foreground", treeIndent && "font-medium")}>{row.title}</span>
                   <Elapsed since={row.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
                 </>}
-              >
-                {/* Under the task list the line is drawn as its own rows' second line: a step down, in micro text.
-                    Room goes in order, not by share: why it waits keeps its width (up to three fifths), the place keeps what it can,
-                    and the chip takes only what is left, from its mark and a letter up to two fifths. */}
-                <span aria-hidden="true" className={cn("flex min-w-0 items-center gap-xs leading-(--size-sidebar-line-detail)", treeIndent ? "mt-xs text-micro" : "text-caption")}>
-                  {row.place ? <span className="min-w-0 shrink truncate text-muted-foreground">{row.place}</span> : null}
-                  {reason ? <span className={cn("max-w-3/5 shrink-0 truncate", group === "needs_you" ? "text-warning" : "text-muted-foreground")} data-peer-reason="true">{reason}</span> : null}
-                  <span className="flex min-w-0 max-w-2/5 shrink-0 grow basis-xxxl">
-                    <DeviceChip label={machine} className="max-w-full" />
-                  </span>
-                </span>
-              </SessionRowBody>
+                // Why it waits is its question or its result; where it runs and the machine's chip stand on line three.
+                detail={reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", group === "needs_you" ? "text-warning" : "text-muted-foreground")} data-peer-reason="true">{reason}</span> : null}
+                foot={<>
+                  {row.place ? <RowPlace>{row.place}</RowPlace> : null}
+                  <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
+                </>}
+              />
             </RowButton>
           </li>
         );

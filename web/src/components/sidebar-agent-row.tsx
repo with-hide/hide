@@ -6,7 +6,7 @@ import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { sleepWaitWords } from "../sleepWait";
-import { branchChip, forkLabel, lineParts, lineTone, markTone, markWords, rowAccessibleName, rowDimmed, rowSentence, sidebarLine, projectTreeLine } from "../agentRow";
+import { branchChip, detailLine, forkLabel, lineParts, lineTone, markTone, markWords, rowAccessibleName, rowDimmed, rowSentence, sidebarLine } from "../agentRow";
 import { agentWithProfile, recordWords, withoutLook } from "../agentRow";
 import { AgentRecordTitle } from "./agent-record-title";
 import { SessionNameField, useSessionRename } from "./session-name-field";
@@ -26,16 +26,17 @@ import type { SessionPull } from "../snapshot";
 import { AgentTreePopover } from "./agent-tree-popover";
 import { Elapsed, useMinuteClock } from "./elapsed";
 import { MissionChip } from "./mission-chip";
+import { conductedBy } from "../missions";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { DeviceChip } from "./device-chip";
-import { ToolLed } from "./tool-mark";
+import { ToolLabel } from "./tool-mark";
 import { HumanTurnDone, HumanTurnLine } from "./human-turn";
 import { LookChip } from "./linked-view";
 import type { Actions } from "../actions";
 import { PairMark } from "./pair-mark";
 import { markedPairs } from "../pairView";
 import { workspaceViewOf } from "../workspace";
-import { SessionRowBody } from "./session-row";
+import { RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { beginAgentDrag } from "../agentReference";
 import { Badge } from "./ui/badge";
@@ -91,17 +92,17 @@ export type SidebarTreeSlot = {
 /**
  * One agent in the sidebar, in Agents and under a checkout in Projects (PRD
  * sidebar-readability D-2..D-6; agent-hierarchy-screens D-12, D-37 to D-40,
- * B10 to B17). Line one is the status mark, the provider mark, the stable
- * task name, a branch chip when a delegated row's checkout differs from its
- * parent's, the device chip, the row's own PR icon, the mission chip, and
- * the elapsed time; a raised descendant shows on the root's line, not as a
- * count (needs-you-cleanup B7). In a drawn tree (`tree`) the rails and
- * the chevrons stand left of the marks, a root's on its tab's guide, and a tree row is one line but
- * for a child on another device, whose second line names that device. A
- * Needs You row (`ask`) has no PR icon, and a mission chip only when its ask
- * is that mission's decision: its second line is the verb and what to do. Elsewhere a request or news takes the second line; a quiet
- * sentence is only in the tooltip. `place` is the Agents list's context
- * line; Projects passes none because the rows above say it.
+ * B10 to B17), on the session row's three lines (`SessionRowBody`, mission-132 ②). Line one is the status
+ * mark, the provider mark, the stable task name with its small marks (fork, star, the row's own PR icon, a
+ * letter waiting) and the elapsed time; a raised descendant shows on the root's line, not as a count
+ * (needs-you-cleanup B7). Line two is the question while the row asks (a Needs You row's verb and what to
+ * do, a person's turn, the home's turn) and the result while it is unread (`detailLine`), else nothing; a
+ * disconnected device's row says so there, having no mark. Line three is the row's project (`place`), or the
+ * tool or automation that owns it, then its chips: the branch when a delegated row's checkout differs from its
+ * parent's, the device, the mission chip, the View to look at. In a drawn tree (`tree`) the rails and the
+ * chevrons stand left of the marks, a root's on its tab's guide, and the rows above say the project, so
+ * Projects passes no `place`. A Needs You row (`ask`) has no PR icon, and a mission chip only when its ask is
+ * that mission's decision.
  *
  * Nothing here grows or moves on hover, focus, selection or an open menu:
  * those change a fill, a ring and the chevron's opacity only. The title is
@@ -113,7 +114,6 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   agent,
   device,
   place,
-  placeInHead = false,
   depth,
   tree = null,
   ask = false,
@@ -131,9 +131,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
 }: {
   agent: AgentRow;
   device: string | null;
+  /** Where the row's session is, `project › checkout`: its project heads line three, the whole of it is the hover's. */
   place: string | null;
-  /** Names the place's project at the end of line one instead of a line of its own, for a list that keeps each row short. */
-  placeInHead?: boolean;
   /** How deep under the root drawn above it; a root is 0. */
   depth: number;
   /** Set where the row is drawn in a tree with its rails and chevron. */
@@ -169,6 +168,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const rename = useSessionRename(session, main);
   // Each row reads only the facts it draws, so a snapshot that moves nothing here renders nothing.
   const closing = useShellStore((s) => agentClosing(s.rest?.status?.async_operations, agent.pane_id));
+  // Whether the row conducts a mission, whose chip then stands on its third line.
+  const conducts = useShellStore((s) => conductedBy(s.rest, agent) !== null);
   // The session open beside Desk reads as the selected row while Desk is in front, and its hint says where it is (PRD desk-2-ui B4).
   const beside = useBesideDesk(agent.pane_id);
   // The agent drawn in its tab's pair view wears the pair view mark (PRD lane-desk-pair-view B22).
@@ -183,10 +184,10 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
     onOpenPullRequest(pull, external);
   };
   const unreachable = remote !== null && !remote.reachable;
-  // A raised row draws what its agent opened as a chip under its line, which then says the agent's own (operator decision
-  // 2026-11-23); a tree row keeps to one line and draws none, its turn mark saying there is something to look at.
+  // A raised row draws what its agent opened as a chip on its third line, so its line is the agent's own (operator decision
+  // 2026-11-23); a tree row draws none, its turn mark saying there is something to look at, and its line leaves the View out too.
   const look = !tree && !unreachable && actions ? agent.look ?? null : null;
-  const line = tree ? projectTreeLine(agent) : sidebarLine(agent, { lookChip: look !== null });
+  const line = detailLine(agent, sidebarLine(agent, { lookChip: tree !== null || look !== null }));
   const branch = branchShown ? branchChip(agent) : null;
   const attention = agent.state.attention;
   // A row on a device that is not connected shows what Hide last knew of it,
@@ -199,14 +200,17 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const names = useShellStore((s) => automationNames(s.automations));
   // An automation run's row says which automation started it wherever it stands, its Needs You row too (PRD automations B15).
   const origin = agent.hide_ai && (tree || agent.hide_ai.home === "automations") ? originLine(t, agent.hide_ai, names) : null;
+  // An agent asleep on its own wait says what it waits on in its hover, the hours left under a day (PRD core-wait B18).
+  const minute = useMinuteClock();
+  const waiting = agent.status_code === "sleeping" && agent.sleep?.wait ? sleepWaitWords(agent.sleep.wait, minute, t) : null;
   const titleTone = agent.state.title_emphasized || (selected && agent.state.selection_emphasizes_title) ? "text-foreground" : "text-subtle-foreground";
   // The mark's state and word ride the row's hint, which the mark sits inside (B3).
   const title = device ? `${agent.identity_label} · ${device}` : agent.identity_label;
   // Only a root in the project tree draws a resolved row (it carries `tree`); the raised lists leave it out and a child keeps its own look.
   const resting = tree && depth === 0 && agent.resolved;
-  const hint = [beside ? t("desk.room.besideHint") : null, resting ? t("sidebar.resolvedHint", { label: title }) : title, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, offline ?? markWords(t, agent), offline ? null : rowSentence(t, agent), place ?? origin].filter(Boolean).join("\n");
+  const hint = [beside ? t("desk.room.besideHint") : null, resting ? t("sidebar.resolvedHint", { label: title }) : title, agentWithProfile(t, agent), recordWords(t, agent), agent.record_summary, offline ?? markWords(t, agent), offline ? null : rowSentence(t, agent), waiting, place ?? origin].filter(Boolean).join("\n");
   // The hint reads as a card: the title, one muted line of what and how it stands, the summary cut at three lines, and the place.
-  // A project tree's row keeps to one line, so what it is waiting on is said here.
+  // A row's second line is only its question or its result, so what it works on or waits for is said here.
   const sentence = offline ? null : rowSentence(t, agent);
   const facts = [agentWithProfile(t, agent), recordWords(t, agent), offline ?? markWords(t, agent)].filter(Boolean).join(" · ");
   const hintBody = (
@@ -215,34 +219,47 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
       <span className="font-medium text-foreground">{resting ? t("sidebar.resolvedHint", { label: title }) : title}</span>
       {facts ? <span className="text-muted-foreground">{facts}</span> : null}
       {sentence ? <span className="text-muted-foreground">{sentence}</span> : null}
+      {waiting ? <span className="text-muted-foreground">{waiting}</span> : null}
       {agent.record_summary ? <span className="line-clamp-3 text-muted-foreground">{agent.record_summary}</span> : null}
       {place ? <span className="text-micro text-subtle-foreground">{place}</span> : null}
     </span>
   );
   const staleness = ask ? undefined : pullsStaleness(pulls);
-  // An agent asleep on its own wait says what it waits on under its title, the hours left under a day (PRD core-wait B18); awake, the line goes.
-  const minute = useMinuteClock();
-  const waiting = agent.status_code === "sleeping" && agent.sleep?.wait ? sleepWaitWords(agent.sleep.wait, minute, t) : null;
-  // The row's line under its title.
+  // Line two: the question or the result (`detailLine`); a person's turn, its own or raised to it, says where (PRD ask-human B14).
   const detail = offline ? (
-    <span aria-hidden="true" data-agent-line="disconnected" className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-subtle-foreground">
+    <span aria-hidden="true" data-agent-line="disconnected" className="pointer-events-none truncate text-subtle-foreground">
       {offline}
     </span>
-  ) : ask && agent.state.ask ? <span className="pointer-events-none flex min-w-0 leading-(--size-sidebar-line-detail)"><AskLine ask={agent.state.ask} copy={copy} textHidden className="flex-1" /></span> : agent.human_turn ? (
-    // A tree row's person's turn, its own or raised to it, says where in place of its line (PRD ask-human B14).
-    <span className="pointer-events-none flex min-w-0 leading-(--size-sidebar-line-detail)"><HumanTurnLine turn={agent.human_turn} copy={copy} textHidden className="flex-1" /></span>
+  ) : ask && agent.state.ask ? <AskLine ask={agent.state.ask} copy={copy} textHidden className="pointer-events-none flex-1" /> : agent.human_turn ? (
+    <HumanTurnLine turn={agent.human_turn} copy={copy} textHidden className="pointer-events-none flex-1" />
   ) : ask && agent.hide_ai?.turn && !(line && agent.status_code === "error") ? (
     // What the row's home waits for, after the agent's own ask or block cause (PRD hide-ai-work-home D-14, D-16).
-    <span aria-hidden="true" data-agent-home-turn={agent.hide_ai.turn.kind} className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-warning">
+    <span aria-hidden="true" data-agent-home-turn={agent.hide_ai.turn.kind} className="pointer-events-none truncate text-warning">
       {homeTurnLine(t, agent.hide_ai.turn, agent.request?.pull_requests)}
     </span>
   ) : line ? (
-    <RowLineText aria-hidden="true" data-agent-line={line.mode} parts={lineParts(t, look ? withoutLook(agent) : agent, line)} className={cn("pointer-events-none text-caption leading-(--size-sidebar-line-detail)", lineTone(line, agent))} />
-  ) : waiting ? (
-    <span aria-hidden="true" data-agent-line="wait" className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-muted-foreground">
-      {waiting}
-    </span>
+    <RowLineText aria-hidden="true" data-agent-line={line.mode} parts={lineParts(t, look ? withoutLook(agent) : agent, line)} className={cn("pointer-events-none flex-1", lineTone(line, agent))} />
   ) : null;
+  // Line three: the project, or the tool or automation the work is for, where the project stands (PRD automations B15), then the chips.
+  const tool = offline || !agent.tool?.owns ? undefined : agent.tool;
+  const project = place ? place.split(" › ")[0] : null;
+  const owner = tool ? <ToolLabel tool={tool} separated={false} className="pointer-events-none" />
+    : origin ? <RowPlace data-agent-task={origin}>{origin}</RowPlace>
+      : project ? <RowPlace data-agent-place={place!}>{project}</RowPlace> : null;
+  const missionChip = onOpenMission && !ask && conducts ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null;
+  const footShown = Boolean(owner || branch || device || (remote && !offline) || (look && lookActions) || missionChip);
+  const foot = footShown ? <>
+    {owner}
+    {branch ? (
+      <Badge aria-hidden="true" variant="secondary" className="pointer-events-none min-w-0 max-w-2/5 shrink font-mono" data-branch-chip={branch}>
+        <span className="truncate">{branch}</span>
+      </Badge>
+    ) : null}
+    {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+    {remote && !offline ? <span aria-hidden="true" data-agent-remote={remote.label} className="pointer-events-none flex min-w-0 max-w-2/5"><DeviceChip label={remote.label} /></span> : null}
+    {missionChip}
+    {look && lookActions ? <LookChip look={look} onOpen={() => lookActions.openLook(agent.pane_id, look)} /> : null}
+  </> : null;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!tree || tree.open === null || event.metaKey || event.ctrlKey || event.altKey) return;
     if (tree.popover) {
@@ -274,7 +291,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
       data-agent-device={device ?? undefined}
       data-depth={depth}
       data-unreachable={unreachable ? "true" : undefined}
-      className={cn("group/row group/turn relative flex rounded-sm text-body", tree ? "items-stretch pr-xs" : "items-start gap-xs py-xs pr-xs", selected || beside ? tree ? "bg-secondary" : "bg-selected" : "hover:bg-accent", (unreachable || rowDimmed(agent) || resting) && "opacity-(--opacity-dimmed)")}
+      className={cn("group/row group/turn relative flex rounded-sm text-body", tree ? "items-stretch pr-xs" : "items-start gap-xs pr-xs", selected || beside ? tree ? "bg-secondary" : "bg-selected" : "hover:bg-accent", (unreachable || rowDimmed(agent) || resting) && "opacity-(--opacity-dimmed)")}
       style={{ paddingLeft: inset }}
     >
       <Hint label={hint} content={hintBody} reveals>
@@ -297,8 +314,9 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
       {tree ? <TreeRails place={tree.place} /> : null}
       {tree && tree.open !== null && depth > 0 ? <span className="absolute inset-y-0 flex w-(--size-agent-mark)" style={{ left: `calc(${inset} + var(--size-lineage-indent) * ${depth - 1})` }}><RowChevron agent={agent} tree={tree} returnFocus={() => main.current?.focus()} /></span> : null}
       <SessionRowBody
-        className={cn(tree && "py-xs")}
         markClassName="pointer-events-none"
+        detail={detail}
+        foot={foot}
         mark={<>
           <StatusMark mark={unreachable ? null : agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} data-agent-status-mark={unreachable ? "none" : agent.mark} data-agent-status={agent.status_code} />
           {/* A Hide AI row is never in a tree; the Hide owl stands beside the status mark (PRD agent-mark-quiet D-04). The provider's logo follows the view mode or an ⌥ hold, with the owl as its badge (PRD agent-logo-view-mode D-04, D-09). An automation run's row wears the automation's repeat arrow or clock there instead (operator decisions 2026-11-21, 2026-12-02). */}
@@ -319,48 +337,20 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
               {closingProgress ? t("agents.closingProgress", { progress: closingProgress }) : t("agents.closing")}
             </span>
           ) : null}
-          {branch ? (
-            <Badge aria-hidden="true" variant="secondary" className="pointer-events-none min-w-0 max-w-2/5 shrink font-mono" data-branch-chip={branch}>
-              <span className="truncate">{branch}</span>
-            </Badge>
-          ) : null}
-          {device ? (
-            <DeviceChip label={device} className="pointer-events-none max-w-2/5" />
-          ) : null}
-          {placeInHead && place ? <span aria-hidden="true" data-agent-place-head={place} className="pointer-events-none min-w-0 max-w-2/5 shrink truncate text-caption text-muted-foreground">{place.split(" › ")[0]}</span> : null}
           {ask ? null : <AgentPrHover agent={agent} pulls={pulls} card={(icon) => <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} onOpenPullRequest={openPull}>{icon}</PrHoverCard>} />}
           {agent.letters_waiting || agent.notices_waiting ? <RowLetterMark /> : null}
-          {onOpenMission && !ask ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null}
           {/* A time the core never measured draws nothing, and nothing stands in for it. */}
           <Elapsed since={agent.last_prompt_at_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-agent-elapsed="true" />
           {/* Every row ends in the fold slot, so every time ends on one column (sidebar-readability D-3). */}
           <FoldLane />
         </>}
       >
-        {/* A bot in its own space leads its row's line with its owl and name, muted, since its first line has no room for it (operator decision 2026-11-14); a 전체 bot's row wears its owl on the mark instead. */}
-        <ToolLed tool={offline || !agent.tool?.owns ? undefined : agent.tool} className="pointer-events-none text-caption leading-(--size-sidebar-line-detail)">{detail}</ToolLed>
-        {origin ? (
-          <span aria-hidden="true" data-agent-task={origin} className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-muted-foreground">
-            {origin}
-          </span>
-        ) : null}
-        {remote && !offline ? (
-          <span aria-hidden="true" data-agent-remote={remote.label} className="pointer-events-none flex min-w-0 pt-xxs">
-            <DeviceChip label={remote.label} />
-          </span>
-        ) : null}
         {agent.human_turn && humanActions ? <HumanTurnDone turn={agent.human_turn} actions={humanActions} className="mt-xxs" /> : null}
-        {look && lookActions ? <span className="flex min-w-0 pt-xxs"><LookChip look={look} onOpen={() => lookActions.openLook(agent.pane_id, look)} /></span> : null}
-        {place && !placeInHead ? (
-          <span aria-hidden="true" data-agent-place={place} className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-muted-foreground">
-            {place}
-          </span>
-        ) : null}
       </SessionRowBody>
       {tree && depth === 0 && tree.open !== null ? (
         // A root's chevron stands left of its mark, as a task's does in the 태스크 list; it sits on its tab's guide, so it masks the guide
         // with the row's own fill: the sidebar, then the row's hover or selection over it.
-        <span className="absolute top-xs z-20 h-(--size-sidebar-line) w-(--size-lineage-chevron) -translate-x-1/2 bg-sidebar" style={{ left: tree.fold }}>
+        <span className="absolute top-xxs z-20 h-(--size-sidebar-line) w-(--size-lineage-chevron) -translate-x-1/2 bg-sidebar" style={{ left: tree.fold }}>
           <button type="button" tabIndex={-1} aria-expanded={tree.open} aria-label={t(tree.open ? "agentSessions.tree.collapse" : "agentSessions.tree.expand", { name: agent.identity_label })} data-tree-chevron={agent.pane_id} className={cn("flex size-full items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring", selected ? "bg-secondary" : "group-hover/row:bg-accent")} onClick={tree.onToggle}>
             {tree.open ? <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
           </button>
@@ -392,7 +382,7 @@ function RowChevron({ agent, tree, returnFocus }: { agent: AgentRow; tree: Sideb
         returnFocus={returnFocus}
         triggerLabel={label}
         trigger={
-          <button type="button" tabIndex={-1} aria-label={label} aria-haspopup="dialog" data-tree-chevron={agent.pane_id} className="relative z-10 mt-xs flex h-(--size-sidebar-line) w-full items-center justify-center rounded-xs bg-sidebar text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
+          <button type="button" tabIndex={-1} aria-label={label} aria-haspopup="dialog" data-tree-chevron={agent.pane_id} className="relative z-10 mt-xxs flex h-(--size-sidebar-line) w-full items-center justify-center rounded-xs bg-sidebar text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring">
             <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
           </button>
         }
