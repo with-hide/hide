@@ -3,13 +3,24 @@
 //! its own counts nothing.
 
 use super::*;
-use crate::product_analytics::{ActiveSurface, Event};
+use crate::product_analytics::{ActiveSurface, Event, PhoneRoad};
 use serde_json::json;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 fn active(surface: ActiveSurface) -> Event {
-    Event::Active { surface }
+    Event::Active {
+        surface,
+        road: None,
+    }
+}
+
+/// A phone's first action of a day, with the road its session came by.
+fn phone_active(road: PhoneRoad) -> Event {
+    Event::Active {
+        surface: ActiveSurface::Phone,
+        road: Some(road),
+    }
 }
 
 fn dispatch(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bool {
@@ -25,7 +36,7 @@ fn dispatch(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bo
 fn post(runtime: &mut Runtime, text: &str) {
     runtime.start_test_desk();
     let call = serde_json::from_value(json!({"send": {"text": text}})).unwrap();
-    let _ = runtime.desk_thread_call(call);
+    let _ = runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
 }
 
 /// A runtime started again on the state file at `path`.
@@ -78,9 +89,10 @@ fn the_first_operator_action_of_a_utc_day_counts_once_per_surface() {
     post(&mut runtime, "what runs now?");
     assert_eq!(statistics.take(), []);
 
-    runtime.note_operator_active(ActiveSurface::Phone);
-    assert_eq!(statistics.take(), [active(ActiveSurface::Phone)]);
-    runtime.note_operator_active(ActiveSurface::Phone);
+    runtime.note_phone_active(PhoneRoad::Direct);
+    assert_eq!(statistics.take(), [phone_active(PhoneRoad::Direct)]);
+    // The day is the phone's whichever road its later actions take.
+    runtime.note_phone_active(PhoneRoad::Relay);
     assert_eq!(statistics.take(), []);
 
     // A restart the same day: both days were saved with the action.
@@ -90,7 +102,7 @@ fn the_first_operator_action_of_a_utc_day_counts_once_per_surface() {
     let mut runtime = restarted(&path);
     runtime.install_product_analytics(statistics.clone());
     typed_into(&mut runtime, "w1:p1", false);
-    runtime.note_operator_active(ActiveSurface::Phone);
+    runtime.note_phone_active(PhoneRoad::Relay);
     assert_eq!(statistics.take(), []);
 
     // The state as yesterday left it: today is a new day for both.
@@ -104,10 +116,13 @@ fn the_first_operator_action_of_a_utc_day_counts_once_per_surface() {
     runtime.install_product_analytics(statistics.clone());
     post(&mut runtime, "what runs now?");
     typed_into(&mut runtime, "w1:p1", false);
-    runtime.note_operator_active(ActiveSurface::Phone);
+    runtime.note_phone_active(PhoneRoad::Relay);
     assert_eq!(
         statistics.take(),
-        [active(ActiveSurface::Desktop), active(ActiveSurface::Phone)]
+        [
+            active(ActiveSurface::Desktop),
+            phone_active(PhoneRoad::Relay)
+        ]
     );
 }
 
@@ -125,7 +140,7 @@ fn an_action_while_statistics_are_off_leaves_the_day_uncounted() {
         json!({"enabled": false}),
     );
     typed_into(&mut runtime, "w1:p1", false);
-    runtime.note_operator_active(ActiveSurface::Phone);
+    runtime.note_phone_active(PhoneRoad::Relay);
     assert_eq!(statistics.take(), []);
 
     dispatch(

@@ -535,6 +535,25 @@ pub struct AgentGroupSnapshot {
     /// surface's own mark; absent on the operator's own groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<crate::agent_groups::GroupRole>,
+    /// The bot a `desk` group is kept for, by id; the screens draw the bot's
+    /// face and read its name from Desk's bot list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// A bot group's thread tabs, each drawn with its thread's number and
+    /// title; absent while it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<AgentGroupThreadSnapshot>,
+}
+
+/// One thread's tab in its bot's group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AgentGroupThreadSnapshot {
+    pub thread: u64,
+    pub tab_id: String,
+    /// The thread's title, which names the tab wherever it is drawn; none
+    /// while Hide Bot's threads are unread, or for a thread it no longer has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -2385,6 +2404,13 @@ pub struct SidebarAgentSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revisit: Option<crate::agent_state::sessions::Revisit>,
     pub escalation: Option<crate::agent_state::escalation::Escalation>,
+    /// A working mission node's worker that stands as its own root, its
+    /// Conductor gone: its row's claim on Needs You is withheld as a
+    /// delegated row's is, its block's grace included, and its own person's
+    /// turn or block past the grace (`escalation::own`) is its mission's ask,
+    /// so one demand is one row (mission-126 A1).
+    #[serde(skip)]
+    pub mission_carried: bool,
     /// How many letters wait on this pane because a draft may stand in its
     /// composer or no read finds its composer, once it has rested long
     /// enough for the operator to be shown them (`doorbell::letters_waiting`):
@@ -2392,9 +2418,14 @@ pub struct SidebarAgentSnapshot {
     /// while none waits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letters_waiting: Option<u32>,
-    /// Why they wait, beside `letters_waiting`: `draft`, which Deliver now
-    /// lets through, or `unreadable`, a pane too narrow or covered for its
-    /// composer to be read, which widening it does.
+    /// How many of Hide's own notices wait there for the same reasons,
+    /// counted beside the letters on the same mark. Absent from the wire
+    /// while none waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices_waiting: Option<u32>,
+    /// Why they wait, beside `letters_waiting` and `notices_waiting`:
+    /// `draft`, which Deliver now lets through, or `unreadable`, a pane too
+    /// narrow or covered for its composer to be read, which widening it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub letters_reason: Option<crate::delivery::held::HeldFor>,
     /// On a lineage root: every raised descendant, lead first (PRD D-10, D-27).
@@ -2581,8 +2612,8 @@ pub struct SidebarAgentSnapshot {
     pub(crate) laid_read: bool,
     /// Whether the agent opened a View to look at since the operator last
     /// read the row (`PaneReadRecord::views_opened`), decided with the read
-    /// axis: news of its own beside `unread`, which a View to look at calls
-    /// with (`axes.rs::look_calls`).
+    /// axis: news of its own beside `unread`, which a View to look at waits
+    /// to be read with (`axes.rs::look_unread`).
     #[serde(skip)]
     pub(crate) views_unread: bool,
     /// How many of the questions standing on the row, the ones laid on it
@@ -3601,6 +3632,38 @@ pub enum TurnEnd {
     /// The agent was given the turn and recorded nothing of it: a prompt
     /// cancelled before its first output.
     NeverRan,
+}
+
+/// How a delegated session's turn ended, as the parent that started it is
+/// told when the session ended it without a word to that parent
+/// (`runtime::child_ends`): done, or stopped and why. A Hide Bot thread's
+/// line (`DeskItem::SessionEnd`) and a pane parent's Hide cell carry it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEnd {
+    Done,
+    /// A key in its terminal or Hide's stop ended the turn, or it was
+    /// cancelled before it did anything.
+    Interrupted,
+    /// The provider failed or refused the turn.
+    Error,
+    /// The account's usage limit refused the turn.
+    Limit,
+    /// Its program ended and its pane went with it.
+    Exited,
+}
+
+impl SessionEnd {
+    /// The word an agent reads for a stop, none for a finished turn.
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Done => None,
+            Self::Interrupted => Some("interrupted"),
+            Self::Error => Some("error"),
+            Self::Limit => Some("limit"),
+            Self::Exited => Some("exited"),
+        }
+    }
 }
 
 /// The work a turn left running.
@@ -4687,6 +4750,37 @@ impl ColorTheme {
     }
 }
 
+/// Where a plain click on a web link opens (Settings > General > Opening): in
+/// Hide, as a browser display, or in the default browser; ⌘-click (Ctrl off
+/// macOS) always opens it the other way. Files and folders are not covered:
+/// they open in Hide on a plain click whatever it says. Hide is the default,
+/// including for a store written before the choice existed (operator
+/// decision 2026-12-04).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkOpen {
+    #[default]
+    Hide,
+    Browser,
+}
+
+impl LinkOpen {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hide => "hide",
+            Self::Browser => "browser",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "hide" => Some(Self::Hide),
+            "browser" => Some(Self::Browser),
+            _ => None,
+        }
+    }
+}
+
 /// Which agent's sessions the list shows: every one, or the one whose
 /// session format `hide_session::Agent` names. It rides the wire as `all` or
 /// as that type's serde name (`claude`, `codex`, `antigravity`, ...), which is
@@ -5692,6 +5786,9 @@ pub struct UiStateSnapshot {
     /// The palette every window draws in; `color_theme_set` owns it.
     #[serde(default)]
     pub color_theme: ColorTheme,
+    /// Where a plain click on a web link opens; `link_open_set` owns it.
+    #[serde(default)]
+    pub link_open: LinkOpen,
     /// None follows each client's system language. Raw JSON preserves an
     /// invalid stored selection through unrelated saves without publishing it.
     #[serde(default, serialize_with = "serialize_interface_language")]
@@ -5730,10 +5827,6 @@ pub struct UiStateSnapshot {
     /// the wire.
     #[serde(skip)]
     pub product_active_days: crate::product_analytics::ActiveDays,
-    /// Done notifications are independent of Needs You; a fresh install
-    /// leaves them off. Persistence migrates the former shared switch.
-    #[serde(default)]
-    pub desktop_notifications_done: bool,
     /// The screens whose one-line introduction was shown once (B43).
     #[serde(default)]
     pub screen_intros_seen: BTreeSet<ScreenIntro>,
@@ -5914,8 +6007,16 @@ pub enum RecentPlace {
     Mission { mission_id: String },
     /// An automation whose detail the automation screen showed.
     Automation { automation_id: String },
-    /// Desk's room.
-    Desk,
+    /// A bot's room in Desk, each its own place. An order an earlier build
+    /// wrote names no bot, which is the default bot's room.
+    Desk {
+        #[serde(default = "default_place_bot")]
+        bot: String,
+    },
+}
+
+fn default_place_bot() -> String {
+    crate::desk::bots::DEFAULT_BOT.to_owned()
 }
 
 /// The most tab names the operator's Rename is remembered for; past it, the
@@ -6710,6 +6811,7 @@ impl Default for UiStateSnapshot {
             agent_logo_mode: AgentLogoMode::Hidden,
             pane_turn_row_mode: PaneTurnRowMode::OneLine,
             color_theme: ColorTheme::Hide,
+            link_open: LinkOpen::Hide,
             interface_language: None,
             usage: Default::default(),
             agent_onboarding: None,
@@ -6720,7 +6822,6 @@ impl Default for UiStateSnapshot {
             product_analytics_enabled: true,
             rail_counts_shown: true,
             product_active_days: Default::default(),
-            desktop_notifications_done: false,
             screen_intros_seen: BTreeSet::new(),
             sidebar_width: default_sidebar_width(),
             font_size: default_font_size(),
@@ -11364,6 +11465,15 @@ mod wire_enum_tests {
         assert_wire(&contract, "color_theme", &color_themes);
         checked.insert("color_theme");
 
+        let link_opens = [LinkOpen::Hide, LinkOpen::Browser];
+        for variant in link_opens {
+            match variant {
+                LinkOpen::Hide | LinkOpen::Browser => {}
+            }
+        }
+        assert_wire(&contract, "link_open", &link_opens);
+        checked.insert("link_open");
+
         {
             use crate::missions::{
                 Blocked, Delivery, MissionScope, MissionStatus, NodeKind, NodeStatus,
@@ -12502,6 +12612,16 @@ mod wire_enum_tests {
         checked.insert("desk_approval_state");
         assert_wire(
             &contract,
+            "desk_answered",
+            &[
+                DeskAnswered::Typed,
+                DeskAnswered::Chose,
+                DeskAnswered::Refused,
+            ],
+        );
+        checked.insert("desk_answered");
+        assert_wire(
+            &contract,
             "desk_notice",
             &[
                 DeskNotice::Preparing,
@@ -12515,6 +12635,18 @@ mod wire_enum_tests {
             ],
         );
         checked.insert("desk_notice");
+        assert_wire(
+            &contract,
+            "session_end",
+            &[
+                SessionEnd::Done,
+                SessionEnd::Interrupted,
+                SessionEnd::Error,
+                SessionEnd::Limit,
+                SessionEnd::Exited,
+            ],
+        );
+        checked.insert("session_end");
         assert_wire(
             &contract,
             "desk_location",
@@ -12560,6 +12692,34 @@ mod wire_enum_tests {
             ],
         );
         checked.insert("desk_thread_blocked");
+        assert_wire(
+            &contract,
+            "desk_bot_animal",
+            &[
+                DeskBotAnimal::Fox,
+                DeskBotAnimal::Cat,
+                DeskBotAnimal::Otter,
+                DeskBotAnimal::Penguin,
+                DeskBotAnimal::Rabbit,
+                DeskBotAnimal::Frog,
+                DeskBotAnimal::Koala,
+            ],
+        );
+        checked.insert("desk_bot_animal");
+        assert_wire(
+            &contract,
+            "desk_bot_color",
+            &[
+                DeskBotColor::Slate,
+                DeskBotColor::Coral,
+                DeskBotColor::Teal,
+                DeskBotColor::Lavender,
+                DeskBotColor::Mustard,
+                DeskBotColor::Sage,
+                DeskBotColor::Charcoal,
+            ],
+        );
+        checked.insert("desk_bot_color");
         assert_wire(
             &contract,
             "desk_job_state",
@@ -12746,6 +12906,7 @@ mod wire_enum_tests {
                 body: None,
                 letter_kind: None,
                 reply_to: None,
+                intent: None,
             },
             hide_session::thread::HideCall::View {
                 view: hide_session::thread::ViewKind::File,
@@ -12824,6 +12985,7 @@ mod wire_enum_tests {
             PauseReason::FolderDetached,
             PauseReason::MachineChanged,
             PauseReason::FolderInRepository,
+            PauseReason::BotDeleted,
         ];
         for variant in pauses {
             match variant {
@@ -12833,7 +12995,8 @@ mod wire_enum_tests {
                 | PauseReason::AgentMissing
                 | PauseReason::FolderDetached
                 | PauseReason::MachineChanged
-                | PauseReason::FolderInRepository => {}
+                | PauseReason::FolderInRepository
+                | PauseReason::BotDeleted => {}
             }
         }
         assert_wire(&contract, "automation_pause_reason", &pauses);

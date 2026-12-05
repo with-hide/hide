@@ -5,7 +5,7 @@
 // not there yet. Pure, so every rule is tested without a socket.
 
 import { isOnce } from "../automationWords";
-import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
+import { missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
 import type { Presence } from "./presence";
 
 /** The groups the gathered view carries, in the same order as a single computer's list. */
@@ -74,6 +74,20 @@ export function hostLine(presence: Presence | undefined): HostLine | null {
 /** An automation of another computer that stopped for a person: what its row in 내 차례 says, and which page it opens. */
 export type GatheredAsk = { id: string; name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"] };
 
+/** What a bot's line of 내 차례 draws of the bot that asks: its face and name. */
+export type BotFaceOf = Pick<PhoneBot, "id" | "name" | "default" | "look">;
+
+/** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
+export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf };
+
+/** The questions a computer's `bots` frame lists, each with its bot; one whose bot the frame does not list is not kept. */
+export function botAsksOf(bots: readonly PhoneBot[], asks: readonly PhoneBotAsk[]): GatheredBotAsk[] {
+  return asks.flatMap((ask) => {
+    const bot = bots.find((one) => one.id === ask.bot);
+    return bot ? [{ ask, bot: { id: bot.id, name: bot.name, default: bot.default, look: bot.look } }] : [];
+  });
+}
+
 /** The automations a computer's `asks` names that are paused, as its own list draws them (`AutomationAskRows`); the rest is not kept. */
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
   return asks.flatMap((id) => {
@@ -102,6 +116,17 @@ export function looksOf(automations: readonly PhoneAutomation[], looks: readonly
 export function hereLine(listed: boolean, unreachable: boolean): HostLine | null {
   if (listed) return null;
   return unreachable ? "offline" : "connecting";
+}
+
+/**
+ * The name a gathered row's computer chip shows, or none: a row names its computer only while the list mixes rows of two computers or
+ * more, folded rows and each computer's own lines (asks, missions, results, bot questions) included, since in a list of one
+ * computer's rows the name tells nothing (operator decision 2026-12-04). One rule for every row the gathered view draws.
+ */
+export function computerChip(rows: Iterable<{ host: GatheredHost }>): (host: GatheredHost) => string | undefined {
+  const rooms = new Set<string>();
+  for (const { host } of rows) rooms.add(host.room);
+  return rooms.size > 1 ? (host) => host.name : () => undefined;
 }
 
 /** Only a watcher's list of the groups the view carries: the rest of a computer's list is never kept. */

@@ -74,6 +74,9 @@ pub struct AppState {
     pub index: Arc<IndexService>,
     /// Staged dropped files on their way to the core's attachment directory.
     pub attachments: Arc<Attachments>,
+    /// Hide Bot's keyed calls that commit staged files, one at a time per
+    /// key (`desk_thread_call::KeyedCalls`).
+    pub desk_calls: Arc<crate::desk_thread_call::KeyedCalls>,
     /// One bounded, daemon-owned path for OS file associations.
     pub opener: OpenHandler,
     pub token: Arc<String>,
@@ -150,6 +153,9 @@ pub struct AppState {
     /// chosen on this machine only while one shows its own
     /// (`docs/status-model.md`, Hide owns the read axis).
     pub window_screen_demand: Arc<crate::demand::ScreenDemand>,
+    /// Which Hide Bot thread each window or view shows: the core reads it
+    /// as it reads a pane looked at.
+    pub window_thread_demand: Arc<crate::demand::ThreadDemand>,
     /// Which connections show which backlog item's origin: the core keeps
     /// an origin until the last of them closes it or leaves.
     pub origin_holds: Arc<crate::demand::OriginHolds>,
@@ -275,6 +281,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ws", get(ws_upgrade))
+        .route(crate::mobile::direct::DOOR_PATH, get(phone_door))
         .route("/relay", get(relay_upgrade))
         .route("/relay/browser-source", post(relay_browser_source))
         .route(
@@ -324,9 +331,6 @@ pub fn router(state: AppState) -> Router {
             "/peer-screen/{device}/{*path}",
             get(crate::remote_screen::guest_asset),
         )
-        .route("/m", get(mobile_asset))
-        .route("/m/", get(mobile_asset))
-        .route("/m/{*path}", get(mobile_asset))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(axum::middleware::from_fn(tailnet_gate))
         .with_state(state)
@@ -351,20 +355,25 @@ pub fn via_tailnet(headers: &HeaderMap) -> bool {
     !matches!(name, "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// A request from the tailnet reaches only the phone app's static shell,
-/// its hashed assets and `/ws`, where only a phone handshake is accepted.
+/// A request from the tailnet reaches only the phone's direct door, where
+/// only the phone half of the relay is spoken and the session is the same
+/// end-to-end Noise session as through the relay (mission-127).
 async fn tailnet_gate(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    if via_tailnet(request.headers()) {
-        let path = request.uri().path();
-        let allowed = path == "/ws"
-            || path == "/m"
-            || path.starts_with("/m/")
-            || path.starts_with("/assets/");
-        if !allowed {
-            return StatusCode::NOT_FOUND.into_response();
-        }
+    if via_tailnet(request.headers()) && request.uri().path() != crate::mobile::direct::DOOR_PATH {
+        return StatusCode::NOT_FOUND.into_response();
     }
     next.run(request).await
+}
+
+/// The phone's direct door (`mobile/direct.rs`). It asks for no Origin or
+/// token: what lets a phone in is the Noise session against this machine's
+/// key and the credential inside it, as through the relay, and nothing
+/// about the request (its forwarded address or tailnet login) is read.
+async fn phone_door(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    let mobile = Arc::clone(&state.mobile);
+    ws.max_message_size(hide_relay_protocol::frame::MAX_FRAME)
+        .max_frame_size(hide_relay_protocol::frame::MAX_FRAME)
+        .on_upgrade(move |socket| crate::mobile::direct::serve(socket, mobile))
 }
 
 /// Whether `headers` carry this daemon's token, as the desktop host sends
@@ -675,63 +684,6 @@ pub(crate) async fn ui_asset(ui_dir: Option<&Path>, path: &str) -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-/// One file of the built web app by its path under `web/dist`: embedded in
-/// a release build, read from the confined UI folder in a debug build.
-async fn ui_file(state: &AppState, relative: &str) -> Option<Response> {
-    let (content_type, bytes): (&'static str, Vec<u8>) = if has_embedded_ui() {
-        let (name, bytes) = embedded_file(relative)?;
-        (mime_for(std::path::Path::new(name)), bytes.to_vec())
-    } else {
-        let candidate = confined_file(state.ui_dir.as_deref()?, relative)?;
-        if !candidate.is_file() {
-            return None;
-        }
-        (
-            mime_for(&candidate),
-            tokio::fs::read(&candidate).await.ok()?,
-        )
-    };
-    let mut response = Response::builder()
-        .status(StatusCode::OK)
-        .header("content-type", content_type);
-    // The service worker and the manifest are read fresh so a new build
-    // replaces the cached app (PRD D-16).
-    if relative.ends_with("sw.js")
-        || relative.ends_with(".webmanifest")
-        || relative.ends_with(".html")
-    {
-        response = response.header("cache-control", "no-cache");
-    }
-    Some(
-        response
-            .body(Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response()),
-    )
-}
-
-/// The phone app (PRD D-16): `/m/` is `mobile.html` and `/m/<file>` is
-/// `m/<file>` (manifest, service worker, icons); its scripts and styles are
-/// the shared `/assets`. Runtime data never comes from here, only over `/ws`.
-async fn mobile_asset(uri: Uri, State(state): State<AppState>) -> Response {
-    let path = uri.path();
-    if path == "/m" {
-        return Response::builder()
-            .status(StatusCode::PERMANENT_REDIRECT)
-            .header(header::LOCATION, "/m/")
-            .body(Body::empty())
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    }
-    let rest = path.trim_start_matches("/m/");
-    let relative = if rest.is_empty() {
-        "mobile.html".to_owned()
-    } else {
-        format!("m/{rest}")
-    };
-    ui_file(&state, &relative)
-        .await
-        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
-}
-
 async fn ws_upgrade(
     ws: WebSocketUpgrade,
     headers: HeaderMap,
@@ -741,22 +693,8 @@ async fn ws_upgrade(
         .get("origin")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let user_agent = headers
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .chars()
-        .take(512)
-        .collect::<String>();
     let proxied = via_tailnet(&headers);
-    // A phone's frames are small; a tailnet caller may not buffer more.
-    let ws = if proxied {
-        ws.max_message_size(TAILNET_MAX_MESSAGE)
-            .max_frame_size(TAILNET_MAX_MESSAGE)
-    } else {
-        ws
-    };
-    ws.on_upgrade(move |socket| client_loop(socket, state, origin, user_agent, proxied))
+    ws.on_upgrade(move |socket| client_loop(socket, state, origin, proxied))
 }
 
 /// Serves one device pane's command stream (`node_panes`): HTTP over the
@@ -841,8 +779,6 @@ async fn link_client_loop(mut socket: WebSocket, route: LinkRoute) {
     }
 }
 
-/// The largest message a WebSocket that came through `tailscale serve` may send.
-const TAILNET_MAX_MESSAGE: usize = 64 * 1024;
 /// How long a new WebSocket may wait before its first frame.
 pub(crate) const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -864,18 +800,13 @@ async fn client_loop(
     mut socket: WebSocket,
     state: AppState,
     origin: Option<String>,
-    user_agent: String,
     proxied: bool,
 ) {
-    // This Mac's tailnet address is an allowed Origin only while Mobile is
-    // exposed, and only for a phone: the shell token is never accepted from
-    // it, nor from anything that came through `tailscale serve` (PRD D-16).
-    // A proxied request is never loopback, whatever Origin it claims: a
-    // client outside a browser can write any Origin, so through serve only
-    // the Mac's tailnet Origin counts, and only while Mobile is exposed.
+    // Only a window of this machine: nothing that came through `tailscale
+    // serve` (the tailnet gate keeps it off `/ws` already), whatever Origin it
+    // claims, since a client outside a browser can write any Origin.
     let loopback = !proxied && check_origin(origin.as_deref(), &state.allowed_origins).is_ok();
-    let tailnet = !loopback && state.mobile.origin_allowed(origin.as_deref());
-    if !loopback && !tailnet {
+    if !loopback {
         refuse(&mut socket, CloseReason::OriginNotAllowed, None).await;
         return;
     }
@@ -894,32 +825,7 @@ async fn client_loop(
             return;
         }
     };
-    let first_value = serde_json::from_str::<Value>(&first).unwrap_or(Value::Null);
-    if crate::mobile::phone::is_phone(&first_value) {
-        let _seat = match LocalSeat::take(&state) {
-            Ok(seat) => seat,
-            Err(count) => {
-                refuse(&mut socket, CloseReason::ClientLimit, Some(count)).await;
-                return;
-            }
-        };
-        state.clients.fetch_add(1, Ordering::SeqCst);
-        crate::mobile::phone::serve(
-            socket,
-            first_value,
-            Arc::clone(&state.mobile),
-            connection,
-            user_agent,
-        )
-        .await;
-        client_gone(&state, connection, false, false);
-        return;
-    }
-    if !loopback {
-        refuse(&mut socket, CloseReason::OriginNotAllowed, None).await;
-        return;
-    }
-    let handshake: Handshake = match serde_json::from_value(first_value) {
+    let handshake: Handshake = match serde_json::from_str(&first) {
         Ok(value) => value,
         Err(_) => {
             refuse(&mut socket, CloseReason::InvalidToken, None).await;
@@ -1120,7 +1026,22 @@ async fn screen_loop(
     // A desktop window shows the agent notifications (`agent_notice`); a
     // browser tab never does (PRD first-run-onboarding D-14), so it keeps no
     // receiver that would hold frames it never reads.
-    let mut agent_notices = desktop.then(|| state.desktop_notices.subscribe());
+    let mut agent_notices = if desktop {
+        let (notices, peer_states) = state.desktop_notices.subscribe_peer_states();
+        for frame in peer_states {
+            if socket
+                .send(Message::Text(frame.as_ref().into()))
+                .await
+                .is_err()
+            {
+                client_gone(&state, connection, renderer, desktop);
+                return;
+            }
+        }
+        Some(notices)
+    } else {
+        None
+    };
     // Settings › Devices reads one `mobile` frame, sent now and on each change.
     let mut mobile_frames = state.mobile.subscribe_frame();
     // A linked node's screen and another machine's view are both a screen
@@ -1202,7 +1123,7 @@ async fn screen_loop(
     let link = relay.as_ref().map(|relay| relay.link.clone());
     let mut role_ended = state.role_ended.clone();
     let mut ended_with_role = false;
-    loop {
+    'screen: loop {
         tokio::select! {
             answer = async {
                 match thread_input.as_mut() {
@@ -1346,13 +1267,19 @@ async fn screen_loop(
                             break;
                         }
                     }
-                    // A window that fell behind misses those notifications;
-                    // the next change is announced as usual.
+                    // An old ring is gone, but the current withdrawal state is replayable.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         hide_core::diagnostic!(json!({
                             "component": "desktop_notices", "kind": "agent_notice.lagged",
                             "connection": connection, "missed": missed,
                         }));
+                        let (notices, peer_states) = state.desktop_notices.subscribe_peer_states();
+                        agent_notices = Some(notices);
+                        for frame in peer_states {
+                            if socket.send(Message::Text(frame.as_ref().into())).await.is_err() {
+                                break 'screen;
+                            }
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
                 }
@@ -1562,7 +1489,7 @@ async fn screen_loop(
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::DeskThread(event)) => {
-                                crate::desk_thread_call::spawn(&state.core, &state.attachments, event, device_frames_tx.clone());
+                                crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone());
                             }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
@@ -2220,9 +2147,8 @@ impl ScopedRequest {
             | Self::AgentProfile(..)
             | Self::Automation(..)
             | Self::ProjectOpen(..) => Need::All,
-            Self::Plan(..) | Self::FoldAsk { .. } | Self::Memory(..) | Self::MemoryHook(..) => {
-                Need::Agent
-            }
+            Self::Memory(command) => access::memory_need(command),
+            Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
     }
 }
@@ -3250,7 +3176,9 @@ fn handle_client_text(
             else {
                 return Err("desktop_notices.wanted must be a boolean".to_owned());
             };
-            let waiting = event["payload"]
+            // A window from before Done left the notices says its Needs You
+            // switch apart; only that one shows a notice now.
+            let needs_you = event["payload"]
                 .get("needs_you")
                 .map(|value| {
                     value
@@ -3259,10 +3187,7 @@ fn handle_client_text(
                 })
                 .transpose()?
                 .unwrap_or(wanted);
-            state
-                .desktop_notices
-                .set_waiting(connection, wanted && waiting);
-            state.desktop_notices.set(connection, wanted);
+            state.desktop_notices.set(connection, wanted && needs_you);
             state.mobile.wake_follower();
             return Ok(ClientAction::Replies(Vec::new()));
         }
@@ -3347,6 +3272,26 @@ fn handle_client_text(
                 .set(connection, Some(report), |now| {
                     dispatch_window_screen(&state.core, connection, now)
                 });
+            return Ok(ClientAction::Replies(Vec::new()));
+        }
+        // The Hide Bot thread whose replies a window or a view shows, or
+        // none, whether or not it holds the keyboard; the core reads every
+        // shown thread, and a connection that closes lets go of its own.
+        Some("window_thread") => {
+            let thread =
+                match event
+                    .get("payload")
+                    .and_then(|payload| payload.get("thread"))
+                {
+                    Some(Value::Null) => None,
+                    Some(thread) => Some(thread.as_u64().ok_or_else(|| {
+                        "window_thread.thread must be a thread number".to_owned()
+                    })?),
+                    None => return Err("window_thread.thread is required".to_owned()),
+                };
+            state.window_thread_demand.set(connection, thread, |now| {
+                dispatch_window_thread(&state.core, connection, now)
+            });
             return Ok(ClientAction::Replies(Vec::new()));
         }
         Some("request_view") => {
@@ -4081,6 +4026,35 @@ fn dispatch_window_screen(core: &CoreHandle, connection: u64, now: &crate::deman
         hide_core::diagnostic!(json!({
             "component": "hided",
             "kind": "window_screen.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// Tells the core every Hide Bot thread windows and views show
+/// (`window_thread`). Runs under the thread demand's lock, so it only logs
+/// and hands the event to the core's channel.
+fn dispatch_window_thread(
+    core: &CoreHandle,
+    connection: u64,
+    threads: &std::collections::BTreeSet<u64>,
+) {
+    hide_core::diagnostic!(json!({
+        "component": "hided",
+        "kind": "window_thread.observation",
+        "connection": connection,
+        "threads": threads,
+    }));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "window_thread",
+        "payload": {"threads": threads},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "window_thread.observation_failed",
             "connection": connection,
             "message": error,
         }));
@@ -5504,7 +5478,7 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "desk_view_open"
             if matches!(
                 event.pointer("/payload/kind").and_then(Value::as_str),
-                Some("file" | "page")
+                Some("file")
             ) =>
         {
             explorer_open(boundary, event, &kind)
@@ -6457,6 +6431,9 @@ pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, des
     state.window_screen_demand.release(connection, |now| {
         dispatch_window_screen(&state.core, connection, now)
     });
+    state.window_thread_demand.release(connection, |now| {
+        dispatch_window_thread(&state.core, connection, now)
+    });
     state.origin_holds.release(connection, |key| {
         close_backlog_origin(&state.core, connection, key)
     });
@@ -6679,6 +6656,59 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn pane_read_workspace_result_contract_accepts_old_and_new_answers() {
+        use hide_core::pane_command::{InputAuthor, PaneInput, PaneRead};
+        use serde_json::{Value, json};
+
+        let schema: Value =
+            serde_json::from_str(include_str!("../../contracts/hided-ws.schema.json")).unwrap();
+        let result = &schema["$defs"]["workspaceResult"]["properties"]["result"];
+        assert_eq!(result["then"]["$ref"], "#/$defs/paneRead");
+        let contract = &schema["$defs"]["paneRead"];
+        let required = json!(["pane", "text", "truncated"]);
+        assert_eq!(result["if"]["required"], required);
+        assert_eq!(contract["required"], required);
+        let properties = &contract["properties"];
+        assert_eq!(properties["pane"]["type"], "string");
+        assert_eq!(properties["text"]["type"], "string");
+        assert_eq!(properties["truncated"]["type"], "boolean");
+        let input = &properties["input"];
+        assert_eq!(input["required"], json!(["author", "text"]));
+        assert_eq!(
+            input["properties"]["text"]["type"],
+            json!(["string", "null"])
+        );
+        assert_eq!(
+            input["properties"]["author"]["enum"],
+            json!(["empty", "suggestion", "typed", "unknown"])
+        );
+
+        let mut read = PaneRead {
+            pane: "w1:p2".to_owned(),
+            text: "❯ next".to_owned(),
+            truncated: false,
+            input: None,
+        };
+        let old = json!({"pane": "w1:p2", "text": "❯ next", "truncated": false});
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+        for (author, name, text) in [
+            (InputAuthor::Empty, "empty", None),
+            (InputAuthor::Suggestion, "suggestion", Some("next")),
+            (InputAuthor::Typed, "typed", Some("next")),
+            (InputAuthor::Unknown, "unknown", None),
+            (InputAuthor::Unknown, "unknown", Some("next")),
+        ] {
+            read.input = Some(PaneInput {
+                author,
+                text: text.map(str::to_owned),
+            });
+            let mut expected = old.clone();
+            expected["input"] = json!({"author": name, "text": text});
+            assert_eq!(serde_json::to_value(&read).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn only_a_view_of_another_machine_learns_its_machines_key_and_the_contract_names_the_frame() {
         use serde_json::{Value, json};
         let key = "ab".repeat(32);
@@ -6826,11 +6856,17 @@ mod tests {
             admit_command(&desk, &adds).unwrap_err().0,
             "access_operator_only"
         );
-        let memory = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Search {
+        // A seat reads its bot's default project's Memory, which the core
+        // resolves (ADR 0068), and changes no card.
+        let search = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Search {
             words: "x".into(),
         });
+        assert_eq!(admit_command(&desk, &search), Ok(()));
+        let learn = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Add {
+            text: "x".into(),
+        });
         assert_eq!(
-            admit_command(&desk, &memory).unwrap_err().0,
+            admit_command(&desk, &learn).unwrap_err().0,
             "access_needs_agent"
         );
         let under = ScopedRequest::Delivery(
@@ -7681,6 +7717,7 @@ mod tests {
         assert!(
             ScopedRequest::Action(hide_core::workspace_control::Action::OpenFile {
                 path: "/srv/a".into(),
+                source: false,
             })
             .needs_renderer()
         );
@@ -7830,7 +7867,7 @@ mod tests {
         }]);
         let page = |path: &std::path::Path| {
             json!({"schema_version": 2, "kind": "desk_view_open", "payload": {
-                "kind": "page", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
+                "kind": "file", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
             }})
         };
         let mut inside = page(&checkout.join("목업.html"));

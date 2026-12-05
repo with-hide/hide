@@ -32,6 +32,11 @@ pub struct PeerMachine {
     /// `name` is the one this machine's operator chose.
     #[serde(default)]
     pub named: bool,
+    /// The system it said it runs on in its last hello, spelled as a
+    /// device's `host.platform` (`windows x86_64`), kept while it is not
+    /// connected; none before a hello of a build that says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     /// This machine opens it: runs work there and looks at its screen.
     pub opens: Option<PeerOpens>,
     /// It opens this machine.
@@ -43,6 +48,12 @@ pub struct PeerMachine {
     /// the connection's hello.
     #[serde(default)]
     pub settings_copy: bool,
+    /// Connected, and both builds named `usage_days`: this machine, when
+    /// it opens that one, counts the usage days it asks of it beside its
+    /// own, and hands its own to a machine that opens it. Told by the
+    /// daemon from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_days: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
@@ -197,6 +208,10 @@ pub fn valid(machines: &[PeerMachine]) -> bool {
                 && shown(&machine.device_id, MAX_DEVICE_BYTES)
                 && hide_node_link::address::device_id_is_unambiguous(&machine.device_id)
                 && shown(&machine.name, MAX_NAME_BYTES)
+                && machine
+                    .system
+                    .as_deref()
+                    .is_none_or(|system| shown(system, MAX_NAME_BYTES))
                 && (machine.opens.is_some() || machine.opened_by.is_some())
                 && (machine.connected || machine.path.is_none())
                 && machine
@@ -233,10 +248,12 @@ mod tests {
             device_id: format!("device-{key}"),
             name: "Windows PC".to_owned(),
             named: false,
+            system: None,
             opens: Some(PeerOpens::Active),
             opened_by: None,
             connected: true,
             settings_copy: false,
+            usage_days: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,

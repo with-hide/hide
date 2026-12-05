@@ -372,6 +372,12 @@ impl Runtime {
                 .delivery_observations
                 .get(&pane_id)
                 .filter(|old| old.actor.same_identity(&actor));
+            if previous.is_none()
+                && let Some(old) = self.delivery_observations.get(&pane_id)
+            {
+                self.child_ends
+                    .remember_agent(self.delivery_ledger.as_deref().ok(), old);
+            }
             let terminal_id = terminals.get(pane).copied().flatten().map(str::to_owned);
             let observed_since_unix_ms = previous
                 .filter(|old| {
@@ -515,8 +521,14 @@ impl Runtime {
             self.sync_composer_mark(&pane_id, now);
         }
         self.delivery_observations.retain(|pane, observation| {
-            observation.actor.device_id != device || present.contains(pane)
+            let keep = observation.actor.device_id != device || present.contains(pane);
+            if !keep {
+                self.child_ends
+                    .remember_agent(self.delivery_ledger.as_deref().ok(), observation);
+            }
+            keep
         });
+        self.child_ends.read_departures(device, payload);
         let observed = &self.delivery_observations;
         self.delivery_input_traced
             .retain(|pane, _| observed.contains_key(pane));
@@ -797,6 +809,7 @@ impl Runtime {
             .as_ref()
             .ok()
             .map(|ledger| ledger.next_id);
+        self.child_ends.panes_read += 1;
         self.delivery_panes.insert(
             device.to_owned(),
             crate::coordination::PaneRead {
@@ -844,7 +857,7 @@ impl Runtime {
         }
         // A transition judged without the ledger would be lost, so the
         // previous read stays until a ledger can judge it.
-        let Ok(ledger) = self.delivery_ledger.as_ref() else {
+        let Ok(ledger) = self.delivery_ledger.as_ref().map(Arc::clone) else {
             return;
         };
         let held = self.carried_registrations();
@@ -860,11 +873,19 @@ impl Runtime {
         let previous = read
             .panes
             .replace(panes.into_iter().map(str::to_owned).collect());
-        self.registrations_gone.extend(
-            crate::coordination::gone_registrations(ledger, device, read, previous.as_ref())
-                .into_iter()
-                .filter(|(id, _)| !held.contains(id)),
-        );
+        self.child_ends.panes_read += 1;
+        let gone =
+            crate::coordination::gone_registrations(&ledger, device, read, previous.as_ref());
+        // The rows are still the ones before this read, so a pane that left
+        // mid-turn says so, one Reopen closed carries included: its program
+        // ended while it worked (`runtime::child_ends`).
+        for (id, reason) in &gone {
+            if *reason == crate::coordination::PaneGone::Left {
+                self.child_exited(&ledger, id);
+            }
+        }
+        self.registrations_gone
+            .extend(gone.into_iter().filter(|(id, _)| !held.contains(id)));
     }
 
     /// The registrations Hide carries over to a pane of their own agent's,
@@ -1411,13 +1432,15 @@ impl Runtime {
         }
     }
 
-    /// The operator pressed Deliver now on a pane whose letters wait on a
-    /// possible draft (docs/delivery.md, Delivering a held letter now). The
-    /// press says the composer holds nothing of theirs, so the input before
-    /// it no longer holds the bell, and the doorbell's next pass rings with
-    /// every guard it always applies and types the same line. A press the
-    /// mark no longer stands for (a key reached the pane, the letters went or
-    /// were taken in since the last pass) changes nothing and is logged.
+    /// The operator pressed Deliver now on a pane whose letters or Hide's
+    /// notices wait on a possible draft (docs/delivery.md, Delivering a held
+    /// letter now). The press says the composer holds nothing of theirs, so
+    /// the input before it no longer holds the bell, and the doorbell's next
+    /// pass rings with every guard it always applies and types the same
+    /// line, a letter's bell and a status ring alike. A press the mark no
+    /// longer stands for (a key reached the pane, the letters went or were
+    /// taken in, the notice rang or its cells were taken since the last
+    /// pass) changes nothing and is logged.
     pub(super) fn deliver_letters_now(&mut self, pane_id: &str) -> bool {
         use crate::delivery::doorbell::WAITING_MARK_REST_MS;
         let now = unix_milliseconds();
@@ -1446,11 +1469,11 @@ impl Runtime {
             }
             (Some(shown), Some(observation)) => {
                 observation.released_input_at_unix_ms = observation.last_input_at_unix_ms;
-                Ok(shown.count)
+                Ok(shown)
             }
         };
-        let letters = match refusal {
-            Ok(letters) => letters,
+        let shown = match refusal {
+            Ok(shown) => shown,
             Err(reason) => {
                 crate::diagnostic!(serde_json::json!({"component":"delivery",
                     "kind":"deliver_now.refused","pane_id":pane_id,"reason":reason}));
@@ -1458,7 +1481,8 @@ impl Runtime {
             }
         };
         crate::diagnostic!(serde_json::json!({"component":"delivery",
-            "kind":"deliver_now.released","pane_id":pane_id,"letters":letters}));
+            "kind":"deliver_now.released","pane_id":pane_id,"letters":shown.letters,
+            "notices":shown.notices}));
         self.sync_composer_mark(pane_id, now);
         let mut waiting = self.letters_waiting.clone();
         waiting.remove(pane_id);
@@ -1725,7 +1749,7 @@ impl Runtime {
     /// caller's own checkout. A Git project keeps both required, since its
     /// agent works in a worktree of its own. A machine the caller cannot
     /// start on is refused as such before any folder there is judged.
-    fn spawn_place(
+    pub(super) fn spawn_place(
         &mut self,
         caller: &Context,
         machine: Option<&str>,
@@ -2091,7 +2115,7 @@ impl Runtime {
             self.end_start_line(actor_pane);
         }
         actor.require_native_identity()?;
-        if !actor.code_owned() && crate::delivery::reserved_name(&actor.name) {
+        if !actor.code_owned() && crate::delivery::reserved_actor_name(&actor.name) {
             // A pane named like a Factory would read as one (D-14); Hide's
             // own actors, such as Desk's `hide:desk`, carry their reserved
             // names.
@@ -2153,7 +2177,12 @@ impl Runtime {
             let place = match admitted {
                 Some(folder) => folder,
                 None => {
-                    self.spawn_place(&context, machine.as_deref(), repo.take(), branch.as_deref())?
+                    // A Hide Bot thread's spawn that names no project starts
+                    // where its operator's words or its bot point (B9).
+                    let asked = repo
+                        .take()
+                        .or_else(|| self.desk_bot_place(&actor, machine.as_deref()));
+                    self.spawn_place(&context, machine.as_deref(), asked, branch.as_deref())?
                 }
             };
             *repo = Some(place);
@@ -2540,8 +2569,7 @@ impl Runtime {
     pub(crate) fn prepare_delivery_human(&mut self) -> Result<PreparedHuman, String> {
         self.delivery_state()?;
         let client = self.delivery_client.clone().ok_or("delivery_unavailable")?;
-        let missions = self.claim_mission_notices();
-        Ok(PreparedHuman::new(client, missions))
+        Ok(PreparedHuman::new(client))
     }
 
     /// Restores the panes the last run held as a draft and keeps the store
@@ -4519,6 +4547,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         }
@@ -4595,6 +4626,9 @@ pub(crate) mod tests {
                     terminal_id: Some(format!("{pane}-terminal")),
                     forked: false,
                     successor: None,
+                    end: None,
+                    said_at: None,
+                    child_turn: None,
                 });
             }
             ledger.next_id = 3;
@@ -4703,6 +4737,9 @@ pub(crate) mod tests {
                     terminal_id: None,
                     forked: false,
                     successor: None,
+                    end: None,
+                    said_at: None,
+                    child_turn: None,
                 });
             }
             ledger.next_id = 3;
@@ -4790,6 +4827,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
             ledger.next_id = 2;
             let reserve = Mutation::Reserve {
@@ -4946,6 +4986,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
             guard.delivery_ledger = Ok(Arc::new(ledger));
         };
@@ -6113,6 +6156,9 @@ pub(crate) mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             });
         }
         ledger.next_id = 3;
@@ -6809,7 +6855,7 @@ pub(crate) mod tests {
         assert_eq!(letters[0]["body"], "read me after a restart");
         drop(worker);
 
-        let saved = crate::delivery::ledger::recover(&path).unwrap();
+        let mut saved = crate::delivery::ledger::recover(&path).unwrap();
         let mut names: Vec<_> = saved
             .agents
             .iter()
@@ -6819,6 +6865,63 @@ pub(crate) mod tests {
         assert_eq!(names, ["reader", "writer"]);
         assert_eq!(saved.letters.len(), 1);
         assert_eq!(saved.letters[0].body, "read me after a restart");
+
+        // The ledger of an earlier version could already name the sender Hide.
+        let legacy = saved
+            .agents
+            .iter_mut()
+            .find(|agent| agent.pane == "sender")
+            .unwrap();
+        legacy.name = Some("Hide".into());
+        legacy.actor.name = "Hide".into();
+        let sender_id = legacy.id.clone();
+        {
+            let mut guard = runtime.lock().unwrap();
+            guard
+                .delivery_observations
+                .get_mut("sender")
+                .unwrap()
+                .actor
+                .name = "Hide".into();
+            crate::delivery::store::save(&path, &saved).unwrap();
+            guard.delivery_ledger = Ok(Arc::new(saved));
+        }
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        runtime.lock().unwrap().install_delivery_client(client);
+        let letter = run(
+            "sender",
+            Command::Send {
+                target: "reader".into(),
+                intent: "legacy-sender-letter".into(),
+                body: "mail from the earlier registration".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            },
+        )
+        .unwrap();
+        let inbox = run("recipient", Command::Inbox { bundle: true }).unwrap();
+        assert!(
+            inbox["letters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == letter["id"])
+        );
+        drop(worker);
+        let saved = crate::delivery::ledger::recover(&path).unwrap();
+        let letter = saved
+            .letters
+            .iter()
+            .find(|item| Some(item.id.as_str()) == letter["id"].as_str())
+            .unwrap();
+        assert_eq!(letter.from.as_deref(), Some(sender_id.as_str()));
+        assert_eq!(letter.sender.name, sender_id);
     }
 
     /// A registered device `id`, reached over SSH, with no helper consent.

@@ -47,6 +47,8 @@ mod birth_cwd;
 #[path = "tests/blocked_children.rs"]
 mod blocked_children;
 mod checkout_git;
+#[path = "tests/child_ends.rs"]
+mod child_ends;
 mod closed_registrations;
 #[path = "tests/control_order.rs"]
 mod control_order;
@@ -54,6 +56,7 @@ mod core_letters;
 mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
+mod desk_thread_projects;
 mod desk_views;
 #[path = "tests/detail.rs"]
 mod detail;
@@ -102,6 +105,7 @@ mod herdr_import;
 mod hide_ai_devices;
 #[path = "tests/home_retire.rs"]
 mod home_retire;
+mod html_views;
 #[path = "tests/human_turn.rs"]
 mod human_turn;
 #[path = "tests/inbound.rs"]
@@ -203,6 +207,7 @@ mod strays;
 mod suggestions;
 #[path = "tests/terminal.rs"]
 mod terminal;
+mod thread_look;
 #[path = "tests/tool_work.rs"]
 mod tool_work;
 #[path = "tests/tree_close.rs"]

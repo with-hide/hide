@@ -1,18 +1,15 @@
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
-import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon } from "lucide-react";
 import { BotFace } from "./bot-mark";
 import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
-import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 import { RowButton } from "./ui/row-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Hint } from "./ui/tooltip";
-import { StatusMark } from "./status-mark";
-import { HideBotFace } from "../AgentMark";
 
 
 /** A row a device in front cannot use: dimmed in its place, its reason in the hint by pointer or keyboard. It stays `aria-disabled` rather than `disabled`, whose button takes no pointer events and so could show none. */
@@ -100,7 +97,6 @@ export function DeviceTitle({ rail, title, deviceMenu }: { rail: boolean; title:
  */
 export function SidebarHeader({
   overview,
-  desk,
   missions,
   automations,
   start,
@@ -111,13 +107,6 @@ export function SidebarHeader({
   compact?: boolean;
   /** The Overview's row: no number, since the device rail, a project's chip and the 태스크 list's 내 차례 band carry the one 내 차례 count. */
   overview?: { selected: boolean; chord: string | null; onOpen: () => void };
-  /**
-   * Hide Bot's row (PRD hide-bot-threads D-01, D-16, B1, B10; desk-2-ui D-32), drawn only while Settings › Labs › Hide Bot has it on:
-   * the Hide face, the name and, while a thread holds a reply no window has read, one dot; a thread that asks goes to 내 차례 instead.
-   * While Hide Bot is in front the row is selected and marked `켜짐`, a ✕ shows on hover, and a press leaves for `leaveTo`, the tab
-   * in front before it.
-   */
-  desk?: { selected: boolean; unread: boolean; chord: string | null; leaveTo?: string | null; off?: readonly string[] | null; onOpen: () => void };
   /** The mission screen's row (B1): selected while the screen shows, with no number of its own. `off` is why the device in front cannot use a row, its lines (`directDevice.ts`). */
   missions?: { selected: boolean; chord: string | null; off?: readonly string[] | null; onOpen: () => void };
   /** The automation screen's row (PRD automations B1): selected while the screen shows, its count the runs not looked at. */
@@ -152,28 +141,11 @@ export function SidebarHeader({
       {overview ? (
         <Hint label={t("overview.title")} shortcut={overview.chord}>
           <button type="button" aria-current={overview.selected ? "page" : undefined} data-sidebar-overview="true" onClick={overview.onOpen}
-            className={`flex h-(--size-tab-strip) shrink-0 items-center gap-sm px-md text-body outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${desk || missions || automations ? "" : "border-b border-border"} ${overview.selected ? "bg-selected text-foreground" : "text-subtle-foreground hover:bg-accent"}`}>
+            className={`flex h-(--size-tab-strip) shrink-0 items-center gap-sm px-md text-body outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${missions || automations ? "" : "border-b border-border"} ${overview.selected ? "bg-selected text-foreground" : "text-subtle-foreground hover:bg-accent"}`}>
             <LayoutDashboardIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
             <span className="min-w-0 flex-1 truncate text-left">{t("overview.title")}</span>
             {overview.chord && !compact ? <Kbd className="sidebar-command-keycap">{overview.chord}</Kbd> : null}
           </button>
-        </Hint>
-      ) : null}
-      {desk ? (
-        <Hint
-          {...(desk.selected
-            ? { label: [t("desk.leave.hint"), desk.leaveTo ? t("desk.leave.to", { place: desk.leaveTo }) : null].filter(Boolean).join(" · ") }
-            : rowHint(desk.unread && !desk.off ? `${t("desk.name")} · ${t("desk.list.unread")}` : t("desk.name"), desk.off))}
-          shortcut={desk.chord}
-        >
-          <RowButton aria-current={desk.selected ? "page" : undefined} aria-label={desk.selected ? `${t("desk.name")} · ${t("desk.sidebar.on")} · ${t("desk.leave")}` : undefined} data-sidebar-desk="true" data-desk-sidebar-row="true" data-desk-sidebar-on={desk.selected ? "true" : undefined} aria-disabled={desk.off ? true : undefined} onClick={desk.off ? undefined : desk.onOpen}
-            className={cn(OFF_ROW, "group/desk h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", desk.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-            <HideBotFace />
-            <span className="min-w-0 flex-1 truncate text-left">{t("desk.name")}</span>
-            {desk.unread && !desk.off ? <StatusMark mark="unread" className="text-agent-working" data-desk-sidebar-unread="true" /> : null}
-            {desk.selected ? <Badge variant="success" data-desk-sidebar-on-mark="true">{t("desk.sidebar.on")}</Badge> : null}
-            {desk.selected ? <XIcon aria-hidden="true" className="hidden size-(--size-icon-sm) shrink-0 text-muted-foreground group-hover/desk:block group-focus-visible/desk:block" data-desk-sidebar-leave="true" /> : null}
-          </RowButton>
         </Hint>
       ) : null}
       {missions ? (

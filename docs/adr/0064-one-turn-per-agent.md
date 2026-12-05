@@ -29,6 +29,10 @@ The module makes the turn in two steps, both its own:
 1. In the pass that lays the hook facts (`Runtime::lay_hook_facts`, the local path and a device's `observe_device_session` alike), after the labels, it makes each agent's own turn from its three materials and the turn it kept for that pane, and lays it on the agent (`SessionAgentPayload::turn`).
 2. Where the rows have their lineage (`agent_state::tally`), it adds the turns of the agent's working descendants to the turn's phase and its work left, so waiting on children is the descendants' turns, read once.
 
+Both steps read the same background work fact (`background_pending`) from the hook's task list and the session read.
+The first step uses it to settle a stopped turn when a screen rule infers a block, and the second uses it to keep the row waiting on its work.
+A visible blocker, an explicit program block, a hook wait or a native question or approval still holds.
+
 ### The turn's shape
 
 ```rust
@@ -100,7 +104,10 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - A turn the core did not see begin has no start of the core's, and its start is the session's own request: one running when this core, or a device's next engine after its link ended, first shows the pane; one a new agent or session in the pane brought; one first seen asking or unreadable right after rest, since it may have begun and asked within one pass.
 - A turn ends at `Resting`, and so does an engine turn end whose session is not read yet, which the row still shows working (#902), so a prompt that lands first starts its own turn.
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
-- The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn takes the session's request as its start.
+- The core keeps the turns of panes the last pass listed.
+  A delegated session's registration saves its turn number and the evidence used to continue it after a restart, so the end reported to its parent keeps the same identity as the session read catches up.
+  The request confirmed for the saved turn lets the first fresh read recognize a newer turn even if it finished before the pane was observed.
+  Other turns are rebuilt on the first read after restart.
 - The turn keeps three times, and each reader reads one:
   - The start (`started_at_unix_ms`, at rest `rested_start_unix_ms`), the one clock every screen shows (`agent_turn::row_time`): the running turn's start the core saw; at rest the session's request that began the last turn, else, while no read made after the core saw it begin has landed, the start the core saw, so a row that rests before its read lands never shows the turn before's request; a turn the core did not see begin, the session's request.
     The phone's header and list rows read the same two fields of the turn.

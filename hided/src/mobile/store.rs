@@ -1,6 +1,6 @@
-//! What Mobile keeps on disk: `mobile.json` (the switch, the push mode, the
-//! serve entry hide added, and the VAPID key) and `phones.json` (each paired
-//! phone). Both are owner-only and written whole through a temporary file and
+//! What Mobile keeps on disk: `mobile.json` (the push mode, the serve entry
+//! hide added, the relay keys and the VAPID key) and `phones.json` (each
+//! paired phone). Both are owner-only and written whole through a temporary file and
 //! a rename, so a crash leaves the old file or the new one, never a torn one.
 //!
 //! Credentials belong to a transport scope; only their hashes are stored.
@@ -40,23 +40,36 @@ impl PushMode {
 }
 
 /// The one `tailscale serve` entry hide added: the HTTPS handler at `/` on
-/// port 443 of this Mac's tailnet name, proxying to the daemon's port.
+/// port `https_port` of this machine's tailnet name, proxying to the
+/// daemon's `port` (the direct door, `direct::DIRECT_PORT`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ServeRecord {
     pub dns_name: String,
+    /// The HTTPS port of the tailnet name the entry serves. A record written
+    /// before the direct road names none: that was the `/m/` page's entry on
+    /// 443, which the next pass removes.
+    #[serde(default = "legacy_https_port")]
+    pub https_port: u16,
     pub port: u16,
     pub added_at: u64,
 }
 
+fn legacy_https_port() -> u16 {
+    443
+}
+
+/// An older build also kept the connection method and the last tailnet name
+/// here; this one reads past them, since phones connect whenever one is
+/// paired and the road is chosen per connection (mission-127).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MobileSettings {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub method: Option<Method>,
-    /// The last verified direct scope, retained after removing our Serve entry.
-    #[serde(default)]
-    pub last_tailnet: Option<String>,
+    /// An older build's phone switch: `false` says the operator had turned
+    /// phone access off, so the phones it kept end at the next start
+    /// (`Mobile::start`). Only that `false` is written back, and only until
+    /// the list without those phones is on disk, so no write of the settings
+    /// before then can let them in again.
+    #[serde(default, skip_serializing_if = "not_off")]
+    pub enabled: Option<bool>,
     #[serde(default)]
     pub relay_keys: Option<RelayKeys>,
     #[serde(default)]
@@ -68,25 +81,8 @@ pub struct MobileSettings {
     pub vapid_pkcs8: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Method {
-    #[default]
-    Relay,
-    Tailscale,
-}
-
-impl MobileSettings {
-    /// Keep an existing direct setup on upgrade; only a new setup defaults to relay.
-    pub fn method(&self) -> Method {
-        self.method.unwrap_or_else(|| {
-            if self.serve.is_some() || self.last_tailnet.is_some() {
-                Method::Tailscale
-            } else {
-                Method::Relay
-            }
-        })
-    }
+fn not_off(enabled: &Option<bool>) -> bool {
+    *enabled != Some(false)
 }
 
 /// Different key types, persisted only through the private settings writer.
@@ -169,16 +165,15 @@ impl std::fmt::Debug for FcmRegistration {
     }
 }
 
-/// The core address a phone was paired at: the tailnet name of the exposure
-/// whose code it scanned (PRD core-host-node-move B17, amendment 12). A phone
-/// keeps its credential in its home-screen app, which belongs to that address,
-/// so after the core moves to another machine it pairs again there, and its
-/// record here waits for a move back.
+/// How a phone paired. Every phone pairs with the relay's QR now and is
+/// `Relay`; the other two are phones an older build paired through the
+/// Tailscale page at `/m/` (with or without the tailnet name it was paired
+/// at), which can no longer connect: they are listed for the operator to
+/// scan the QR again, count toward no limit, and leave by the seven-day rule
+/// or a removal (mission-127).
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PhoneOrigin {
-    /// Paired before phones kept their address; the first load with an
-    /// exposure on record, or the first exposure, gives it that one.
     #[default]
     Unrecorded,
     Paired(String),
@@ -214,6 +209,42 @@ pub struct PhoneRecord {
     pub fcm: Option<FcmRegistration>,
     #[serde(default)]
     pub origin: PhoneOrigin,
+    /// Its app opens a notice of a line of 내 차례 that is no agent's (a
+    /// Hide Bot, mission or automation line, PRD Hide Bot 2 B37), as its
+    /// last registration said. An older app opened such a notice as an
+    /// agent's, so it is sent none. An older build reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens_own: bool,
+    /// Its app opens 내 차례 from a notice that stands for several lines at
+    /// once (`kind: list`, mission-126), as its last registration said. An
+    /// older app is sent the batch's first line instead. An older build
+    /// reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens_list: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_notice_state: bool,
+}
+
+impl PhoneRecord {
+    /// What its app opens of a notice, as its last registration said.
+    pub fn opens(&self) -> Opens {
+        Opens {
+            own: self.opens_own,
+            list: self.opens_list,
+            notice_state: self.reads_notice_state,
+        }
+    }
+}
+
+/// What a phone's app opens of a notice beyond an agent's line, as its
+/// registration says (`opens`): a line no agent row carries (`own`), and a
+/// batch that opens 내 차례 (`list`). A newer app says so before it is sent
+/// anything new; an older one says nothing and is sent what it opens.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Opens {
+    pub own: bool,
+    pub list: bool,
+    pub notice_state: bool,
 }
 
 impl PhoneRecord {
@@ -273,9 +304,25 @@ pub fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Store files a test makes unwritable on its own thread, on every
+    /// system alike: a permission cannot refuse one file's atomic
+    /// replacement on Unix, and an account may write past permissions.
+    pub(super) static REFUSED: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Writes a store file owner-only: a temporary file in the same folder, then
 /// a rename over the old one.
 pub fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSED.with(|refused| refused.borrow().iter().any(|refused| refused == path)) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refused by the test",
+        ));
+    }
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("store path has no parent"))?;
@@ -325,7 +372,10 @@ mod tests {
                 push: None,
                 apns: None,
                 fcm: None,
-                origin: PhoneOrigin::Paired("mac.tailnet.ts.net".into()),
+                origin: PhoneOrigin::Relay,
+                opens_own: true,
+                opens_list: false,
+                reads_notice_state: false,
             }],
         };
         write(&path, &file).unwrap();
@@ -357,10 +407,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = settings_path(dir.path());
         let missing: MobileSettings = read(&path);
-        assert!(!missing.enabled);
+        assert!(missing.serve.is_none());
         fs::write(&path, b"{not json").unwrap();
         let damaged: MobileSettings = read(&path);
-        assert!(!damaged.enabled);
+        assert!(damaged.serve.is_none());
         assert_eq!(damaged.push_mode, PushMode::AppClosed);
+    }
+
+    /// An older build's file keeps its keys and push mode, reads past the
+    /// switch, method and tailnet it kept, and its `/m/` serve entry reads as
+    /// one on 443, which the next pass removes.
+    #[test]
+    fn an_older_settings_file_keeps_its_keys_and_names_its_entry_on_443() {
+        let older = r#"{"enabled":true,"method":"tailscale","last_tailnet":"mac.tailnet.ts.net",
+            "push_mode":"always","serve":{"dns_name":"mac.tailnet.ts.net","port":4000,"added_at":9},
+            "vapid_pkcs8":"abc"}"#;
+        let settings: MobileSettings = serde_json::from_str(older).unwrap();
+        assert_eq!(settings.push_mode, PushMode::Always);
+        assert_eq!(settings.vapid_pkcs8.as_deref(), Some("abc"));
+        let serve = settings.serve.unwrap();
+        assert_eq!((serve.https_port, serve.port), (443, 4000));
     }
 }

@@ -882,6 +882,8 @@ impl Runtime {
         if linked != self.linked_node(device_id).is_ok() {
             self.refresh_background_ai();
         }
+        // So does the ledger's reading of a device with no Hide of its own.
+        self.feed_usage_sources();
     }
 
     /// What the device's helper link waits for while it is away: an attempt
@@ -1049,7 +1051,7 @@ impl Runtime {
                     device_id,
                     node.hello.machine_identity.clone().into_result(),
                 );
-                let platform = format!("{} {}", node.hello.os, node.hello.arch);
+                let platform = hide_platform::host::system_of(&node.hello.os, &node.hello.arch);
                 self.device_connect_platform(device_id, &node.hello.os, &node.hello.arch);
                 let mut bound_now = false;
                 let mut helper_path = None;
@@ -1462,6 +1464,7 @@ impl Runtime {
             },
         );
         self.device_hosts.remove(device_id);
+        self.feed_usage_sources();
         self.device_host_retries.remove(device_id);
         self.device_wake_pending.remove(device_id);
         // A row on this device no longer waits for its helper's answer.
@@ -1773,6 +1776,11 @@ impl Runtime {
         };
         snapshot.state = state.to_owned();
         snapshot.message = message;
+        // A paired machine's system is known from its hello before its node
+        // answers, and while it is away.
+        if snapshot.platform.is_none() {
+            snapshot.platform = self.peer_system(device_id);
+        }
         snapshot
     }
 

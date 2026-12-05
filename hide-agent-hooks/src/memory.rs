@@ -142,7 +142,13 @@ pub fn hook_output(
     let context = match event {
         HookEvent::SessionStart => Some(match memory {
             Some(memory) => memory.session_start(workspace),
-            None => crate::runtime::session_start_context(None, None, None, workspace),
+            None => crate::runtime::session_start_context(
+                crate::runtime::Caller::current(),
+                None,
+                None,
+                None,
+                workspace,
+            ),
         }),
         _ => memory.and_then(MemoryContext::joined),
     };
@@ -252,6 +258,7 @@ impl MemoryContext {
     /// ([`crate::runtime::session_start_context`]).
     pub fn session_start(&self, workspace: Option<&str>) -> String {
         crate::runtime::session_start_context(
+            crate::runtime::Caller::current(),
             self.global.as_deref(),
             self.context.as_deref(),
             self.sessions.as_deref(),
@@ -396,6 +403,15 @@ pub fn prompt_memory_until(
 /// what its start missed.
 pub fn keep_start_owed(home: &Path, pane: &str, who: Reporter<'_>, owed: Option<StartOwed>) {
     if counters::owe_start(home, pane, who, owed).is_err() {
+        delivery::diagnose(home, "memory_owed_record");
+    }
+    // A seat's record is its own; writing it also drops those of seats whose
+    // process ended, so the records stay as many as the seats that run.
+    if let Some(references) = crate::pane::seat_reference()
+        .as_deref()
+        .and_then(Path::parent)
+        && counters::forget_ended_seats(home, references).is_err()
+    {
         delivery::diagnose(home, "memory_owed_record");
     }
 }

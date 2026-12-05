@@ -1,16 +1,15 @@
-// Settings › Devices' phone group (PRD mobile-companion B1-B7, B10, B14,
-// B15, B29, B39; settings-cleanup B57-B59; operator review 2026-11-23): a
-// phone is one more device. The group's head carries 폰에서 Hide 열기, each
-// paired phone is one row as a computer is (its name, one state, ⋯ with
-// 이름 바꾸기, 연결 정보 and 연결 해제), 폰 연결 방식 folds the relay's state
-// and the advanced Tailscale choice into one row, and a way that is down or
-// refused says why in one line over the rows, only then. A phone pairs only
-// from Add device, which opens the QR window here. A paired machine's view
-// of this one draws the same group (PRD device-connect-iroh D-70, D-76).
-// Every value is the daemon's `mobile` frame; every control sends one
-// `mobile_*` event.
+// Settings › Devices' phone group (PRD mobile-companion B10, B14, B15, B29,
+// B39; settings-cleanup B58-B59; operator review 2026-11-23; mission-127): a
+// phone is one more device. Each paired phone is one row as a computer is
+// (its name, one state, ⋯ with 이름 바꾸기, 연결 정보 and 연결 해제), a phone
+// paired the old Tailscale way says to scan the QR again with one button
+// that opens it, and a relay that is down or refused says why in one line
+// over the rows, only then. A phone pairs only from Add device, which opens
+// the QR window here. A paired machine's view of this one draws the same
+// group (PRD device-connect-iroh D-70, D-76). Every value is the daemon's
+// `mobile` frame; every control sends one `mobile_*` event.
 
-import { AlertTriangleIcon, ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, MoreHorizontalIcon } from "lucide-react";
+import { MoreHorizontalIcon, SmartphoneIcon } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "../actions";
@@ -18,28 +17,25 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from "../components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
-import { RowButton } from "../components/ui/row-button";
-import { Switch } from "../components/ui/switch";
-import { Disclosure, Group, Note, Row, Status, Value } from "../components/settings-rows";
+import { Group, Note, Row, Status, Value } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { APP_STORE_URL, checklistView, codeCountdown, exposureLine, lastSeen, phoneLine, phoneProblem, type FailedStep, type MobileState, type PhoneRow } from "../mobileSettings";
-import { coreMachineName } from "../screenMachine";
+import { APP_STORE_URL, PLAY_STORE_URL, codeCountdown, lastSeen, phoneProblem, phoneRoad, type MobileState, type PhoneRow } from "../mobileSettings";
 import { useShellStore } from "../store";
 import { RenameDevice } from "./RenameDevice";
+import { DeviceListRow } from "./DeviceListRow";
+import { phoneRowLine } from "./rowLines";
 
 /**
  * The phone group, the same on this machine's own window and on a paired
- * machine's view of it, either of which turns phones on, chooses their way,
- * pairs, renames and removes one (D-70, D-76). `pairing`: the QR window is
- * open, which the Devices tab opens from Add device.
+ * machine's view of it, either of which pairs, renames and removes a phone
+ * (D-70, D-76). `pairing`: the QR window is open, which the Devices tab opens
+ * from Add device and a phone's 다시 찍기 row asks for with `onPair`.
  */
-export function PhoneGroup({ actions, pairing, onPairingClose }: { actions: Actions; pairing: boolean; onPairingClose: () => void }) {
+export function PhoneGroup({ actions, pairing, onPair, onPairingClose }: { actions: Actions; pairing: boolean; onPair: () => void; onPairingClose: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const mobile = useShellStore((s) => s.mobile);
-  const machine = useShellStore((s) => coreMachineName(s.rest?.navigator?.devices, t));
-  const [method, setMethod] = useState(false);
   const [details, setDetails] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -50,7 +46,7 @@ export function PhoneGroup({ actions, pairing, onPairingClose }: { actions: Acti
       </Group>
     );
   }
-  const problem = phoneProblem(mobile, machine, t);
+  const problem = phoneProblem(mobile, t);
   const phone = (id: string | null) => (id === null ? null : (mobile.phones.find((row) => row.id === id) ?? null));
   const renamed = phone(renaming);
   const shown = phone(details);
@@ -61,17 +57,11 @@ export function PhoneGroup({ actions, pairing, onPairingClose }: { actions: Acti
         title={t("mobileSetup.group")}
         data-device-section="phones"
         data-mobile-tab="true"
-        data-mobile-exposure={mobile.exposure}
         data-mobile-phones={String(mobile.phones.length)}
-        action={
-          <label className="flex items-center gap-sm text-body text-subtle-foreground">
-            {t("mobileSetup.enable")}
-            <Switch checked={mobile.enabled} onCheckedChange={(next) => actions.setMobileEnabled(next)} aria-label={t("mobileSetup.enable")} data-mobile-switch="true" />
-          </label>
-        }
+        empty={mobile.phones.length === 0 ? <NoPhone onPair={onPair} /> : undefined}
       >
         {problem ? (
-          <Row data-mobile-problem={mobile.method} label={<Note tone="warn">{problem.text}</Note>}>
+          <Row data-mobile-problem={mobile.relay.state} label={<Note tone="warn">{problem.text}</Note>}>
             {problem.action === "update" ? (
               <Button variant="secondary" size="sm" onClick={() => actions.openSettings("about")}>{t("mobileSetup.relay.update")}</Button>
             ) : problem.action === "retry" ? (
@@ -80,16 +70,9 @@ export function PhoneGroup({ actions, pairing, onPairingClose }: { actions: Acti
           </Row>
         ) : null}
         {mobile.phones.map((row) => (
-          <PhoneRowView key={row.id} phone={row} now={mobile.now_ms} language={language} onRename={setRenaming} onDetails={setDetails} onRevoke={setRevoking} />
+          <PhoneRowView key={row.id} phone={row} now={mobile.now_ms} language={language} onPair={onPair} onRename={setRenaming} onDetails={setDetails} onRevoke={setRevoking} />
         ))}
-        {mobile.phones.length === 0 ? <Row data-mobile-empty="true" label={<Note>{t("mobileSetup.empty")}</Note>} /> : null}
-        <RowButton className="gap-md px-md py-sm text-subhead" onClick={() => setMethod(true)} data-mobile-method-open={mobile.method}>
-          <span className="min-w-0 flex-1 text-foreground">{t("mobileSetup.method")}</span>
-          <span className="min-w-0 truncate text-body text-muted-foreground">{t(mobile.method === "relay" ? "mobileSetup.methodRelay" : "mobileSetup.methodTailscale")}</span>
-          <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
-        </RowButton>
       </Group>
-      {method ? <MethodDialog state={mobile} actions={actions} onClose={() => setMethod(false)} /> : null}
       {pairing ? <PairDialog state={mobile} actions={actions} onClose={onPairingClose} /> : null}
       {shown ? <PhoneDetails phone={shown} state={mobile} language={language} onClose={() => setDetails(null)} /> : null}
       {renamed ? (
@@ -123,64 +106,85 @@ export function PhoneGroup({ actions, pairing, onPairingClose }: { actions: Acti
 }
 
 /**
- * One phone, drawn as a computer's row is: its name, what the operator
- * would read about it (when it was last seen while away, its notifications,
- * the days until the seven-day revoke), one state, and ⋯. The pairing
- * record carries no system of its own, so none is shown (design 10).
+ * One phone, drawn as every device is (`DeviceListRow`, mission-127): what
+ * the operator would read about it (when it was last seen while away, its
+ * notifications, the days until the seven-day revoke), its state, and ⋯.
+ * The pairing record carries no system of its own, so none is shown
+ * (design 10). A phone paired the old Tailscale way says instead, as a
+ * warning, that it needs the QR scanned again, with the one button that
+ * opens it.
  */
-function PhoneRowView({ phone, now, language, onRename, onDetails, onRevoke }: { phone: PhoneRow; now: number; language: ReturnType<typeof requireInterfaceLanguage>; onRename: (id: string) => void; onDetails: (id: string) => void; onRevoke: (id: string) => void }) {
+function PhoneRowView({ phone, now, language, onPair, onRename, onDetails, onRevoke }: { phone: PhoneRow; now: number; language: ReturnType<typeof requireInterfaceLanguage>; onPair: () => void; onRename: (id: string) => void; onDetails: (id: string) => void; onRevoke: (id: string) => void }) {
   const { t } = useInterfaceTranslation();
   // The daemon's clock decides "just now" and the revoke date; this only adds the time since its frame.
-  const line = phoneLine(phone, now + useSinceFrame(phone, 30_000, true), t, language);
+  const say = phoneRowLine(phone, now + useSinceFrame(phone, 30_000, true), t, language);
   return (
-    <Row
+    <DeviceListRow
       data-mobile-phone-row={phone.id}
-      label={
-        <span className="flex min-w-0 flex-col" data-mobile-phone={phone.id}>
-          <span className="break-words font-semibold">{phone.name}</span>
-          {line ? <span className="break-words text-caption text-muted-foreground" data-mobile-phone-line={phone.id}>{line}</span> : null}
-        </span>
+      data-mobile-phone={phone.id}
+      data-mobile-phone-state={`${phone.id}:${phone.rescan ? "rescan" : phone.connected ? "connected" : "away"}`}
+      icon={SmartphoneIcon}
+      name={phone.name}
+      say={say}
+      action={phone.rescan ? <Button variant="secondary" size="sm" onClick={onPair} data-mobile-rescan-qr={phone.id}>{t("mobileSetup.showQr")}</Button> : undefined}
+      menu={
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={t("mobileSetup.moreAria", { name: phone.name })} data-mobile-phone-menu={phone.id}>
+              <MoreHorizontalIcon aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" data-mobile-phone-menu-content={phone.id}>
+            <DropdownMenuItem onSelect={() => onRename(phone.id)} data-mobile-rename={phone.id}>{t("devices.renameMenu")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onDetails(phone.id)} data-mobile-details={phone.id}>{t("devices.detailsMenu")}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => onRevoke(phone.id)} data-mobile-revoke-menu={phone.id}>{t("mobileSetup.revokeMenu")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       }
-    >
-      <Status tone={phone.connected ? "live" : "muted"} data-mobile-phone-state={`${phone.id}:${phone.connected ? "connected" : "away"}`}>
-        {t(phone.connected ? "devices.line.ready" : "devices.state.unavailable")}
-      </Status>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={t("mobileSetup.moreAria", { name: phone.name })} data-mobile-phone-menu={phone.id}>
-            <MoreHorizontalIcon aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" data-mobile-phone-menu-content={phone.id}>
-          <DropdownMenuItem onSelect={() => onRename(phone.id)} data-mobile-rename={phone.id}>{t("devices.renameMenu")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => onDetails(phone.id)} data-mobile-details={phone.id}>{t("devices.detailsMenu")}</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onSelect={() => onRevoke(phone.id)} data-mobile-revoke-menu={phone.id}>{t("mobileSetup.revokeMenu")}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </Row>
+    />
   );
 }
 
-/** ⋯ › 연결 정보: what the row leaves out, each from the pairing record or the frame. */
+/** No phone yet: one dashed row that says so, whose 폰 연결 › opens the QR window at once (Doop ②). */
+function NoPhone({ onPair }: { onPair: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="flex items-center justify-between gap-md rounded-md border border-dashed border-border px-md py-md" data-mobile-empty="true">
+      <span className="break-keep text-body text-muted-foreground">{t("mobileSetup.empty")}</span>
+      <Button variant="text" size="inline" className="shrink-0 text-body" onClick={onPair} data-mobile-empty-pair="true">{t("mobileSetup.emptyPair")} ›</Button>
+    </div>
+  );
+}
+
+/**
+ * ⋯ › 연결 정보 (Doop ⑦): the road a connected phone came by, when it was
+ * last seen, its notifications and, once the operator renamed it, the name
+ * it paired with. The note under them says who can read what passes; on the
+ * relay, or while no road is known, it adds that the same Tailscale would
+ * connect the two without the relay.
+ */
 function PhoneDetails({ phone, state, language, onClose }: { phone: PhoneRow; state: MobileState; language: ReturnType<typeof requireInterfaceLanguage>; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const notifications = phone.notifications === "on" ? t("mobileSetup.notificationsOn") : phone.notifications === "off" ? t("mobileSetup.notificationsOff") : t("mobileSetup.details.unasked");
+  const road = phoneRoad(phone, t);
+  const direct = phone.connected && phone.road === "direct";
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent data-mobile-details-dialog={phone.id}>
+      <DialogContent showCloseButton initialFocus="container" data-mobile-details-dialog={phone.id}>
         <DialogHeader>
           <DialogTitle>{t("mobileSetup.details.title", { name: phone.name })}</DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-md">
           <div className="divide-y divide-border rounded-md border border-border bg-card">
-            {/* Shown only once the operator renamed it, beside the name it paired with. */}
-            {phone.own_name ? <Row label={t("mobileSetup.details.ownName")}><Value mono={false} data-mobile-own-name={phone.id}>{phone.own_name}</Value></Row> : null}
-            <Row label={t("mobileSetup.details.method")}><Value mono={false}>{t(state.method === "relay" ? "mobileSetup.methodRelay" : "mobileSetup.methodTailscale")}</Value></Row>
+            {/* The road its session came by, only while it is connected (mission-127). */}
+            {road ? <Row label={t("mobileSetup.details.road")}><Value mono={false} data-mobile-road={phone.road ?? ""}>{road}</Value></Row> : null}
             <Row label={t("mobileSetup.details.seen")}><Value mono={false}>{lastSeen(phone.last_seen_ms, state.now_ms, phone.connected, t, language)}</Value></Row>
             <Row label={t("mobileSetup.details.notifications")}><Value mono={false}>{notifications}</Value></Row>
+            {/* Shown only once the operator renamed it, beside the name it paired with. */}
+            {phone.own_name ? <Row label={t("mobileSetup.details.ownName")}><Value mono={false} data-mobile-own-name={phone.id}>{phone.own_name}</Value></Row> : null}
           </div>
-          {state.method === "relay" ? <Note>{t("mobileSetup.relay.encrypted")}</Note> : null}
+          <Note data-mobile-details-note={direct ? "direct" : "relay"}>{t(direct ? "mobileSetup.relay.encrypted" : "mobileSetup.details.noteRelay")}</Note>
         </DialogBody>
       </DialogContent>
     </Dialog>
@@ -188,65 +192,27 @@ function PhoneDetails({ phone, state, language, onClose }: { phone: PhoneRow; st
 }
 
 /**
- * 폰 연결 방식: the relay's state with its retry or update, and under 고급
- * the direct Tailscale way with the checks it needs. Pairing is not here:
- * Add device › 폰 is the one way to pair (operator review 2026-11-23).
- */
-function MethodDialog({ state, actions, onClose }: { state: MobileState; actions: Actions; onClose: () => void }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent showCloseButton data-mobile-method-dialog={state.method}>
-        <DialogHeader>
-          <DialogTitle>{t("mobileSetup.method")}</DialogTitle>
-        </DialogHeader>
-        <DialogBody>
-          <div className="divide-y divide-border rounded-md border border-border bg-card">
-            {state.method === "relay" && (state.enabled || state.exposure === "failed") ? <RelayConnection state={state} actions={actions} />
-              : <Row label={t(state.method === "relay" ? "mobileSetup.methodRelay" : "mobileSetup.methodTailscale")} detail={state.method === "relay" ? <span className="text-body text-muted-foreground">{t("mobileSetup.relay.encrypted")}</span> : undefined} />}
-            <Disclosure title={t("mobileSetup.relay.advanced")} data-mobile-advanced="true">
-              <Row label={t("mobileSetup.relay.tailscale")}>
-                <Switch checked={state.method === "tailscale"} aria-label={t("mobileSetup.relay.tailscale")} onCheckedChange={(direct) => actions.setMobileMethod(direct ? "tailscale" : "relay")} />
-              </Row>
-              {state.method === "tailscale" && state.enabled ? <Checks state={state} /> : null}
-              {state.method === "tailscale" ? <ExposureLine state={state} /> : null}
-            </Disclosure>
-          </div>
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/**
- * The QR window, which Add device › 폰 opens: it turns 폰에서 Hide 열기 on
- * when it is off, makes one five-minute code once the way is ready, and
- * shows the QR, where it opens and its countdown. An expired code offers a
- * fresh one; a phone that pairs closes the window, and closing it ends the
- * code (PRD settings-cleanup B58).
+ * The QR window, which Add device › 폰, the dashed no-phone row and a
+ * phone's 다시 찍기 row open (Doop ④): it asks for one five-minute code as it
+ * opens, which brings the relay up for it, shows the relay's state until the
+ * code comes, then the one QR every phone pairs with, how to scan it with the
+ * Hide app (from the App Store or Google Play) or, without the app, with the
+ * camera, and its countdown. An expired code offers a fresh one; a phone that
+ * pairs closes the window, and closing it ends the code (PRD
+ * settings-cleanup B58).
  */
 function PairDialog({ state, actions, onClose }: { state: MobileState; actions: Actions; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
-  const asked = useRef(false);
   const phones = useRef(state.phones.length);
-  const ready = state.exposure === "exposed";
-  // As the window opens it turns phone access on when it is off, and as it
-  // closes it takes the code it showed with it; a window mounted again (React
-  // runs a mount twice in development) asks for a code again.
-  const opened = useRef({ enabled: state.enabled, actions });
+  // As the window opens it asks for a code, and as it closes it takes the
+  // code it showed with it; a window mounted again (React runs a mount twice
+  // in development) asks again.
+  const opened = useRef(actions);
   useEffect(() => {
-    const { enabled, actions: atOpen } = opened.current;
-    if (!enabled) atOpen.setMobileEnabled(true);
-    return () => {
-      asked.current = false;
-      atOpen.hideMobileCode();
-    };
+    const atOpen = opened.current;
+    atOpen.showMobileCode();
+    return () => atOpen.hideMobileCode();
   }, []);
-  useEffect(() => {
-    if (!ready || asked.current) return;
-    asked.current = true;
-    actions.showMobileCode();
-  }, [actions, ready]);
   // The code was spent: the phone it paired is in the list behind the window.
   useEffect(() => {
     if (state.phones.length > phones.current) onClose();
@@ -254,46 +220,40 @@ function PairDialog({ state, actions, onClose }: { state: MobileState; actions: 
   }, [state.phones.length, onClose]);
   const since = useSinceFrame(state, 1000, state.code_expires_at_ms !== null);
   const countdown = codeCountdown(state.code_expires_at_ms, state.now_ms, since);
-  const expired = state.qr !== null && countdown === null;
+  // A code this window showed and lost (it ran out, which also ends the
+  // relay's reason to run for it) offers a fresh one; before the first code
+  // the relay's state shows.
+  const shown = useRef(false);
+  if (state.qr) shown.current = true;
+  const expired = shown.current && (state.qr === null || countdown === null);
+  const ready = state.qr !== null && !expired;
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent showCloseButton data-mobile-pair-dialog={state.method}>
+      <DialogContent showCloseButton className="w-(--size-dialog-wide)" data-mobile-pair-dialog="true">
         <DialogHeader>
           <DialogTitle>{t("mobileSetup.pair")}</DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-md">
-          {!ready ? (
+          {!ready && !expired ? (
             <div className="divide-y divide-border rounded-md border border-border bg-card">
-              {state.method === "relay" ? <RelayConnection state={state} actions={actions} /> : <><Checks state={state} /><ExposureLine state={state} /></>}
+              <RelayConnection state={state} actions={actions} />
             </div>
           ) : null}
-          {ready && state.qr && !expired ? (
+          {ready && state.qr ? (
             <div className="flex flex-wrap items-center gap-xl" data-mobile-pairing="ready">
               <QrCode text={state.qr} />
               <div className="flex min-w-0 flex-1 flex-col gap-sm">
-                <span className="text-headline font-semibold text-foreground">{t("mobileSetup.scan")}</span>
-                {state.method === "relay" ? (
-                  <>
-                    <span className="text-subhead text-muted-foreground" data-mobile-scan="iphone">
-                      {t("mobileSetup.scanIphone")}{" "}
-                      <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-xs text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring" data-mobile-app-store="true">
-                        {t("mobileSetup.appStore")}
-                        <ExternalLinkIcon aria-hidden="true" className="size-(--size-icon)" />
-                      </a>
-                    </span>
-                    <span className="text-subhead text-muted-foreground" data-mobile-scan="other">{t("mobileSetup.scanOther")}</span>
-                  </>
-                ) : (
-                  <span className="text-subhead text-muted-foreground">{t("mobileSetup.pairDescription")}</span>
-                )}
-                <span className="break-all font-mono text-subhead text-subtle-foreground" data-mobile-url={state.url ?? ""}>{state.url}</span>
-                <span className="font-mono text-subhead text-muted-foreground" data-mobile-countdown={countdown ?? "expired"}>
+                <span className="text-title font-semibold text-foreground">{t("mobileSetup.scan")}</span>
+                <span className="break-keep text-subhead text-subtle-foreground" data-mobile-scan="app">{t("mobileSetup.scanApp")}</span>
+                <StoreBadges />
+                <span className="break-keep text-body text-muted-foreground" data-mobile-scan="camera">{t("mobileSetup.scanCamera")}</span>
+                <span className="text-body text-muted-foreground tabular-nums" data-mobile-countdown={countdown ?? "expired"}>
                   {countdown ? t("mobileSetup.codeExpires", { time: countdown }) : t("mobileSetup.codeExpired")}
                 </span>
               </div>
             </div>
           ) : null}
-          {ready && expired ? (
+          {expired ? (
             <Row data-mobile-pairing="expired" label={<Note>{t("mobileSetup.codeExpired")}</Note>}>
               <Button variant="secondary" size="sm" onClick={() => actions.showMobileCode()} data-mobile-show-code="true">{t("mobileSetup.showQr")}</Button>
             </Row>
@@ -304,12 +264,44 @@ function PairDialog({ state, actions, onClose }: { state: MobileState; actions: 
   );
 }
 
+/** Where to get the Hide app: each store's page, an outlined link with its mark. */
+function StoreBadges() {
+  const { t } = useInterfaceTranslation();
+  return (
+    <span className="flex flex-wrap gap-sm" data-mobile-stores="true">
+      <Button asChild variant="outline">
+        <a href={APP_STORE_URL} target="_blank" rel="noopener noreferrer" data-mobile-app-store="true">
+          <StoreMark d={APPLE_MARK} />
+          {t("mobileSetup.appStore")}
+        </a>
+      </Button>
+      <Button asChild variant="outline">
+        <a href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" data-mobile-play-store="true">
+          <StoreMark d={PLAY_MARK} />
+          {t("mobileSetup.googlePlay")}
+        </a>
+      </Button>
+    </span>
+  );
+}
+
+// The two stores' marks, one path each on a 24-unit box (Material's apple and Simple Icons' Google Play).
+const APPLE_MARK = "M17.05 20.28c-.98.95-2.05.8-3.08.35c-1.09-.46-2.09-.48-3.24 0c-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8c1.18-.24 2.31-.93 3.57-.84c1.51.12 2.65.72 3.4 1.8c-3.12 1.87-2.38 5.98.48 7.13c-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25c.29 2.58-2.34 4.5-3.74 4.25";
+const PLAY_MARK = "m22.018 13.298l-3.919 2.218l-3.515-3.493l3.543-3.521l3.891 2.202a1.49 1.49 0 0 1 0 2.594M1.337.924a1.5 1.5 0 0 0-.112.568v21.017c0 .217.045.419.124.6l11.155-11.087zm12.207 10.065l3.258-3.238L3.45.195a1.47 1.47 0 0 0-.946-.179zm0 2.067l-11 10.933c.298.036.612-.016.906-.183l13.324-7.54z";
+
+function StoreMark({ d }: { d: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="size-(--size-icon)">
+      <path d={d} fill="currentColor" />
+    </svg>
+  );
+}
+
 /** The relay's one row, including refusals. It never opens an alert. */
 function RelayConnection({ state, actions }: { state: MobileState; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const machine = useShellStore((s) => coreMachineName(s.rest?.navigator?.devices, t));
   const status = state.relay.state;
-  const problem = phoneProblem(state, machine, t);
+  const problem = phoneProblem(state, t);
   const text = problem ? problem.text : status === "connected" ? t("mobileSetup.relay.connected") : t("mobileSetup.relay.connecting");
   return (
     <Row data-mobile-connection={status} label={<Status tone={problem ? "warn" : status === "connected" ? "live" : "pending"}>{text}</Status>}
@@ -317,56 +309,6 @@ function RelayConnection({ state, actions }: { state: MobileState; actions: Acti
       {problem?.action === "update" ? <Button variant="secondary" size="sm" onClick={() => actions.openSettings("about")}>{t("mobileSetup.relay.update")}</Button>
         : problem?.action === "retry" ? <Button variant="secondary" size="sm" onClick={() => actions.retryMobile()}>{t("mobileSetup.relay.retry")}</Button> : null}
     </Row>
-  );
-}
-
-/** One ready line when Tailscale is set up, otherwise only the steps that need the operator (B57). */
-function Checks({ state }: { state: MobileState }) {
-  const { t } = useInterfaceTranslation();
-  // Tailscale runs on the core's machine, which a window on another machine names rather than calling it this Mac.
-  const machine = useShellStore((s) => coreMachineName(s.rest?.navigator?.devices, t));
-  const view = checklistView(state, machine, t);
-  if (view.kind === "ready") return <Row label={<Status tone="ok">{t("mobileSetup.ready")}</Status>} data-mobile-ready="true" />;
-  return view.kind === "failed" ? view.steps.map((step) => <FailedStepRow key={step.id} step={step} />) : null;
-}
-
-function FailedStepRow({ step }: { step: FailedStep }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className="flex items-start gap-md px-md py-sm" data-mobile-step={step.id} data-step-state="failed">
-      <AlertTriangleIcon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-warning" />
-      <span className="sr-only">{t("mobileSetup.step.failed")}: </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-xxs">
-        <span className="text-subhead text-foreground">{step.title}</span>
-        <span className="text-body text-muted-foreground">{step.action}</span>
-      </div>
-      {step.link ? (
-        <a href={step.link.href} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-xs text-subhead text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring" data-mobile-step-link={step.id}>
-          {step.link.label}
-          <ExternalLinkIcon aria-hidden="true" className="size-(--size-icon)" />
-        </a>
-      ) : null}
-    </div>
-  );
-}
-
-/** What hide itself says about the direct way's serve entry (checking, a foreign entry, a failed step), or nothing. */
-function ExposureLine({ state }: { state: MobileState }) {
-  const { t } = useInterfaceTranslation();
-  const machine = useShellStore((s) => coreMachineName(s.rest?.navigator?.devices, t));
-  const line = exposureLine(state, machine, t);
-  if (!line) return null;
-  return (
-    <div className="flex items-start gap-md px-md py-sm" data-mobile-pairing="waiting">
-      {line.tone === "error" || line.tone === "warn" ? (
-        <AlertTriangleIcon aria-hidden="true" className={`size-(--size-icon-lg) shrink-0 ${line.tone === "error" ? "text-destructive" : "text-warning"}`} />
-      ) : (
-        <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-muted-foreground" />
-      )}
-      <span role={line.tone === "error" ? "alert" : undefined} className={`min-w-0 break-words text-subhead ${line.tone === "error" ? "text-destructive" : line.tone === "warn" ? "text-warning" : "text-muted-foreground"}`} data-mobile-exposure-line={state.exposure}>
-        {line.text}
-      </span>
-    </div>
   );
 }
 

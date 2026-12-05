@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).parents[2]
 SCRIPT = ROOT / "scripts/ci-repeat.py"
@@ -754,6 +755,216 @@ class KnownFlaky(unittest.TestCase):
         pr = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]
         self.assertEqual(pr["repeat"]["with"]["rust-files"], "${{ needs.plan.outputs.repeat-rust-files }}")
         self.assertEqual(pr["plan"]["outputs"]["repeat-rust-files"], "${{ steps.plan.outputs.repeat-rust-files }}")
+
+
+def web_quarantine(number, path, title):
+    """An open `quarantine` issue as `ci-flaky-report.py` files one for a Playwright test (#3505's body)."""
+    return {
+        "number": number,
+        "body": (
+            "<!-- flaky-run:47169769231:1 -->\n"
+            "CI found this test flaky: it failed, then passed on the one retry in the same job, so the run passed.\n\n"
+            f"- Test: `{path}` \"{title}\"\n- System: Linux\n"
+            "- First seen: https://github.com/with-hide/hide/actions/runs/47169769231 "
+            "(pull request with-hide/hide#3497, commit b99695b4e4a4)\n- Expires: 2026-12-10\n\n"
+            "Fix the cause or delete the test by the expiry date; a flaky test is not left running.\n"
+        ),
+    }
+
+
+ROOMS = "web/e2e/hide-bot-rooms.spec.ts"
+MISSION_MARK = ("a thread's session that leads a mission wears the mission mark on its tab, its chip leads the replies "
+                "tab's line, and 개요's mission row opens the thread on that tab with the mission beside "
+                "(PRD Hide Bot 2 B47, B48, B50) @platform")
+# What `playwright test --list --reporter=list` printed for the spec #3505's
+# test is in, cut to three tests: the known flaky one, one before it and one
+# in a describe after it.
+ROOMS_LISTING = (
+    "Listing tests:\n"
+    "  hide-bot-rooms.spec.ts:40:1 › a room opens on its newest thread\n"
+    f"  hide-bot-rooms.spec.ts:129:1 › {MISSION_MARK}\n"
+    "  hide-bot-rooms.spec.ts:260:3 › replies › a reply lands in its thread\n"
+    "Total: 3 tests in 1 file\n"
+)
+# The lines each `test` call of that spec spans (`e2e-test-lines.mjs`).
+ROOMS_SPANS = {ROOMS: [(40, 120), (129, 250), (260, 300)]}
+WEB_ISSUES = [web_quarantine(3505, ROOMS, MISSION_MARK)]
+
+
+class KnownFlakyWeb(unittest.TestCase):
+    """A known flaky web test is left out of a pull request's repeat unless the
+    pull request changes its own lines: a web spec is selected only by a
+    change to itself, so its file says nothing (with-hide/hide#3505 failed the
+    repeat of pull requests that changed another test of its spec)."""
+
+    def decide(self, hunks, issues=WEB_ISSUES, listing=ROOMS_LISTING, spans=ROOMS_SPANS):
+        return repeat.leave_out_known_flaky_web(repeat.listed_at(listing), issues, {ROOMS: hunks}, spans)
+
+    def test_a_known_flaky_test_of_a_spec_changed_elsewhere_is_left_out(self):
+        # The pull request edits the first test and adds one at the end.
+        left_out, repeated = self.decide([(60, 3), (301, 12)])
+        self.assertEqual(left_out, [{"test": f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "issue": 3505}])
+        self.assertEqual(repeated, [])
+
+    def test_a_change_to_the_known_flaky_tests_own_lines_repeats_it_with_no_retry(self):
+        known = {"test": f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "issue": 3505}
+        for hunks in ([(129, 1)], [(250, 1)], [(140, 0)], [(200, 4), (60, 1)], [(100, 40)]):
+            with self.subTest(hunks=hunks):
+                self.assertEqual(self.decide(hunks), ([], [known]))
+        # Lines removed or added beside it, not inside it, leave it out: a
+        # removal after its closing line, a removal before its first, and
+        # lines added just before it.
+        for hunks in ([(250, 0)], [(128, 0)], [(125, 4)]):
+            with self.subTest(hunks=hunks):
+                self.assertEqual(self.decide(hunks), ([known], []))
+
+    def test_a_describe_title_is_matched_by_the_name_the_flaky_report_files(self):
+        # The report joins the describe and test titles by ` > `, the listing by ` › `.
+        issues = [web_quarantine(3313, ROOMS, "replies > a reply lands in its thread")]
+        left_out, _ = self.decide([(60, 1)], issues=issues)
+        self.assertEqual(left_out, [{"test": "hide-bot-rooms.spec.ts › replies › a reply lands in its thread", "issue": 3313}])
+        # A hand-written issue quotes the start of the title and names the file.
+        hand = {"number": 3451, "body": f"`{ROOMS}` \"a thread's session that leads a mission wears...\" flakes on Linux."}
+        left_out, _ = self.decide([(60, 1)], issues=[hand])
+        self.assertEqual([known["issue"] for known in left_out], [3451])
+        # The same title in another spec is not the issue's test.
+        other = [web_quarantine(3505, "web/e2e/s3.spec.ts", MISSION_MARK)]
+        self.assertEqual(self.decide([(60, 1)], issues=other), ([], []))
+
+    def test_a_test_no_call_starts_on_its_listed_line_is_repeated_and_the_summary_says_why(self):
+        left_out, repeated = self.decide([(60, 1)], spans={ROOMS: [(40, 120), (260, 300)]})
+        self.assertEqual((left_out, repeated), ([], [{"test": f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "issue": 3505, "lines": False}]))
+        text = "\n".join(repeat.known_flaky_summary(left_out, repeated, WEB_ISSUES, "web"))
+        self.assertIn("no `test` call starts on the line Playwright lists it on", text)
+        self.assertIn("(with-hide/hide#3505)", text)
+
+    def plan(self, hunks, again=None, read=lambda: (WEB_ISSUES, "")):
+        asked = []
+
+        def diff(paths):
+            asked.append(("diff", paths))
+            return {ROOMS: hunks}
+
+        def measure(paths):
+            asked.append(("measure", paths))
+            return ROOMS_SPANS
+
+        def lister(specs, leave_out):
+            asked.append(("list", specs, Path(leave_out).read_text(encoding="utf-8")))
+            return again
+
+        with tempfile.TemporaryDirectory() as folder:
+            found = repeat.known_flaky_web_plan(ROOMS_LISTING, read, diff, measure, lister, Path(folder) / "leave-out.txt")
+        return found, asked
+
+    def test_the_specs_are_listed_again_without_the_tests_left_out(self):
+        kept = ("Listing tests:\n  hide-bot-rooms.spec.ts:40:1 › a room opens on its newest thread\n"
+                "  hide-bot-rooms.spec.ts:260:3 › replies › a reply lands in its thread\nTotal: 2 tests in 1 file\n")
+        (listing, left_out, lines, unread), asked = self.plan([(60, 1)], again=kept)
+        self.assertEqual((listing, len(left_out), unread), (kept, 1, ""))
+        self.assertEqual(asked, [("diff", [ROOMS]), ("measure", [ROOMS]),
+                                 ("list", [ROOMS], f"hide-bot-rooms.spec.ts › {MISSION_MARK}\n")])
+        self.assertIn(f"- `hide-bot-rooms.spec.ts › {MISSION_MARK}` (with-hide/hide#3505)", lines)
+        # A listing that still names the test, or loses another, proves Playwright did not read the list.
+        for wrong in (ROOMS_LISTING, "Listing tests:\n  hide-bot-rooms.spec.ts:40:1 › a room opens on its newest thread\nTotal: 1 test in 1 file\n"):
+            with self.subTest(wrong=wrong[-30:]), self.assertRaisesRegex(ValueError, "not the listed tests without them"):
+                self.plan([(60, 1)], again=wrong)
+
+    def test_a_spec_with_no_known_flaky_test_reads_no_diff_and_lists_nothing_again(self):
+        (listing, left_out, lines, _), asked = self.plan([(60, 1)], read=lambda: ([quarantine(3064, f"hided::it {REMOTE_VIEW}")], ""))
+        self.assertEqual((listing, left_out, asked), (ROOMS_LISTING, [], []))
+        self.assertIn("None of the selected web tests is tracked by one of the 1 open `quarantine` issues.", lines)
+        # Its own lines changed: repeated, and nothing is listed again.
+        (listing, left_out, lines, _), asked = self.plan([(130, 2)])
+        self.assertEqual((listing, left_out, [step[0] for step in asked]), (ROOMS_LISTING, [], ["diff", "measure"]))
+        self.assertIn("Repeated with no retry, because this pull request changes its own lines:", lines)
+
+    def test_when_every_web_test_is_left_out_the_web_leg_does_not_run(self):
+        only = f"Listing tests:\n  hide-bot-rooms.spec.ts:129:1 › {MISSION_MARK}\nTotal: 1 test in 1 file\n"
+        with tempfile.TemporaryDirectory() as folder:
+            listing, left_out, lines, _ = repeat.known_flaky_web_plan(
+                only, lambda: (WEB_ISSUES, ""), lambda paths: {ROOMS: [(60, 1)]}, lambda paths: ROOMS_SPANS,
+                None, Path(folder) / "leave-out.txt")
+        self.assertEqual((listing, len(left_out)), (None, 1))
+        self.assertIn("Every selected web test is a known flaky test left out, so the web leg does not run.", lines)
+        decision = repeat.choose("pull_request", [ROOMS], [], "", None, "", web_left_out="1")
+        self.assertEqual((decision["run-web"], decision["web-repeat"], decision["web-shards"]), ("false", 0, 0))
+        # With nothing left out, a spec that lists no test is still refused.
+        with self.assertRaisesRegex(ValueError, "selected web files listed no tests"):
+            repeat.choose("pull_request", [ROOMS], [], "", None, "", web_left_out="0")
+
+    def test_when_github_cannot_be_read_no_web_test_is_left_out_and_the_run_says_why(self):
+        (listing, left_out, lines, unread), asked = self.plan([(60, 1)], read=lambda: (None, "HTTP 403"))
+        self.assertEqual((listing, left_out, unread, asked), (ROOMS_LISTING, [], "HTTP 403", []))
+        self.assertIn("could not be read (HTTP 403), so no known flaky test was left out.", "\n".join(lines))
+
+    def test_the_diff_names_each_specs_new_lines_and_an_added_line_that_looks_like_a_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                               cwd=folder, check=True, capture_output=True)
+            git("init", "-q")
+            spec = Path(folder) / ROOMS
+            spec.parent.mkdir(parents=True)
+            spec.write_text("".join(f"line {n}\n" for n in range(1, 21)), encoding="utf-8")
+            (Path(folder) / "web/e2e/s3.spec.ts").write_text("a\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").stdout.decode().strip()
+            rows = [f"line {n}\n" for n in range(1, 21)]
+            rows[4] = "changed 5\n"
+            del rows[9:11]
+            rows.insert(15, "++ added after 17\n")
+            spec.write_text("".join(rows), encoding="utf-8")
+            git("commit", "-qam", "change")
+            hunks = repeat.changed_hunks(base, [ROOMS, "web/e2e/s3.spec.ts"], root=Path(folder))
+            # A clone whose git drops or renames the `a/` `b/` prefixes reads the same names.
+            git("config", "diff.noprefix", "true")
+            git("config", "diff.mnemonicPrefix", "true")
+            self.assertEqual(repeat.changed_hunks(base, [ROOMS, "web/e2e/s3.spec.ts"], root=Path(folder)), hunks)
+        # Line 5 changed, lines 10 and 11 removed after new line 9, and one
+        # line added as new line 16; the unchanged spec has no hunk.
+        self.assertEqual(hunks, {ROOMS: [(5, 1), (9, 0), (16, 1)], "web/e2e/s3.spec.ts": []})
+        # A header naming a file it was not asked for fails, rather than leave
+        # the asked spec with no hunk and its known flaky tests out.
+        misread = subprocess.CompletedProcess([], 0, b"diff --git a/x b/x\n--- x/web/e2e/s3.spec.ts\n+++ re/e2e/s3.spec.ts\n@@ -1 +1 @@\n-a\n+b\n", b"")
+        with unittest.mock.patch.object(repeat.subprocess, "run", return_value=misread), \
+                self.assertRaisesRegex(ValueError, "which is none of"):
+            repeat.changed_hunks("base", ["web/e2e/s3.spec.ts"])
+
+    def test_the_web_leg_is_handed_the_tests_left_out_and_inverts_them_out(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        steps = {step.get("id") or step.get("name") or step.get("uses"): step for step in jobs["count"]["steps"]}
+        # The merge commit and its base, for the diff.
+        self.assertEqual(steps["actions/checkout@v7"]["with"], {"fetch-depth": 2})
+        flaky = steps["web-flaky"]
+        self.assertEqual(flaky["if"], "steps.resolve.outputs.web-count-needed == 'true'")
+        self.assertEqual(flaky["env"], {"LIST": "${{ steps.web-count.outputs.web-list }}", "GH_TOKEN": "${{ github.token }}"})
+        self.assertIn("web-known-flaky --list \"$LIST\" --base HEAD^1", flaky["run"])
+        self.assertEqual(steps["repeat"]["env"]["WEB_LIST"], "${{ steps.web-flaky.outputs.web-list }}")
+        self.assertIn('--web-left-out "${WEB_LEFT_OUT:-0}"', steps["repeat"]["run"])
+        self.assertEqual(jobs["count"]["outputs"]["web-leave-out"], "${{ steps.web-flaky.outputs.web-leave-out || '[]' }}")
+        self.assertEqual(jobs["web"]["with"]["leave-out"], "${{ needs.count.outputs.web-leave-out }}")
+        lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())
+        self.assertEqual(lane[True]["workflow_call"]["inputs"]["leave-out"]["default"], "[]")
+        run = next(step for step in lane["jobs"]["e2e"]["steps"] if step.get("name") == "End-to-end")
+        self.assertEqual(run["env"]["LEAVE_OUT"], "${{ inputs.leave-out }}")
+        # Inside the repeat's branch, before the shard's listing and dealing read `filters`.
+        script = run["run"]
+        self.assertLess(script.index('if [ -n "$SPECS" ]; then'), script.index("--test-list-invert"))
+        self.assertLess(script.index("--test-list-invert"), script.index("e2e-list --reporter=list ${filters"))
+
+    def test_the_test_list_the_web_leg_reads_holds_one_listed_test_a_line(self):
+        tests = [f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "s3.spec.ts › group › a title"]
+        done = subprocess.run([sys.executable, str(SCRIPT), "leave-out-list", "--tests", json.dumps(tests)],
+                              capture_output=True, check=True)
+        self.assertEqual(done.stdout.decode("utf-8"), "".join(f"{name}\n" for name in tests))
+        self.assertEqual(subprocess.run([sys.executable, str(SCRIPT), "leave-out-list", "--tests", "[]"],
+                                        capture_output=True, check=True).stdout, b"")
+        for bad in (["../x.spec.ts › a"], ["s3.spec.ts"], ["s3.spec.ts › a\nb.spec.ts › c"], [3]):
+            with self.subTest(bad=bad):
+                done = subprocess.run([sys.executable, str(SCRIPT), "leave-out-list", "--tests", json.dumps(bad)], capture_output=True)
+                self.assertEqual(done.returncode, 1, done.stdout)
 
 
 class Resolve(unittest.TestCase):

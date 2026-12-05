@@ -390,6 +390,9 @@ fn spawned_record(
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     }
 }
 
@@ -2162,14 +2165,16 @@ fn a_session_a_pane_carries_is_counted_once_across_a_restart() {
             task: "Sum up the new issues".into(),
             schedule: serde_json::from_value(serde_json::json!({"kind": "daily", "time": "09:00"}))
                 .unwrap(),
-            agent: crate::automations::AgentChoice {
-                kind: "claude".into(),
-                ..Default::default()
-            },
-            folder: crate::automations::Folder {
-                path: "/repo".into(),
-                default: false,
-                worktree: false,
+            runner: crate::automations::Runner::Agent {
+                agent: crate::automations::AgentChoice {
+                    kind: "claude".into(),
+                    ..Default::default()
+                },
+                folder: crate::automations::Folder {
+                    path: "/repo".into(),
+                    default: false,
+                    worktree: false,
+                },
             },
             machine: crate::node::TEST_NODE.into(),
             paused: None,

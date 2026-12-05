@@ -210,6 +210,9 @@ pub struct SessionAgentPayload {
     /// only `agent_state::agent_turn` reads.
     #[serde(default)]
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
+    /// The engine's blocked state came from a screen rule without a visible blocker.
+    #[serde(skip)]
+    pub(crate) inferred_blocker: bool,
     /// The engine's record of the conversation this agent is running, when it has
     /// one. `kind` says whether `value` is an id or a path; only an id can be
     /// handed to an agent's own fork command.
@@ -317,6 +320,9 @@ pub struct SessionPanePayload {
     pub failed_terminal_id: Option<String>,
     #[serde(default)]
     pub foreground_process: Option<String>,
+    /// The engine read the shell alone in the foreground of this pane.
+    #[serde(skip)]
+    pub(crate) shell_foreground: bool,
     pub pane_id: String,
     #[serde(default)]
     pub tokens: BTreeMap<String, Value>,
@@ -916,7 +922,9 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         resolved_recent: false,
         revisit: None,
         escalation: None,
+        mission_carried: false,
         letters_waiting: None,
+        notices_waiting: None,
         letters_reason: None,
         raised: Vec::new(),
         human_below: Vec::new(),
@@ -3352,7 +3360,7 @@ mod tests {
             rows.into_iter().find(|row| row.pane_id == "root").unwrap()
         };
         let working = [("c1", "working", 3), ("c2", "working", 3)];
-        let mut notices = push::Transitions::default();
+        let mut notices = push::Rings::default();
         let mut notice = |root: &SidebarAgentSnapshot| {
             let rest = json!({"navigator": {"agents": [serde_json::to_value(root).unwrap()]}});
             notices.observe(&phone::project(&rest, crate::labels::store::LOCAL_TARGET))
@@ -3395,10 +3403,7 @@ mod tests {
             Some(crate::model::AgentActionRefusal::Working)
         );
         let (sent, _) = notice(&finished);
-        assert_eq!(
-            sent.iter().map(|notice| notice.state).collect::<Vec<_>>(),
-            [push::NoticeState::Done]
-        );
+        assert!(sent.is_empty(), "a finished turn is never a notice");
 
         // Read, it waits on them again and takes the notice back.
         let read = root_of(pass_payload(
@@ -3414,7 +3419,7 @@ mod tests {
         assert!(wire_lacks(&read, "children_left"));
         let (sent, taken_back) = notice(&read);
         assert!(sent.is_empty());
-        assert_eq!(taken_back.len(), 1, "the Done notice is taken back");
+        assert!(taken_back.is_empty(), "no line of 내 차례 left");
 
         // One child finishing is news on the root, not its old answer.
         let one_done = root_of(pass_payload(
@@ -3434,9 +3439,8 @@ mod tests {
         );
         assert!(notice(&one_done).0.is_empty());
 
-        // A next turn finished is announced again; judged again as work
-        // left, or a wait nothing proves, it waits on the children, and
-        // that is no read: the notice stays.
+        // A next turn finished is Done again, never a notice; judged again
+        // as work left, or a wait nothing proves, it waits on the children.
         let again = root_of(pass_payload(
             labeled(LabelEnd::Done, 12, working),
             &mut connection,
@@ -3444,7 +3448,7 @@ mod tests {
             None,
         ));
         assert_eq!(again.group, "done");
-        assert_eq!(notice(&again).0.len(), 1);
+        assert!(notice(&again).0.is_empty());
         for end in [LabelEnd::Unfinished, LabelEnd::Waiting] {
             let root = root_of(pass_payload(
                 labeled(end, 12, working),
@@ -3675,7 +3679,7 @@ mod tests {
                         .find(|row| row.pane_id == "root")
                         .unwrap()
                 };
-                let mut notices = push::Transitions::default();
+                let mut notices = push::Rings::default();
                 let mut notice = |row: &SidebarAgentSnapshot| {
                     let rest =
                         json!({"navigator": {"agents": [serde_json::to_value(row).unwrap()]}});
@@ -3699,7 +3703,7 @@ mod tests {
                     // No sentence of its own: the question behind is its line.
                     let line = rested.state.line.as_ref().expect(&case);
                     assert_eq!((line.mode, line.text.as_str()), ("news", ""), "{case}");
-                    assert_eq!(sent.len(), 1, "{case}");
+                    assert!(sent.is_empty(), "a finish is never a notice: {case}");
                 } else {
                     assert_eq!(
                         (rested.group.as_str(), rested.unread),

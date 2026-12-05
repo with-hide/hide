@@ -100,7 +100,18 @@ fn a_session_opened_beside_desk_is_listed_newest_first_with_the_views_it_opened(
         ]
     );
     assert_eq!(listed.files[0].output.id, notes);
-    assert_eq!(listed.files_more, 0);
+    assert_eq!(
+        listed.files[0].thread, None,
+        "a session's file is no thread's"
+    );
+    assert!(
+        listed
+            .files
+            .iter()
+            .all(|file| file.opened_at_unix_ms.is_some()),
+        "each says when its agent opened it (PRD Hide Bot 2 B51)"
+    );
+    assert!(listed.bot_files_more.is_empty());
 }
 
 #[test]
@@ -131,20 +142,27 @@ fn a_file_desks_agent_opens_is_listed_as_desks_to_look_at_until_seen_on_its_desk
 
     let listed = glance(&mut runtime);
     assert_eq!(files(&listed), [("plan.md".into(), None, false)]);
+    // The thread whose seat opened it, and its bot, are the file's, so the
+    // thread's chip strip and its bot's 개요 list it (PRD Hide Bot 2 B47,
+    // B51); a session's file names neither.
+    let thread = runtime.test_thread();
+    assert_eq!(listed.files[0].thread, Some(thread));
+    assert_eq!(listed.files[0].bot.as_deref(), Some("hide"));
     let view = desk_views(&mut runtime)[0].id.clone();
     assert_eq!(listed.files[0].output.id, view);
+    let desk = format!("hide:desk/thread/{thread}");
     assert_eq!(
         listed.files[0].output.checkout.as_deref(),
-        Some(crate::workspace_control::DESK_CALLER),
-        "the row opens it where it is, on Desk's desk"
+        Some(desk.as_str()),
+        "the row opens it where it is, on its thread's desk"
     );
 
     let node = runtime.node.as_str().to_owned();
-    // Pressed in 한눈에, the row brings that tab in front where it is and
-    // marks it seen; no second tab opens.
+    // Pressed in its thread, the row brings that tab in front where it is
+    // and marks it seen; no second tab opens.
     runtime.dispatch_json(&explorer_event(
         "desk_view_open",
-        json!({"kind": "output", "device_id": node, "checkout": crate::workspace_control::DESK_CALLER, "id": view}),
+        json!({"kind": "output", "thread": thread, "device_id": node, "checkout": desk, "id": view}),
     ));
     assert_eq!(desk_views(&mut runtime).len(), 1);
     assert_eq!(
@@ -171,6 +189,23 @@ fn a_file_desks_agent_opens_is_listed_as_desks_to_look_at_until_seen_on_its_desk
     assert_eq!(
         files(&glance(&mut runtime)),
         [("plan.md".into(), None, true)]
+    );
+    // With another thread's desk in front, a file the seat opens on its own
+    // thread's desk waits to be looked at (operator decision 2026-12-04).
+    let elsewhere = runtime.test_new_thread();
+    runtime.dispatch_json(&explorer_event(
+        "desk_front",
+        json!({"bot": "hide", "thread": elsewhere}),
+    ));
+    let notes = other.join("notes.md");
+    std::fs::write(&notes, "notes\n").expect("fixture");
+    agent_open(&mut runtime, "r-4", &notes).expect("Desk opens another file");
+    assert_eq!(
+        files(&glance(&mut runtime)),
+        [
+            ("notes.md".into(), None, false),
+            ("plan.md".into(), None, true)
+        ]
     );
 }
 

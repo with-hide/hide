@@ -1,23 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
-const CREDENTIAL = "a".repeat(64);
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("parseFragment", () => {
-  it("reads the QR's pairing payload, a credential and a deep link", () => {
-    const pair = toBase64Url(JSON.stringify({ v: 1, endpoint: "https://mac.tailnet.ts.net", code: "c0de" }));
-    expect(parseFragment(`#pair=${pair}`).pair).toEqual({ v: 1, endpoint: "https://mac.tailnet.ts.net", code: "c0de" });
-    expect(parseFragment(`#k=${CREDENTIAL}`).credential).toBe(CREDENTIAL);
+  it("reads a deep link to one agent", () => {
     expect(parseFragment(`#open=${encodeURIComponent("local|p1")}`).open).toEqual({ device_id: "local", pane_id: "p1" });
-  });
-
-  it("refuses a payload of another version, a malformed credential and a garbled code", () => {
-    const v2 = toBase64Url(JSON.stringify({ v: 2, endpoint: "https://x", code: "c" }));
-    expect(parseFragment(`#pair=${v2}`).pair).toBeNull();
-    expect(parseFragment("#pair=%%%").pair).toBeNull();
-    expect(parseFragment("#k=nothex").credential).toBeNull();
+    expect(parseFragment("#open=nobar").open).toBeNull();
   });
 
   it("keeps a remote pane id whole after the device", () => {
@@ -95,6 +85,25 @@ function agent(group: AgentGroup["group"], pane: string, root = pane, demand = "
 }
 
 describe("staleTags", () => {
+  // A line of 내 차례 that is no agent's (PRD Hide Bot 2 B37): its notice stands while its own frame lists it, and before
+  // that frame came at all.
+  it("keeps a bot's, a mission's or an automation's notice while its frame lists it", () => {
+    const tags = ["hide:bot|desk:12:40", "hide:bot|desk:12:38", "hide:mission|m1", "hide:automation|nightly"];
+    expect(staleTags(tags, [], { bot: ["desk:12:40"], mission: [], automation: null })).toEqual(["hide:bot|desk:12:38", "hide:mission|m1"]);
+    expect(staleTags(tags, [])).toEqual([]);
+  });
+
+  // mission-126: several lines rung as one stand while anything of that computer's 내 차례 stands, and before every frame came.
+  it("closes a batch of 내 차례 only once nothing of its computer waits", () => {
+    const batch = ["hide:list|1700000000000-3"];
+    const none = { bot: [], mission: [], automation: [] };
+    expect(staleTags(batch, [], none)).toEqual(batch);
+    expect(staleTags(batch, [], { ...none, automation: null }), "before the automations frame came").toEqual([]);
+    expect(staleTags(batch, [], { ...none, mission: ["m1"] })).toEqual([]);
+    expect(staleTags(batch, [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent("needs_you", "root") }] }], none)).toEqual([]);
+    expect(staleTags(batch, [{ group: "needs_you", count: 2, rows: [] }], none), "a folded line still waits").toEqual([]);
+  });
+
   it("retains a read root question even though its group is Seen", () => {
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root", "root", "question") }] }])).toEqual([]);
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root") }] }])).toEqual(["local|root"]);
@@ -119,11 +128,9 @@ describe("staleTags", () => {
 });
 
 describe("header", () => {
-  it("names the Mac from its ts.net address and counts the other phones", () => {
-    expect(macNameOf("https://example-mbp.tailnet.ts.net")).toBe("example-mbp");
+  it("counts the other phones beside the Mac's name", () => {
     expect(headerLine(korean, "mac", 1)).toBe("mac · 폰 1대 더 연결됨");
     expect(headerLine(korean, "mac", 0)).toBe("mac");
-    expect(macNameOf("not an address")).toBe("");
   });
 });
 

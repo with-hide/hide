@@ -13,20 +13,21 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::jobs::CardIndex;
+use super::parent::Read;
 use super::seat::SeatOrder;
 use super::seats::{Close, Seat};
 use super::worker::Order;
 use crate::delivery::Actor;
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
-    MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadSpawned, ThreadStore, ThreadsMigrated,
-    ThreadsRestored,
+    MAX_THREAD_PROJECTS, MAX_THREADS, Recorded, ThreadBody, ThreadIndex, ThreadLine, ThreadProject,
+    ThreadSpawned, ThreadStore, ThreadsMigrated, ThreadsRestored,
 };
 use crate::model::{
     DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity,
     DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked,
-    DeskThreadCounts, DeskThreadPreview, DeskThreadRow, DeskThreadState, DeskThreadsSection,
-    SidebarAgentSnapshot,
+    DeskThreadCounts, DeskThreadPreview, DeskThreadProject, DeskThreadRow, DeskThreadState,
+    DeskThreadsSection, SidebarAgentSnapshot,
 };
 
 /// The characters of a thread's title (D-05, D-14).
@@ -35,6 +36,58 @@ pub(super) const TITLE_CHARS: usize = 120;
 /// New posts that may wait for a seat; the next is refused
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
+
+/// What Hide lists of the projects threads record, as the catalog said at
+/// its last move ([`Runtime::desk_projects_moved`]): the one judge of
+/// whether a recorded project is gone, which a record at its cap, a thread
+/// row, 개요 and a bot's start folder all read, and of the name a screen
+/// gives it (review round 1, O1; round 3, 3 and 4).
+#[derive(Default)]
+pub(super) struct GoneProjects {
+    /// The catalog's projects, this machine's and each connected device's,
+    /// by id with the name it lists each under.
+    listed: HashMap<String, String>,
+}
+
+impl GoneProjects {
+    /// Whether project `id` is one of this machine's the catalog no longer
+    /// lists; a device's (`remote:<device>:project:…`, see
+    /// `node_migration`) never is, since its list is away while the device is.
+    pub(super) fn holds(&self, id: &str) -> bool {
+        !crate::address::is_device_scoped(id) && !self.listed.contains_key(id)
+    }
+
+    /// A project recorded under `recorded` as a screen names it: the
+    /// catalog's name while Hide lists it, and whether it is gone.
+    pub(super) fn named(&self, id: &str, recorded: &str) -> DeskThreadProject {
+        DeskThreadProject {
+            id: id.to_owned(),
+            label: self
+                .listed
+                .get(id)
+                .map_or(recorded, String::as_str)
+                .to_owned(),
+            gone: self.holds(id),
+        }
+    }
+
+    /// Whether `catalog` lists the same projects under the same names; read
+    /// before anything is built, so a publish that moved no project builds
+    /// nothing.
+    fn lists<'a>(
+        &self,
+        catalog: impl Iterator<Item = &'a crate::model::WorkspaceSnapshot>,
+    ) -> bool {
+        let mut count = 0;
+        for workspace in catalog {
+            if self.listed.get(&workspace.id) != Some(&workspace.label) {
+                return false;
+            }
+            count += 1;
+        }
+        count == self.listed.len()
+    }
+}
 
 /// Every thread, by number, oldest first.
 pub(super) struct Threads {
@@ -60,6 +113,9 @@ pub(super) struct Threads {
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
+    /// What runs once the next index write is on disk: a count a statistic
+    /// makes only of a thread or an answer that was kept (B52).
+    after_index: crate::latest_file::AfterWrites,
     /// The index writes asked for, which a test counts.
     #[cfg(test)]
     index_saves: std::sync::atomic::AtomicU64,
@@ -92,6 +148,10 @@ pub(super) struct ThreadCard<'a> {
 pub(super) struct ThreadSessionsRead {
     facts: BTreeMap<u64, SpawnedFacts>,
     seen: Vec<(u64, String, NamedSession)>,
+    /// The registered project a session's card names once it left the seat
+    /// line, where its thread does not record it yet (D-14, B10): a session
+    /// still waiting may yet be cancelled and go nowhere.
+    placed: Vec<(u64, ThreadProject)>,
 }
 
 impl Default for Threads {
@@ -108,6 +168,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             over_cap: false,
+            after_index: crate::latest_file::AfterWrites::default(),
             #[cfg(test)]
             index_saves: Default::default(),
         }
@@ -121,6 +182,7 @@ impl Threads {
             bodies,
             unreadable,
             rebuilt,
+            marked,
         } = restored;
         self.store = Some(store);
         self.next_number = index.next_number;
@@ -137,6 +199,16 @@ impl Threads {
         for number in rebuilt {
             self.changed(number);
         }
+        // An index an older Hide wrote is written once, saying it keeps
+        // each line's bot (`thread_store::recover_bots`).
+        if marked {
+            self.save_index();
+        }
+    }
+
+    /// The number the next thread takes.
+    pub(super) fn next_number(&self) -> u64 {
+        self.next_number
     }
 
     pub(super) fn unreadable(&self) -> bool {
@@ -262,6 +334,14 @@ impl Threads {
         self.changed(number);
     }
 
+    /// Whether thread `number`'s file and an index listing it are on disk;
+    /// always with no store (a test's).
+    pub(super) fn saved(&self, number: u64) -> bool {
+        self.store
+            .as_ref()
+            .is_none_or(|store| !store.body_pending(number) && !store.index_pending())
+    }
+
     /// Lets go of thread `number`'s body once it is on disk.
     pub(super) fn drop_body(&mut self, number: u64) {
         if self
@@ -297,7 +377,15 @@ impl Threads {
 
     /// Only a line moved (`seen`, the seat line): the index is saved.
     pub(super) fn line_changed(&mut self, number: u64) {
-        self.bump(number);
+        self.lines_changed([number]);
+    }
+
+    /// Only these lines moved: each moves its `rev`, and the index is
+    /// saved once.
+    pub(super) fn lines_changed(&mut self, numbers: impl IntoIterator<Item = u64>) {
+        for number in numbers {
+            self.bump(number);
+        }
         self.save_index();
     }
 
@@ -339,16 +427,18 @@ impl Threads {
     }
 
     /// Keeps the session each thread's started session runs now (D-28), so
-    /// its tab finds that session's row once the ledger no longer names it;
-    /// the index is saved once when any moved.
-    fn sessions_seen(&mut self, seen: Vec<(u64, String, NamedSession)>) {
+    /// its tab finds that session's row once the ledger no longer names it,
+    /// and records the projects they went to; the index is saved once when
+    /// any moved. Whether a thread's projects moved, which its row shows.
+    fn sessions_seen(
+        &mut self,
+        seen: Vec<(u64, String, NamedSession)>,
+        placed: Vec<(u64, ThreadProject)>,
+        gone: &GoneProjects,
+    ) -> bool {
         let mut moved = false;
         for (number, intent, session) in seen {
-            let Some(spawned) = self.lines.get_mut(&number).and_then(|line| {
-                line.spawned
-                    .iter_mut()
-                    .find(|spawned| spawned.intent == intent)
-            }) else {
+            let Some(spawned) = self.spawned_mut(number, &intent) else {
                 continue;
             };
             if spawned.session.as_ref() != Some(&session) {
@@ -356,15 +446,91 @@ impl Threads {
                 moved = true;
             }
         }
+        // Where a session went is on its thread's row, so a thread whose
+        // projects moved moves its `rev` (B10).
+        let mut placed_any = false;
+        for (number, project) in placed {
+            if self.record_project_unsaved(number, project, gone) {
+                placed_any = true;
+            }
+        }
+        if moved || placed_any {
+            self.save_index();
+        }
+        placed_any
+    }
+
+    /// Records that thread `number` worked in `project` (operator decision
+    /// 2026-12-04), saved with the index; whether its line changed.
+    pub(super) fn record_project(
+        &mut self,
+        number: u64,
+        project: ThreadProject,
+        gone: &GoneProjects,
+    ) -> bool {
+        let moved = self.record_project_unsaved(number, project, gone);
         if moved {
             self.save_index();
         }
+        moved
+    }
+
+    /// The one record of a thread's project ([`ThreadLine::record_project`]):
+    /// a line full at [`MAX_THREAD_PROJECTS`] that dropped a gone project or
+    /// left the new one out says so in the diagnostic log, once a line for
+    /// the second, and its row carries `projects_cut` (review round 1, O1).
+    fn record_project_unsaved(
+        &mut self,
+        number: u64,
+        project: ThreadProject,
+        gone: &GoneProjects,
+    ) -> bool {
+        let Some(line) = self.lines.get_mut(&number) else {
+            return false;
+        };
+        let id = project.id.clone();
+        let recorded = line.record_project(project, |id| gone.holds(id));
+        match &recorded {
+            Recorded::Replaced { dropped } => crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_project_dropped",
+                "thread": number, "project": id, "dropped": dropped.id, "cap": MAX_THREAD_PROJECTS,
+            })),
+            Recorded::Full { first: true } => crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.thread_projects_full",
+                "thread": number, "project": id, "cap": MAX_THREAD_PROJECTS,
+            })),
+            Recorded::Added | Recorded::Already | Recorded::Full { first: false } => {}
+        }
+        let moved = recorded.moved();
+        if moved {
+            self.bump(number);
+        }
+        moved
+    }
+
+    fn spawned_mut(&mut self, number: u64, intent: &str) -> Option<&mut ThreadSpawned> {
+        self.lines
+            .get_mut(&number)?
+            .spawned
+            .iter_mut()
+            .find(|spawned| spawned.intent == intent)
     }
 
     /// Writes the index, never over one this build could not read: those
     /// threads are left for the build that can (review m5).
     fn save_index(&self) {
         let _ = self.save_index_written();
+    }
+
+    /// Blocks until every thread file waiting is on disk: the index is
+    /// written after every body handed before it, so its write covers them.
+    #[cfg(test)]
+    pub(in crate::runtime) fn test_saved(&self) {
+        if let Some(written) = self.save_index_written() {
+            written
+                .wait(crate::latest_file::DISK_WAIT)
+                .expect("the thread files reach the disk");
+        }
     }
 
     /// [`Self::save_index`], with the wait for it to reach the disk.
@@ -376,12 +542,39 @@ impl Threads {
         self.index_saves
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.store.as_ref().map(|store| {
-            store.save_index_written(ThreadIndex {
-                next_number: self.next_number,
-                migrated: self.migrated.clone(),
-                lines: self.lines.values().cloned().collect(),
-            })
+            let after = self.after_index.hand();
+            store.save_index_then(
+                ThreadIndex {
+                    next_number: self.next_number,
+                    migrated: self.migrated.clone(),
+                    bots: true,
+                    lines: self.lines.values().cloned().collect(),
+                },
+                after,
+            )
         })
+    }
+
+    /// `after` runs once the next index write, which the caller makes in
+    /// the same change, is on disk: at once with no store to wait for (a
+    /// test's), never over an index this build could not read.
+    pub(super) fn after_next_index(&self, after: crate::latest_file::After) {
+        if self.unreadable.is_some() {
+            return;
+        }
+        if self.store.is_none() {
+            after();
+            return;
+        }
+        self.after_index.add(after, "desk.thread_index");
+    }
+
+    /// The thread a post with key `intent` made, if one did.
+    pub(super) fn by_intent(&self, intent: &str) -> Option<u64> {
+        self.lines
+            .values()
+            .find(|line| line.intent.as_deref() == Some(intent))
+            .map(|line| line.number)
     }
 
     /// Thread `number` leaves: its index line first, then its file.
@@ -395,6 +588,56 @@ impl Threads {
             store.remove_body(number);
         }
         body
+    }
+
+    /// Threads `numbers` leave at once, with their bot (PRD Hide Bot 2 B28):
+    /// one index write without their lines, then their files, each one
+    /// asked again even when its line had already left, so a delete a stop
+    /// cut short takes the file it left behind; the writes to wait for.
+    /// None without a store, or with an index this build could not read.
+    pub(super) fn remove_all_written(
+        &mut self,
+        numbers: &[u64],
+    ) -> Option<Vec<crate::latest_file::Written>> {
+        if self.unreadable.is_some() {
+            return None;
+        }
+        let mut gone = false;
+        for number in numbers {
+            if self.lines.remove(number).is_some() {
+                self.bodies.remove(number);
+                self.revs.remove(number);
+                self.spawned.remove(number);
+                gone = true;
+            }
+        }
+        if gone {
+            self.sweep_rev += 1;
+        }
+        let mut waits = vec![self.save_index_written()?];
+        let store = self.store.as_ref()?;
+        waits.extend(
+            numbers
+                .iter()
+                .map(|number| store.remove_body_written(*number)),
+        );
+        Some(waits)
+    }
+
+    /// Writes the bots before any thread file waiting (`super::bots`).
+    pub(super) fn save_bots(
+        &self,
+        list: crate::desk::bots::BotList,
+        after: Vec<crate::latest_file::After>,
+    ) -> Option<crate::latest_file::Written> {
+        self.store
+            .as_ref()
+            .map(|store| store.save_bots(list, after))
+    }
+
+    /// The wait for the bots handed so far to be on disk.
+    pub(super) fn bots_written(&self) -> Option<crate::latest_file::Written> {
+        self.store.as_ref().map(ThreadStore::bots_written)
     }
 
     /// Lets go of the bodies `keep` does not hold, once each is on disk, so
@@ -465,6 +708,14 @@ fn ask_id(thread: u64, item: u64) -> String {
 /// A thread's title (D-05, D-14): the first line of its first post with no
 /// control characters, cut at [`TITLE_CHARS`].
 pub(super) fn thread_title(line: &ThreadLine) -> String {
+    // An automation's post is titled by its name and day (PRD
+    // bot-automation D-16), its body being the task as written.
+    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = &line.opener {
+        return format!("{name} · {day}")
+            .chars()
+            .take(TITLE_CHARS)
+            .collect();
+    }
     line.text
         .lines()
         .map(str::trim)
@@ -504,6 +755,8 @@ pub(super) struct Facts {
     pub(super) owes: bool,
     /// Its own Needs You line for its sessions stands (B17, B19, B45).
     pub(super) calls: bool,
+    /// Its sessions that still run (`Runtime::desk_running_by_thread`).
+    pub(super) running: u32,
 }
 
 /// Whether a thread has work (D-18): the one predicate the sweep, a body in
@@ -596,6 +849,9 @@ impl Runtime {
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
         }
+        for (number, running) in self.desk_running_by_thread() {
+            facts.entry(number).or_default().running = running;
+        }
         // What the sessions it started as their parent owe it (D-33).
         for number in self.desk_owed_threads() {
             let Some(line) = self.desk.threads.line(number) else {
@@ -607,6 +863,21 @@ impl Runtime {
             entry.calls = self.desk_session_call(line, entry).is_some();
         }
         facts
+    }
+
+    /// Every live session each thread started, a mission's Conductor one of
+    /// them became or one they handed off, and its workers among them,
+    /// which keep running when the thread or its bot is deleted (PRD Hide
+    /// Bot 2 B28): the one count a thread's row and its bot's card read.
+    pub(super) fn desk_running_by_thread(&self) -> HashMap<u64, u32> {
+        let mut running = HashMap::<u64, u32>::new();
+        let started = &self.hide_started;
+        for work in started.bot_work.iter().chain(&started.bot_handoffs) {
+            if self.desk.threads.line(work.thread).is_some() {
+                *running.entry(work.thread).or_default() += 1;
+            }
+        }
+        running
     }
 
     /// The sessions `spawned` names as cards, by intent (D-28), in one pass
@@ -649,6 +920,7 @@ impl Runtime {
             };
             let mut card = self.desk_row_card(row, index);
             card.thread = index.threads.get(intent).copied();
+            card.bot = card.thread.and_then(|thread| self.desk_thread_bot(thread));
             cards.insert(
                 intent.to_owned(),
                 ThreadCard {
@@ -660,6 +932,31 @@ impl Runtime {
         cards
     }
 
+    /// The thread whose line started the session `row` runs (D-28), by the
+    /// session that line keeps, whatever the cards' cap and the thread rows'
+    /// window hold, and whatever the row's current owner (`bot_thread`) is:
+    /// the record's first message is the task that thread's bot handed
+    /// (operator 2026-12-04). One walk of the thread lines, bounded by
+    /// [`MAX_THREADS`], for the one session a conversation is open on.
+    pub(super) fn desk_thread_starting(
+        &self,
+        row: &crate::model::SidebarAgentSnapshot,
+    ) -> Option<u64> {
+        let session = self.row_session(row)?;
+        self.desk
+            .threads
+            .lines()
+            .find(|line| {
+                line.spawned.iter().any(|spawned| {
+                    spawned
+                        .session
+                        .as_ref()
+                        .is_some_and(|named| named.session == session)
+                })
+            })
+            .map(|line| line.number)
+    }
+
     /// What one pass reads of the sessions every thread started: what each
     /// thread's sessions do, and the session each runs now.
     pub(super) fn desk_thread_sessions_read(&self, index: &CardIndex<'_>) -> ThreadSessionsRead {
@@ -667,11 +964,34 @@ impl Runtime {
         let cards = self.desk_thread_cards(index, lines().flat_map(|line| &line.spawned));
         let mut facts: BTreeMap<u64, SpawnedFacts> = BTreeMap::new();
         let mut seen = Vec::new();
+        let mut placed = Vec::new();
         for line in lines() {
             for spawned in &line.spawned {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
                 };
+                // The registered project its card names once it left the
+                // seat line, recorded once and kept (D-14, B10): a session
+                // that starts in no registered project names none, one
+                // still waiting may be cancelled and go nowhere, and a card
+                // that no longer names its project (removed from Hide)
+                // takes nothing off the record.
+                let started = !matches!(
+                    found.card.state,
+                    DeskJobState::Queued | DeskJobState::Cancelled
+                );
+                if started
+                    && let Some(id) = &found.card.project.workspace_id
+                    && !line.holds_project(id)
+                {
+                    placed.push((
+                        line.number,
+                        ThreadProject {
+                            id: id.clone(),
+                            label: found.card.project.label.clone(),
+                        },
+                    ));
+                }
                 // A session the thread keeps asks the thread, not the
                 // operator: its thread's own line says when it calls them
                 // (`parent.rs`).
@@ -682,7 +1002,14 @@ impl Runtime {
                     && found.row.is_some_and(|row| {
                         row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
                     });
-                let working = found.card.has_work();
+                // Its work is in progress as every parent reads a row's: its
+                // own turn, or, once that ended, the children, subagents it
+                // still runs (`has_work_in_progress`), so a thread never
+                // reads done while what it started still works.
+                let working = found.card.has_work()
+                    || found
+                        .row
+                        .is_some_and(crate::agent_state::turn::has_work_in_progress);
                 let cancelled = found.card.state == DeskJobState::Cancelled;
                 if asking || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
@@ -707,15 +1034,26 @@ impl Runtime {
                 }
             }
         }
-        ThreadSessionsRead { facts, seen }
+        ThreadSessionsRead {
+            facts,
+            seen,
+            placed,
+        }
     }
 
     /// Takes a pass's read into the threads: the sessions each runs now are
     /// saved, and when what a thread's sessions do moved, its row moves and
     /// the section is composed again.
     pub(super) fn desk_take_thread_sessions(&mut self, read: ThreadSessionsRead) {
-        self.desk.threads.sessions_seen(read.seen);
-        if self.desk.threads.read_spawned(read.facts) {
+        // The catalog is read only for a line its cap judges by it.
+        for (number, project) in &read.placed {
+            self.desk_judge_fresh_for(*number, &project.id);
+        }
+        let placed = self
+            .desk
+            .threads
+            .sessions_seen(read.seen, read.placed, &self.desk.projects);
+        if self.desk.threads.read_spawned(read.facts) || placed {
             self.compose_desk_threads();
         }
     }
@@ -749,6 +1087,72 @@ impl Runtime {
         }
     }
 
+    /// Records that thread `thread` worked in the catalog's project
+    /// `workspace_id` (a file its bot opened there), once; its row moves
+    /// when that is new.
+    pub(super) fn desk_thread_worked_in(&mut self, thread: u64, workspace_id: &str) {
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_none_or(|line| line.holds_project(workspace_id))
+        {
+            return;
+        }
+        let Some(workspace) = self
+            .catalog_workspaces()
+            .find(|workspace| workspace.id == workspace_id)
+        else {
+            return;
+        };
+        let project = ThreadProject {
+            id: workspace.id.clone(),
+            label: workspace.label.clone(),
+        };
+        self.desk_judge_fresh_for(thread, &project.id);
+        if self
+            .desk
+            .threads
+            .record_project(thread, project, &self.desk.projects)
+        {
+            self.compose_desk_threads();
+        }
+    }
+
+    /// Brings the one judge of what is gone up to the catalog before thread
+    /// `thread`'s record decides by it, which only a line full at
+    /// [`MAX_THREAD_PROJECTS`] without `project` does: the judge is otherwise
+    /// taken on a publish, so with no window pulling one a project registered
+    /// since would read gone and lose its place (review round 1, m2).
+    fn desk_judge_fresh_for(&mut self, thread: u64, project: &str) {
+        let judged = self.desk.threads.line(thread).is_some_and(|line| {
+            line.projects.len() >= MAX_THREAD_PROJECTS && !line.holds_project(project)
+        });
+        if judged && self.desk_projects_moved() {
+            self.compose_desk();
+        }
+    }
+
+    /// Takes what the catalog lists of projects now into the one judge of
+    /// what is gone ([`GoneProjects`]); whether it moved, which a removed or
+    /// renamed project, one registered again or a device that came or went
+    /// does. Its cost when nothing moved is one look-up per catalog project
+    /// and no allocation, on every publish whose `rest` moved.
+    pub(in crate::runtime) fn desk_projects_moved(&mut self) -> bool {
+        if self.desk.projects.lists(self.catalog_workspaces()) {
+            return false;
+        }
+        let listed: HashMap<String, String> = self
+            .catalog_workspaces()
+            .map(|workspace| (workspace.id.clone(), workspace.label.clone()))
+            .collect();
+        if listed == self.desk.projects.listed {
+            return false;
+        }
+        self.desk.projects.listed = listed;
+        true
+    }
+
     /// The facts of thread `thread` alone.
     pub(super) fn desk_thread_facts_of(&self, thread: u64) -> Facts {
         self.desk_all_thread_facts()
@@ -758,12 +1162,24 @@ impl Runtime {
     }
 
     pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
+        let ask = self.desk_thread_ask(line, facts);
+        self.desk_thread_row_with_ask(line, facts, ask.as_ref())
+    }
+
+    fn desk_thread_row_with_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+        ask: Option<&(DeskThreadAsk, Option<u64>)>,
+    ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
         DeskThreadRow {
             number: line.number,
-            opener: line.opener,
+            bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+            opener: line.opener.clone(),
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
+            last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line.agent,
             title: thread_title(line),
             text: line.text.clone(),
@@ -773,9 +1189,16 @@ impl Runtime {
             preview: line.preview.clone(),
             summary: line.summary().map(str::to_owned),
             replies: line.replies,
+            projects: line
+                .projects
+                .iter()
+                .map(|project| self.desk.projects.named(&project.id, &project.label))
+                .collect(),
+            projects_cut: line.projects_cut,
             sessions: u32::try_from(line.spawned.len())
                 .unwrap_or(u32::MAX)
                 .saturating_sub(facts.spawned_cancelled),
+            running: facts.running,
             state,
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
@@ -783,7 +1206,8 @@ impl Runtime {
             unread: line.unread(),
             mark: thread_mark(state),
             mark_read: state == DeskThreadState::Asking
-                && !(facts.spawned_calling || self.desk_thread_ask(line, facts).is_some()),
+                && !(facts.spawned_calling
+                    || ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
         }
@@ -795,22 +1219,32 @@ impl Runtime {
         if self.desk.worker.is_none() {
             return;
         }
+        self.desk_read_shown_threads();
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         let fact = |number: u64| facts.get(&number).unwrap_or(&none);
         let threads = &self.desk.threads;
-        let total = threads.lines.len();
+        // A deleted bot's threads leave every list at once (B28).
+        let shown: Vec<&ThreadLine> = threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
+            .collect();
+        let total = shown.len();
         let newest = total.saturating_sub(DESK_THREAD_ROWS);
         let mut rows = Vec::new();
         let mut live = Vec::new();
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
-        for (at, line) in threads.lines().enumerate() {
+        let mut resting = Vec::new();
+        for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
-            let row = self.desk_thread_row_of(line, facts);
+            let ask = self.desk_thread_ask(line, facts);
+            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref());
             states.push((line.number, row.state));
-            if let Some(ask) = self.desk_thread_ask(line, facts) {
-                asks.push(ask);
+            match ask {
+                Some((ask, None)) => asks.push(ask),
+                Some((ask, Some(_))) => resting.push(ask),
+                None => {}
             }
             if at >= newest {
                 rows.push(row);
@@ -831,7 +1265,15 @@ impl Runtime {
             }
         }
         asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        resting.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        let by_number: HashMap<u64, DeskThreadState> = states.iter().copied().collect();
+        if by_number != self.desk.thread_states {
+            self.desk.thread_states = by_number;
+            self.desk.thread_states_rev += 1;
+        }
         let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
+        let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
+        let bots = self.desk_bot_threads(&states, &asking_threads, newest);
         let pick = |wanted: &dyn Fn(DeskThreadState) -> bool| -> Vec<u64> {
             states
                 .iter()
@@ -856,7 +1298,7 @@ impl Runtime {
             more: newest > 0,
             // Any thread's, a row left out of the section included (review
             // round 2, O4).
-            unread: threads.lines().any(ThreadLine::unread),
+            unread: shown.iter().copied().any(ThreadLine::unread),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
@@ -870,7 +1312,9 @@ impl Runtime {
                 )
             }),
             asks,
+            resting,
             unreadable: threads.unreadable(),
+            bots,
         };
         if self.snapshot.desk_threads.as_deref() != Some(&section) {
             self.snapshot.desk_threads = Some(Arc::new(section));
@@ -907,14 +1351,31 @@ impl Runtime {
     /// The newest threads but `thread`, which a new session of it is told
     /// of (D-04): each one's state, title and last reply's line, cut by the
     /// guide.
+    /// Whether one of bot `bot`'s threads records project `id`, the record
+    /// being the one owner of where a thread worked, a removed project too.
+    pub(super) fn desk_bot_records_project(&self, bot: &str, id: &str) -> bool {
+        self.desk
+            .threads
+            .lines()
+            .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
+    }
+
     pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
+        // A bot's own threads alone: another bot's are not its to recall
+        // (PRD Hide Bot 2 D-06).
+        let bot = self
+            .desk
+            .threads
+            .line(thread)
+            .map(|line| self.desk.bots.owner(line.bot.as_deref()));
         let others: Vec<&ThreadLine> = self
             .desk
             .threads
             .lines()
             .filter(|line| line.number != thread)
+            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
             .collect();
         let threads = others
             .iter()
@@ -964,57 +1425,62 @@ impl Runtime {
         self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
     }
 
-    /// The Needs You row thread `line` puts up (D-29): a card that waits,
-    /// else a reply Hide AI read as a question while the operator has not
-    /// read it.
-    fn desk_thread_ask(&self, line: &ThreadLine, facts: &Facts) -> Option<DeskThreadAsk> {
-        let title = thread_title(line);
+    /// The 내 차례 line thread `line` puts up (D-29), and the reply the
+    /// operator read if it rests: its agent's own question, a card that waits, its
+    /// sessions' call, else a reply Hide AI read as a question. A question
+    /// Hide AI read, the thread's own or a session's the thread left open at
+    /// rest, comes read once the operator read the reply it stands on
+    /// (`ThreadLine::question_read`): it has left Needs You and rests in the
+    /// 태스크 list's 쉬는 중; every other line stays until answered.
+    pub(super) fn desk_thread_ask(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<(DeskThreadAsk, Option<u64>)> {
+        let ask = |item: u64, since_unix_ms: u64, ask: DeskThreadAskKind| DeskThreadAsk {
+            id: ask_id(line.number, item),
+            thread: line.number,
+            bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+            title: thread_title(line),
+            since_unix_ms,
+            ask,
+            menu: crate::model::DeskThreadAskMenu {
+                replies: line.replies,
+                unread: line.unread(),
+                running: facts.running,
+            },
+        };
         // Its agent's own question first: it stays until answered, and a
         // card or a session's ask under it is the bot's to take up (B18).
-        if let Some(ask) = &line.ask {
-            return Some(DeskThreadAsk {
-                id: ask_id(line.number, ask.item),
-                thread: line.number,
-                title,
-                since_unix_ms: ask.at_ms,
-                ask: DeskThreadAskKind::Bot { line: ask.line() },
-            });
+        if let Some(own) = &line.ask {
+            let kind = DeskThreadAskKind::Bot { line: own.line() };
+            return Some((ask(own.item, own.at_ms, kind), None));
         }
         if facts.approval {
             let seat = self.desk.seats.of(line.number)?;
             let approval = self.desk.seats.get(seat)?.approvals.first()?;
-            return Some(DeskThreadAsk {
-                id: ask_id(line.number, approval.item),
-                thread: line.number,
-                title,
-                since_unix_ms: approval.since_ms,
-                ask: DeskThreadAskKind::Approval {
-                    card: approval.card,
-                },
-            });
+            let kind = DeskThreadAskKind::Approval {
+                card: approval.card,
+            };
+            return Some((ask(approval.item, approval.since_ms, kind), None));
         }
-        if let Some((call, since)) = self.desk_session_call(line, facts) {
-            return Some(DeskThreadAsk {
-                id: ask_id(line.number, since),
-                thread: line.number,
-                title,
-                since_unix_ms: since,
-                ask: self.desk_session_call_kind(call),
-            });
+        let call = self.desk_session_call(line, facts);
+        let verdict = line.verdict.as_ref().filter(|_| line.asks());
+        if let Some(call) = call.filter(|call| {
+            call.read_reply.is_none()
+                || verdict.is_none_or(|verdict| line.question_read(Some(verdict.reply)))
+        }) {
+            let kind = self.desk_session_call_kind(call.of);
+            return Some((ask(call.since_ms, call.since_ms, kind), call.read_reply));
         }
-        let verdict = line.verdict.as_ref().filter(|_| line.asks())?;
-        if line.seen >= verdict.reply {
-            return None;
-        }
-        Some(DeskThreadAsk {
-            id: ask_id(line.number, verdict.reply),
-            thread: line.number,
-            title,
-            since_unix_ms: line.last_at_ms,
-            ask: DeskThreadAskKind::Question {
-                line: verdict.line.clone(),
-            },
-        })
+        let verdict = verdict?;
+        let kind = DeskThreadAskKind::Question {
+            line: verdict.line.clone(),
+        };
+        Some((
+            ask(verdict.reply, line.last_at_ms, kind),
+            Some(verdict.reply).filter(|reply| line.question_read(Some(*reply))),
+        ))
     }
 
     /// The one place that decides what goes to an agent next, read after
@@ -1256,16 +1722,16 @@ impl Runtime {
             let Some(message) = message else {
                 return false;
             };
-            self.desk_start_turn(seat, number, agent, Some(message), answer, Vec::new());
+            self.desk_start_turn(seat, number, agent, Some(message), answer, Read::default());
             return true;
         };
-        self.desk_fold_told(number, &fold);
+        self.desk_fold_told(number, &fold.read);
         let sent = match (&message, answer) {
             (_, Some(answer)) => format!("{}\n{answer}", fold.text),
             (Some(message), None) => format!("{}\n{}", fold.text, message.text),
             (None, None) => fold.text.trim_end().to_owned(),
         };
-        self.desk_start_turn(seat, number, agent, message, Some(sent), fold.letters);
+        self.desk_start_turn(seat, number, agent, message, Some(sent), fold.read);
         true
     }
 
@@ -1307,7 +1773,7 @@ impl Runtime {
                 once: false,
                 to_agent: None,
             });
-            self.desk_start_turn(seat, thread, agent, message, Some(sent), Vec::new());
+            self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;
         }
         told
@@ -1334,21 +1800,33 @@ impl Runtime {
             .sweep(|line| has_work(line, facts.get(&line.number).unwrap_or(&none)));
     }
 
-    /// The `@` menu's threads (D-14): the newest
+    /// The `@` menu's threads (D-14): each bot's newest
     /// [`crate::model::DESK_MENTION_THREADS`], newest first, each with its
-    /// title and state.
+    /// bot, title and state, so a room's menu lists its own bot's threads
+    /// however many another bot has (PRD Hide Bot 2 D-18, B15); a deleted
+    /// bot's threads are left out. Bounded by the threads kept (D-18).
     pub(super) fn desk_mention_threads(&self) -> Vec<crate::model::DeskMentionThread> {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
+        let mut taken: HashMap<&str, usize> = HashMap::new();
         self.desk
             .threads
             .lines()
             .rev()
-            .take(crate::model::DESK_MENTION_THREADS)
-            .map(|line| crate::model::DeskMentionThread {
-                number: line.number,
-                title: thread_title(line),
-                state: desk_thread_state(line, facts.get(&line.number).unwrap_or(&none)),
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
+            .filter_map(|line| {
+                let bot = self.desk.bots.owner(line.bot.as_deref());
+                let count = taken.entry(bot).or_default();
+                if *count >= crate::model::DESK_MENTION_THREADS {
+                    return None;
+                }
+                *count += 1;
+                Some(crate::model::DeskMentionThread {
+                    number: line.number,
+                    bot: bot.to_owned(),
+                    title: thread_title(line),
+                    state: desk_thread_state(line, facts.get(&line.number).unwrap_or(&none)),
+                })
             })
             .collect()
     }
@@ -1388,9 +1866,162 @@ mod tests {
     use crate::desk::AdapterId;
     use crate::desk::thread_store::ThreadStopped;
 
+    /// Review round 1, O1: only a project of this machine that the catalog
+    /// no longer lists is gone; a device's, whose list is away while the
+    /// device is, never is, and one still listed is not.
+    #[test]
+    fn only_this_machine_s_project_the_catalog_no_longer_lists_is_gone() {
+        let gone = GoneProjects {
+            listed: HashMap::from([
+                ("ws-app".to_owned(), "app".to_owned()),
+                ("remote:mini:project:p".to_owned(), "p".to_owned()),
+            ]),
+        };
+        assert!(gone.holds("ws-removed"));
+        assert!(!gone.holds("ws-app"));
+        assert!(!gone.holds("remote:mini:project:p"));
+        assert!(
+            !gone.holds("remote:away:project:q"),
+            "a device not connected lists nothing"
+        );
+        // A screen names a project by the catalog while it lists it, else by
+        // the name it was recorded under, dimmed only when it is gone.
+        assert_eq!(
+            gone.named("ws-app", "old-name"),
+            DeskThreadProject {
+                id: "ws-app".into(),
+                label: "app".into(),
+                gone: false
+            }
+        );
+        assert_eq!(
+            gone.named("ws-removed", "removed"),
+            DeskThreadProject {
+                id: "ws-removed".into(),
+                label: "removed".into(),
+                gone: true
+            }
+        );
+        assert_eq!(
+            gone.named("remote:away:project:q", "q"),
+            DeskThreadProject {
+                id: "remote:away:project:q".into(),
+                label: "q".into(),
+                gone: false
+            }
+        );
+    }
+
+    /// #3553 review round 3, 11: a thread's record at its cap on the
+    /// runtime's path, a file its bot opened: the new project takes the
+    /// place of the oldest gone one, a device's is never taken, and the row
+    /// says the record was cut; with no gone one left the next is not
+    /// recorded and the record stays as it was.
+    #[test]
+    fn a_record_at_its_cap_makes_room_only_for_a_gone_project_and_its_row_says_it_was_cut() {
+        use crate::runtime::tests::{checkout, workspace};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        let listed = |id: &str| {
+            let path = format!("/work/{id}");
+            workspace(id, id, &path, vec![checkout(id, id, &path, None)])
+        };
+        runtime.snapshot.navigator.workspaces = vec![listed("ws-app"), listed("ws-new")];
+        runtime.compose_desk_sections();
+        let device = |at: usize| ThreadProject {
+            id: format!("remote:mini:project:{at}"),
+            label: format!("p{at}"),
+        };
+        let mut full = line(0);
+        full.projects = (0..MAX_THREAD_PROJECTS).map(device).collect();
+        full.projects[1] = ThreadProject {
+            id: "ws-gone".into(),
+            label: "gone".into(),
+        };
+        let body = ThreadBody::lost(&mut full);
+        let number = runtime.desk.threads.create(full, body);
+        let row = |runtime: &Runtime| {
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            let row = section
+                .rows
+                .iter()
+                .find(|row| row.number == number)
+                .unwrap();
+            let ids: Vec<String> = row
+                .projects
+                .iter()
+                .map(|project| project.id.clone())
+                .collect();
+            (ids, row.projects_cut)
+        };
+
+        runtime.desk_thread_worked_in(number, "ws-app");
+        let (ids, cut) = row(&runtime);
+        assert_eq!(ids.len(), MAX_THREAD_PROJECTS);
+        assert_eq!(ids[0], "remote:mini:project:0", "a device's stays");
+        assert!(
+            !ids.contains(&"ws-gone".to_owned()),
+            "the gone one made room"
+        );
+        assert_eq!(ids.last().map(String::as_str), Some("ws-app"));
+        assert!(cut, "the row says the record is no longer whole");
+
+        runtime.desk_thread_worked_in(number, "ws-new");
+        let (after, cut) = row(&runtime);
+        assert_eq!(after, ids, "nothing gone is left to make room");
+        assert!(cut);
+    }
+
+    /// Review round 1 of room-projects-core, m2: a project registered since
+    /// the last publish, with no window pulling one, is listed when a full
+    /// line's record judges what is gone, so it keeps its place and the new
+    /// project is left out.
+    #[test]
+    fn a_full_line_judges_by_the_catalog_of_now_though_no_publish_carried_it() {
+        use crate::runtime::tests::{checkout, workspace};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        let listed = |id: &str| {
+            let path = format!("/work/{id}");
+            workspace(id, id, &path, vec![checkout(id, id, &path, None)])
+        };
+        runtime.snapshot.navigator.workspaces = vec![listed("ws-app")];
+        runtime.compose_desk_sections();
+        let mut full = line(0);
+        full.projects = (0..MAX_THREAD_PROJECTS)
+            .map(|at| ThreadProject {
+                id: format!("remote:mini:project:{at}"),
+                label: format!("p{at}"),
+            })
+            .collect();
+        full.projects[1] = ThreadProject {
+            id: "ws-later".into(),
+            label: "later".into(),
+        };
+        let body = ThreadBody::lost(&mut full);
+        let number = runtime.desk.threads.create(full, body);
+        assert!(
+            runtime.desk.projects.holds("ws-later"),
+            "unlisted when the judge was last taken"
+        );
+
+        runtime
+            .snapshot
+            .navigator
+            .workspaces
+            .push(listed("ws-later"));
+        runtime.desk_thread_worked_in(number, "ws-app");
+        let line = runtime.desk.threads.line(number).unwrap();
+        assert!(line.holds_project("ws-later"), "registered since, it stays");
+        assert!(!line.holds_project("ws-app"), "nothing gone made room");
+        assert!(line.projects_cut);
+    }
+
     fn line(number: u64) -> ThreadLine {
         ThreadLine {
             number,
+            bot: None,
+            intent: None,
             opener: Default::default(),
             at_ms: 0,
             last_at_ms: 0,
@@ -1398,6 +2029,7 @@ mod tests {
             model: None,
             effort: None,
             session: None,
+            guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),
             text_cut: false,
             files: 0,
@@ -1405,7 +2037,10 @@ mod tests {
             preview: None,
             replies: 0,
             spawned: Vec::new(),
+            projects: Vec::new(),
+            projects_cut: false,
             last_reply: None,
+            last_reply_at_ms: None,
             seen: 0,
             verdict: None,
             line_since_ms: None,
@@ -1414,6 +2049,7 @@ mod tests {
             paused: false,
             stopped: None,
             ask: None,
+            ends: Default::default(),
         }
     }
 
@@ -1524,7 +2160,42 @@ mod tests {
         };
         let line = line(3);
         assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
-        assert_eq!(runtime.desk_thread_ask(&line, &facts), None);
+        assert!(runtime.desk_thread_ask(&line, &facts).is_none());
+    }
+
+    #[test]
+    fn an_ask_keeps_its_menu_facts_past_the_live_row_cap() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = super::super::tests::runtime(root.path());
+        let total = (DESK_THREAD_ROWS + DESK_LIVE_ROWS + 1) as u64;
+        for number in 1..=total {
+            let mut thread = line(number);
+            thread.replies = 1;
+            thread.last_reply = Some(2);
+            thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                reply: 2,
+                line: "Which build?".into(),
+                question: true,
+            });
+            runtime.desk.threads.lines.insert(number, thread);
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        assert_eq!(section.live_more, 1);
+        assert!(
+            !section
+                .rows
+                .iter()
+                .chain(&section.live_rows)
+                .any(|row| row.number == 1)
+        );
+        let ask = section
+            .asks
+            .iter()
+            .find(|ask| ask.thread == 1)
+            .expect("retained ask");
+        assert!(ask.menu.unread);
+        assert_eq!(ask.menu.replies, 1);
     }
 
     #[test]
@@ -1584,9 +2255,13 @@ mod tests {
     #[test]
     fn past_the_thread_cap_the_oldest_without_work_leave_and_working_ones_stay() {
         let mut threads = Threads::default();
-        for _ in 0..=MAX_THREADS {
+        // Every bot's threads count toward the one cap (PRD Hide Bot 2
+        // D-36): odd numbers are a made bot's, even ones Hide's.
+        for at in 0..=MAX_THREADS {
+            let bot = (at % 2 == 0).then(|| "b1".to_owned());
             let body = ThreadBody {
                 number: 0,
+                bot: bot.clone(),
                 head: crate::desk::thread_store::ThreadHead {
                     item: 0,
                     text: "글".into(),
@@ -1598,13 +2273,15 @@ mod tests {
                 queued: Vec::new(),
                 settled_ask: 0,
             };
-            threads.create(line(0), body);
+            threads.create(ThreadLine { bot, ..line(0) }, body);
         }
         assert!(!threads.sweep(|_| true), "every one works");
         assert_eq!(threads.lines().count(), MAX_THREADS + 1);
         assert!(threads.over_cap);
 
-        assert!(threads.sweep(|line| line.number == 1));
+        // The made bot's threads all work: Hide's oldest, which is done,
+        // leaves before any of them.
+        assert!(threads.sweep(|line| line.bot.is_some()));
         assert_eq!(threads.lines().count(), MAX_THREADS);
         assert!(threads.line(1).is_some(), "the oldest works and stays");
         assert!(threads.line(2).is_none(), "the oldest without work left");

@@ -4,7 +4,9 @@
 // projects; `filtered` narrows them to one project's chip; `detail` is the list
 // beside a mission's detail; `closed-all` opens 끝남 whole; `empty`,
 // `loading` and `failed` stand in for the rows; `offline` is a device that does
-// not answer. `window` sets the window's width, so a narrow one stacks the list above
+// not answer; `sent` is the decision answered and on its way to the Conductor,
+// its row `보냄 · 전달 대기` in grey, beside a mission whose node is raised to the
+// Conductor, its cell grey (B1, B3). `window` sets the window's width, so a narrow one stacks the list above
 // the detail. No daemon is used.
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
@@ -18,7 +20,7 @@ import { missionScreenMissions } from "./missionScreenSceneData";
 import { OFFLINE_DEVICE, REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import { sceneParams, type SceneParams } from "./SidebarScene";
 
-const STATES = ["table", "filtered", "detail", "closed-all", "empty", "loading", "failed", "offline", "held"] as const;
+const STATES = ["table", "filtered", "detail", "closed-all", "empty", "loading", "failed", "offline", "held", "sent"] as const;
 type MissionScreenState = (typeof STATES)[number];
 
 /** The second project the missions spread over, so the table shows its chips. */
@@ -52,6 +54,14 @@ export function MissionScreenScene({ theme, scale, content, state, window }: Mis
       node.wait = { why: "아침에 실기기로 확인", until_unix_ms: now + 9 * 3_600_000 - 60_000, mission: false };
       delayed.delay = "디스크 여유 4 GiB, 빌드 하나 끝나면 재개";
       delayed.delay_until_unix_ms = now + 40 * 60_000;
+    }
+    if (state === "sent") {
+      const asked = missions.find((mission) => mission.decision);
+      const raised = missions.find((mission) => mission !== asked && mission.status === "running")?.nodes.find((one) => one.status === "working");
+      if (!asked || !raised) throw new Error("sent scene needs a mission with a decision and another running one with a working node");
+      asked.question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: now - 5 * 60_000 };
+      asked.answer = { key: 1, text: "자주 쓰는 순서로", option: 1, state: "waiting", hold: "working" };
+      raised.attention = { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 4 * 60_000, choices: ["leave", "drop"] };
     }
     scene.rest.missions = state === "empty" ? { items: [] } : state === "failed" ? { items: [], failed: "mission book: unreadable" } : { items: missions };
     if (state === "loading") delete scene.rest.missions;

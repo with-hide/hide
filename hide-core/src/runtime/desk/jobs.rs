@@ -377,6 +377,15 @@ impl Runtime {
             .map(|workspace| workspace.label.clone())
     }
 
+    /// The bot whose room thread `thread` is in (PRD Hide Bot 2 D-06), none
+    /// for a thread no line holds any more or one whose bot is being
+    /// deleted, so what it started is in no room's 개요 (B21, B50, B51).
+    pub(in crate::runtime) fn desk_thread_bot(&self, thread: u64) -> Option<String> {
+        let line = self.desk.threads.line(thread)?;
+        let bot = line.bot.as_deref();
+        (!self.desk.bots.leaving(bot)).then(|| self.desk.bots.owner(bot).to_owned())
+    }
+
     /// The thread whose line holds the session `intent` (D-28).
     pub(in crate::runtime) fn desk_intent_thread(&self, intent: &str) -> Option<u64> {
         self.desk
@@ -390,7 +399,7 @@ impl Runtime {
     /// Thread `thread` started the session `intent`: its line keeps it,
     /// within its cap, the sessions still waiting or holding a place kept
     /// first.
-    fn desk_thread_spawned(&mut self, thread: u64, intent: &str) {
+    pub(super) fn desk_thread_spawned(&mut self, thread: u64, intent: &str) {
         let full = self.desk.threads.line(thread).is_some_and(|line| {
             line.spawned.len() >= crate::desk::thread_store::MAX_SPAWNED
                 && !line.spawned.iter().any(|spawned| spawned.intent == intent)
@@ -728,6 +737,34 @@ impl DeskHandle {
             self.notifier.notify();
         }
     }
+
+    /// [`Self::apply`], with what `change` answers; none once the runtime
+    /// is gone.
+    pub(in crate::runtime) fn change<T>(
+        &self,
+        change: impl FnOnce(&mut Runtime) -> (T, bool),
+    ) -> Option<T> {
+        let runtime = self.runtime.upgrade()?;
+        let (answer, changed) = match runtime.lock() {
+            Ok(mut guard) => change(&mut guard),
+            Err(poisoned) => change(&mut poisoned.into_inner()),
+        };
+        drop(runtime);
+        if changed {
+            self.notifier.notify();
+        }
+        Some(answer)
+    }
+
+    /// What `read` reads of the runtime now; none once it is gone.
+    pub(in crate::runtime) fn read<T>(&self, read: impl FnOnce(&Runtime) -> T) -> Option<T> {
+        let runtime = self.runtime.upgrade()?;
+        let answer = match runtime.lock() {
+            Ok(guard) => read(&guard),
+            Err(poisoned) => read(&poisoned.into_inner()),
+        };
+        Some(answer)
+    }
 }
 
 /// Cards the `desk_jobs` section lists, newest first; older ones stay in
@@ -1031,9 +1068,11 @@ impl Runtime {
             });
         let worktree = path.is_some_and(|path| path != repo);
         let mark = self.desk_mark(intent);
+        let thread = index.threads.get(intent).copied();
         DeskJobSnapshot {
             id: intent.to_owned(),
-            thread: index.threads.get(intent).copied(),
+            thread,
+            bot: thread.and_then(|thread| self.desk_thread_bot(thread)),
             agent_id: None,
             pane_id: None,
             title: name.to_owned(),
@@ -1315,6 +1354,20 @@ impl Runtime {
             if let Some(row) = index.rows.get(pane) {
                 named.push(self.desk_row_card(row, index));
             }
+        }
+        // The open conversation needs the original thread and its bot together,
+        // even when a recent mention contributed its named card first.
+        if let Some(pane) = open
+            && let Some(card) = named
+                .iter_mut()
+                .find(|card| card.pane_id.as_deref() == Some(pane))
+            && card.thread.is_none()
+            && let Some(row) = index.rows.get(pane)
+            && let Some(thread) = self.desk_thread_starting(row)
+            && let Some(bot) = self.desk_thread_bot(thread)
+        {
+            card.thread = Some(thread);
+            card.bot = Some(bot);
         }
         named
     }
@@ -1668,7 +1721,7 @@ fn output_kind(display: &crate::view_layout::Display) -> crate::model::DeskOutpu
         .to_ascii_lowercase();
     if ["png", "jpg", "jpeg", "gif", "webp", "svg"].contains(&extension.as_str()) {
         DeskOutputKind::Image
-    } else if ["html", "htm"].contains(&extension.as_str()) {
+    } else if hide_platform::path::is_html_file(path) {
         DeskOutputKind::Page
     } else {
         DeskOutputKind::Doc
@@ -1676,8 +1729,8 @@ fn output_kind(display: &crate::view_layout::Display) -> crate::model::DeskOutpu
 }
 
 impl Runtime {
-    /// Follows Desk's jobs as a publish moves their rows: a new session's
-    /// tab goes into its checkout's reserved Desk group once, the operator's
+    /// Follows Desk's jobs as a publish moves their rows: a session's
+    /// placement in its bot's group (`desk_thread_place`), the operator's
     /// close, move out of the group and typing are remembered, a watch
     /// follows each, a freed place starts the next in the queue, and the
     /// section is sent again only when a card moved.
@@ -1712,17 +1765,8 @@ impl Runtime {
             let mut next = mark.clone();
             next.intent.clone_from(&spawn.intent);
             // What the mark says of its placement and of 한눈에 is about one
-            // pane: a start retried in a new pane is placed and listed again.
-            // A mark saved before it named its pane is about the pane there
-            // now.
-            if next.pane.as_deref() != Some(pane.as_str()) {
-                if next.pane.is_some() {
-                    next.grouped = false;
-                    next.moved_out = false;
-                    next.glanced = false;
-                }
-                next.pane = Some(pane.clone());
-            }
+            // pane.
+            next.follow_pane(&pane);
             // Put among 한눈에's sessions once, when its pane is first found;
             // one pushed out after it stays out, so a refresh never churns
             // a full list.
@@ -1749,16 +1793,27 @@ impl Runtime {
                 next.joined = true;
             }
             if spawn.machine.is_none() && !next.closed && !next.moved_out {
-                // Its pane's tab is placed once, from whatever group it
-                // opened in; out of the group after that is the operator's
-                // move.
-                match self.desk_tab_group(&pane) {
-                    Some((_, _, Some(true))) => next.grouped = true,
-                    Some((path, tab, _)) if !next.grouped => {
-                        next.grouped = self.desk_place_in_group(&path, &tab);
+                // Its pane is placed once, in its bot's group, by the step
+                // that places panes (`desk_thread_place`); out of the group
+                // after that is the operator's move. A session that is no
+                // thread's work (a handoff, a Conductor: D-39) is never
+                // placed, and stays the operator's wherever it opened.
+                let bot = self
+                    .desk_intent_thread(&spawn.intent)
+                    .and_then(|thread| self.desk_thread_bot(thread))
+                    .unwrap_or_else(|| crate::desk::bots::DEFAULT_BOT.to_owned());
+                // Another bot's group is the operator's move only once Hide
+                // placed it: before, it is the group every bot shared in an
+                // older Hide, which hands it to its own bot.
+                match self.desk_job_standing(&pane, &bot) {
+                    Some((_, _, super::thread_tab::Standing::Own)) => next.grouped = true,
+                    Some((_, _, super::thread_tab::Standing::Operator)) if next.grouped => {
+                        next.moved_out = true;
                     }
-                    Some(_) => next.moved_out = true,
-                    None => {}
+                    Some((_, _, super::thread_tab::Standing::OtherBot)) if next.bot_placed => {
+                        next.moved_out = true;
+                    }
+                    _ => {}
                 }
             }
             // A session the thread started as its child already has the
@@ -2019,7 +2074,7 @@ impl Runtime {
     }
 
     /// Whether the operator is closing or closed the pane.
-    fn desk_pane_closed(&self, pane: &str) -> bool {
+    pub(super) fn desk_pane_closed(&self, pane: &str) -> bool {
         use crate::recent_closed::ClosedItem;
         self.panes_closing.contains(pane)
             || self
@@ -2032,67 +2087,6 @@ impl Runtime {
                 }
                 _ => false,
             })
-    }
-
-    /// The checkout path and tab holding `pane` on this machine, and whether
-    /// that tab is in the reserved Desk group (`None` while it is in no group).
-    fn desk_tab_group(&self, pane: &str) -> Option<(String, String, Option<bool>)> {
-        let (checkout_id, tab) = self.checkout_tab_holding_pane(pane)?;
-        let path = self
-            .catalog_workspaces()
-            .filter(|workspace| workspace.device_id == self.node.as_str())
-            .flat_map(|workspace| &workspace.checkouts)
-            .find(|checkout| checkout.id == checkout_id)?
-            .path
-            .clone();
-        let view = self
-            .workspace_views
-            .as_ref()?
-            .views
-            .get(self.node.as_str(), &path)?;
-        let group = view.agent_tab_group(&tab)?;
-        let desk = view
-            .reserved_agent_group(crate::agent_groups::GroupRole::Desk)
-            .map(|item| item.id.as_str());
-        let in_desk = group.map(|group| Some(group) == desk);
-        Some((path, tab, in_desk))
-    }
-
-    /// Puts the tab in its checkout's reserved Desk group, made when missing,
-    /// without changing the screen in front (B20): the group in front stays,
-    /// unless the tab is the one it shows, which the front then follows into
-    /// the group rather than leaving the screen to another tab or to none.
-    fn desk_place_in_group(&mut self, path: &str, tab: &str) -> bool {
-        let key = (self.node.as_str().to_owned(), path.to_owned());
-        let Some(store) = self.workspace_views.as_mut() else {
-            return false;
-        };
-        let view = store.views.entry(&key.0, &key.1);
-        let selected = view.agent_groups.selected.clone();
-        let shown = view.selected_agent_layout().active() == Some(tab);
-        let group = match view.ensure_reserved_agent_group(crate::agent_groups::GroupRole::Desk) {
-            Ok(id) => id,
-            Err(error) => {
-                view.agent_groups.selected = selected;
-                crate::diagnostic!(json!({
-                    "component": "desk",
-                    "kind": "desk.group_refused",
-                    "checkout": path,
-                    "error": format!("{error:?}"),
-                }));
-                return false;
-            }
-        };
-        let moved = view
-            .move_agent_to_group(tab, Some(&group), super::super::unix_milliseconds())
-            .is_ok();
-        // A move selects its target group; only the tab on screen keeps that.
-        if !(moved && shown) {
-            view.agent_groups.selected = selected;
-        }
-        self.prune_agent_group_canvases(&key);
-        self.persist_workspace_views();
-        moved
     }
 
     /// Asks for a watch on a Desk session with `hide:desk` as its observer,
@@ -2310,6 +2304,76 @@ pub(super) mod tests {
         assert!(more);
         let (listed, more) = newest_outputs(stamps[1..].to_vec(), |stamp| *stamp);
         assert_eq!((listed.len(), more), (MAX_OUTPUTS, false));
+    }
+
+    /// PRD Hide Bot 2 B10, B21 and operator decision 2026-12-04: a
+    /// thread's session names its thread and that thread's bot on its card;
+    /// once it left the seat line the registered project it went to is
+    /// recorded on the thread once, and kept once its card no longer names
+    /// it because the project left Hide; one still waiting records nothing,
+    /// so one cancelled there went nowhere.
+    #[test]
+    fn a_thread_records_the_project_its_started_session_went_to_once_and_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 1, &["a"]);
+        let app = crate::runtime::tests::checkout("ws-app", "ws-app", "/repo", None);
+        runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+            "ws-app",
+            "app",
+            "/repo",
+            vec![app],
+        )];
+        let thread = runtime.test_seated_thread().expect("a seated thread");
+        let row = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .unwrap()
+                .rows
+                .iter()
+                .find(|row| row.number == thread)
+                .unwrap()
+                .clone()
+        };
+        admit(&mut runtime, "b").expect("queued");
+        runtime.compose_desk_sections();
+        let queued = card(&runtime, "b");
+        assert_eq!(queued.thread, Some(thread));
+        assert_eq!(queued.bot.as_deref(), Some("hide"));
+        assert!(
+            row(&runtime).projects.is_empty(),
+            "a session waiting for a place went nowhere yet"
+        );
+        assert!(runtime.desk_job_cancel("intent-b"));
+        runtime.compose_desk_sections();
+        assert!(row(&runtime).projects.is_empty(), "nor once cancelled");
+
+        // `a` holds its place in `app`, read in two passes.
+        runtime.desk_thread_spawned(thread, "intent-a");
+        runtime.compose_desk_sections();
+        runtime.compose_desk_sections();
+        let app = crate::model::DeskThreadProject {
+            id: "ws-app".into(),
+            label: "app".into(),
+            gone: false,
+        };
+        assert_eq!(
+            row(&runtime).projects,
+            std::slice::from_ref(&app),
+            "named once"
+        );
+
+        // `app` removed from Hide: its card names none, and the row still
+        // names it.
+        runtime.snapshot.navigator.workspaces.clear();
+        runtime.compose_desk_sections();
+        assert_eq!(card(&runtime, "a").project.workspace_id, None);
+        assert_eq!(
+            row(&runtime).projects,
+            [crate::model::DeskThreadProject { gone: true, ..app }],
+            "named under its recorded name, dimmed"
+        );
     }
 
     #[test]
@@ -2781,6 +2845,7 @@ pub(super) mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
@@ -2789,6 +2854,7 @@ pub(super) mod tests {
                 mark: None,
             }],
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         runtime.compose_desk();
         // Each chip as the window reads it: its row's mark now.
@@ -2861,9 +2927,11 @@ pub(super) mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         runtime.compose_desk_jobs();
 
@@ -3228,7 +3296,7 @@ pub(super) mod tests {
 
     /// A row of session `session` in `pane`, asking or working or at rest.
     fn session_row(pane: &str, session: &str, asking: bool, working: bool) -> SidebarAgentSnapshot {
-        let mut row = row(pane, "working");
+        let mut row = row(pane, if working { "working" } else { "done" });
         row.session_id = Some(session.into());
         row.state.asking = asking;
         row.state.working = working;
@@ -3291,6 +3359,172 @@ pub(super) mod tests {
         let (state, asking, active, rested) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
         assert!(rested > asked);
+    }
+
+    /// Operator 2026-12-04 (review of mission-124 polish, round 3): the
+    /// session a conversation is open on carries, past the cards' cap and
+    /// whatever the thread rows hold, the thread whose line started it and
+    /// that thread's bot, so its record opens with that bot's task; an
+    /// ordinary session's card names none.
+    #[test]
+    fn the_open_session_past_the_cards_cap_names_the_thread_that_started_it() {
+        let root = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..MAX_CARDS + 6).map(|at| format!("b{at}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut runtime = desk(root.path(), 4, &names);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        runtime.snapshot.navigator.agents = vec![
+            session_row("p0", "s-b0", false, false),
+            // No session any thread started: the fixture's spawns hold p0 to p69.
+            session_row("p99", "s-own", false, false),
+        ];
+        runtime.refresh_desk_jobs();
+        assert!(
+            !runtime
+                .desk_jobs()
+                .iter()
+                .any(|card| card.pane_id.as_deref() == Some("p0")),
+            "the section's cards leave it out"
+        );
+        let opened = |runtime: &mut Runtime, pane: &str| {
+            assert!(runtime.open_session_thread(
+                crate::runtime::session_thread::ThreadOpenPayload {
+                    pane_id: pane.into(),
+                    pane_conversation: true,
+                }
+            ));
+            let card = runtime
+                .snapshot
+                .desk_jobs
+                .as_ref()
+                .unwrap()
+                .named
+                .iter()
+                .find(|card| card.pane_id.as_deref() == Some(pane))
+                .cloned()
+                .unwrap();
+            (card.thread, card.bot)
+        };
+        let bot = runtime.desk_thread_bot(thread);
+        assert!(bot.is_some());
+        assert_eq!(opened(&mut runtime, "p0"), (Some(thread), bot));
+        assert_eq!(opened(&mut runtime, "p99"), (None, None));
+    }
+
+    #[test]
+    fn a_recent_mention_keeps_the_open_session_origin_past_both_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..=MAX_CARDS).map(|at| format!("b{at}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut runtime = desk(root.path(), 4, &names);
+        runtime.start_test_desk();
+        let origin = runtime.test_thread();
+        runtime.desk_thread_spawned(origin, "intent-b0");
+        for _ in 0..crate::model::DESK_THREAD_ROWS {
+            runtime.test_new_thread();
+        }
+        let conversation = runtime.test_conversation();
+        let id = conversation.next_id();
+        conversation.push(DeskItem::Reply {
+            id,
+            agent: hide_desk::AdapterId::CLAUDE,
+            text: "@session(p0 old-job)".into(),
+            at_ms: 0,
+            state: crate::model::DeskReplyState::Done,
+            thought_ms: None,
+            lines: Vec::new(),
+            lines_cut: 0,
+            compactions: Vec::new(),
+            steps: crate::model::OldSteps,
+            mentions: vec![crate::model::DeskSessionChip {
+                pane_id: "p0".into(),
+                name: "old-job".into(),
+                agent_kind: None,
+                mark: None,
+            }],
+            missions: Vec::new(),
+            automations: Vec::new(),
+        });
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
+        runtime.refresh_desk_jobs();
+        runtime.compose_desk_threads();
+
+        let jobs = runtime.snapshot.desk_jobs.as_deref().unwrap();
+        assert!(
+            !jobs
+                .jobs
+                .iter()
+                .any(|card| card.pane_id.as_deref() == Some("p0"))
+        );
+        assert!(
+            jobs.named
+                .iter()
+                .any(|card| card.pane_id.as_deref() == Some("p0"))
+        );
+        let threads = runtime.snapshot.desk_threads.as_deref().unwrap();
+        assert!(threads.more && !threads.rows.iter().any(|row| row.number == origin));
+        let bot = runtime
+            .desk_thread_bot(origin)
+            .expect("the originating bot");
+
+        assert!(
+            runtime.open_session_thread(crate::runtime::session_thread::ThreadOpenPayload {
+                pane_id: "p0".into(),
+                pane_conversation: true,
+            })
+        );
+        let cards: Vec<_> = runtime
+            .snapshot
+            .desk_jobs
+            .as_deref()
+            .unwrap()
+            .named
+            .iter()
+            .filter(|card| card.pane_id.as_deref() == Some("p0"))
+            .map(|card| (card.thread, card.bot.as_deref()))
+            .collect();
+        assert_eq!(cards, [(Some(origin), Some(bot.as_str()))]);
+    }
+
+    /// Operator 2026-12-03: a session whose own turn ended while its
+    /// children or its subagents still work is work in progress, as every
+    /// parent row reads it (`has_work_in_progress`), so its thread stays
+    /// working and never draws the resting ring meanwhile.
+    #[test]
+    fn a_thread_and_its_session_s_card_stay_working_while_its_turn_children_or_subagents_work() {
+        use crate::model::DeskThreadState;
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 4, &["b0"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        let state = |runtime: &mut Runtime, row: SidebarAgentSnapshot| {
+            runtime.snapshot.navigator.agents = vec![row];
+            runtime.refresh_desk_jobs();
+            thread_row(runtime, thread).state
+        };
+
+        let mut children = session_row("p0", "s-b0", false, false);
+        children.children_moving = true;
+        assert_eq!(state(&mut runtime, children), DeskThreadState::Working);
+        let mut subagents = session_row("p0", "s-b0", false, false);
+        subagents.subagents = 2;
+        assert_eq!(state(&mut runtime, subagents), DeskThreadState::Working);
+        // Its own turn works while a file it opened waits to be seen, so its
+        // row stands in Needs You: the thread and the session's card both read
+        // it working, and 개요 lists it at work, not behind 끝남.
+        let mut looking = session_row("p0", "s-b0", false, false);
+        looking.group = "needs_you".into();
+        looking.turn.phase = crate::model::TurnPhase::Working;
+        assert_eq!(state(&mut runtime, looking), DeskThreadState::Working);
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.activity, Some(DeskJobActivity::Working));
+        let rested = session_row("p0", "s-b0", false, false);
+        assert_eq!(state(&mut runtime, rested), DeskThreadState::Done);
+        let card = runtime.snapshot.desk_jobs.as_ref().unwrap().jobs[0].clone();
+        assert_eq!(card.activity, Some(DeskJobActivity::Done));
     }
 
     /// D-30: a thread whose session asks draws a filled `!` while that ask

@@ -90,6 +90,9 @@ pub(crate) struct NodeFacts {
 pub(crate) struct WorkerStopped {
     pub since_unix_ms: u64,
     pub cause: Option<StopCause>,
+    /// When the hook said the provider refused the turn, with a cause:
+    /// each refusal its own, which the stop's judged time is not.
+    pub refused_unix_ms: Option<u64>,
 }
 
 pub(crate) struct Facts<'a> {
@@ -803,6 +806,56 @@ pub(crate) fn stopped_worker<'a>(
     fact.stopped.as_ref().filter(|_| stands)
 }
 
+/// The waits before Hide sends a worker a provider error stopped on its way
+/// again, one per resume and counted from the refusal it answers
+/// (hide-private docs/missions.md, A stopped worker): past the last, the
+/// stop is its Conductor's like any other.
+pub(crate) const RESUME_AFTER_MS: [u64; 2] = [30_000, 90_000];
+/// How long after a worker's first refusal a later one still spends the
+/// same resumes; a refusal past it starts them again.
+pub(crate) const RESUME_WINDOW_MS: u64 = 10 * 60_000;
+
+/// A worker a provider error stopped: a node's worker standing stopped
+/// (`stopped_worker`) on a turn its provider refused with an error, not a
+/// usage limit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ErrorStop {
+    pub node: String,
+    /// The worker's registration.
+    pub worker: String,
+    pub refused_unix_ms: u64,
+}
+
+/// The workers of `mission` a provider error stopped, read by the rule the
+/// stopped warning reads (`warns`, `stopped_worker`), so a node that waits
+/// on someone, a sleeping worker and one being healed have none. Only a
+/// hook that names the refusal says it (Claude Code's `StopFailure`); a
+/// stop with no cause is never resumed. `facts` and `operator_waits` hold
+/// one entry per node, in the record's order.
+pub(crate) fn error_stops(
+    mission: &Mission,
+    pulls: Option<&GithubProjectSnapshot>,
+    facts: &[NodeFacts],
+    operator_waits: &[bool],
+) -> Vec<ErrorStop> {
+    mission
+        .nodes()
+        .zip(facts)
+        .filter(|(node, fact)| warns(mission, *node, Some(fact)))
+        .filter_map(|(node, fact)| {
+            let stop = stopped_worker(mission, node, fact, pulls, operator_waits)?;
+            let Some(StopCause::Error { .. }) = stop.cause else {
+                return None;
+            };
+            Some(ErrorStop {
+                node: node.key.clone(),
+                worker: node.agent_id.clone()?,
+                refused_unix_ms: stop.refused_unix_ms?,
+            })
+        })
+        .collect()
+}
+
 /// A node at work in a running mission, the mission's own.
 fn node_works(mission: &Mission, node: Node<'_>) -> bool {
     matches!(
@@ -1132,31 +1185,6 @@ pub(crate) fn held_of(mission: &Mission, node: Node<'_>) -> Option<(HeldReason, 
         wake.since_unix_ms?.max(stopped),
         wake.pr,
     ))
-}
-
-/// Whether the operator was told of what holds `mission`'s node `at`.
-pub(crate) fn held_notified(mission: &Mission, at: usize) -> bool {
-    let node = mission.node_at(at);
-    node.attention
-        .as_ref()
-        .is_some_and(|attention| attention.notified)
-        || mission
-            .wakes
-            .iter()
-            .any(|wake| wake.node == node.key && wake.standing() && wake.notified)
-}
-
-/// Marks what holds `mission`'s node `at` told to the operator.
-pub(crate) fn mark_held_notified(mission: &mut Mission, at: usize) {
-    let key = mission.nodes[at].key.clone();
-    if let Some(attention) = mission.nodes[at].attention.as_mut() {
-        attention.notified = true;
-    }
-    for wake in &mut mission.wakes {
-        if wake.node == key && wake.standing() {
-            wake.notified = true;
-        }
-    }
 }
 
 /// The nodes of `mission` whose cell stands unresolved and owes its
@@ -2092,6 +2120,7 @@ mod tests {
             stopped: Some(WorkerStopped {
                 since_unix_ms: 0,
                 cause: None,
+                refused_unix_ms: None,
             }),
             healing,
             ..Default::default()
@@ -2135,6 +2164,7 @@ mod tests {
             stopped: Some(WorkerStopped {
                 since_unix_ms: since,
                 cause: None,
+                refused_unix_ms: None,
             }),
             ..NodeFacts::default()
         };
@@ -2214,6 +2244,7 @@ mod tests {
             stopped: Some(WorkerStopped {
                 since_unix_ms: 0,
                 cause: None,
+                refused_unix_ms: None,
             }),
             ..NodeFacts::default()
         };

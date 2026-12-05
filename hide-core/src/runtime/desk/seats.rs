@@ -34,6 +34,10 @@ pub(super) enum Close {
     CapLowered,
     /// Hide Bot was turned off (D-19).
     LabsOff,
+    /// Its thread's bot was deleted (PRD Hide Bot 2 B28).
+    BotDeleted,
+    /// Its thread was deleted from its row's right-click.
+    ThreadDeleted,
 }
 
 impl Close {
@@ -43,6 +47,8 @@ impl Close {
             Close::MemoryTotal => "memory_total",
             Close::CapLowered => "cap_lowered",
             Close::LabsOff => "labs_off",
+            Close::BotDeleted => "bot_deleted",
+            Close::ThreadDeleted => "thread_deleted",
         }
     }
 }
@@ -76,9 +82,9 @@ pub(super) struct Seat {
     /// plain one only when the agent wrote nothing after it and no message
     /// of the operator's waits.
     pub(super) refusal: Option<Refusal>,
-    /// The identity of the process with its session open in the seat
-    /// (`hide:desk:<grant>`), from its open until the seat lets that
-    /// process go; a command under any other grant is refused (D-06).
+    /// The identity of the seat's process (`hide:desk:<grant>`), from its
+    /// bind, while its session opens, until the seat lets that process go;
+    /// a command under any other grant is refused (D-06, ADR 0068).
     pub(super) grant: Option<u64>,
     /// The memory its process tree held at its runner's last measure.
     pub(super) rss_bytes: Option<u64>,
@@ -145,13 +151,16 @@ impl Seats {
             .position(|seat| seat.thread == Some(number))
     }
 
-    /// The seat whose open process acts as `hide:desk:<grant>`: none once
-    /// that process let its session go, its seat closed or another thread
-    /// took it, so the identity of a seat given up is refused (D-06).
+    /// The seat whose process acts as `hide:desk:<grant>`: while its
+    /// session opens, so its session start's hooks are answered (ADR 0068),
+    /// and while it is open; none once that process let its session go, its
+    /// seat closed or another thread took it, so the identity of a seat
+    /// given up is refused (D-06).
     pub(super) fn granted(&self, grant: u64) -> Option<usize> {
-        self.seats
-            .iter()
-            .position(|seat| seat.grant == Some(grant) && seat.host.open)
+        self.seats.iter().position(|seat| {
+            seat.grant == Some(grant)
+                && (seat.host.open || seat.host.state == Some(DeskHostState::Starting))
+        })
     }
 
     /// The seats a thread sits in.
@@ -316,14 +325,18 @@ mod tests {
         assert_eq!(seats.free(8, |_| false), None, "the line waits for a seat");
     }
 
-    /// D-06: a grant names its seat only while its process holds the
-    /// seat's session.
+    /// D-06, ADR 0068: a grant names its seat while its process opens the
+    /// seat's session and holds it, and not once that process failed to.
     #[test]
-    fn a_grant_names_its_seat_only_while_its_process_is_open_there() {
+    fn a_grant_names_its_seat_only_while_its_process_opens_or_holds_it() {
         let mut seats = seated(&[(1, 0)]);
         let seat = seats.get_mut(0).unwrap();
         seat.grant = Some(7);
-        assert_eq!(seats.granted(7), None, "not open yet");
+        seat.host.state = Some(DeskHostState::Stopped);
+        assert_eq!(seats.granted(7), None, "neither opening nor open");
+        seats.get_mut(0).unwrap().host.state = Some(DeskHostState::Starting);
+        assert_eq!(seats.granted(7), Some(0), "its session start's hooks");
+        seats.get_mut(0).unwrap().host.state = Some(DeskHostState::Thinking);
         seats.get_mut(0).unwrap().host.open = true;
         assert_eq!(seats.granted(7), Some(0));
         assert_eq!(seats.granted(8), None);

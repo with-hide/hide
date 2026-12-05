@@ -53,13 +53,14 @@ pub struct LinkTerminal {
 #[derive(Clone, Debug)]
 pub enum OpenedBy {
     Operator,
-    Agent(Opener),
+    /// Boxed, as an opener is many times the other answers' size.
+    Agent(Box<Opener>),
     Terminal(LinkTerminal),
 }
 
 impl From<Option<Opener>> for OpenedBy {
     fn from(opener: Option<Opener>) -> Self {
-        opener.map_or(Self::Operator, Self::Agent)
+        opener.map_or(Self::Operator, |opener| Self::Agent(Box::new(opener)))
     }
 }
 
@@ -94,6 +95,12 @@ pub struct Opener {
     /// every opener recorded before profiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<crate::launch::LaunchProfile>,
+    /// The Hide Bot thread whose seat opened it (PRD Hide Bot 2 D-43): a
+    /// View has one opener at a time, and Hide Bot's own is the one place
+    /// that knows the thread, so its room's chip strip and 개요 read it
+    /// here; none for every other agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
 }
 
 impl Opener {

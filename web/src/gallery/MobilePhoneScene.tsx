@@ -8,7 +8,7 @@ import { useLayoutEffect, useState } from "react";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useFollowInterfaceLanguage, useInterfaceTranslation } from "../i18n/translator";
 import { DeviceConnecting } from "../mobile/HostList";
-import { AddChoice } from "../mobile/StartScreens";
+import { AddScreen } from "../mobile/StartScreens";
 import { ListScreen } from "../mobile/App";
 import { SettingsScreen } from "../mobile/SettingsScreen";
 import { Detail } from "../mobile/Detail";
@@ -74,7 +74,8 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
       detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language) : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
-      tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : state.startsWith("phone-settings") ? "settings" : "agents",
+      tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : "agents",
+      settingsOpen: state.startsWith("phone-settings"),
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets" }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
       missionFolds: missionPage ? { [`done:${opened}`]: true } : {}, missionDrafts: {}, missionAnswer: null, missionAnswerError: null,
       prs, prOpen: prKey, prPending: null, prNotice: null, prDelegated: null,
@@ -97,11 +98,11 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   return (
     <TooltipProvider>
       <div className={missionPage || state === "phone-prs" || state in PR_PAGE ? "h-screen w-full bg-background text-foreground" : "min-h-screen w-full bg-background text-foreground"} data-gallery-scene="mobile" data-scene-ready={ready ? "true" : undefined}>
-        {state === "phone-connecting" ? <DeviceConnecting t={t} name={PHONE_MAC} error={null} onChoose={noop} /> : state === "phone-add" ? <AddChoice t={t} onBack={noop} onComputer={noop} /> : look || leftover || conversation ? (
+        {state === "phone-connecting" ? <DeviceConnecting t={t} name={PHONE_MAC} error={null} onChoose={noop} /> : state === "phone-add" ? <AddScreen t={t} full={false} onBack={noop} onPair={noop} /> : look || leftover || conversation ? (
           <div className="h-screen">
             <Detail onBack={noop} />
           </div>
-        ) : state === "phone-missions" || state === "phone-missions-cut" ? <MissionsScreen /> : missionPage ? <MissionDetail /> : state === "phone-prs" ? <PrsScreen /> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} /> : state === "phone-gathered" ? <ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} /> : <ListScreen hosted picker={{ room: PHONE_ROOM, open: devicesOpen }} />}
+        ) : state === "phone-missions" || state === "phone-missions-cut" ? <MissionsScreen /> : missionPage ? <MissionDetail /> : state === "phone-prs" ? <PrsScreen /> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : state === "phone-gathered" ? <ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} /> : <ListScreen hosted picker={{ room: PHONE_ROOM, open: devicesOpen }} />}
       </div>
     </TooltipProvider>
   );

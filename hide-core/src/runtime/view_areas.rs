@@ -629,8 +629,8 @@ impl Runtime {
     /// The tree at `place` of the Workspace `key`.
     pub(super) fn view_layout_at(&self, key: &WorkspaceKey, place: &Place) -> Option<&Layout> {
         if *place == Place::Desk || self.is_desk_key(key) {
-            return (*place == Place::Desk && self.is_desk_key(key))
-                .then(|| self.desk_views())
+            return (*place == Place::Desk)
+                .then(|| self.desk_views_at(key))
                 .flatten();
         }
         self.workspace_views
@@ -648,7 +648,7 @@ impl Runtime {
     /// Where the View `id` of the Workspace `key` sits.
     pub(super) fn view_place(&self, key: &WorkspaceKey, id: &str) -> Option<Place> {
         if self.is_desk_key(key) {
-            return self.desk_views()?.display(id).map(|_| Place::Desk);
+            return self.desk_views_at(key)?.display(id).map(|_| Place::Desk);
         }
         self.workspace_views
             .as_ref()?
@@ -660,7 +660,7 @@ impl Runtime {
     /// The View `id` of the Workspace `key`, on a desk or not.
     pub(super) fn view_display(&self, key: &WorkspaceKey, id: &str) -> Option<&Display> {
         if self.is_desk_key(key) {
-            return self.desk_views()?.display(id);
+            return self.desk_views_at(key)?.display(id);
         }
         self.workspace_views
             .as_ref()?
@@ -671,7 +671,7 @@ impl Runtime {
 
     /// Every View of the Workspace, on each desk and then on the shelf.
     pub(super) fn view_displays(&self, key: &WorkspaceKey) -> impl Iterator<Item = &Display> {
-        let desk = self.is_desk_key(key).then(|| self.desk_views()).flatten();
+        let desk = self.desk_views_at(key);
         let workspace = self
             .workspace_views
             .as_ref()
@@ -684,11 +684,11 @@ impl Runtime {
 
     /// Every tree of every Workspace, each with the Workspace and the place
     /// it is.
-    /// Desk's desk is one of them, under its own key, while Desk is on.
+    /// Desk's desks are among them, each under its own key, while Desk is on.
     pub(super) fn every_view_layout(&self) -> impl Iterator<Item = (WorkspaceKey, Place, &Layout)> {
         let desk = self
-            .desk_views()
-            .map(|layout| (self.desk_key(), Place::Desk, layout));
+            .every_desk()
+            .map(|(key, layout)| (key, Place::Desk, layout));
         self.workspace_views
             .iter()
             .flat_map(|store| {
@@ -701,12 +701,11 @@ impl Runtime {
             .chain(desk)
     }
 
-    /// Every View of every Workspace, and of Desk's desk while Desk is on.
+    /// Every View of every Workspace, and of Desk's desks while Desk is on.
     pub(super) fn every_view(&self) -> impl Iterator<Item = (WorkspaceKey, &Display)> {
         let desk = self
-            .desk_views()
-            .into_iter()
-            .flat_map(|layout| layout.displays().map(|display| (self.desk_key(), display)));
+            .every_desk()
+            .flat_map(|(key, layout)| layout.displays().map(move |display| (key.clone(), display)));
         self.workspace_views
             .iter()
             .flat_map(|store| {
@@ -882,7 +881,7 @@ impl Runtime {
             if *place != Place::Desk || !self.is_desk_key(key) {
                 return Err(LayoutError::UnknownArea(key.1.clone()));
             }
-            return self.change_desk_views(change);
+            return self.change_desk_views(key, change);
         }
         let now = unix_milliseconds();
         let Some(store) = self.workspace_views.as_mut() else {
@@ -1245,6 +1244,7 @@ impl Runtime {
                 path,
                 preview,
                 beside,
+                None,
             ),
             // The read failed before anything moved, so every display keeps
             // what it shows (B15).
@@ -1270,21 +1270,33 @@ impl Runtime {
         path: &str,
         preview: bool,
         beside: bool,
+        turn: Option<&str>,
     ) -> bool {
         self.reconcile_view_displays();
         let key = key.clone();
         let place = self.front_place(&key);
         let origin = self.desk_origin(&key, workspace_id, checkout_id);
-        if !self.admit_view_open_from(
-            &key,
-            &place,
-            origin.as_ref(),
-            path,
-            DisplayKind::File,
-            None,
-            preview,
-            beside,
-        ) {
+        // An HTML file has one View: its source takes the place of its page
+        // there, as the View's switch turns it (`html_views`).
+        let turn = turn.map(str::to_owned).or_else(|| {
+            (!beside)
+                .then(|| self.html_view_of(&key, &place, origin.as_ref(), path))
+                .flatten()
+                .filter(|(_, form)| *form == super::html_views::HtmlForm::Page)
+                .map(|(id, _)| id)
+        });
+        if turn.is_none()
+            && !self.admit_view_open_from(
+                &key,
+                &place,
+                origin.as_ref(),
+                path,
+                DisplayKind::File,
+                None,
+                preview,
+                beside,
+            )
+        {
             return false;
         }
         // The Explorer shows the Workspace's own tree, which holds no file of
@@ -1292,7 +1304,7 @@ impl Runtime {
         if self.workspace_key(workspace_id, checkout_id).as_ref() == Some(&key) {
             self.snapshot.ui_state.selected_path = Some(path.to_owned());
         }
-        let replace = self.new_tab_target(&key, &place, beside);
+        let replace = turn.or_else(|| self.new_tab_target(&key, &place, beside));
         match prepared {
             super::editor::PreparedFileTab::Open(tab_id) => {
                 self.place_document(
@@ -1756,7 +1768,19 @@ impl Runtime {
             // The read belongs to the empty tab captured at open. A close or
             // navigation meanwhile must never overwrite the operator's newer work.
             let placed = self.change_view_layout(key, place, |layout, stamp| {
-                if !layout.display(id).is_some_and(Display::is_new_tab) {
+                // Or the page of this HTML file, which its source turns into.
+                let page_of_it = |display: &Display| {
+                    display.kind == DisplayKind::Browser
+                        && display
+                            .url
+                            .as_deref()
+                            .and_then(crate::view_layout::file_of_page)
+                            .is_some_and(|file| file == path)
+                };
+                if !layout
+                    .display(id)
+                    .is_some_and(|display| display.is_new_tab() || page_of_it(display))
+                {
                     return Err(LayoutError::UnknownDisplay(id.to_owned()));
                 }
                 let area_id = layout
@@ -2116,10 +2140,10 @@ impl Runtime {
         }
         let ViewLayoutPayload { workspace, action } = payload;
         let key = (workspace.device_id, workspace.path);
-        // Desk's desk is in front wherever the window drew it; a Workspace's
-        // only while it is the one in front.
+        // Desk's desk the window drew is acted on wherever it is; a
+        // Workspace's only while it is the one in front.
         if self.is_desk_key(&key) {
-            if self.desk_views().is_none() {
+            if !self.desk_views_on() {
                 self.set_error("view_layout.desk_off", "Desk is switched off", false);
                 return true;
             }
@@ -2316,18 +2340,18 @@ impl Runtime {
     /// brought forward: Desk's desk opening a session's page (PRD
     /// desk-own-desk D-12). The page keeps the machine and checkout it came
     /// from (`origin`, D-10), whose loopback and files it loads from as the
-    /// session's own page does. A refusal is the window's error to show.
+    /// session's own page does. A refusal is its caller's to show, or not.
     pub(super) fn open_browser_at(
         &mut self,
         url: &str,
         key: WorkspaceKey,
         origin: Option<ViewOrigin>,
-    ) -> Result<String, &'static str> {
+    ) -> Result<String, LayoutRefusal> {
         let workspace = ViewWorkspace {
             device_id: key.0,
             path: key.1,
         };
-        match self.place_browser(
+        self.place_browser(
             url,
             Some(workspace),
             None,
@@ -2336,13 +2360,8 @@ impl Runtime {
             false,
             crate::view_feedback::OpenedBy::Operator,
             origin,
-        ) {
-            Ok((_, display_id)) => Ok(display_id),
-            Err(refusal) => {
-                self.set_error(refusal.kind, refusal.message, false);
-                Err(refusal.kind)
-            }
-        }
+        )
+        .map(|(_, display_id)| display_id)
     }
 
     /// The receipt a sender that named its open waits for.
@@ -2618,7 +2637,7 @@ impl Runtime {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn place_browser(
+    pub(super) fn place_browser(
         &mut self,
         url: &str,
         workspace: Option<ViewWorkspace>,
@@ -2639,7 +2658,7 @@ impl Runtime {
             (Some(workspace), _) => {
                 let key = (workspace.device_id, workspace.path);
                 if self.is_desk_key(&key) {
-                    if self.desk_views().is_none() {
+                    if !self.desk_views_on() {
                         return Err(browser_refusal("Desk is switched off"));
                     }
                 } else if !self.catalog_has_workspace(&key) {
@@ -2954,7 +2973,7 @@ impl Runtime {
         }
         if self.is_desk_key(&key) {
             return self
-                .change_desk_views(|layout, _| {
+                .change_desk_views(&key, |layout, _| {
                     let display = layout
                         .display_mut(&display_id)
                         .ok_or_else(|| LayoutError::UnknownDisplay(display_id.clone()))?;
@@ -3359,14 +3378,9 @@ impl Runtime {
             })
             .collect();
         let roots = self.checkout_roots();
-        // Desk's desk binds its files first, so no Workspace takes in a
-        // document it shows (PRD desk-own-desk D-11).
-        if let Some(layout) = self.desk_views_mut() {
-            let (changed, stored) = reconcile_desk_layout(layout, &tabs);
-            if changed {
-                self.desk_views_changed(stored);
-            }
-        }
+        // Desk's desks bind their files first, so no Workspace takes in a
+        // document one shows (PRD desk-own-desk D-11).
+        self.change_every_desk(|layout| reconcile_desk_layout(layout, &tabs));
         let store = self.workspace_views.as_ref().expect("checked above");
         let shown = ShownByViews::of(
             self.every_view_layout()
@@ -3494,7 +3508,7 @@ impl Runtime {
                 );
             }
         }
-        if let Some(layout) = self.desk_views() {
+        for (_, layout) in self.every_desk() {
             for display in layout.displays() {
                 if let Some(tab_id) = &display.tab_id {
                     *every_preview.entry(tab_id.clone()).or_insert(true) &= display.preview;
@@ -3733,8 +3747,10 @@ impl Runtime {
     pub(super) fn shown_card(&self) -> Option<&crate::model::DetailItem> {
         // While Desk's room is the place in front, the card in front of
         // Desk's desk is the one read (PRD desk-own-desk B4).
-        if self.snapshot.ui_state.recent_places.first() == Some(&crate::model::RecentPlace::Desk)
-            && let Some(card) = self.desk_front_card()
+        if matches!(
+            self.snapshot.ui_state.recent_places.first(),
+            Some(crate::model::RecentPlace::Desk { .. })
+        ) && let Some(card) = self.desk_front_card()
         {
             return Some(card);
         }

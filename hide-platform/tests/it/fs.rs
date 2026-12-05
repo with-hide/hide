@@ -2643,3 +2643,93 @@ fn open_folder(path: &Path) -> File {
     #[cfg(not(windows))]
     File::open(path).unwrap()
 }
+
+/// A folder below a trusted one is made name by name, owner-only, read
+/// back as the machine spells it, and removed with all it holds; a link
+/// inside it is removed as a link, never what it leads to.
+#[test]
+fn a_folder_below_is_made_read_and_removed_with_what_it_holds() {
+    use hide_platform::fs::below;
+    let root = folder();
+    let base = root.path().join("desk");
+    assert_eq!(
+        below::dir_below(&base, &["bots", "b1"], false).unwrap(),
+        None
+    );
+    let made = below::dir_below(&base, &["bots", "b1"], true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        made,
+        identity::canonical(&base).unwrap().join("bots").join("b1")
+    );
+    assert!(private::is_private(&made).unwrap());
+    assert_eq!(
+        below::dir_below(&base, &["bots", "b1"], false).unwrap(),
+        Some(made.clone())
+    );
+    fs::create_dir_all(made.join("sessions").join("deep")).unwrap();
+    fs::write(made.join("sessions").join("deep").join("a.jsonl"), "a").unwrap();
+    fs::write(made.join("note.md"), "n").unwrap();
+    let kept = root.path().join("kept");
+    fs::create_dir_all(&kept).unwrap();
+    fs::write(kept.join("mine.md"), "mine").unwrap();
+    let linked = match link::create_link(&kept, &made.join("kept")) {
+        Err(error) if link::needs_privilege(&error) => false,
+        made => {
+            made.unwrap();
+            true
+        }
+    };
+    below::remove_dir_below(&base, &["bots", "b1"]).unwrap();
+    assert!(!made.exists());
+    assert!(base.join("bots").is_dir(), "the folder above stays");
+    if linked {
+        assert_eq!(fs::read_to_string(kept.join("mine.md")).unwrap(), "mine");
+    }
+    // One already gone, or below a base that is not there, is removed.
+    below::remove_dir_below(&base, &["bots", "b1"]).unwrap();
+    below::remove_dir_below(&root.path().join("none"), &["bots", "b1"]).unwrap();
+    assert_eq!(
+        below::dir_below(&base, &["..", "b1"], false)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+}
+
+/// A link at a name below the trusted folder is refused for making, reading
+/// and removing, and the folder it leads to keeps what it holds.
+#[test]
+fn a_link_below_the_trusted_folder_is_refused_and_what_it_leads_to_stays() {
+    use hide_platform::fs::below;
+    let root = folder();
+    let base = root.path().join("desk");
+    fs::create_dir_all(&base).unwrap();
+    let outside = root.path().join("outside");
+    fs::create_dir_all(outside.join("b1")).unwrap();
+    fs::write(outside.join("b1").join("keep.md"), "mine").unwrap();
+    match link::create_link(&outside, &base.join("bots")) {
+        Err(error) if link::needs_privilege(&error) => return,
+        made => made.unwrap(),
+    }
+    for make in [false, true] {
+        assert_eq!(
+            below::dir_below(&base, &["bots", "b1"], make)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::PermissionDenied,
+            "make {make}"
+        );
+    }
+    assert_eq!(
+        below::remove_dir_below(&base, &["bots", "b1"])
+            .unwrap_err()
+            .kind(),
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        fs::read_to_string(outside.join("b1").join("keep.md")).unwrap(),
+        "mine"
+    );
+}

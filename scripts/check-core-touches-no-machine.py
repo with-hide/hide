@@ -39,7 +39,8 @@ BANNED = [
      "reads the file system; ask a node"),
     (r"\bcap_std\b", "opens a directory capability; ask a node"),
     (r"\bhide_host::", "calls node code in process; go through `NodeLink`"),
-    (r"\bhide_platform::(process|watch|ipc|fs)\b",
+    # Checking the type of an already returned folder error does no I/O.
+    (r"\bhide_platform::(?:(?:process|watch|ipc)\b|fs\b(?!::below::is_refusal\b))",
      "uses the platform layer's machine access; that is a node's"),
     (r"\bhide_project::(resolve|facts|git)\b",
      "reads a folder; ask a node for `Call::Project`"),
@@ -122,6 +123,15 @@ STORES = {
         "copy of desk.json the move to thread 1 keeps, each thread file written "
         "through the store's one writer, and at start the thread files no index "
         "line names, listed and removed",
+    ),
+    "hide-core/src/desk/bots.rs": (
+        4,
+        "Hide Bot's bots (PRD Hide Bot 2 D-17): each made bot's folder under "
+        "Desk's folder in the core's state folder, made or judged and removed "
+        "name by name with no link through the platform layer's folder below "
+        "(`hide_platform::fs::below`), its replaced or deleted picture removed "
+        "from Desk's sent files only, and Desk's folder read once at start "
+        "with its links followed so no spelling of it becomes a project (B31)",
     ),
     "hide-core/src/diagnostics.rs": (7, "the core's own log file"),
     "hide-core/src/engine/own/store.rs": (

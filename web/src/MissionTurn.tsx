@@ -9,7 +9,7 @@ import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
 import { DecisionBanner } from "./MissionDecision";
-import { attentionReasonText, heldLettersText, mergePull, pullsByNumber, type TurnItem, turnItems } from "./missions";
+import { attentionReasonText, awaitsOperator, heldLettersText, mergePull, pullsByNumber, safetyNetLine, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
 import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./snapshot";
@@ -33,9 +33,11 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
   // A mission no Conductor holds says so on its Conductor row, with 지휘 다시 열기 there (PRD mission-tool B13), unless raises stand: then the safety net card says it.
   const items = turnItems(mission, escalationOf).filter((item) => item.kind !== "takeover" || item.net !== null);
   if (items.length === 0) return null;
+  // `내 차례 N` counts only what waits on the operator; an answered decision alone, on its way to the Conductor, is no one's turn of theirs, so its banner stands with no head (B3).
+  const owed = items.filter(awaitsOperator).length;
   return (
-    <section aria-label={t("mission.turn", { count: items.length })} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
-      <h3 className="text-caption font-semibold text-mission-hold">{t("mission.turn", { count: items.length })}</h3>
+    <section aria-label={owed > 0 ? t("mission.turn", { count: owed }) : undefined} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
+      {owed > 0 ? <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3> : null}
       {items.map((item, index) => <Item key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
     </section>
   );
@@ -122,14 +124,14 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
   // While the mission's device does not answer, nothing is counted on.
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
   const count = net.nodes.length;
-  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : t("mission.net.line", { count });
+  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
   return (
     <div className="tone-hold flex min-w-0 flex-col gap-xs rounded-md border border-mission-hold/30 bg-mission-hold/8 px-sm py-xs [&>:not(:first-child)]:ml-[calc(var(--size-agent-mark)+var(--spacing-sm))]" data-mission-turn-item="safety_net" data-mission-safety-net={net.conductor_present ? "present" : "absent"}>
       <div className="flex min-w-0 items-center gap-sm">
         <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold" title={head} data-mission-safety-net-head="true">{head}</span>
-          {net.conductor_present && age ? <span className="truncate text-caption text-muted-foreground">{t("mission.net.unsettled")}</span> : null}
+          {net.conductor_present && age ? <span className="truncate text-caption text-muted-foreground" data-mission-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
         </span>
         {net.conductor_present ? (
           <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">{t("mission.toTerminal")}</Button>

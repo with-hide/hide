@@ -50,6 +50,7 @@ pub mod node_daemon;
 pub mod node_pages;
 mod node_streams;
 pub mod node_uploads;
+pub mod notifier;
 mod outside_open;
 pub mod page_forward;
 pub mod pairing;
@@ -627,17 +628,32 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     let renderers = Arc::new(AtomicUsize::new(0));
     let start_demand = Arc::new(demand::ObservationDemand::default());
     let desktop_notices = Arc::new(desktop_notices::DesktopNotices::new());
+    // What this machine calls itself to the machines it pairs with and to
+    // its phones: a Mac's computer name, read through a program, so off
+    // the runtime.
+    let machine_name = tokio::task::spawn_blocking(|| {
+        hide_platform::host::computer_name()
+            .ok()
+            .as_deref()
+            .and_then(hide_peer::link::clean_name)
+    })
+    .await
+    .ok()
+    .flatten();
     seat.starting("core.mobile");
     let mobile = mobile::Mobile::start(mobile::Config {
         state_dir: env.state_dir.clone(),
         home: env.home.clone(),
         port,
         relay_url: env.relay_url.clone(),
-        cli: mobile::tailscale::CliSource {
-            pinned: env.tailscale_bin.clone(),
-            search_path: env.search_path.clone(),
-        },
-        host_name: host_name(),
+        direct_check_loopback: env.direct_check_loopback,
+        cli: mobile::tailscale::CliSource::new(
+            env.tailscale_bin.clone(),
+            env.account_state_folder,
+            &env.home,
+            env.search_path.clone(),
+        ),
+        host_name: machine_name.clone(),
         core: Arc::clone(&core),
         input_gate: core.input_gate()?,
         start_demand: Arc::clone(&start_demand),
@@ -655,17 +671,6 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         command_folder: env.host_cli_dir.clone(),
         hide: None,
     };
-    // What this machine calls itself to the machines it pairs with: a
-    // Mac's computer name, read through a program, so off the runtime.
-    let machine_name = tokio::task::spawn_blocking(|| {
-        hide_platform::host::computer_name()
-            .ok()
-            .as_deref()
-            .and_then(hide_peer::link::clean_name)
-    })
-    .await
-    .ok()
-    .flatten();
     let peers = peer_host::PeerHost::new(
         peer_host::Settings::of(
             &env,
@@ -769,6 +774,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         watch: Arc::clone(&watch),
         index: Arc::clone(&index),
         attachments: Arc::clone(&attachments),
+        desk_calls: Arc::default(),
         opener,
         token: Arc::new(token.clone()),
         pane_capabilities: Arc::clone(&pane_capabilities),
@@ -808,6 +814,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         request_view_demand: Arc::new(demand::ObservationDemand::default()),
         window_focus_demand: Arc::new(demand::FocusDemand::default()),
         window_screen_demand: Arc::new(demand::ScreenDemand::default()),
+        window_thread_demand: Arc::new(demand::ThreadDemand::default()),
         origin_holds: Arc::new(demand::OriginHolds::default()),
         thread_holds: Arc::new(demand::ThreadHolds::default()),
         daemon_info: Arc::new(serde_json::json!({

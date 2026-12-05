@@ -145,13 +145,21 @@ function typeInto(typing: PracticeTyping, pace: number): Promise<void> {
   }, READ_MS * pace));
 }
 
+/** The words a field holds: an input's or a textarea's value, or the text of a box written in place (Hide Bot's). */
+function fieldText(field: Element | null): string {
+  return field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value : (field?.textContent ?? "");
+}
+
 async function typeInField(selector: string, text: string, pace: number): Promise<void> {
-  const field = document.querySelector<HTMLInputElement>(selector);
+  const field = document.querySelector<HTMLElement>(selector);
   if (!field) throw new Error(`Practice step types into ${selector}, which is not on screen`);
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  // React reads an input's and a textarea's value through its own setter; a box written in place reads its text on input.
+  const write = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+    ? (words: string) => Object.getOwnPropertyDescriptor(field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(field, words)
+    : (words: string) => { field.textContent = words; };
   field.focus();
   for (let at = 0; at <= text.length; at += 1) {
-    setValue.call(field, text.slice(0, at));
+    write(text.slice(0, at));
     field.dispatchEvent(new Event("input", { bubbles: true }));
     await pause(LETTER_MS * pace);
   }
@@ -309,12 +317,12 @@ function fieldOfStep(step: PracticeStep): string | null {
 }
 
 /** Whether the field `selector` marks is on screen and holds words: then ⏎ there is the palette's, which opens the row it highlights. */
-const fieldFilled = (selector: string | null) => !!selector && !!document.querySelector<HTMLInputElement>(selector)?.value.trim();
+const fieldFilled = (selector: string | null) => !!selector && !!fieldText(document.querySelector(selector)).trim();
 
 /** Whether the field `selector` marks holds all the words `step` types into it. */
 function wordsIn(selector: string, step: PracticeStep): boolean {
   const words = step.gesture && "type" in step.gesture && "input" in step.gesture.type ? step.gesture.type.text : "";
-  return document.querySelector<HTMLInputElement>(selector)?.value === words;
+  return fieldText(document.querySelector(selector)) === words;
 }
 
 const ZONES = [
@@ -345,8 +353,14 @@ type Props = {
 /** How long the coach waits before playing the next step it replays, so the learner sees where they are going. */
 const REPLAY_MS = 120;
 
+/**
+ * A step that types into a field and waits for nothing else, such as a dialog's name or Hide Bot's box, whose words the
+ * world never sees: it is done once the field holds all of them.
+ */
+const typesOnly = (step: PracticeStep) => !step.done && !step.shown && fieldOfStep(step) !== null;
+
 /** Whether a step waits for something to happen, rather than being a look the learner presses on from. */
-const acts = (step: PracticeStep) => !!(step.done || step.shown);
+const acts = (step: PracticeStep) => !!(step.done || step.shown) || typesOnly(step);
 
 export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, onNext, onRestart, onRewind, onHub, onLeave }: Props) {
   const { t } = useInterfaceTranslation();
@@ -461,7 +475,7 @@ export function PracticeCoach({ chapter, model, next, resume, onStep, onEnter, o
     let frame = requestAnimationFrame(function follow() {
       const marked = rectOf(step.target);
       setRing((before) => (same(before, marked) ? before : marked));
-      if (step.shown && rectOf(step.shown)) done();
+      if (step.shown ? rectOf(step.shown) : typesOnly(step) && wordsIn(fieldOfStep(step)!, step)) done();
       setZones((before) => {
         const now = step.zones ? ZONES.map((zone) => rectOf(zone.selector)) : [];
         return now.length === before.length && now.every((rect, at) => same(rect, before[at] ?? null)) ? before : now;

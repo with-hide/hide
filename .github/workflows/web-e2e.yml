@@ -30,6 +30,9 @@
 # a shard's share repeats on several runners. Every shard keeps its completed
 # runs, `repeat total` adds them up for the caller, and none files a flaky
 # issue: a retry is what classifies a test as flaky, and this run has none.
+# `leave-out` names the known flaky tests the repeat lane's count left out,
+# which every shard inverts out of its listing and its run with Playwright's
+# `--test-list-invert` (`leave_out_known_flaky_web` in `scripts/ci-repeat.py`).
 name: web e2e lane
 
 on:
@@ -71,6 +74,11 @@ on:
         type: number
         required: false
         default: 1
+      leave-out:
+        description: With `specs`, a JSON list of `file › title` tests the repeat leaves out, its known flaky tests the pull request does not change.
+        type: string
+        required: false
+        default: "[]"
       table:
         description: The suite's duration table for this system's runner; a system records its own.
         type: string
@@ -347,6 +355,7 @@ jobs:
           HIDE_E2E_TRACE: "1"
           GREP: ${{ inputs.grep }}
           SPECS: ${{ inputs.specs }}
+          LEAVE_OUT: ${{ inputs.leave-out }}
           REPEAT: ${{ inputs.repeat }}
           SHARD: ${{ format('{0}/{1}', matrix.shard, inputs.shards) }}
           PARTS: ${{ inputs.repeat-parts }}
@@ -375,6 +384,12 @@ jobs:
             # shellcheck disable=SC2086 # the spec paths hold no space or glob character
             python3 scripts/ci-repeat.py spec-patterns $SPECS > "$RUNNER_TEMP/web-e2e-specs.txt"
             while IFS= read -r pattern; do filters+=("$pattern"); done < "$RUNNER_TEMP/web-e2e-specs.txt"
+            # The known flaky tests the count left out stay out of this
+            # shard's listing, its dealing and its run alike.
+            python3 scripts/ci-repeat.py leave-out-list --tests "${LEAVE_OUT:-[]}" > "$RUNNER_TEMP/web-e2e-leave-out.txt"
+            if [ -s "$RUNNER_TEMP/web-e2e-leave-out.txt" ]; then
+              filters+=(--test-list-invert "$RUNNER_TEMP/web-e2e-leave-out.txt")
+            fi
             flags+=(--retries=0 --repeat-each="$times")
             echo "repeat: shard $SHARD runs test group $deal $times times of $REPEAT x $SPECS" | tee -a "$GITHUB_STEP_SUMMARY"
           fi

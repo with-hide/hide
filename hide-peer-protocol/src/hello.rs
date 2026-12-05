@@ -32,7 +32,13 @@ pub const NEWEST_LINK: u32 = 1;
 
 /// What this build can do beyond its device connection number. A sender
 /// uses an act only when the peer listed its capability.
-pub const CAPABILITIES: &[&str] = &[SSH_PATH, SETTINGS_COPY];
+pub const CAPABILITIES: &[&str] = &[
+    SSH_PATH,
+    SETTINGS_COPY,
+    USAGE_DAYS,
+    NOTICE_LINES,
+    NOTICE_STATE,
+];
 
 /// A connection may run over SSH: this build names each
 /// connection it dials and the one a move replaces ([`Hello::dial`],
@@ -48,6 +54,23 @@ pub const SSH_PATH: &str = "ssh_path";
 /// machine that opens it for theirs. A machine never asks one that does not
 /// name it, so the copy is offered only between two builds that both do.
 pub const SETTINGS_COPY: &str = "settings_copy";
+
+/// A machine's usage days may be counted on a machine that opens it: this
+/// build hands its own usage days to a machine that holds an active grant
+/// to open it when that machine asks ([`crate::core::Ask::Usage`]), and
+/// asks a machine it opens for theirs. A machine never asks one that does
+/// not name it.
+pub const USAGE_DAYS: &str = "usage_days";
+
+/// A notice handed to this build may be a line of 내 차례 no agent row
+/// carries (a mission's, a Hide Bot thread's, an automation's) or a batch
+/// of lines, named by [`crate::core::Notice::kind`] and
+/// [`crate::core::Notice::count`] (mission-126). A machine never hands one
+/// to a build that does not name it: that build is handed an agent's line
+/// alone, as before.
+pub const NOTICE_LINES: &str = "notice_lines";
+/// Reads the sender's full set of standing notification tags.
+pub const NOTICE_STATE: &str = "notice_state";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRange {
@@ -84,6 +107,12 @@ pub struct Hello {
     /// none and keeps the name it paired under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// The system the sender runs on, spelled as a device's `host.platform`
+    /// (`macos aarch64`, `windows x86_64`, `linux x86_64`), so a paired
+    /// machine's row names it, kept beside [`Hello::name`] for while the
+    /// two are not connected. A sender that predates it says none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     /// The dialer's name for this connection, drawn at random for each one
     /// it dials; the accepting side sends none. Both ends read it from the
     /// dialer's hello, so both name the connection alike for its life.
@@ -125,6 +154,7 @@ impl Hello {
             contract: (!release).then(crate::contract::hash),
             update: false,
             name: None,
+            system: None,
             dial: 0,
             replaces: 0,
             supersedes: Vec::new(),
@@ -288,6 +318,7 @@ mod tests {
             contract: contract.map(str::to_owned),
             update: false,
             name: None,
+            system: None,
             dial: 0,
             replaces: 0,
             supersedes: Vec::new(),
@@ -349,8 +380,11 @@ mod tests {
         assert!(!read.update);
         assert!(!String::from_utf8_lossy(&bytes).contains("update"));
         assert_eq!(read.name, None, "a hello from before names says none");
+        assert_eq!(read.system, None, "a hello from before systems says none");
+        assert!(!String::from_utf8_lossy(&bytes).contains("system"));
         let named = Hello {
             name: Some("작업용 MacBook Pro".to_owned()),
+            system: Some("windows x86_64".to_owned()),
             ..ours.clone()
         };
         let bytes = named.encode().unwrap();

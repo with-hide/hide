@@ -10,6 +10,9 @@ import { configureAttachments } from "../attachments";
 import { AutomationScreen } from "../AutomationScreen";
 import { configureAccessCalls, receiveAccessResult, type AccessCall } from "../accessCall";
 import { configureAutomationCalls, receiveAutomationResult, type AutomationCall } from "../automationCall";
+import { BotWindows } from "../BotWindows";
+import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
+import { DeskScreen } from "../DeskScreen";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { installKeyboard } from "../keyboard";
 import { ConfirmClose, CycleOverlay } from "../Overlays";
@@ -64,13 +67,15 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
   const [moves, setMoves] = useState(0);
   // The sidebar's 미션 row shows the mission screen in the Workspace's place, as in the shell (PRD mission-screen B2).
   const missionsShown = useUiStore((s) => s.screen?.kind === "missions");
+  // A bot's tile shows its room there too, in a world that runs Hide Bot (`hideBot`); Hide Bot is off in any other.
+  const deskShown = useUiStore((s) => s.screen?.kind === "desk");
   // Likewise the sidebar's 자동화 row, in a world that sends the section; in any other the row leaves the center as it was.
   const automationsRow = useUiStore((s) => s.screen?.kind === "automations");
   const automationsShown = useShellStore((s) => automationsRow && s.automations !== null);
   const live = useRef({ world: chapter.world, model });
   live.current = { world: chapter.world, model };
 
-  const { actions, clipboard, send, answer, answerAccess } = useMemo(() => {
+  const { actions, clipboard, send, answer, answerAccess, answerDesk } = useMemo(() => {
     const commit = (after: unknown) => {
       live.current = { ...live.current, model: after };
       setModel(after);
@@ -95,9 +100,16 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
       if (result.model) commit(result.model);
       queueMicrotask(() => receiveAccessResult(result.answer.ok ? { request_id, ok: true, value: result.answer.value } : { request_id, ok: false, code: result.answer.code }));
     };
+    // Hide Bot's calls too: a bot made, a post sent, a thread read are the world's.
+    const answerDesk = (request_id: string, call: DeskThreadCall) => {
+      const { world, model: held } = live.current;
+      const result = world.desk?.(held, call) ?? { model: null, answer: { ok: false as const, code: "desk_thread_unavailable" } };
+      if (result.model) commit(result.model);
+      queueMicrotask(() => receiveDeskThreadResult(result.answer.ok ? { request_id, ok: true, value: result.answer.value } : { request_id, ok: false, code: result.answer.code }));
+    };
     // A copy goes to the world and a paste takes the last copy back; the operator's clipboard is never read or written.
     const clipboard = practiceClipboard(send);
-    return { actions: createActions(send, clipboard), clipboard, send, answer, answerAccess };
+    return { actions: createActions(send, clipboard), clipboard, send, answer, answerAccess, answerDesk };
   }, []);
 
   // The world's own next beat, an agent finishing a turn, plays at its time; any change to the model before then asks again.
@@ -136,9 +148,18 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
     });
     return () => void configureAccessCalls(before);
   }, [answerAccess]);
+  useLayoutEffect(() => {
+    const before = configureDeskThreadCalls((event) => {
+      if (event.kind !== "desk_thread_call") return false;
+      const { request_id, call } = event.payload as { request_id: string; call: DeskThreadCall };
+      answerDesk(request_id, call);
+      return true;
+    });
+    return () => void configureDeskThreadCalls(before);
+  }, [answerDesk]);
 
   useLayoutEffect(() => {
-    const { rest, agents, focused, usage, frames, automations } = chapter.world.snapshot(model, Date.now());
+    const { rest, agents, focused, usage, frames, automations, hideBot } = chapter.world.snapshot(model, Date.now());
     // The practice screen is the practice: its sidebar never invites to practice.
     const ui_state = { ...rest.ui_state, ...operator, practice_invite_closed: true };
     // A frame the world does not send is empty, so one chapter's files or records never show in the next.
@@ -154,6 +175,8 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
       // The practice screen is this computer's own window, which hided sends its `pairing` frame (B52): nothing under way unless the world pairs.
       pairing: frames?.pairing ?? NOTHING_UNDER_WAY, pairingResult: frames?.pairingResult ?? null,
       automations: automations ?? null,
+      // Hide Bot is off unless the world runs it, so another chapter never shows one's bots.
+      desk: hideBot?.desk ?? null, deskThreads: hideBot?.threads ?? null, deskJobs: hideBot?.jobs ?? null, deskMentions: hideBot?.mentions ?? null, deskLive: null,
     });
   }, [chapter, model, operator]);
 
@@ -198,13 +221,14 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
         <TitleRow actions={actions} />
         <div className="flex min-h-0 min-w-0 flex-1">
           <Sidebar actions={actions} />
-          {missionsShown ? <MissionScreen actions={actions} /> : automationsShown ? <AutomationScreen actions={actions} /> : <WorkspaceScreen actions={actions} />}
+          {deskShown ? <DeskScreen actions={actions} /> : missionsShown ? <MissionScreen actions={actions} /> : automationsShown ? <AutomationScreen actions={actions} /> : <WorkspaceScreen actions={actions} />}
         </div>
         <OverviewModal actions={actions} />
         <Palette actions={actions} />
         {/* Settings opens over the practice as over Hide; what it sends goes to the world, which answers only what its chapter needs. */}
         <SettingsGate actions={actions} />
         <PairingDialogs actions={actions} />
+        <BotWindows />
         <CycleOverlay />
         <ConfirmClose actions={actions} />
         {/* A chapter about answering from the phone holds the phone beside the screen; its presses go to the world. */}

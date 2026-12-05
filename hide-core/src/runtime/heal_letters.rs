@@ -122,6 +122,18 @@ impl Note {
     }
 }
 
+/// The line that tells an agent whose work was cut off to go on, in the
+/// operator's language: a healed agent's, and a mission worker's a provider
+/// error stopped (`worker_resume`).
+pub(super) fn go_on_line(language: InterfaceLanguage) -> &'static str {
+    match language {
+        InterfaceLanguage::Korean => "끊겼던 일을 이어서 하세요.",
+        InterfaceLanguage::Japanese => "中断された作業を続けてください。",
+        InterfaceLanguage::SimplifiedChinese => "请继续之前被中断的工作。",
+        InterfaceLanguage::English => "Carry on with the work that was cut off.",
+    }
+}
+
 struct Cut {
     id: String,
     parent: Option<String>,
@@ -212,10 +224,7 @@ impl Body {
     fn text(&self, language: InterfaceLanguage) -> String {
         use InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
         match (self, language) {
-            (Self::GoOn { .. }, Korean) => "끊겼던 일을 이어서 하세요.".into(),
-            (Self::GoOn { .. }, Japanese) => "中断された作業を続けてください。".into(),
-            (Self::GoOn { .. }, SimplifiedChinese) => "请继续之前被中断的工作。".into(),
-            (Self::GoOn { .. }, English) => "Carry on with the work that was cut off.".into(),
+            (Self::GoOn { .. }, language) => go_on_line(language).into(),
             (Self::Children { lost, more, .. }, language) => {
                 let names = |kind: Lost| -> String {
                     lost.iter()
@@ -779,7 +788,7 @@ impl Runtime {
     }
 
     /// The agent registered as `id`, observed in its pane.
-    fn observed_agent(&self, id: &str) -> Option<Observation> {
+    pub(super) fn observed_agent(&self, id: &str) -> Option<Observation> {
         let record = self.registration(id)?;
         let observed = self
             .delivery_observations

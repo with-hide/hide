@@ -85,4 +85,10 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
       if (typing) expect(step.command ?? typing.open, step.id).toBeDefined();
     }
   });
+
+  // The coach looks the world's examples up every frame to mark them `예시`; one that is not a selector throws there and
+  // stops the frame that also sees a step's result shown, so the step never moves on.
+  it("names its invented examples by selectors", () => {
+    for (const example of chapter.world.examples ?? []) expect(() => document.querySelectorAll(example), example).not.toThrow();
+  });
 });

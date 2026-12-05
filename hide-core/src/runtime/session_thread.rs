@@ -32,7 +32,7 @@ use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
-    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, letter_addressee,
+    HideCall, LetterAnswer, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call,
     opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
@@ -1379,8 +1379,26 @@ impl Runtime {
             (ReadKind::Live | ReadKind::Newer, Some(history)) => merged_parts(&history.pages),
             _ => BTreeMap::new(),
         };
+        let later: Vec<_> = if matches!(kind, ReadKind::Older) {
+            self.snapshot
+                .session_thread_history
+                .iter()
+                .flat_map(|history| &history.pages)
+                .chain(
+                    self.snapshot
+                        .session_thread
+                        .iter()
+                        .filter_map(|thread| thread.tail.as_ref()),
+                )
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let ledger = self.delivery_state().ok();
         let node = self.node.as_str().to_owned();
+        let session = request.reference_value.clone();
+        let device = device.to_owned();
         let read = move || -> Result<ReadPage, ReadFailure> {
             let link = link.map_err(|_| ReadFailure::Unreachable)?;
             crate::node_access::call_as::<ThreadPage>(
@@ -1388,7 +1406,16 @@ impl Runtime {
                 Call::SessionThread { request },
                 READ_TIMEOUT,
             )
-            .map(|page| ReadPage::of(page, &earlier, ledger.as_deref(), &node))
+            .map(|page| {
+                ReadPage::of(
+                    page,
+                    &earlier,
+                    &later,
+                    ledger.as_deref(),
+                    &node,
+                    (&device, &session),
+                )
+            })
             .map_err(|error| {
                 let failure = ReadFailure::of(&error);
                 if matches!(
@@ -1458,14 +1485,27 @@ impl Runtime {
             ReadKind::Live | ReadKind::Newer => open.reading = false,
             ReadKind::Older | ReadKind::Jump(_) => open.reading_older = false,
         }
-        let now = unix_milliseconds();
         // Whether the thread shows a page it read, which a refusal leaves as
         // it is, rather than the empty one a session not written yet stands
         // in.
         let drawn = open.drew_page;
-        if matches!(kind, ReadKind::Live) && answer.is_ok() {
-            open.drew_page = true;
+        if matches!(kind, ReadKind::Live) {
+            match &answer {
+                Ok(_) => open.drew_page = true,
+                Err(ReadFailure::Unreachable) => {
+                    open.retry_at_ms = Some(unix_milliseconds() + UNREACHABLE_RETRY_MS);
+                }
+                Err(ReadFailure::Busy) => {
+                    open.retry_at_ms = Some(unix_milliseconds() + BUSY_RETRY_MS);
+                }
+                Err(_) => {}
+            }
         }
+        let first_page = open.tail_start.is_none();
+        let answer = answer.map(|mut page| {
+            self.name_thread_bots(&mut page.snapshot.sessions);
+            page
+        });
         let changed = match (answer, kind) {
             (Ok(page), ReadKind::Older) => self.prepend_thread_page(page),
             (Ok(page), ReadKind::Jump(forward)) => self.take_jumped_thread_page(page, forward),
@@ -1495,7 +1535,7 @@ impl Runtime {
                         }
                     })
             }
-            (Ok(page), ReadKind::Live) if open.tail_start.is_none() => {
+            (Ok(page), ReadKind::Live) if first_page => {
                 self.note_recorded_choice(&page.choice) | self.take_newest_thread_page(page)
             }
             (Ok(page), ReadKind::Live) => {
@@ -1508,13 +1548,9 @@ impl Runtime {
                 }
             }),
             (Err(ReadFailure::Unreachable), ReadKind::Live) => {
-                open.retry_at_ms = Some(now + UNREACHABLE_RETRY_MS);
                 self.set_session_thread(|thread| thread.connected = false)
             }
-            (Err(ReadFailure::Busy), ReadKind::Live) => {
-                open.retry_at_ms = Some(now + BUSY_RETRY_MS);
-                false
-            }
+            (Err(ReadFailure::Busy), ReadKind::Live) => false,
             (Err(ReadFailure::Stale), ReadKind::Live) => self.reattach_stale_thread(),
             // The session the pane still runs has not written its record
             // yet: its conversation is empty until it does, and the thread
@@ -2039,16 +2075,34 @@ impl ReadPage {
     fn of(
         page: ThreadPage,
         earlier: &BTreeMap<String, HideCall>,
+        later: &[Arc<ThreadPageSnapshot>],
         ledger: Option<&Ledger>,
         node: &str,
+        source: (&str, &str),
     ) -> Self {
         let updates: Vec<Value> = page
             .updates
             .iter()
             .filter_map(|update| serde_json::to_value(update).ok())
             .collect();
-        let parts = page_parts(&updates, earlier);
+        let mut parts = page_parts(&updates, earlier);
+        let completions: Vec<_> = later
+            .iter()
+            .filter(|later| later.record == page.start.incarnation())
+            .flat_map(|later| &later.updates)
+            .filter_map(|update| {
+                let id = update["toolCallId"].as_str()?;
+                let part = parts.get_mut(id)?;
+                LetterAnswer::of(update)?.recover_reply(id, part)
+            })
+            .collect();
         let sessions = ledger.map_or_else(BTreeMap::new, |ledger| {
+            address_replies(
+                updates.iter().chain(&completions),
+                &mut parts,
+                ledger,
+                source,
+            );
             page_sessions(&updates, &parts, ledger, node)
         });
         let at = page.start.position();
@@ -2069,6 +2123,116 @@ impl ReadPage {
     }
 }
 
+/// Recover a cut reply from its own retained envelope. The sender's device
+/// and native session, original id, retry key and exact written body identify
+/// a candidate letter; the original id alone identifies a whole conversation.
+/// Match at most one letter id, as retries can reuse a key and body. A result
+/// timestamp excludes replies sent after that call finished. An outstanding
+/// call can still fail or send elsewhere, so it waits for its result.
+pub(crate) fn address_replies<'a>(
+    updates: impl IntoIterator<Item = &'a Value>,
+    parts: &mut BTreeMap<String, HideCall>,
+    ledger: &Ledger,
+    (device, session): (&str, &str),
+) {
+    let ended: BTreeMap<_, _> = updates
+        .into_iter()
+        .filter_map(|update| {
+            let id = update["toolCallId"].as_str()?;
+            (update["sessionUpdate"] == "tool_call_update" && update["status"] == "completed")
+                .then(|| (id, update["_meta"]["hide"]["at_ms"].as_u64()))
+        })
+        .collect();
+    if ended.is_empty() {
+        return;
+    }
+    let Some(sender) = crate::engine::tokens::session_digest(session) else {
+        return;
+    };
+    // One walk of the capped ledger per page. Index only keys the page
+    // asks for. Two candidates suffice to prove uniqueness at any time.
+    let mut candidates: BTreeMap<_, [Option<&crate::delivery::ledger::Letter>; 2]> = parts
+        .iter()
+        .filter_map(|(id, part)| match part {
+            HideCall::Letter {
+                to: None,
+                reply_to: Some(original),
+                intent: Some(intent),
+                body: Some(body),
+                ..
+            } if ended.contains_key(id.as_str()) => Some((
+                (original.as_str(), intent.as_str(), body.as_str()),
+                [None, None],
+            )),
+            _ => None,
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    for letter in &ledger.letters {
+        if letter.kind != "reply"
+            || letter.sender.device_id != device
+            || letter.sender.session.as_deref() != Some(sender.as_str())
+        {
+            continue;
+        }
+        let Some(original) = letter.reply_to.as_ref() else {
+            continue;
+        };
+        let Some([first, second]) = candidates.get_mut(&(
+            original.as_str(),
+            letter.intent.as_str(),
+            letter.written_body(),
+        )) else {
+            continue;
+        };
+        if first.is_none_or(|other| letter.created_at_unix_ms < other.created_at_unix_ms) {
+            *second = *first;
+            *first = Some(letter);
+        } else if second.is_none_or(|other| letter.created_at_unix_ms < other.created_at_unix_ms) {
+            *second = Some(letter);
+        }
+    }
+    let addressed: Vec<_> = parts
+        .iter()
+        .filter_map(|(call, part)| {
+            let HideCall::Letter {
+                to: None,
+                reply_to: Some(original),
+                intent: Some(intent),
+                body: Some(body),
+                ..
+            } = part
+            else {
+                return None;
+            };
+            let Some([Some(letter), other]) =
+                candidates.get(&(original.as_str(), intent.as_str(), body.as_str()))
+            else {
+                return None;
+            };
+            let ended = ended.get(call.as_str())?;
+            let before_end = |letter: &crate::delivery::ledger::Letter| {
+                ended.is_none_or(|at| letter.created_at_unix_ms <= at)
+            };
+            if before_end(letter) && !other.is_some_and(before_end) {
+                return Some((
+                    call.clone(),
+                    letter.sent_to.as_ref().or(letter.to.as_ref())?.clone(),
+                ));
+            }
+            None
+        })
+        .collect();
+    for (call, addressee) in addressed {
+        if let Some(HideCall::Letter { to, intent, .. }) = parts.get_mut(&call) {
+            *to = Some(addressee);
+            *intent = None;
+        }
+    }
+}
+
 /// Where each session the page names runs now: a letter's addressee, a
 /// spawn's new agent and a received letter's sender, each as written, found
 /// among the live registrations by id or name the way a letter's target is
@@ -2085,17 +2249,49 @@ pub(crate) fn page_sessions(
     node: &str,
 ) -> BTreeMap<String, ThreadSession> {
     let called = parts.values().filter_map(|part| match part {
-        HideCall::Letter { to, .. } => to.as_deref(),
-        HideCall::Spawn { name, agent_id, .. } => agent_id.as_deref().or(name.as_deref()),
+        HideCall::Letter { to, reply_to, .. } => Some((to.as_deref()?, reply_to.is_none())),
+        HideCall::Spawn { agent_id, .. } => Some((agent_id.as_deref()?, false)),
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
-    let place = |record: &crate::coordination::AgentRecord| ThreadSession {
-        pane_id: record.pane_on(node),
-        machine: record.machine.clone(),
+    let place = |record: &crate::coordination::AgentRecord| {
+        let bot_thread = record.actor.desk_thread_number();
+        ThreadSession {
+            pane_id: if bot_thread.is_some() || record.ended {
+                String::new()
+            } else {
+                record.pane_on(node)
+            },
+            machine: record.machine.clone(),
+            name: (record.ended && bot_thread.is_none()).then(|| {
+                record
+                    .name
+                    .as_deref()
+                    .unwrap_or(&record.actor.name)
+                    .to_owned()
+            }),
+            bot_thread,
+        }
     };
+    // A receipt gives the registration the letter went to. A successor
+    // can receive a new reply, but does not inherit an older one's name.
+    let mut exact = None;
     let mut sessions: BTreeMap<String, ThreadSession> = called
-        .filter_map(|name| {
-            let record = crate::coordination::registered_record(ledger, name)?;
+        .filter_map(|(name, allow_name)| {
+            let recorded = exact
+                .get_or_insert_with(|| {
+                    ledger
+                        .agents
+                        .iter()
+                        .map(|record| (record.id.as_str(), record))
+                        .collect::<BTreeMap<_, _>>()
+                })
+                .get(name)
+                .copied();
+            let record = recorded.or_else(|| {
+                allow_name
+                    .then(|| crate::coordination::registered_record(ledger, name))
+                    .flatten()
+            })?;
             Some((name.to_owned(), place(record)))
         })
         .collect();
@@ -2216,23 +2412,9 @@ pub fn page_parts(
                         target,
                         view_id: Some(view_id),
                     }),
-                    // A letter's answer says whom it went to: a reply names no
-                    // addressee, and a send may name a pane id or a name the
-                    // session list does not read.
-                    HideCall::Letter {
-                        to,
-                        body,
-                        letter_kind,
-                        reply_to,
-                    } => texts()
-                        .find_map(letter_addressee)
-                        .filter(|addressee| to.as_deref() != Some(addressee))
-                        .map(|addressee| HideCall::Letter {
-                            to: Some(addressee),
-                            body,
-                            letter_kind,
-                            reply_to,
-                        }),
+                    mut letter @ HideCall::Letter { .. } => LetterAnswer::of(update)
+                        .filter(|answer| answer.apply(&mut letter))
+                        .map(|_| letter),
                     _ => None,
                 };
                 if let Some(answered) = answered {
@@ -2568,6 +2750,7 @@ mod tests {
                 body: Some("hi".to_owned()),
                 letter_kind: None,
                 reply_to: None,
+                intent: None,
             })
         );
 
@@ -3035,8 +3218,10 @@ mod tests {
         let late = ReadPage::of(
             serde_json::from_value(page(6000, 6200, false, vec![said("늦은 답")])).unwrap(),
             &BTreeMap::new(),
+            &[],
             None,
             crate::node::TEST_NODE,
+            (crate::node::TEST_NODE, "s1"),
         );
         assert!(!runtime.ingest_thread_page((generation, epoch), ReadKind::Live, Ok(late)));
         observe(&mut runtime, "idle", 3, "t1", true);
@@ -4548,6 +4733,9 @@ mod tests {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             }
         };
         let ledger = Ledger {
@@ -4574,6 +4762,7 @@ mod tests {
         let place = |pane: &str, machine: &str| ThreadSession {
             pane_id: pane.into(),
             machine: machine.into(),
+            ..Default::default()
         };
         assert_eq!(
             page_sessions(&updates, &parts, &ledger, "mac"),
@@ -4645,6 +4834,7 @@ mod tests {
         let place = ThreadSession {
             pane_id: "w1:p5".into(),
             machine: "mac".into(),
+            ..Default::default()
         };
         let updates = [received("고쳤어요")];
         assert_eq!(
@@ -4656,6 +4846,244 @@ mod tests {
             page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
             BTreeMap::new()
         );
+    }
+
+    /// A reply's answer cut by the shell that ran it (the Conductor's
+    /// `hide letter reply letter-56624 ... | head -c 20`, 2026-12-04) names
+    /// no addressee, nor does the command: the page reader takes it from
+    /// the letter the reply sent, while the ledger keeps it, and places it;
+    /// a reply the ledger no longer keeps stays addressed to no one, and a
+    /// send keeps the word it was given.
+    #[test]
+    fn a_reply_whose_answer_was_cut_is_addressed_by_the_letter_it_sent() {
+        let record = |id: &str, name: &str, session: &str| -> crate::coordination::AgentRecord {
+            serde_json::from_value(json!({
+                "id": id, "name": name, "machine": "mac", "host_scope": "scope",
+                "native_machine": "mac", "session": session, "instance": format!("w1:{id}"),
+                "terminal_id": null, "pane": format!("w1:{id}"), "parent": null, "project": null,
+                "actor": {"pane_id": format!("w1:{id}"), "name": name, "kind": "codex",
+                    "device_id": "mac", "session": session},
+                "ended": false
+            }))
+            .unwrap()
+        };
+        let letter = |id: &str, from: &str, to: &str, intent: &str, body: &str, reply_to: &str| {
+            let sender = json!({"pane_id": "w1:p1", "name": "lead", "kind": "claude",
+            "device_id": "mac", "session": crate::engine::tokens::session_digest(
+                if from == "agent-1" { "lead-session" } else { "s9" }
+            )});
+            let mut letter: crate::delivery::ledger::Letter = serde_json::from_value(json!({
+                "id": id, "intent": intent, "sender": sender, "recipient": sender,
+                "kind": "reply", "body": body, "state": "delivered", "waiting_answer": false,
+                "reply_to": reply_to, "created_at_unix_ms": 8, "finished_at_unix_ms": null,
+                "bell_errors": 0, "bell_sent": true
+            }))
+            .unwrap();
+            letter.from = Some(from.into());
+            letter.to = Some(to.into());
+            letter
+        };
+        // This conversation is agent-1's (native session `lead-session`).
+        let mut first_recipient = record("agent-5", "bot-tile-working", "s5");
+        first_recipient.ended = true;
+        first_recipient.successor = Some("agent-6".into());
+        let successor = record("agent-6", "bot-tile-next", "s6");
+        let same_name = record("agent-12", "bot-tile-working", "s12");
+        let mut first_reply = letter("letter-8", "agent-1", "agent-5", "ok", "OK", "letter-7");
+        first_reply.state = crate::delivery::ledger::State::Pending;
+        first_reply.hand_to("agent-6", successor.actor.clone());
+        first_reply.hand_to("agent-12", same_name.actor.clone());
+        assert_eq!(first_reply.to.as_deref(), Some("agent-12"));
+        let retained = serde_json::to_value(first_reply).unwrap();
+        let receipt = json!({"ok": true, "value": &retained}).to_string();
+        assert_eq!(
+            hide_session::thread::letter_addressee(&receipt).as_deref(),
+            Some("agent-5")
+        );
+        let first_reply = serde_json::from_value(retained).unwrap();
+        let mut later_same_call = letter("letter-11", "agent-1", "agent-6", "ok", "OK", "letter-7");
+        later_same_call.created_at_unix_ms = 18;
+        let ledger = Ledger {
+            agents: vec![
+                record("agent-1", "lead", "lead-session"),
+                first_recipient,
+                successor,
+                record("agent-9", "other", "s9"),
+                same_name,
+            ],
+            letters: vec![
+                // Another session's reply under the same letter, key and words.
+                letter("letter-20", "agent-9", "agent-9", "ok", "OK", "letter-7"),
+                // Two replies of this session under one key, with other words:
+                // the asker, then its successor.
+                first_reply,
+                letter(
+                    "letter-9",
+                    "agent-1",
+                    "agent-6",
+                    "ok",
+                    "다시 OK",
+                    "letter-7",
+                ),
+                // A reply sent under a key a later call reused, refused.
+                letter("letter-10", "agent-1", "agent-5", "again", "OK", "letter-7"),
+                later_same_call,
+            ],
+            ..Default::default()
+        };
+        let call = |id: &str, title: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title});
+        let answer = |id: &str, text: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+                "_meta": {"hide": {"at_ms": if id == "ambiguous" { 20 } else { 9 }}},
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+        };
+        let cut = r#"{"ok":true,"value":{"#;
+        let updates = vec![
+            call(
+                "a",
+                "hide letter reply letter-7 --intent ok --body OK 2>&1 | head -c 20",
+            ),
+            answer("a", cut),
+            call(
+                "a2",
+                "hide letter reply letter-7 --intent ok --body '다시 OK' | head -c 20",
+            ),
+            answer("a2", cut),
+            call(
+                "b",
+                "hide letter reply letter-3 --intent old --body OK 2>&1 | head -c 20",
+            ),
+            answer("b", cut),
+            call(
+                "c",
+                "hide letter send review --kind request --intent ask --body 봐줘 | head -c 20",
+            ),
+            answer("c", cut),
+            call("d", "hide letter reply letter-7 --body OK | head -c 20"),
+            answer("d", cut),
+            call(
+                "e",
+                "hide letter reply letter-7 --intent again --body OK | head -c 20",
+            ),
+            answer("e", r#"{"ok":false,"error":{"#),
+            call(
+                "running",
+                "hide letter reply letter-7 --intent again --body OK",
+            ),
+            call(
+                "ambiguous",
+                "hide letter reply letter-7 --intent ok --body OK",
+            ),
+            answer("ambiguous", cut),
+        ];
+        let read = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, updates.clone())).unwrap(),
+            &BTreeMap::new(),
+            &[],
+            Some(&ledger),
+            "mac",
+            ("mac", "lead-session"),
+        );
+        let to = |id: &str| match read.snapshot.parts.get(id) {
+            Some(HideCall::Letter { to, .. }) => to.clone(),
+            other => panic!("{id} is no letter: {other:?}"),
+        };
+        // Each reply by its own words, never the other session's.
+        assert_eq!(to("a").as_deref(), Some("agent-5"));
+        assert_eq!(to("a2").as_deref(), Some("agent-6"));
+        // No letter of its own, no key, or refused: no one.
+        assert_eq!(to("b"), None);
+        assert_eq!(to("d"), None);
+        assert_eq!(to("e"), None);
+        assert_eq!(to("running"), None);
+        assert_eq!(to("ambiguous"), None);
+        assert_eq!(to("c").as_deref(), Some("review"));
+        assert_eq!(
+            read.snapshot.sessions.get("agent-5"),
+            Some(&ThreadSession {
+                machine: "mac".into(),
+                name: Some("bot-tile-working".into()),
+                ..Default::default()
+            })
+        );
+        let starts = BTreeMap::from([
+            (
+                "ended".into(),
+                HideCall::Spawn {
+                    agent_id: Some("agent-5".into()),
+                    name: Some("bot-tile-working".into()),
+                    intent: None,
+                },
+            ),
+            (
+                "unknown".into(),
+                HideCall::Spawn {
+                    agent_id: None,
+                    name: Some("bot-tile-working".into()),
+                    intent: None,
+                },
+            ),
+        ]);
+        let starts = page_sessions(&[], &starts, &ledger, "mac");
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts["agent-5"].pane_id, "");
+        // Loading the older call after the newer result keeps the same
+        // addressee and uses the result's time to exclude a later send.
+        let newer = Arc::new(ThreadPageSnapshot {
+            updates: vec![answer("a", cut)],
+            record: read.snapshot.record.clone(),
+            ..Default::default()
+        });
+        let older = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, vec![updates[0].clone()])).unwrap(),
+            &BTreeMap::new(),
+            &[newer],
+            Some(&ledger),
+            "mac",
+            ("mac", "lead-session"),
+        );
+        assert!(matches!(older.snapshot.parts.get("a"),
+            Some(HideCall::Letter { to: Some(to), .. }) if to == "agent-5"
+        ));
+        assert_eq!(older.snapshot.updates.len(), 1);
+        // Read as another session's conversation, the same calls take none
+        // of these letters.
+        let other = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, updates)).unwrap(),
+            &BTreeMap::new(),
+            &[],
+            Some(&ledger),
+            "mac",
+            ("mac", "s5"),
+        );
+        assert!(matches!(
+            other.snapshot.parts.get("a"),
+            Some(HideCall::Letter { to: None, .. })
+        ));
+    }
+
+    /// A reply's call and its cut answer read on two pages: the answer's page
+    /// carries the reply again, so the ledger addresses it there.
+    #[test]
+    fn a_reply_whose_cut_answer_comes_on_a_later_page_is_addressed_there() {
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "a", "kind": "execute",
+            "title": "hide letter reply letter-7 --intent ok --body OK | head -c 20"});
+        let first = page_parts(&[call], &BTreeMap::new());
+        let answer = json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":true,\"value\":{"}}]});
+        let later = page_parts(std::slice::from_ref(&answer), &first);
+        assert!(matches!(
+            later.get("a"),
+            Some(HideCall::Letter { to: None, reply_to: Some(answered), intent: Some(intent), .. })
+                if answered == "letter-7" && intent == "ok"
+        ));
+        // A refused answer carries it with no key, so nothing addresses it.
+        let refused = json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":false,\"error\":{"}}]});
+        assert!(matches!(
+            page_parts(&[refused], &first).get("a"),
+            Some(HideCall::Letter { intent: None, .. })
+        ));
     }
 
     /// A command is read in the shell the session's machine marked on it:
@@ -4752,6 +5180,7 @@ mod tests {
             body: Some("notes.md 첫 줄은 정확해요.".to_owned()),
             letter_kind: Some(kind.to_owned()),
             reply_to: reply_to.map(str::to_owned),
+            intent: None,
         };
         let printed = include_str!("../../tests/fixtures/letter-reply-answer.txt");
         let refused = "{\"ok\":false,\"reason\":\"letter_not_found\"}";

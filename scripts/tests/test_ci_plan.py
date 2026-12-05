@@ -146,8 +146,8 @@ class Selection(unittest.TestCase):
         # reads the shell's sources, so no Rust lane builds for it.
         self.assertEqual(set(result["lanes"]), {"policy", "checks", "docs", "web-e2e", "desktop-e2e"})
         self.assertEqual(result["rust_packages"], [])
-        # The phone page is served by hided, and the app never loads it.
-        for path in ("web/mobile.html", "web/public/m/sw.js"):
+        # The phone app's static sources are its own build's, and the app never loads them.
+        for path in ("web/public/m/sw.js", "web/public/m/manifest.webmanifest"):
             with self.subTest(path=path):
                 self.assertEqual(set(plan(path)["lanes"]), {"policy", "checks", "web-e2e"})
 
@@ -436,7 +436,7 @@ class Selection(unittest.TestCase):
                 self.assertEqual(set(plan(path)["lanes"]) & MACOS_LANES, set())
         self.assertEqual(set(plan("web/src/Overview.tsx")["lanes"]) & MACOS_LANES, {"desktop-e2e"})
         # What only the web suite runs asks for no macOS runner.
-        for path in ("web/e2e/s3.spec.ts", "web/playwright.config.ts", "web/mobile.html"):
+        for path in ("web/e2e/s3.spec.ts", "web/playwright.config.ts", "web/public/m/sw.js"):
             with self.subTest(path=path):
                 lanes = set(plan(path)["lanes"])
                 self.assertFalse(lanes & MACOS_LANES, lanes & MACOS_LANES)
@@ -464,7 +464,6 @@ class Selection(unittest.TestCase):
         cases = (
             ("docs/TESTING.md", set()),
             ("hide-core/src/lib.rs", set()),
-            ("web/mobile.html", set()),
             ("web/public/m/sw.js", set()),
             ("web/e2e/new-tab.spec.ts", set()),
             ("web/src/Overview.tsx", {"desktop-e2e"}),
@@ -529,7 +528,7 @@ class Selection(unittest.TestCase):
                 self.assertIn("desktop-e2e", plan(path)["lanes"])
         # A crate the app runs is left to main's full run.
         for path in (
-            "web/e2e/new-tab.spec.ts", "web/playwright.config.ts", "web/mobile.html", "web/public/m/manifest.webmanifest",
+            "web/e2e/new-tab.spec.ts", "web/playwright.config.ts", "web/public/m/manifest.webmanifest",
             "docs/TESTING.md", "design/tokens.json",
             "hide-core/src/lib.rs", "hided/src/lib.rs", "hide-platform/src/process.rs", "hide-session/src/lib.rs",
         ):
@@ -1427,10 +1426,12 @@ class WindowsCheckLane(unittest.TestCase):
         for step in test_steps:
             with self.subTest(step=step["name"][:60]):
                 self.assertEqual(step.get("if"), "${{ !cancelled() && steps.tests.outcome == 'success' }}")
+        # The desktop app suite runs in the first of the web job's two shards only (issue #3458).
         for step in self.jobs["web"]["steps"]:
             if "verify-web.sh" in step.get("run", "") and " test" in step["run"]:
                 with self.subTest(step=step["name"]):
-                    self.assertEqual(step.get("if"), "${{ !cancelled() && steps.web-deps.outcome == 'success' }}")
+                    shard = " && matrix.shard == 1" if "desktop test" in step["run"] else ""
+                    self.assertEqual(step.get("if"), "${{ !cancelled() && steps.web-deps.outcome == 'success'" + shard + " }}")
 
 
 def pr_plan(*paths, status="M"):
@@ -2128,6 +2129,13 @@ class RustChange(unittest.TestCase):
             base, head = pr.git("rev-parse", "main").strip(), pr.git("rev-parse", "topic").strip()
             change = ci.Change(base, head, Path(directory))
             self.assertIn("a change inside a Windows item", ci.windows_change(name, change))
+            # A clone whose git drops or renames the `a/` `b/` prefixes reads the same file names.
+            pr.git("config", "diff.noprefix", "true")
+            pr.git("config", "diff.mnemonicPrefix", "true")
+            self.assertEqual(ci.Change(base, head, Path(directory)).hunks, change.hunks)
+            self.assertEqual(list(change.hunks), [name])
+            pr.git("config", "--unset", "diff.noprefix")
+            pr.git("config", "--unset", "diff.mnemonicPrefix")
             # A commit that cannot be read is no answer about the file, so Windows runs.
             broken = ci.Change(base, head, Path(directory))
             broken.base = "0" * 40

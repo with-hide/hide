@@ -91,6 +91,7 @@ async fn a_guest_runs_nothing_until_both_sides_settled() {
                 device,
                 name,
                 chosen_name: None,
+                system: None,
                 grant: id.clone(),
                 state: KnownState::Confirming,
                 candidates: Vec::new(),

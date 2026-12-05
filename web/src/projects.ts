@@ -1,7 +1,7 @@
 import { badgeParts } from "./agentRow";
 import { scopeOccurrences, type AgentRef } from "./agentScope";
 import type { AgentScope } from "./agentScope";
-import type { OwnAsk } from "./ownAsks";
+import { ownAskGroup, type OwnAsk } from "./ownAsks";
 // The Projects list as the sidebar draws it: the raised Needs You and Done
 // agents, then pinned rows with no header of their own (the pin is the row's
 // mark and sort), a hairline, and the activity rows. A project with no agent,
@@ -13,7 +13,7 @@ import type { TFunction } from "i18next";
 import { githubFailureText } from "./githubFailure";
 import { agentGroupTitle, type AgentGroup, type ListedAgent } from "./navigation";
 import { badgeWord, checksWord, PR_LOOK, reviewWord, settled, staleness } from "./prMark";
-import type { Checkout, MarkCounts, PrState, PullRequest, RecentCheckout, SnapshotRest, Workspace } from "./snapshot";
+import { catalogWorkspaces, type CheckoutPlace, type Checkout, type MarkCounts, type PrState, type PullRequest, type RecentCheckout, type SnapshotRest, type Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
 
 /** Return to this device's last usable checkout, then its primary, then row order. */
@@ -27,8 +27,19 @@ export function projectCheckout(workspace: Workspace, recent: readonly RecentChe
   return usable.find((checkout) => checkout.is_primary) ?? usable[0] ?? null;
 }
 
+/**
+ * The project of catalog id `workspaceId` at its home checkout (`projectCheckout` with no visit), with its machine: the
+ * folder a Hide Bot thread's replies tab lists for a project its sessions went to (Doop 12-04 ⑨, 3). Null when the
+ * catalog does not list the project or it has no checkout on disk.
+ */
+export function projectPlace(rest: SnapshotRest | null, workspaceId: string): CheckoutPlace | null {
+  const workspace = catalogWorkspaces(rest).find((one) => one.id === workspaceId);
+  const checkout = workspace ? projectCheckout(workspace) : null;
+  return workspace && checkout ? { device: workspace.device_id, workspace: workspace.id, checkout } : null;
+}
+
 export type ProjectRow =
-  | { kind: "raised"; group: AgentGroup; agents: ListedAgent[]; more: ListedAgent[]; expanded: boolean; /** Missions and automations that are their own Needs You item, Needs You only (`ownAsks.ts`). */ asks: OwnAsk[] }
+  | { kind: "raised"; group: AgentGroup; agents: ListedAgent[]; more: ListedAgent[]; expanded: boolean; /** The items with no agent row the core counts in the group (`ownAskGroup`): missions, automations and Hide Bot threads in Needs You, once automations' results in Done. */ asks: OwnAsk[] }
   | { kind: "workspace"; workspace: Workspace; /** Nothing touched it for a week: drawn dimmed in its place, never folded away. */ quiet?: boolean }
   | { kind: "divider" };
 
@@ -64,17 +75,22 @@ export function projectRows(
     const row = listed.find(r => r.agent === agent)!;
     return { ...row, agent: { ...agent, lineage_collapsed: true } };
   });
+  const asksIn = (group: AgentGroup) => asks.filter((own) => ownAskGroup(own) === group);
   for (const raised of scope?.raised ?? []) {
     const needsYou = raised.group === "needs_you";
     rows.push({
-      kind: "raised", group: raised.group, expanded: openRaised.includes(raised.group), asks: needsYou ? [...asks] : [],
+      kind: "raised", group: raised.group, expanded: openRaised.includes(raised.group), asks: asksIn(raised.group),
       // Needs You lists the other devices' rows after the front device's own, each past its own device's cap too.
       agents: [...drawn(raised.shown), ...(needsYou ? elsewhere.shown : [])], more: [...drawn(raised.more), ...(needsYou ? elsewhere.more : [])],
     });
   }
   // A mission or an automation no row carries is Needs You on its own, with no agent raised beside it too (PRD mission-node-simple D-19, B14; automations B23), and so is another device's row.
-  if ((asks.length > 0 || elsewhere.shown.length + elsewhere.more.length > 0) && !rows.some((row) => row.kind === "raised" && row.group === "needs_you")) {
-    rows.unshift({ kind: "raised", group: "needs_you", agents: [...elsewhere.shown], more: [...elsewhere.more], expanded: openRaised.includes("needs_you"), asks: [...asks] });
+  if ((asksIn("needs_you").length > 0 || elsewhere.shown.length + elsewhere.more.length > 0) && !rows.some((row) => row.kind === "raised" && row.group === "needs_you")) {
+    rows.unshift({ kind: "raised", group: "needs_you", agents: [...elsewhere.shown], more: [...elsewhere.more], expanded: openRaised.includes("needs_you"), asks: asksIn("needs_you") });
+  }
+  // A once automation's result is Done on its own the same way, right after Needs You (operator decision 2026-12-03).
+  if (asksIn("done").length > 0 && !rows.some((row) => row.kind === "raised" && row.group === "done")) {
+    rows.splice(rows.findIndex((row) => row.kind === "raised" && row.group === "needs_you") + 1, 0, { kind: "raised", group: "done", agents: [], more: [], expanded: openRaised.includes("done"), asks: asksIn("done") });
   }
   const pinned = workspaces.filter((row) => row.pinned);
   const recent = workspaces.filter((row) => !row.pinned);

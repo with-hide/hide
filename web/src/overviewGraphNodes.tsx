@@ -43,7 +43,7 @@ function useRevealOnKeyboardFocus(id: string) {
  * does (issue 2514), or in an external tool's cell the tool, drawn with its rail tile's letters and no `+`, since
  * what the operator starts is never the tool's work (PRD hide-external-control B40).
  */
-/** `glyph` is the operator's word, or a bot's name, whose owl fills the circle. */
+/** `glyph` is the operator's word, or a bot's name, whose face fills the circle. */
 export type OperatorNode = Node<{ label: string; glyph: string; tool: string | null; startLabel: string; start: (() => void) | null }, "operator">;
 /** The dashed circle where a project's next session would stand; pressing it starts one there (issue 2514). */
 export type StartSlotNode = Node<{ workspaceId: string; label: string; accent: ProjectAccent; muted: boolean; start: (workspaceId: string) => void }, "start">;
@@ -173,9 +173,9 @@ export function SessionGraphNode({ id, data, selected }: NodeProps<SessionNode>)
   const { t } = useInterfaceTranslation();
   const { row, root, branch, choose, highlight, team } = data;
   const reveal = useRevealNode(id);
-  // The orb stands in the warning colour only for the operator's turn (the model's `activity`, the core's group); a read ask or a read View keeps its place on the map as an idle session.
+  // The orb stands in the warning colour only for the operator's turn (the model's `activity`, the core's group); a read ask keeps its place on the map as an idle session.
   const asking = row.activity === "turn";
-  const mark = asking || (row.agent.mark !== "turn" && row.agent.mark !== "look") ? row.agent.mark : "quiet";
+  const mark = asking || row.agent.mark !== "turn" ? row.agent.mark : "quiet";
   const launch = launchWords(row);
   return <div className="og-session" data-root={root} data-mark={mark} data-selected={selected} data-current={data.current} data-context={data.context} data-muted={data.muted} data-highlighted={data.highlighted} data-folded-turn={team?.folded === true && team.turn > 0} data-graph-session={row.agent.pane_id}>
     <Ports />

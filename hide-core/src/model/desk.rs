@@ -14,36 +14,192 @@ use std::sync::Arc;
 /// The section: absent until Desk is installed in the daemon.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskSnapshot {
+    /// The default bot's selection (`bots[0].selection`), for a shell from
+    /// before many bots.
     pub selection: DeskSelection,
     /// Every agent Desk can talk to, in the order the selector lists them.
     pub agents: Vec<DeskAgentSnapshot>,
     pub settings: DeskSettings,
     pub lane: DeskLane,
+    /// This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot
+    /// first and the others in the order they were made; a bot being
+    /// deleted is left out.
+    pub bots: Vec<DeskBotSnapshot>,
 }
 
-/// Desk's own desk (PRD desk-own-desk D-01, D-02): its View areas as a
-/// Workspace's desk carries them, under the key a `view_layout`,
-/// `browser_open` or `browser_state` names it by (`device_id` the core's own
-/// node, `path` Desk's own name). Each file names its checkout, and a page a
+/// The most bots one machine keeps (PRD Hide Bot 2 D-36): the 33rd is
+/// refused `desk_bots_full`.
+pub const DESK_BOTS_MAX: usize = 32;
+/// A bot's name, in characters (D-20): an empty one is refused
+/// `desk_bot_name_empty`, a longer one `desk_bot_name_long`.
+pub const DESK_BOT_NAME_CHARS: usize = 24;
+/// A bot's always-added words, in bytes: longer ones are refused
+/// `desk_bot_words_long`.
+pub const DESK_BOT_WORDS_BYTES: usize = 8 * 1024;
+/// A bot's photo, in bytes: a larger one is refused `desk_bot_photo_size`,
+/// and a file that is no picture `desk_bot_photo_type`.
+pub const DESK_BOT_PHOTO_BYTES: u64 = 1024 * 1024;
+/// A bot's model, effort or a create's intent, in bytes: a longer one is
+/// refused `desk_bot_value_long`. With every other field's cap it keeps
+/// `bots.json` within what a start reads, and a change that would still
+/// pass it is refused `desk_bots_large`.
+pub const DESK_BOT_VALUE_BYTES: usize = 128;
+
+/// One bot as Settings, the sidebar's tiles, the room's head and the `@`
+/// menu show it (PRD Hide Bot 2 B4-B9, B28, B29).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskBotSnapshot {
+    pub id: String,
+    pub name: String,
+    /// The default bot, Hide: renamed but never deleted (D-16).
+    pub default: bool,
+    /// Its face: the animal and colour picked, else read from its name, so
+    /// every screen draws the same one (D-19, B6); none for the default
+    /// bot, which wears Hide's icon.
+    pub look: Option<DeskBotLook>,
+    /// Whether the operator picked `look` rather than its name giving it.
+    pub look_picked: bool,
+    /// The picture the operator gave it, read back as a sent file by its
+    /// name (`file_bytes` with `sent`); it is drawn over `look`.
+    pub photo: Option<DeskAttachment>,
+    /// The agent, model and effort a new post takes unless its box picks
+    /// another for that post (D-10, B8).
+    pub agent: Option<AdapterId>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// What its room's box has picked for the next post; it goes back to
+    /// the three above once a post took it.
+    pub selection: DeskSelection,
+    /// Where a session of a post that names no project starts (D-15, B9).
+    pub project: Option<DeskBotProject>,
+    /// Words every new thread of it is told (B26).
+    pub words: String,
+    /// Its Memory switch (B25).
+    pub memory: bool,
+    /// Why its Memory is not kept while the switch is on:
+    /// `desk_bot_memory_not_own` (its folder is inside another project) or
+    /// `desk_bot_memory_failed`; none when it is, or the switch is off.
+    pub memory_problem: Option<&'static str>,
+    /// Its threads, and its sessions still running, a mission's Conductor
+    /// and workers among them, which a delete names (B28).
+    pub threads: u32,
+    pub running: u32,
+}
+
+/// A bot's default project as its settings show it: gone once no
+/// registered Project has its id (B9).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskBotProject {
+    pub id: String,
+    pub name: String,
+    pub gone: bool,
+}
+
+/// A bot's drawn face (D-19): one of seven animals wearing Hide's green
+/// eye mask, on one of seven tile colours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskBotLook {
+    pub animal: DeskBotAnimal,
+    pub color: DeskBotColor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskBotAnimal {
+    Fox,
+    Cat,
+    Otter,
+    Penguin,
+    Rabbit,
+    Frog,
+    Koala,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskBotColor {
+    Slate,
+    Coral,
+    Teal,
+    Lavender,
+    Mustard,
+    Sage,
+    Charcoal,
+}
+
+impl DeskBotLook {
+    const ANIMALS: [DeskBotAnimal; 7] = [
+        DeskBotAnimal::Fox,
+        DeskBotAnimal::Cat,
+        DeskBotAnimal::Otter,
+        DeskBotAnimal::Penguin,
+        DeskBotAnimal::Rabbit,
+        DeskBotAnimal::Frog,
+        DeskBotAnimal::Koala,
+    ];
+    const COLORS: [DeskBotColor; 7] = [
+        DeskBotColor::Slate,
+        DeskBotColor::Coral,
+        DeskBotColor::Teal,
+        DeskBotColor::Lavender,
+        DeskBotColor::Mustard,
+        DeskBotColor::Sage,
+        DeskBotColor::Charcoal,
+    ];
+
+    /// The face `name` gives a bot no face was picked for (B6): FNV-1a over
+    /// its UTF-16 units, the animal from the remainder by seven and the
+    /// colour from the next base-seven digit, as an outside bot's owl is
+    /// read from its name (`botLook` in `web/src/bots.ts`).
+    pub fn of_name(name: &str) -> Self {
+        let mut hash: u32 = 0x811c_9dc5;
+        for unit in name.encode_utf16() {
+            hash ^= u32::from(unit);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+        let seven = Self::ANIMALS.len() as u32;
+        Self {
+            animal: Self::ANIMALS[(hash % seven) as usize],
+            color: Self::COLORS[((hash / seven) % seven) as usize],
+        }
+    }
+}
+
+/// Hide Bot's desk in front (PRD desk-own-desk D-01, D-02; a desk per
+/// thread, operator decision 2026-12-04): the room's own or the front
+/// thread's, its View areas as a Workspace's desk carries them, under the
+/// key a `view_layout`, `browser_open` or `browser_state` names it by
+/// (`device_id` the core's own node, `path` that desk's own name,
+/// `crate::desk::DeskSlot::path`). Each file names its checkout, and a page a
 /// session opened the checkout it loads from (`origin`). Whether the desk is
 /// drawn is the window's.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskViewSnapshot {
     pub device_id: String,
     pub path: String,
+    /// The thread whose desk this is, null for the room's: the window draws
+    /// it only while its room shows that thread.
+    pub thread: Option<u64>,
     pub layout: crate::model::ViewLayoutSnapshot,
-    /// How many files Desk's agent placed with `hide file open` since the
-    /// core started: a window showing Desk shows the desk when it moves
-    /// (B35), and one on another screen moves nothing.
+    /// The number of the last file Desk's agent placed on this desk with
+    /// `hide file open` since the core started: a window showing this desk
+    /// shows it when the number grows (B35), and one on another screen or
+    /// another thread moves nothing.
     pub opened: u64,
+    /// The open number when a window last named this desk to bring it in
+    /// front: the first `desk_view` of a thread a window just came to shows
+    /// the desk when `opened` is above it, an open made after it came in
+    /// front, which no growth the window saw could say.
+    pub in_front_since: u64,
 }
 
 /// The widths of Desk's two panels as the operator last dragged them (PRD
 /// desk-2-ui D-06, D-07, B22, B23), in CSS pixels; `None` until dragged, so
-/// the shell draws its own first width. Which session is open beside Desk
-/// and whether Desk's desk shows are the window's; the desk's tabs are the
-/// core's (`DeskViewSnapshot`, PRD desk-own-desk D-02).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+/// the shell draws its own first width. Whether Desk's desk shows is the
+/// window's; the desk's tabs are the core's (`DeskViewSnapshot`, PRD
+/// desk-own-desk D-02), and so is what each bot's room was left with
+/// (`bot_sides`).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeskLane {
     /// Desk's desk's width: its left edge.
@@ -51,13 +207,14 @@ pub struct DeskLane {
     /// The session panel's width: the edge between it and Desk's desk.
     /// 한눈에 takes the same width, standing where the session panel does.
     pub session_width: Option<u32>,
-    /// 한눈에 is folded (`▯|`), so Desk's chat takes the room's width while
-    /// no session is open beside it.
+    /// The one fold of a Hide before each bot's room kept its own, read once
+    /// into the default bot's [`DeskBotSide`] and never written.
     #[serde(
-        skip_serializing_if = "std::ops::Not::not",
+        rename = "glance_folded",
+        skip_serializing,
         deserialize_with = "lane_field_leniently"
     )]
-    pub glance_folded: bool,
+    pub shared_glance_folded: bool,
     /// The tab 한눈에 shows, `sessions` or `files`; written only for `files`.
     #[serde(
         skip_serializing_if = "GlanceTab::is_sessions",
@@ -71,6 +228,97 @@ pub struct DeskLane {
         deserialize_with = "lane_field_leniently"
     )]
     pub glance_groups: GlanceFolds,
+    /// The sidebar's bot section is folded to its head, its tiles hidden
+    /// (PRD Hide Bot 2 B3); written only while true.
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub bots_folded: bool,
+    /// Each bot room's project filter (B11), by bot id: a bot with no
+    /// entry shows every project. An entry leaves with its bot, so there
+    /// are never more than the bots kept.
+    #[serde(
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub bot_filters: std::collections::BTreeMap<String, DeskBotFilter>,
+    /// What stands at the right of each bot's room, by bot id, so a room
+    /// comes back as it was left: after another bot's, another screen and a
+    /// restart. A bot with no entry shows 개요, unfolded. An entry leaves
+    /// with its bot, deleted here or found gone at a start once the bots are
+    /// read (`Runtime::desk_sides_settle`), so there are never more than the
+    /// live bots ([`DESK_BOTS_MAX`]); while the bots' list cannot be read,
+    /// the entries stay as read.
+    #[serde(
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub bot_sides: std::collections::BTreeMap<String, DeskBotSide>,
+}
+
+/// One bot room's right side (`desk.lane.bot_sides`), as the window's room
+/// last showed it (`desk_front`): a thread (its replies tab, or the tab of
+/// `session`), a session beside the room (with `from`, a quick view out of
+/// that thread), or with neither, 개요.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeskBotSide {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    /// The pane of the session open there; a connected device's pane id
+    /// spells the device (`DESK_MACHINE_FIELDS`). A session whose pane closed
+    /// stays: the panel draws it from its record (이어서 하기), asleep, or in
+    /// the pane it resumed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+    /// 개요 is folded (`▯|`), so the room's chat takes the room's width while
+    /// nothing is open beside it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub glance_folded: bool,
+}
+
+/// The longest pane id a [`DeskBotSide`] keeps.
+pub const DESK_SIDE_PANE_BYTES: usize = 1024;
+
+impl DeskLane {
+    /// Changes `bot`'s side; one left showing 개요 unfolded keeps no entry.
+    pub(crate) fn change_side(&mut self, bot: String, change: impl FnOnce(&mut DeskBotSide)) {
+        let mut side = self.bot_sides.remove(&bot).unwrap_or_default();
+        change(&mut side);
+        if side != DeskBotSide::default() {
+            self.bot_sides.insert(bot, side);
+        }
+    }
+
+    /// Lets go of every thread `keeps` no longer knows: its replies and
+    /// session tabs leave with it, and a quick view out of it stays beside the
+    /// room with no way back.
+    pub(crate) fn drop_side_threads(&mut self, keeps: impl Fn(u64) -> bool) {
+        for side in self.bot_sides.values_mut() {
+            if side.thread.is_some_and(|number| !keeps(number)) {
+                side.thread = None;
+                side.session = None;
+            }
+            if side.from.is_some_and(|number| !keeps(number)) {
+                side.from = None;
+            }
+        }
+        self.bot_sides
+            .retain(|_, side| *side != DeskBotSide::default());
+    }
+}
+
+/// What a bot room's list shows (B11): the threads whose sessions went to
+/// one registered project, or the threads none of whose sessions went to
+/// one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeskBotFilter {
+    Project { id: String },
+    NoProject,
 }
 
 /// 한눈에's two tabs.
@@ -241,10 +489,14 @@ pub struct DeskGlanceSnapshot {
     pub sessions: Vec<String>,
     /// The Views those sessions and Desk's agent opened, read from each
     /// View's own record (its openers and whether it was looked at): those
-    /// not looked at first, then the newest first, at most 32.
+    /// not looked at first, then the newest first, at most 32 of each bot's
+    /// (B51) and 32 of those no bot's work opened, which no room lists.
     pub files: Vec<DeskGlanceFile>,
-    /// How many more such Views there are than `files` holds.
-    pub files_more: usize,
+    /// How many more of each bot's Views there are than `files` holds, by
+    /// bot id, the list's cut said in the answer; a bot with none past its
+    /// 32 is not named. 개요 lists only what `files` holds (the operator's
+    /// 12-04 screen), so no screen shows it.
+    pub bot_files_more: std::collections::BTreeMap<String, usize>,
 }
 
 /// One View 한눈에 lists, with the session that opened it last.
@@ -254,6 +506,16 @@ pub struct DeskGlanceFile {
     pub output: DeskJobOutput,
     /// The pane of the session that opened it; none for Desk's own agent.
     pub pane_id: Option<String>,
+    /// The Hide Bot thread whose agent opened it, as its opener records
+    /// it (PRD Hide Bot 2 D-43, B47, B51); none for a session's file and
+    /// for one opened before threads were recorded.
+    pub thread: Option<u64>,
+    /// The bot of that thread or of that session's thread (B51), so a
+    /// room's 개요 lists its own bot's files.
+    pub bot: Option<String>,
+    /// When an agent last opened it (B51), none for a View stored before
+    /// this was kept.
+    pub opened_at_unix_ms: Option<u64>,
 }
 
 /// A chip's gone pane and the pane its session runs in now.
@@ -351,6 +613,10 @@ pub struct DeskJobSnapshot {
     /// that is no thread's (a named or worker card, or one from before
     /// threads).
     pub thread: Option<u64>,
+    /// The bot whose thread started it (PRD Hide Bot 2 B21, B50), with
+    /// `thread`, so a room's 개요 lists its own bot's sessions and missions
+    /// however old the thread's row is.
+    pub bot: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -478,13 +744,17 @@ pub enum DeskJobActivity {
 
 impl DeskJobActivity {
     /// What the agent of `row` does, from the row's own state: the fields its
-    /// mark and the session's conversation read (`RowState`).
+    /// mark and the session's conversation read (`RowState`). It works while
+    /// its work is in progress as every parent reads a row's
+    /// (`has_work_in_progress`): its own turn, even while a View it opened
+    /// waits to be seen, or the children and subagents it still runs once that
+    /// turn ended.
     pub fn of(row: &super::SidebarAgentSnapshot) -> Self {
         if row.sleep.is_some() {
             Self::Sleeping
         } else if row.state.asking {
             Self::Asking
-        } else if row.state.working {
+        } else if row.state.working || crate::agent_state::turn::has_work_in_progress(row) {
             Self::Working
         } else {
             Self::Done
@@ -655,17 +925,20 @@ pub enum DeskCommandsUnread {
 pub struct DeskMentionsSnapshot {
     pub sessions: Vec<DeskMentionSession>,
     pub projects: Vec<DeskMentionProject>,
-    /// Hide Bot's newest threads, at most [`DESK_MENTION_THREADS`] (D-14).
+    /// Each bot's newest threads, at most [`DESK_MENTION_THREADS`] a bot
+    /// (D-14, PRD Hide Bot 2 B15).
     pub threads: Vec<DeskMentionThread>,
 }
 
-/// The threads the `@` menu lists (D-14).
+/// The threads the `@` menu lists of each bot (D-14, PRD Hide Bot 2 B15).
 pub const DESK_MENTION_THREADS: usize = 200;
 
 /// A thread in the `@` menu: its number, title and state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskMentionThread {
     pub number: u64,
+    /// The bot whose room it is in (PRD Hide Bot 2 D-18, B15).
+    pub bot: String,
     pub title: String,
     pub state: DeskThreadState,
 }
@@ -835,6 +1108,11 @@ pub enum DeskItem {
         /// (`crate::desk::MAX_TURN_LINES`, `crate::desk::MAX_RECORD_LINES`).
         #[serde(default, skip_serializing_if = "is_zero")]
         lines_cut: u32,
+        /// Where the agent compacted during the turn, beside its lines; a
+        /// reply kept before them has none, and an older build reads past
+        /// them. Compactions do not count as activity lines.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        compactions: Vec<DeskCompaction>,
         /// Written for a screen from before `lines`, read by nothing now.
         #[serde(default, skip_deserializing)]
         steps: OldSteps,
@@ -846,6 +1124,11 @@ pub enum DeskItem {
         /// the app's mission chip.
         #[serde(default)]
         missions: Vec<DeskMissionMention>,
+        /// The automations the reply names as `@automation(<id> <name>)`,
+        /// each the automation's chip (PRD bot-automation B7); none in a
+        /// reply kept before them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        automations: Vec<DeskAutomationMention>,
     },
     /// A letter Desk sent a session that already runs (B16): work it
     /// handed (`kind` `request`) or word it passed on. It changes no state
@@ -905,8 +1188,9 @@ pub enum DeskItem {
         mark: Option<crate::agent_state::RowMark>,
     },
     /// The thread's agent answered a prompt of one of its sessions in that
-    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed or pressed,
-    /// one line, so what the bot approved stays in the thread.
+    /// session's pane (PRD Hide Bot 2 D-34, B17): what it typed, or what the
+    /// keys it pressed did, one line, so what the bot approved stays in the
+    /// thread; keys that only moved the prompt's highlight leave none.
     Answered {
         id: u64,
         /// The session's registration, none while it was still starting.
@@ -914,9 +1198,35 @@ pub enum DeskItem {
         agent_id: Option<String>,
         pane_id: String,
         name: String,
-        /// The keys pressed or the text typed, cut at
+        /// The text typed and then each key by its name (`[down] [enter]`),
+        /// what a reader older than `answer` draws. Cut at
         /// `crate::desk::MAX_ANSWERED_BYTES`.
         sent: String,
+        /// What the send did (operator 2026-12-04: never a key's name); none
+        /// on a line kept before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<DeskAnswered>,
+        /// The text typed, for a line whose `answer` is `typed`. Cut as
+        /// `sent` is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        words: Option<String>,
+        at_ms: u64,
+    },
+    /// A session the thread started ended its turn without a letter to the
+    /// thread (operator decision 2026-12-03, `runtime::child_ends`): Hide's
+    /// line, its status mark, the session, how it ended and when, drawn as a
+    /// divider whose press opens the session; it wakes a resting thread and
+    /// is read with the thread's next turn. An older Hide drops the item and
+    /// keeps the rest of the conversation.
+    SessionEnd {
+        id: u64,
+        /// The session's registration and pane, where its row is.
+        agent_id: String,
+        pane_id: String,
+        name: String,
+        end: crate::model::SessionEnd,
+        /// When the turn that ended began: with `agent_id`, which end this is.
+        turn: u64,
         at_ms: u64,
     },
     /// The thread's agent asks the operator (PRD Hide Bot 2 D-22, B18,
@@ -1025,6 +1335,7 @@ impl DeskItem {
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
             | Self::Answered { id, .. }
+            | Self::SessionEnd { id, .. }
             | Self::Ask { id, .. }
             | Self::Job { id, .. }
             | Self::Approval { id, .. }
@@ -1110,6 +1421,12 @@ impl DeskItem {
                     + body.len()
             }
             Self::Job { job_id, .. } => job_id.len(),
+            Self::SessionEnd {
+                agent_id,
+                pane_id,
+                name,
+                ..
+            } => agent_id.len() + pane_id.len() + name.len(),
             Self::Letter {
                 agent_id,
                 pane_id,
@@ -1131,8 +1448,15 @@ impl DeskItem {
                 pane_id,
                 name,
                 sent,
+                words,
                 ..
-            } => agent_id.as_ref().map_or(0, String::len) + pane_id.len() + name.len() + sent.len(),
+            } => {
+                agent_id.as_ref().map_or(0, String::len)
+                    + pane_id.len()
+                    + name.len()
+                    + sent.len()
+                    + words.as_ref().map_or(0, String::len)
+            }
             Self::Ask {
                 question,
                 choices,
@@ -1190,6 +1514,14 @@ pub struct DeskSessionChip {
 pub struct DeskMissionMention {
     pub id: String,
     pub title: String,
+}
+
+/// An automation a reply names (PRD bot-automation B7): its id, and the name
+/// the reply wrote, shown while the app holds no automation of that id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskAutomationMention {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1252,6 +1584,18 @@ fn stored_permission<'de, D: serde::Deserializer<'de>>(
         }));
         DeskPermission::Agent
     }))
+}
+
+/// What a Hide Bot thread's agent did in one of its sessions' prompts
+/// (`DeskItem::Answered`): typed words, picked with Enter, or refused with
+/// Esc or Ctrl-C. Which choice it picked is not named: nothing the core holds
+/// establishes the row its keys landed on (operator 2026-12-04).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskAnswered {
+    Typed,
+    Chose,
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1386,6 +1730,21 @@ impl From<hide_desk::permission::Step> for DeskStepKind {
     }
 }
 
+/// Where Desk's agent compacted its conversation during a turn, as the
+/// reader of its record marks it (`_meta.hide.compaction`): `at`, the bytes
+/// of the turn's words written before it, `before`, how many of the turn's
+/// lines stand before it, and `at_ms`, when the record wrote it. It is kept
+/// beside the lines, never among them, so an older screen, which cuts the
+/// words at every line, draws the turn as it did (mission-124
+/// compaction-line).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskCompaction {
+    pub at: usize,
+    pub before: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
 /// One thing Desk's agent did in a turn besides its words, in the order it
 /// came (mockup v3 section 8), with where in the reply's words it came
 /// (`at`, the bytes of `text` written before it): the screen cuts the words
@@ -1399,7 +1758,8 @@ pub enum DeskTurnLine {
     /// line shows (`crate::desk::kept_call`). Or where the agent's
     /// background work started or ended, as its own record says it: the
     /// session reader's `bg:<task>` update, which no ACP stream carries
-    /// (`crate::desk::kept_background`).
+    /// (`crate::desk::kept_mark`). An `agent_message_chunk` here is
+    /// the agent's progress before a call, kept at its place on the rail.
     Tool { at: usize, call: serde_json::Value },
     /// A thought the agent showed, its pieces joined and cut at
     /// `crate::desk::MAX_THOUGHT_BYTES`.
@@ -1413,6 +1773,14 @@ impl DeskTurnLine {
     pub fn at(&self) -> usize {
         match self {
             Self::Tool { at, .. } | Self::Thought { at, .. } | Self::Item { at, .. } => *at,
+        }
+    }
+
+    pub(crate) fn rebase(&mut self, start: usize) {
+        match self {
+            Self::Tool { at, .. } | Self::Thought { at, .. } | Self::Item { at, .. } => {
+                *at = at.saturating_sub(start);
+            }
         }
     }
 
@@ -1468,7 +1836,7 @@ fn is_zero(count: &u32) -> bool {
 
 /// A Hide Bot thread's one state, decided once by the core (PRD
 /// hide-bot-threads D-11), in the order the first that holds wins.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadState {
     /// A card waits in it, Hide AI read its last reply as a question, or a
@@ -1488,7 +1856,7 @@ pub enum DeskThreadState {
 }
 
 /// Why a thread's agent cannot take a reply now (D-10).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadBlocked {
     AgentOff,
@@ -1498,20 +1866,37 @@ pub enum DeskThreadBlocked {
     InstallFailed,
 }
 
-/// Who opened a thread (D-20): the operator alone in this build, written so
-/// a later kind is one more value.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+/// Who opened a thread (D-20): the operator, or an automation whose time
+/// wrote its post (PRD bot-automation D-07).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadOpener {
     #[default]
     Operator,
+    /// The automation `id`, with its name and the day it posted (`MM-DD` on
+    /// the machine's wall clock) as they were then: the thread's title
+    /// (D-16), which a later rename of the automation leaves as it was.
+    Automation {
+        id: String,
+        name: String,
+        day: String,
+    },
 }
 
 impl DeskThreadOpener {
     /// Its name as `hide thread` prints it (D-20).
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::Operator => "operator",
+            Self::Automation { .. } => "automation",
+        }
+    }
+
+    /// The automation that opened it, if one did.
+    pub fn automation(&self) -> Option<&str> {
+        match self {
+            Self::Automation { id, .. } => Some(id),
+            Self::Operator => None,
         }
     }
 }
@@ -1529,12 +1914,17 @@ pub enum DeskThreadPreview {
 }
 
 /// One thread as the center list and every reader of it shows it (D-16).
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadRow {
     pub number: u64,
+    /// The bot whose room it is in (PRD Hide Bot 2 D-06).
+    pub bot: String,
     pub opener: DeskThreadOpener,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When Hide Bot sent the reply used for this row's preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_unix_ms: Option<u64>,
     /// The agent it runs to its end; none only for the thread moved from an
     /// earlier Desk that named none, until its first reply.
     pub agent: Option<AdapterId>,
@@ -1556,8 +1946,27 @@ pub struct DeskThreadRow {
     pub summary: Option<String>,
     /// The operator's messages after the first and Hide Bot's replies.
     pub replies: u32,
+    /// The projects the thread worked in, the core's record, each once, in
+    /// the order it recorded them (operator decision 2026-12-04): its bot's
+    /// start folder at the start, the projects its sessions started in and
+    /// those whose files and pages its bot opened, at most
+    /// `MAX_THREAD_PROJECTS`; the row names those other than its bot's start
+    /// folder (drawing ⑫), and the room's filter reads them; none from a
+    /// core before them.
+    #[serde(default)]
+    pub projects: Vec<DeskThreadProject>,
+    /// `projects` is not every project the thread worked in: its record lost
+    /// one at its cap (`MAX_THREAD_PROJECTS`, review round 1 O1). No screen
+    /// shows it, as the operator cannot act on it; absent while whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projects_cut: bool,
     /// The sessions it started, the cancelled left out.
     pub sessions: u32,
+    /// Its sessions that still run (a mission's Conductor one of them
+    /// became, and its workers, among them), which keep running as the
+    /// operator's own when the thread is deleted; none from a core before it.
+    #[serde(default)]
+    pub running: u32,
     pub state: DeskThreadState,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
@@ -1578,6 +1987,19 @@ pub struct DeskThreadRow {
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
+}
+
+/// A project a thread worked in as every screen names it: the catalog's id,
+/// which the room's filter keeps, the catalog's name while Hide lists it,
+/// else the name it was recorded under, and `gone` while it is one of this
+/// machine's the catalog no longer lists (`GoneProjects`, the one judge; a
+/// device's never is), which a screen draws dimmed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadProject {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub gone: bool,
 }
 
 /// What a Hide Bot thread asks the operator (D-29).
@@ -1612,9 +2034,21 @@ pub struct DeskThreadAsk {
     /// question is a new id, so a window tells each once (structure 5.3).
     pub id: String,
     pub thread: u64,
+    /// The bot whose thread asks, whose face its line wears (B18).
+    pub bot: String,
     pub title: String,
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
+    pub menu: DeskThreadAskMenu,
+}
+
+/// The menu facts for each ask/resting row, including the ones beyond
+/// the thread row cap. The phone ask projection does not use these.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskThreadAskMenu {
+    pub replies: u32,
+    pub unread: bool,
+    pub running: u32,
 }
 
 /// The head's counts (D-11): threads asking, and threads thinking, waiting
@@ -1649,11 +2083,95 @@ pub struct DeskThreadsSection {
     pub active: Vec<u64>,
     /// A thread has a reply the operator has not read.
     pub unread: bool,
+    /// The threads' 내 차례 lines, oldest first.
     pub asks: Vec<DeskThreadAsk>,
+    /// The lines the operator read, which left 내 차례 and rest in the 태스크
+    /// list's 쉬는 중 (a question Hide AI read, the thread's own or a
+    /// session's), oldest first, until answered or the thread's next turn.
+    pub resting: Vec<DeskThreadAsk>,
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
     pub unreadable: bool,
+    /// Each bot's threads as its tile and its room's head show them (PRD
+    /// Hide Bot 2 B2, B7), in `desk.bots`'s order, a bot with no thread
+    /// included.
+    pub bots: Vec<DeskBotThreads>,
 }
+
+/// One bot's threads, over all of them, not only the rows the section
+/// carries.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct DeskBotThreads {
+    pub bot: String,
+    /// The latest row revision of this bot, including rows left out of a frame.
+    pub rows_rev: u64,
+    /// A thread of it has a reply the operator has not read (B2).
+    pub unread: bool,
+    /// A thread of it stands in Needs You (B2's orange dot).
+    pub turn: bool,
+    pub counts: DeskThreadCounts,
+    /// Its threads older than the section's rows, which `list` with its
+    /// `bot` reads (B7).
+    pub more: bool,
+    /// Its room's 개요, one part per project (operator 2026-12-04, drawing
+    /// `overview-by-project`), composed from every thread of the bot, not
+    /// only the rows the section carries: its start folder first, even with
+    /// no thread, then the projects its threads worked in by how many, then
+    /// by name, the project its room is filtered to among them even with
+    /// none, at most [`DESK_BOT_PARTS`] of them; then the threads that worked
+    /// in no project, while there is one.
+    pub parts: Vec<DeskBotPart>,
+    /// Projects left out past [`DESK_BOT_PARTS`], the fewest threads'
+    /// first; the start folder and the filtered project never are. Absent
+    /// while none is.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub parts_more: u32,
+}
+
+/// One part of a bot room's 개요: a project, or no project for the threads
+/// that worked in none, with how many of the bot's threads worked there and
+/// the newest of them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskBotPart {
+    /// None for `프로젝트 없음`.
+    pub project: Option<DeskThreadProject>,
+    /// The project is the bot's start folder (`시작 폴더`).
+    pub start: bool,
+    /// Every thread of the bot that worked there.
+    pub threads: u32,
+    /// The newest of them by when each last moved, newest first, at most
+    /// [`DESK_PART_THREADS`]: `threads` past its length were cut, which the
+    /// part's `스레드 n` says and its press lists in the room.
+    pub recent: Vec<DeskPartThread>,
+}
+
+/// A thread in a part of 개요 as its row there draws it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskPartThread {
+    pub number: u64,
+    pub title: String,
+    pub replies: u32,
+    pub last_at_unix_ms: u64,
+}
+
+/// The projects one bot's 개요 lists (`DeskBotThreads::parts`). It counts
+/// the distinct projects the bot's threads worked in, which use adds (a gone
+/// project stays recorded); past it the projects with the fewest threads
+/// are left out and `parts_more` counts them, while the start folder, the
+/// filtered project and `프로젝트 없음` always stand. 32 parts are already
+/// a long panel, as 32 of a bot's files are (`MAX_GLANCE_FILES`).
+pub const DESK_BOT_PARTS: usize = 32;
+/// The newest threads one part of 개요 carries (`DeskBotPart::recent`): it
+/// draws three, and `› n개 더`, counting every thread past them, opens the
+/// rest in place when these are all of them, else lists them all in the
+/// room through its filter. A thread here is at most about 420 bytes (a
+/// 120-character Korean title is 360), and one bot has at most 34 parts
+/// (32, the filtered one past them and `프로젝트 없음`), so the parts of one
+/// bot are at most about 140 KB and of [`DESK_BOTS_MAX`] bots about 4.6 MB,
+/// each entry also a thread and project the index records (at most
+/// `MAX_THREADS` threads); a few KB in use. `desk_threads` carries them
+/// whole each time it is composed again.
+pub const DESK_PART_THREADS: usize = 10;
 
 /// The newest threads the section lists (D-18).
 pub const DESK_THREAD_ROWS: usize = 50;
@@ -1668,8 +2186,12 @@ pub struct DeskLiveTurn {
     pub step: Option<DeskStepKind>,
     pub lines: Arc<Vec<DeskTurnLine>>,
     pub lines_cut: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub compactions: Vec<DeskCompaction>,
     pub mentions: Vec<DeskSessionChip>,
     pub missions: Vec<DeskMissionMention>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<DeskAutomationMention>,
 }
 
 /// A call on Hide Bot's threads (`desk_thread_call` from a window, `hide
@@ -1681,6 +2203,84 @@ pub enum DeskThreadCall {
     Read(DeskThreadRead),
     List(DeskThreadListCall),
     Cancel(DeskThreadCancel),
+    /// A thread deleted for good with its conversation; the sessions it
+    /// started keep running as the operator's own.
+    Delete(DeskThreadDelete),
+    /// Which of the threads named are gone, at most
+    /// [`DESK_THREAD_GONE_MAX`]: a window checks the chips of the replies
+    /// it holds after a sweep, older ones the core no longer keeps too
+    /// (review round 3, C3).
+    Gone(DeskThreadGone),
+    /// A bot made (PRD Hide Bot 2 B4); answered with its id.
+    BotCreate(DeskBotEdit),
+    /// A bot's settings changed; only the fields it names change.
+    BotEdit(DeskBotEdit),
+    /// A bot deleted with its threads and Memory (B28, B29).
+    BotDelete(DeskBotDelete),
+}
+
+/// A bot's settings as its window sends them (B4, B8, B9, B25, B26): each
+/// field it names is set, each it leaves out stays (a new bot's start from
+/// the default bot's agent). `photo_file` is hided's alone: it commits the
+/// window's staged `photo` and writes the file here, so a path a window
+/// wrote never becomes a bot's face.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskBotEdit {
+    /// The bot an edit changes; a create names none.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `null` reads the face from the name again; either drops a photo.
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub look: Option<Option<DeskBotLook>>,
+    /// The staging id of the picture the window staged for its face.
+    #[serde(default)]
+    pub photo: Option<String>,
+    #[serde(default)]
+    pub photo_file: Option<DeskAttachment>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub agent: Option<Option<AdapterId>>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub effort: Option<Option<String>>,
+    /// The registered Project's id; `null` clears it.
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub project: Option<Option<String>>,
+    #[serde(default)]
+    pub words: Option<String>,
+    #[serde(default)]
+    pub memory: Option<bool>,
+    /// A create's key from its window: a create sent again with it, before
+    /// or after a restart, answers the bot the first one made (B52).
+    #[serde(default)]
+    pub intent: Option<String>,
+    /// hided's own ask before it commits a create's picture. The bot
+    /// `intent` already made, or an empty id if the settings pass. A check
+    /// changes nothing. A window never sends it.
+    #[serde(default)]
+    pub check: bool,
+}
+
+/// A field that is `null` is `Some(None)`, one left out `None`.
+fn some_or_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskBotDelete {
+    pub id: String,
+}
+
+/// The answer to a bot's create or edit: its id.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskBotSaved {
+    pub bot: String,
 }
 
 /// A post, or with `thread` a reply (D-02). `files` and `check` are hided's
@@ -1692,6 +2292,10 @@ pub enum DeskThreadCall {
 pub struct DeskThreadSend {
     #[serde(default)]
     pub thread: Option<u64>,
+    /// The bot a post goes to (PRD Hide Bot 2 D-06); none is the default
+    /// bot, and a reply goes to its thread's.
+    #[serde(default)]
+    pub bot: Option<String>,
     pub text: String,
     #[serde(default)]
     pub mentions: Vec<DeskMention>,
@@ -1708,12 +2312,30 @@ pub struct DeskThreadSend {
     /// card a newer question replaced never answers the newer one.
     #[serde(default)]
     pub ask: Option<u64>,
+    /// How the card was answered: a choice pressed, or words of the
+    /// operator's own, which stay theirs even when they spell a choice
+    /// (B52). A window that does not say is read by the words.
+    #[serde(default)]
+    pub way: Option<DeskAnswerWay>,
+    /// A new thread's key from its window: a post sent again with it,
+    /// before or after a restart, answers the thread the first one made
+    /// (B52).
+    #[serde(default)]
+    pub intent: Option<String>,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds
     /// once hided committed them.
     #[serde(default)]
     pub staged: usize,
+}
+
+/// How a question card was answered (`DeskThreadSend::way`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskAnswerWay {
+    Choice,
+    Direct,
 }
 
 /// A page of a thread, by number or by a pane one of its sessions runs in
@@ -1734,6 +2356,12 @@ pub struct DeskThreadRead {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadListCall {
     pub before: u64,
+    /// Refresh only rows that have moved since the caller's cache.
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// Only this bot's threads (B7); none lists every bot's.
+    #[serde(default)]
+    pub bot: Option<String>,
 }
 
 /// A post that still waits for a seat, taken back (B24).
@@ -1742,6 +2370,22 @@ pub struct DeskThreadListCall {
 pub struct DeskThreadCancel {
     pub thread: u64,
 }
+
+/// A thread deleted from its row's right-click (`스레드 지우기…`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadDelete {
+    pub thread: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadGone {
+    pub threads: Vec<u64>,
+}
+
+/// Thread numbers one `gone` call asks about at most.
+pub const DESK_THREAD_GONE_MAX: usize = 100;
 
 /// The answer to a send: the thread it is in.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

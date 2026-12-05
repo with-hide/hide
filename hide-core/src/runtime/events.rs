@@ -156,6 +156,14 @@ pub(super) struct WindowScreenPayload {
     pub(super) shown_there: Vec<String>,
 }
 
+/// Every Hide Bot thread whose replies a window or a view shows now, as the
+/// daemon sums their reports; sent whole only when that changes, so a repeat
+/// converges (`look.rs`).
+#[derive(Debug, Deserialize)]
+pub(super) struct WindowThreadPayload {
+    pub(super) threads: Vec<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct CreateWorkspacePayload {
     /// The device that holds the folder; this machine when absent. A
@@ -473,6 +481,9 @@ pub(super) struct HumanTurnDonePayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
+    /// The Hide Bot threads phones have open, by number.
+    #[serde(default)]
+    pub(super) threads: Vec<u64>,
 }
 
 /// Every paired machine whose view of this one shows now, by its key, and
@@ -636,6 +647,9 @@ pub(super) struct FileOpenPayload {
     /// is that agent's (PRD view-opener-feedback D-02).
     #[serde(default)]
     pub(super) opener_pane: Option<String>,
+    /// An HTML file's text in place of its page (`view_layout::page_of_file`).
+    #[serde(default)]
+    pub(super) source: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -667,6 +681,9 @@ pub(super) struct RevealPathPayload {
     /// The agent pane whose terminal link named the path (D-02).
     #[serde(default)]
     pub(super) opener_pane: Option<String>,
+    /// An HTML file's text in place of its page (`view_layout::page_of_file`).
+    #[serde(default)]
+    pub(super) source: bool,
     /// The agent a decision's closed View was opened by, which the file
     /// opened again is stamped with (`mission_view_reopen`); never on the
     /// wire.
@@ -1695,14 +1712,6 @@ pub(super) struct FirstRunDraftPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct DesktopNotificationsSetPayload {
     pub(super) enabled: bool,
-    /// The reopened wizard's Not now disables both with its one event.
-    #[serde(default)]
-    pub(super) done_enabled: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct DesktopNotificationsDoneSetPayload {
-    pub(super) enabled: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1757,6 +1766,11 @@ pub(super) struct PaneTurnRowModeSetPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct ColorThemeSetPayload {
     pub(super) color_theme: crate::model::ColorTheme,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct LinkOpenSetPayload {
+    pub(super) link_open: crate::model::LinkOpen,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1901,6 +1915,7 @@ pub(super) enum Event {
     RemoteControl(RemoteControlPayload),
     RemoteFileList(RemoteFileListPayload),
     FileOpen(FileOpenPayload),
+    ViewShowAs(super::html_views::ViewShowAsPayload),
     RevealPath(RevealPathPayload),
     ViewComment(super::view_feedback::ViewCommentPayload),
     ViewFeedbackSend(super::view_feedback::ViewFeedbackSendPayload),
@@ -1991,6 +2006,7 @@ pub(super) enum Event {
     AgentLogoModeSet(AgentLogoModeSetPayload),
     PaneTurnRowModeSet(PaneTurnRowModeSetPayload),
     ColorThemeSet(ColorThemeSetPayload),
+    LinkOpenSet(LinkOpenSetPayload),
     InterfaceLanguageSet(InterfaceLanguageSetPayload),
     UsagePinSet(UsagePinSetPayload),
     UsageHiddenSet(UsageHiddenSetPayload),
@@ -2004,7 +2020,6 @@ pub(super) enum Event {
     Automation(crate::automations::Call),
     FirstRunDraft(FirstRunDraftPayload),
     DesktopNotificationsSet(DesktopNotificationsSetPayload),
-    DesktopNotificationsDoneSet(DesktopNotificationsDoneSetPayload),
     ScreenIntroSeen(ScreenIntroSeenPayload),
     ChangesSelect(ChangesSelectPayload),
     GitWorktreeOpen(GitWorktreeOpenPayload),
@@ -2064,6 +2079,7 @@ pub(super) enum Event {
     RequestView(RequestViewPayload),
     WindowFocus(WindowFocusPayload),
     WindowScreen(WindowScreenPayload),
+    WindowThread(WindowThreadPayload),
     /// The card's refresh button, opening the delete confirmation, and a
     /// completed worktree removal. All three say "read again now" about a
     /// different set of readers, and none needs a target: the card is always
@@ -2243,6 +2259,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "remote_control" => decode!(RemoteControlPayload, RemoteControl),
         "remote_file_list" => decode!(RemoteFileListPayload, RemoteFileList),
         "file_open" => decode!(FileOpenPayload, FileOpen),
+        "view_show_as" => decode!(super::html_views::ViewShowAsPayload, ViewShowAs),
         "reveal_path" => decode!(RevealPathPayload, RevealPath),
         "file_focus" => decode!(FileTabPayload, FileFocus),
         "file_keep_open" => decode!(FileTabPayload, FileKeepOpen),
@@ -2416,6 +2433,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "agent_logo_mode_set" => decode!(AgentLogoModeSetPayload, AgentLogoModeSet),
         "pane_turn_row_mode_set" => decode!(PaneTurnRowModeSetPayload, PaneTurnRowModeSet),
         "color_theme_set" => decode!(ColorThemeSetPayload, ColorThemeSet),
+        "link_open_set" => decode!(LinkOpenSetPayload, LinkOpenSet),
         "usage_pin_set" => decode!(UsagePinSetPayload, UsagePinSet),
         "usage_hidden_set" => decode!(UsageHiddenSetPayload, UsageHiddenSet),
         "interface_language_set" => decode!(InterfaceLanguageSetPayload, InterfaceLanguageSet),
@@ -2426,12 +2444,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "first_run_draft" => decode!(FirstRunDraftPayload, FirstRunDraft),
         "desktop_notifications_set" => {
             decode!(DesktopNotificationsSetPayload, DesktopNotificationsSet)
-        }
-        "desktop_notifications_done_set" => {
-            decode!(
-                DesktopNotificationsDoneSetPayload,
-                DesktopNotificationsDoneSet
-            )
         }
         "screen_intro_seen" => decode!(ScreenIntroSeenPayload, ScreenIntroSeen),
         "changes_select" => decode!(ChangesSelectPayload, ChangesSelect),
@@ -2496,6 +2508,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "request_view" => decode!(RequestViewPayload, RequestView),
         "window_focus" => decode!(WindowFocusPayload, WindowFocus),
         "window_screen" => decode!(WindowScreenPayload, WindowScreen),
+        "window_thread" => decode!(WindowThreadPayload, WindowThread),
         "cleanup_review" => decode!(CleanupReviewPayload, CleanupReview),
         "cleanup_confirm" => decode!(CleanupConfirmPayload, CleanupConfirm),
         "cleanup_dismiss" => Ok(Event::CleanupDismiss),
@@ -2869,6 +2882,7 @@ impl Runtime {
                     let before = std::mem::replace(&mut self.snapshot.navigator.peers, machines);
                     self.list_peer_work();
                     self.reconcile_peer_devices(&before);
+                    self.feed_usage_sources();
                 }
                 self.core_machines_told();
                 changed
@@ -2906,6 +2920,23 @@ impl Runtime {
                         payload.label,
                         payload.confirmed_outside_home,
                     );
+                }
+                // Hide Bot's folders, a bot's among them, are never a project
+                // (PRD Hide Bot 2 B31).
+                if self.desk_folder_holds(&payload.path) {
+                    self.set_error(
+                        "workspace.create_bot_folder",
+                        format!("{} is Hide Bot's own folder, not a project", payload.path),
+                        false,
+                    );
+                    let node = self.node.as_str().to_owned();
+                    self.settle_project_open(
+                        &node,
+                        &payload.path,
+                        Err("workspace.create_bot_folder"),
+                        super::project_open::Forward::No,
+                    );
+                    return true;
                 }
                 if let Some(context) = self.live.as_ref().cloned() {
                     // A folder whose removal is still closing panes keeps the
@@ -3929,6 +3960,38 @@ impl Runtime {
             }
             Event::RemoteControl(payload) => self.request_remote_control(payload),
             Event::RemoteFileList(payload) => self.request_remote_file_list(payload),
+            Event::FileOpen(payload)
+                if self.separate_view_areas()
+                    && crate::view_layout::page_of_file(&payload.path, payload.source)
+                        .is_some() =>
+            {
+                // An HTML file opens as its page, where the file would have
+                // opened: the Workspace in front, else its own checkout.
+                let key = match &payload.view {
+                    Some(view) => Some((view.device_id.clone(), view.path.clone())),
+                    None => self.workspace_key(&payload.workspace_id, &payload.checkout_id),
+                };
+                let Some(key) = key else {
+                    self.set_error(
+                        "file.invalid_context",
+                        "The file's project or checkout is no longer available",
+                        false,
+                    );
+                    return true;
+                };
+                let opener = payload
+                    .opener_pane
+                    .as_deref()
+                    .map_or(crate::view_feedback::OpenedBy::Operator, |pane| {
+                        self.link_owner(pane)
+                    });
+                if let Err(refused) = self.open_file_page(key, &payload.path, false, opener, None) {
+                    self.set_error(refused.kind, refused.message, false);
+                }
+                self.persist_current_ui_state();
+                true
+            }
+            Event::ViewShowAs(payload) => self.view_show_as(payload),
             Event::FileOpen(payload) if payload.view.is_some() && self.separate_view_areas() => {
                 let view = payload.view.as_ref().expect("matched above");
                 self.expect_view_opener(
@@ -4300,6 +4363,9 @@ impl Runtime {
                 }
                 let size = (payload.rows, payload.cols);
                 let previous = self.terminal_sizes.insert(payload.pane_id.clone(), size);
+                if previous != Some(size) {
+                    self.measure_pane_tab(&payload.pane_id, size);
+                }
                 // A view reporting the size the pane is already running at is
                 // the common case right after an attach. Sending it on would
                 // make the engine answer with a second full frame for a size that
@@ -4466,7 +4532,9 @@ impl Runtime {
                 changed || payload.refresh
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
-            Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
+            Event::PhoneViewing(payload) => {
+                self.set_phone_viewing(payload.pane_ids, payload.threads)
+            }
             Event::RemoteViews(payload) => {
                 self.set_remote_views(payload.machines, payload.keyboards)
             }
@@ -4477,6 +4545,7 @@ impl Runtime {
             Event::WindowFocus(payload) => {
                 self.set_window_focus(payload.focused.then_some(payload.screen))
             }
+            Event::WindowThread(payload) => self.set_shown_threads(payload.threads),
             Event::WindowScreen(payload) => {
                 self.set_window_screen(payload.screen, payload.shown_there)
             }
@@ -4651,10 +4720,8 @@ impl Runtime {
             Event::Access(event) => self.access_event(event),
             Event::Automation(call) => self.automation_event(call),
             Event::FirstRunDraft(payload) => self.update_first_run_draft(payload),
-            Event::DesktopNotificationsSet(payload) => self
-                .set_desktop_notification_preferences(Some(payload.enabled), payload.done_enabled),
-            Event::DesktopNotificationsDoneSet(payload) => {
-                self.set_desktop_notification_preferences(None, Some(payload.enabled))
+            Event::DesktopNotificationsSet(payload) => {
+                self.set_desktop_notifications(payload.enabled)
             }
             Event::ScreenIntroSeen(payload) => self.mark_screen_intro_seen(payload.screen),
             Event::UsagePinSet(payload) => {
@@ -4762,6 +4829,14 @@ impl Runtime {
                 color_theme: Some(payload.color_theme),
                 ..AppearanceSet::default()
             }),
+            Event::LinkOpenSet(payload) => {
+                if self.snapshot.ui_state.link_open == payload.link_open {
+                    return false;
+                }
+                self.snapshot.ui_state.link_open = payload.link_open;
+                self.persist_ui_state();
+                true
+            }
             Event::ChangesSelect(payload) => {
                 let Some(path) = payload.path else {
                     if self.snapshot.changes.selected_path.is_none() {
@@ -4990,6 +5065,8 @@ impl Runtime {
                     pane_turn_row_mode: current.pane_turn_row_mode,
                     // `color_theme_set` owns the color theme the same way.
                     color_theme: current.color_theme,
+                    // `link_open_set` owns where a web link opens the same way.
+                    link_open: current.link_open,
                     interface_language: current.interface_language,
                     usage: current.usage,
                     // `agent_onboarding_*` events own the first-run choice.
@@ -5003,7 +5080,6 @@ impl Runtime {
                     product_analytics_enabled: current.product_analytics_enabled,
                     rail_counts_shown: current.rail_counts_shown,
                     product_active_days: current.product_active_days,
-                    desktop_notifications_done: current.desktop_notifications_done,
                     screen_intros_seen: current.screen_intros_seen,
                     // A width outside the drag's range keeps the last one; the
                     // shell never sends it, so there is nothing to show.

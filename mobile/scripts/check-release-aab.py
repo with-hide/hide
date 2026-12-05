@@ -207,6 +207,15 @@ def main(argv):
             check(f'{section} excludes every domain (missing: {", ".join(missing) or "the section"})', part is not None and not missing)
             check(f'{section} includes nothing', part is None or part.find('include') is None)
 
+    # Google's code scanner draws its screen from a Play services module, which an install from the store fetches only
+    # when the manifest names it; without it the first scan on a phone fails until Play services has fetched the module.
+    wanted_modules = {
+        module.strip()
+        for node in application.findall('meta-data') if attr(node, 'name') == 'com.google.mlkit.vision.DEPENDENCIES'
+        for module in (attr(node, 'value') or '').split(',')
+    }
+    check('the manifest asks Play services for the code scanner module ahead (com.google.mlkit.vision.DEPENDENCIES names barcode_ui)', 'barcode_ui' in wanted_modules)
+
     # The exact permission lists: what the app asks for and what it declares.
     asked = sorted(attr(node, 'name') or '' for tag in ('uses-permission', 'uses-permission-sdk-23') for node in manifest.findall(tag))
     check(f'the app asks for exactly the permissions android-release-expect.json lists (asks: {", ".join(asked)})', asked == sorted(want['permissions']))

@@ -1,15 +1,16 @@
-//! The one Tailscale-aware file (PRD D-01). Mobile reaches the phone through
-//! the operator's own tailnet: `tailscale serve` publishes this daemon's
-//! loopback port at `https://<mac>.<tailnet>.ts.net` with Tailscale's
-//! certificate. Everything that knows the word Tailscale lives here: finding
-//! the CLI, reading `status --json` into the checklist, reading
-//! `serve status --json` for who owns port 443, and adding or removing the
-//! one entry hide recorded. Removing this file and adding a relay module is
-//! the whole transport swap.
+//! The one Tailscale-aware file. A phone on the same tailnet reaches this
+//! daemon directly (mission-127, the direct road): `tailscale serve`
+//! publishes the daemon's loopback port at
+//! `https://<mac>.<tailnet>.ts.net:<DIRECT_PORT>` with Tailscale's
+//! certificate, and the phone opens the same Noise session there that it
+//! opens through the relay. Everything that knows the word Tailscale lives
+//! here: finding the CLI, reading `status --json`, reading
+//! `serve status --json` for who owns a port, and adding or removing the one
+//! entry hide recorded.
 //!
 //! Every command runs as a child process with a deadline, never under a lock
 //! the snapshot path takes. A failure keeps the command line and stderr for
-//! the `mobile_transport` record.
+//! the `mobile_transport` record; none of it reaches a screen.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -23,35 +24,65 @@ use super::store::ServeRecord;
 /// How long one `tailscale` command may take before it counts as failed.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Where to download Tailscale, shown on the first checklist step.
-pub const DOWNLOAD_URL: &str = "https://tailscale.com/download";
-/// Where MagicDNS and HTTPS certificates are turned on.
-pub const ADMIN_DNS_URL: &str = "https://login.tailscale.com/admin/dns";
-
-/// Which tailscale CLI to run. A pinned path is the only one tried (and a
-/// missing pinned path reads as not installed); otherwise the CLI where the
-/// system's Tailscale app installs it (`hide_platform::host::tailscale_cli`),
-/// then `tailscale` on PATH.
+/// Which tailscale CLI to run. Tailscale's serve entries belong to the
+/// machine, not to a state folder or a HOME, so only the account's own core
+/// looks for the system's CLI: one on the account's state folder
+/// (`Env::account_state_folder`, as for the guardrails file) under the
+/// account's own home as the system names it
+/// (`hide_platform::user_agents::is_account_home`, as for the login agents).
+/// Any other core, which is every test and every isolated run, whether it is
+/// isolated by HIDE_STATE_DIR or by HOME alone, runs one only when
+/// `HIDE_TAILSCALE_BIN` names it.
 #[derive(Clone, Debug)]
-pub struct CliSource {
-    pub pinned: Option<PathBuf>,
-    pub search_path: Option<String>,
+pub enum CliSource {
+    /// `HIDE_TAILSCALE_BIN`, the only path tried; one that does not exist
+    /// reads as not installed.
+    Pinned(PathBuf),
+    /// The account's own core: the CLI where the system's Tailscale app
+    /// installs it (`hide_platform::host::tailscale_cli`), then `tailscale`
+    /// on `search_path`.
+    Account { search_path: Option<String> },
+    /// Another state folder with no pin: no Tailscale at all.
+    Off,
 }
 
 impl CliSource {
+    /// The source a core on its state folder, with HOME `home`, uses:
+    /// `pinned` when set, the system's when the folder and the home are the
+    /// account's own, none otherwise.
+    pub fn new(
+        pinned: Option<PathBuf>,
+        account_state_folder: bool,
+        home: &Path,
+        search_path: Option<String>,
+    ) -> Self {
+        match pinned {
+            Some(path) => Self::Pinned(path),
+            None if account_state_folder && hide_platform::user_agents::is_account_home(home) => {
+                Self::Account { search_path }
+            }
+            None => Self::Off,
+        }
+    }
+
     pub fn resolve(&self) -> Option<PathBuf> {
-        if let Some(pinned) = &self.pinned {
-            return pinned.is_file().then(|| pinned.clone());
+        match self {
+            Self::Pinned(path) => path.is_file().then(|| path.clone()),
+            Self::Account { search_path } => {
+                if let Ok(installed) = hide_platform::host::tailscale_cli()
+                    && installed.is_file()
+                {
+                    return Some(installed);
+                }
+                search_path
+                    .as_deref()
+                    .and_then(|path| {
+                        hide_platform::programs::Program::find(path.as_ref(), "tailscale")
+                    })
+                    .map(hide_platform::programs::Program::into_path)
+            }
+            Self::Off => None,
         }
-        if let Ok(installed) = hide_platform::host::tailscale_cli()
-            && installed.is_file()
-        {
-            return Some(installed);
-        }
-        self.search_path
-            .as_deref()
-            .and_then(|path| hide_platform::programs::Program::find(path.as_ref(), "tailscale"))
-            .map(hide_platform::programs::Program::into_path)
     }
 }
 
@@ -161,7 +192,7 @@ fn failure(command: &str, stderr: String, exit_code: Option<i32>) -> CommandFail
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Status {
     pub logged_in: bool,
-    /// The machine's name in the tailnet, shown on the login step.
+    /// The machine's name in the tailnet.
     pub host_name: Option<String>,
     /// `mac.tailnet.ts.net`, without the trailing dot.
     pub dns_name: Option<String>,
@@ -220,72 +251,32 @@ pub async fn status(program: &Path) -> Result<Status, CommandFailure> {
     })
 }
 
-/// The state of one checklist step on this Mac.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StepState {
-    Ok,
-    Failed,
-    /// An earlier step failed, so this one was not checked.
-    Waiting,
-}
-
-/// The three steps hide can check on this Mac, in order; the phone step is
-/// guidance only and is not here (PRD D-05).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Checklist {
-    pub installed: StepState,
-    pub logged_in: StepState,
-    pub https: StepState,
-    pub host_name: Option<String>,
-    pub dns_name: Option<String>,
-}
-
-impl Checklist {
-    pub fn not_installed() -> Self {
-        Self {
-            installed: StepState::Failed,
-            logged_in: StepState::Waiting,
-            https: StepState::Waiting,
-            host_name: None,
-            dns_name: None,
-        }
-    }
-
-    pub fn from_status(status: &Status) -> Self {
-        let logged_in = status.logged_in && status.dns_name.is_some();
-        let https = logged_in && status.magic_dns && status.https;
-        Self {
-            installed: StepState::Ok,
-            logged_in: if logged_in {
-                StepState::Ok
-            } else {
-                StepState::Failed
-            },
-            https: match (logged_in, https) {
-                (false, _) => StepState::Waiting,
-                (true, true) => StepState::Ok,
-                (true, false) => StepState::Failed,
-            },
-            host_name: status.host_name.clone(),
-            dns_name: status.dns_name.clone().filter(|_| logged_in),
-        }
-    }
-
-    pub fn passed(&self) -> bool {
-        self.installed == StepState::Ok
-            && self.logged_in == StepState::Ok
-            && self.https == StepState::Ok
+impl Status {
+    /// The tailnet name a phone can reach this machine at over HTTPS, when
+    /// Tailscale runs and is signed in, MagicDNS answers the name and the
+    /// tailnet's certificates cover it (`CertDomains`): without all of them
+    /// `tailscale serve` cannot open the direct door (it prints an enable link
+    /// and serves nothing), so the relay alone carries the phones.
+    pub fn door_name(&self) -> Option<&str> {
+        self.dns_name
+            .as_deref()
+            .filter(|_| self.logged_in && self.magic_dns && self.https)
     }
 }
 
-/// Who holds HTTPS port 443 of this Mac's tailnet name.
+/// Who holds HTTPS port `https_port` of this machine's tailnet name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ownership {
     /// Nothing is served there.
     Free,
-    /// Only the entry hide recorded, proxying to `port`.
+    /// Only the entry hide recorded, proxying to the daemon's `port`.
     Ours { port: u16 },
-    /// Something hide did not add; `target` names it for the Settings line.
+    /// Only one entry, in the shape hide adds (the `/` handler on this name's
+    /// port proxying to a loopback `port`), that the record does not name:
+    /// hide's own from a daemon whose record is gone, or someone's, which
+    /// the door tells apart by whether anything listens on `port`.
+    Unclaimed { port: u16 },
+    /// Something hide did not add; `target` names it for the diagnostic.
     /// `ours_too` is set when hide's recorded entry sits beside it.
     Foreign { target: String, ours_too: bool },
 }
@@ -295,50 +286,38 @@ pub fn proxy_target(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-/// Whether Tailscale Funnel publishes `dns_name`'s port 443 to the whole
-/// internet. hide's entry is for the tailnet only (PRD D-01), so a Funnel
-/// there keeps Mobile unexposed. A foreground `tailscale funnel` session
-/// keeps its own config under `Foreground.<session>`, so those count too.
-pub fn funnel_on(serve: &Value, dns_name: &str) -> bool {
-    let key = format!("{dns_name}:443");
-    let allows = |config: &Value| {
-        config
-            .get("AllowFunnel")
-            .and_then(|funnel| funnel.get(&key))
-            .and_then(Value::as_bool)
-            == Some(true)
-    };
-    allows(serve)
-        || serve
-            .get("Foreground")
-            .and_then(Value::as_object)
-            .is_some_and(|sessions| sessions.values().any(allows))
+/// The daemon port of a proxy target in the shape [`proxy_target`] writes.
+fn loopback_port(target: &str) -> Option<u16> {
+    target.strip_prefix("http://127.0.0.1:")?.parse().ok()
 }
 
-/// The line Settings › Devices shows while Funnel is on for this address.
-pub const FUNNEL_MESSAGE: &str = "Tailscale Funnel publishes this address to the internet; Hide opens only inside the tailnet, so turning Funnel off lets it continue";
-
-/// Reads `serve status --json` for port 443 of `dns_name`: hide's entry is
-/// the `/` handler proxying to the recorded port; anything else there, and a
-/// raw TCP forward on 443, belongs to someone else.
+/// Reads `serve status --json` for HTTPS port `https_port` of `dns_name`:
+/// hide's entry is the `/` handler proxying to the recorded daemon port on
+/// the recorded HTTPS port; anything else there, and a raw TCP forward on
+/// that port, belongs to someone else. Other ports are not read, so a
+/// person's own serve entries elsewhere never stop the door.
 pub fn ownership(
     serve: &Value,
     dns_name: &str,
+    https_port: u16,
     record: Option<&ServeRecord>,
 ) -> Result<Ownership, String> {
     if !serve.is_object() {
         return Err("serve status is not a JSON object".to_owned());
     }
     let recorded_port = record
-        .filter(|record| record.dns_name == dns_name)
+        .filter(|record| record.dns_name == dns_name && record.https_port == https_port)
         .map(|record| record.port);
     let mut ours = None;
     let mut foreign = Vec::new();
-    let host = format!("{dns_name}:443");
+    // The loopback port of each foreign `/` handler on this very name, in
+    // hide's own shape, beside the list it is in.
+    let mut unclaimed = Vec::new();
+    let host = format!("{dns_name}:{https_port}");
+    let suffix = format!(":{https_port}");
     if let Some(web) = serve.get("Web").and_then(Value::as_object) {
         for (key, entry) in web {
-            let on_443 = key == &host || key.ends_with(":443");
-            if !on_443 {
+            if key != &host && !key.ends_with(&suffix) {
                 continue;
             }
             let handlers = entry.get("Handlers").and_then(Value::as_object);
@@ -350,6 +329,11 @@ pub fn ownership(
                 if is_ours {
                     ours = recorded_port;
                 } else {
+                    if key == &host && path == "/" {
+                        unclaimed.push(proxy.and_then(loopback_port));
+                    } else {
+                        unclaimed.push(None);
+                    }
                     let target = proxy
                         .map(str::to_owned)
                         .or_else(|| {
@@ -365,14 +349,18 @@ pub fn ownership(
             }
         }
     }
-    if let Some(tcp) = serve.pointer("/TCP/443")
+    if let Some(tcp) = serve.pointer(&format!("/TCP/{https_port}"))
         && tcp.get("HTTPS").and_then(Value::as_bool) != Some(true)
     {
         let target = tcp
             .get("TCPForward")
             .and_then(Value::as_str)
             .unwrap_or("a TCP forward");
-        foreign.push(format!("tcp :443 → {target}"));
+        foreign.push(format!("tcp :{https_port} → {target}"));
+        unclaimed.push(None);
+    }
+    if let ([_], [Some(port)], None) = (foreign.as_slice(), unclaimed.as_slice(), ours) {
+        return Ok(Ownership::Unclaimed { port: *port });
     }
     Ok(match (foreign.first(), ours) {
         (Some(first), ours) => Ownership::Foreign {
@@ -397,23 +385,27 @@ pub async fn serve_status(program: &Path) -> Result<Value, CommandFailure> {
     })
 }
 
-/// Serves the daemon's loopback port at `https://<name>/` in the background.
-pub async fn serve_add(program: &Path, port: u16) -> Result<(), CommandFailure> {
+/// Serves the daemon's loopback `port` at `https://<name>:<https_port>/` in
+/// the background. Tailscale's control lets Funnel use only 443, 8443 and
+/// 10000, so an entry on the direct door's port is never public.
+pub async fn serve_add(program: &Path, https_port: u16, port: u16) -> Result<(), CommandFailure> {
     let target = proxy_target(port);
+    let https = format!("--https={https_port}");
     run(
         program,
-        &["serve", "--bg", "--yes", "--https=443", target.as_str()],
+        &["serve", "--bg", "--yes", https.as_str(), target.as_str()],
     )
     .await
     .map(|_| ())
 }
 
-/// Removes the `/` handler on HTTPS port 443, which is hide's entry: this is
+/// Removes the `/` handler on HTTPS port `https_port`, which is hide's entry:
 /// called only after `ownership` found hide's recorded entry there.
-pub async fn serve_remove(program: &Path) -> Result<(), CommandFailure> {
+pub async fn serve_remove(program: &Path, https_port: u16) -> Result<(), CommandFailure> {
+    let https = format!("--https={https_port}");
     run(
         program,
-        &["serve", "--yes", "--https=443", "--set-path=/", "off"],
+        &["serve", "--yes", https.as_str(), "--set-path=/", "off"],
     )
     .await
     .map(|_| ())
@@ -424,16 +416,17 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn record(port: u16) -> ServeRecord {
+    fn record(https_port: u16, port: u16) -> ServeRecord {
         ServeRecord {
             dns_name: "mac.tailnet.ts.net".into(),
+            https_port,
             port,
             added_at: 1,
         }
     }
 
     #[test]
-    fn status_reads_login_name_and_https() {
+    fn status_reads_login_name_and_https_into_the_door_name() {
         let ready = json!({
             "BackendState": "Running",
             "Self": {"DNSName": "mac.tailnet.ts.net.", "HostName": "mac"},
@@ -442,100 +435,171 @@ mod tests {
         });
         let status = parse_status(ready.to_string().as_bytes()).unwrap();
         assert!(status.logged_in && status.https && status.magic_dns);
-        assert_eq!(status.dns_name.as_deref(), Some("mac.tailnet.ts.net"));
-        let checklist = Checklist::from_status(&status);
-        assert!(checklist.passed());
+        assert_eq!(status.door_name(), Some("mac.tailnet.ts.net"));
 
         let no_https = json!({
             "BackendState": "Running",
             "Self": {"DNSName": "mac.tailnet.ts.net.", "HostName": "mac"},
             "CurrentTailnet": {"MagicDNSEnabled": true},
         });
-        let checklist =
-            Checklist::from_status(&parse_status(no_https.to_string().as_bytes()).unwrap());
-        assert_eq!(checklist.logged_in, StepState::Ok);
-        assert_eq!(checklist.https, StepState::Failed);
+        let status = parse_status(no_https.to_string().as_bytes()).unwrap();
+        assert!(status.logged_in);
+        assert_eq!(status.door_name(), None);
+
+        let no_magic_dns = json!({
+            "BackendState": "Running",
+            "Self": {"DNSName": "mac.tailnet.ts.net.", "HostName": "mac"},
+            "CertDomains": ["mac.tailnet.ts.net"],
+        });
+        let status = parse_status(no_magic_dns.to_string().as_bytes()).unwrap();
+        assert_eq!(status.door_name(), None);
 
         let logged_out = json!({"BackendState": "NeedsLogin", "Self": {"DNSName": ""}});
-        let checklist =
-            Checklist::from_status(&parse_status(logged_out.to_string().as_bytes()).unwrap());
-        assert_eq!(checklist.logged_in, StepState::Failed);
-        assert_eq!(checklist.https, StepState::Waiting);
-        assert!(!checklist.passed());
+        let status = parse_status(logged_out.to_string().as_bytes()).unwrap();
+        assert!(!status.logged_in);
+        assert_eq!(status.door_name(), None);
     }
 
     #[test]
-    fn port_443_belongs_to_hide_only_when_it_matches_the_record() {
-        let ours = json!({"TCP": {"443": {"HTTPS": true}}, "Web": {"mac.tailnet.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4000"}}}}});
+    fn a_port_is_hides_by_its_record_and_unclaimed_only_in_hides_shape() {
+        let ours = json!({"TCP": {"47443": {"HTTPS": true}}, "Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4000"}}}}});
         assert_eq!(
-            ownership(&ours, "mac.tailnet.ts.net", Some(&record(4000))).unwrap(),
+            ownership(
+                &ours,
+                "mac.tailnet.ts.net",
+                47443,
+                Some(&record(47443, 4000))
+            )
+            .unwrap(),
             Ownership::Ours { port: 4000 }
         );
-        // The same entry without a record is someone else's.
-        assert!(matches!(
-            ownership(&ours, "mac.tailnet.ts.net", None).unwrap(),
-            Ownership::Foreign {
-                ours_too: false,
-                ..
-            }
-        ));
-        // A record for another port does not claim it either.
-        assert!(matches!(
-            ownership(&ours, "mac.tailnet.ts.net", Some(&record(5000))).unwrap(),
-            Ownership::Foreign { .. }
-        ));
+        // The same entry without a record, or with a record for another
+        // daemon port or HTTPS port, is unclaimed: the door asks its port.
+        for record in [None, Some(record(47443, 5000)), Some(record(443, 4000))] {
+            assert_eq!(
+                ownership(&ours, "mac.tailnet.ts.net", 47443, record.as_ref()).unwrap(),
+                Ownership::Unclaimed { port: 4000 }
+            );
+        }
+        // Anything but hide's shape is someone else's: another path, a
+        // target off loopback, or a second handler beside it.
+        for theirs in [
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/app": {"Proxy": "http://127.0.0.1:4000"}}}}}),
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/": {"Proxy": "http://192.168.1.2:4000"}}}}}),
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {"/": {"Path": "/srv"}}}}}),
+            json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {
+                "/": {"Proxy": "http://127.0.0.1:4000"},
+                "/grafana": {"Proxy": "http://127.0.0.1:3000"},
+            }}}}),
+        ] {
+            assert!(
+                matches!(
+                    ownership(&theirs, "mac.tailnet.ts.net", 47443, None).unwrap(),
+                    Ownership::Foreign {
+                        ours_too: false,
+                        ..
+                    }
+                ),
+                "{theirs}"
+            );
+        }
         assert_eq!(
-            ownership(&json!({}), "mac.tailnet.ts.net", Some(&record(4000))).unwrap(),
+            ownership(
+                &json!({}),
+                "mac.tailnet.ts.net",
+                47443,
+                Some(&record(47443, 4000))
+            )
+            .unwrap(),
             Ownership::Free
         );
-        let beside = json!({"Web": {"mac.tailnet.ts.net:443": {"Handlers": {
+        // A person's own entries on other ports leave the door's port free.
+        let elsewhere = json!({"TCP": {"443": {"HTTPS": true}, "22": {"TCPForward": "127.0.0.1:22"}}, "Web": {"mac.tailnet.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}});
+        assert_eq!(
+            ownership(&elsewhere, "mac.tailnet.ts.net", 47443, None).unwrap(),
+            Ownership::Free
+        );
+        let beside = json!({"Web": {"mac.tailnet.ts.net:47443": {"Handlers": {
             "/": {"Proxy": "http://127.0.0.1:4000"},
             "/grafana": {"Proxy": "http://127.0.0.1:3000"},
         }}}});
-        match ownership(&beside, "mac.tailnet.ts.net", Some(&record(4000))).unwrap() {
+        match ownership(
+            &beside,
+            "mac.tailnet.ts.net",
+            47443,
+            Some(&record(47443, 4000)),
+        )
+        .unwrap()
+        {
             Ownership::Foreign { target, ours_too } => {
                 assert!(ours_too);
                 assert!(target.contains("/grafana"), "{target}");
             }
             other => panic!("{other:?}"),
         }
-        let tcp = json!({"TCP": {"443": {"TCPForward": "127.0.0.1:22"}}});
+        let tcp = json!({"TCP": {"47443": {"TCPForward": "127.0.0.1:22"}}});
         assert!(matches!(
-            ownership(&tcp, "mac.tailnet.ts.net", None).unwrap(),
+            ownership(&tcp, "mac.tailnet.ts.net", 47443, None).unwrap(),
             Ownership::Foreign { .. }
         ));
+        // The entry an older Hide added on 443 is still read as Hide's there,
+        // so the migration removes it and nothing else.
+        let old = json!({"TCP": {"443": {"HTTPS": true}}, "Web": {"mac.tailnet.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:4000"}}}}});
+        assert_eq!(
+            ownership(&old, "mac.tailnet.ts.net", 443, Some(&record(443, 4000))).unwrap(),
+            Ownership::Ours { port: 4000 }
+        );
     }
 
     #[test]
     fn a_pinned_cli_is_the_only_one_tried() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = CliSource {
-            pinned: Some(dir.path().join("tailscale")),
-            search_path: Some("/usr/bin:/bin".into()),
-        };
+        let missing = CliSource::new(
+            Some(dir.path().join("tailscale")),
+            true,
+            dir.path(),
+            Some("/usr/bin:/bin".into()),
+        );
         assert_eq!(missing.resolve(), None);
         let script = dir.path().join("tailscale");
         std::fs::write(&script, "#!/bin/sh\n").unwrap();
         assert_eq!(
-            CliSource {
-                pinned: Some(script.clone()),
-                search_path: None
-            }
-            .resolve(),
+            CliSource::new(Some(script.clone()), false, dir.path(), None).resolve(),
             Some(script)
         );
     }
 
+    /// A core on a state folder other than the account's, or under a HOME
+    /// other than the account's (a test's, an isolated run's), finds no
+    /// Tailscale, even with one on its search path and the system's app
+    /// installed, so it never adds a serve entry to the machine's tailnet
+    /// name; the account's own core finds it there.
     #[test]
-    fn a_funnel_on_the_address_is_seen_and_another_address_is_not() {
-        let serve = serde_json::json!({"AllowFunnel": {"mac.tailnet-name.ts.net:443": true, "other.ts.net:443": false}});
-        assert!(funnel_on(&serve, "mac.tailnet-name.ts.net"));
-        assert!(!funnel_on(&serve, "other.ts.net"));
-        assert!(!funnel_on(
-            &serde_json::json!({}),
-            "mac.tailnet-name.ts.net"
-        ));
-        let foreground = serde_json::json!({"Foreground": {"a1b2": {"AllowFunnel": {"mac.tailnet-name.ts.net:443": true}}}});
-        assert!(funnel_on(&foreground, "mac.tailnet-name.ts.net"));
+    fn only_the_accounts_own_core_looks_for_the_systems_tailscale() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(if cfg!(windows) {
+            "tailscale.exe"
+        } else {
+            "tailscale"
+        });
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search = Some(dir.path().to_string_lossy().into_owned());
+        let own = hide_platform::user_agents::account_home().unwrap();
+        assert_eq!(
+            CliSource::new(None, false, &own, search.clone()).resolve(),
+            None
+        );
+        // Isolated by HOME alone: the fake home's default folder is "the
+        // account's" by name, and still not the account's.
+        assert_eq!(
+            CliSource::new(None, true, dir.path(), search.clone()).resolve(),
+            None
+        );
+        assert!(CliSource::new(None, true, &own, search).resolve().is_some());
     }
 }

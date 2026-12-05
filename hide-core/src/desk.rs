@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DESK_CAP_MAX, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection, DeskSettings,
-    DeskTurnLine,
+    DESK_CAP_MAX, DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection,
+    DeskSettings, DeskTurnLine,
 };
 
+pub(crate) mod bots;
 pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
@@ -85,8 +86,12 @@ pub struct DeskPlaces {
     pub hide_dir: PathBuf,
 }
 
-/// Items the conversation keeps; older ones are dropped from the front.
+/// Items other than child-session ends the conversation keeps.
 pub(crate) const MAX_ITEMS: usize = 500;
+/// Child-session ends can arrive together when a thread's body loads, at
+/// most one per ledger registration. Keep room for that batch. Older ends
+/// go first beyond it, counted in the conversation's dropped items.
+pub(crate) const MAX_END_ITEMS: usize = crate::coordination::AGENT_LIMIT;
 /// Text the conversation keeps, summed over its items.
 pub(crate) const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 /// One message's text; a longer message is refused.
@@ -126,6 +131,8 @@ pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
 /// built to fit (its parts below add up under it), a thought is cut shorter,
 /// and a line read from a saved record past it is dropped and counted.
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+/// Progress text leaves room in the line for its ACP fields and truncation mark.
+const MAX_PROGRESS_TEXT_BYTES: usize = MAX_LINE_BYTES - 256;
 /// A call's title, its inputs together and its place; longer ones are cut
 /// with `…`.
 const MAX_CALL_TEXT_BYTES: usize = 2 * 1024;
@@ -279,41 +286,48 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
 /// thread marks a text it cut.
 const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
 
-/// Where Desk's agent's background work started or ended, as its own record
-/// says it (`hide_session::thread`, the reader a session's conversation is
-/// read by): the reader's `bg:<task>` update, a `tool_call` with
+/// What Desk's agent's own record says that its ACP stream leaves out, as
+/// the reader a session's conversation is read by says it
+/// (`hide_session::thread`): where its background work started or ended, the
+/// reader's `bg:<task>` update, a `tool_call` with
 /// `_meta.hide.background_end` or a `tool_call_update` with
-/// `_meta.hide.background_start`, kept as a turn's line with each word cut
-/// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
-/// stays under [`MAX_LINE_BYTES`]. `None` for any other update; the one
-/// place Desk decides what is a mark (`record.rs` keeps what this keeps).
-/// The facts are the reader's (`Thread::background_end` in
+/// `_meta.hide.background_start`, and where it compacted its conversation,
+/// the `tool_call_update` marked `_meta.hide.compaction`; kept as a turn's
+/// line with each word cut and a subagent's answer within
+/// [`MAX_BACKGROUND_OUTPUT_BYTES`], so one stays under [`MAX_LINE_BYTES`].
+/// `None` for any other update; the one place Desk decides what is a mark
+/// (`record.rs` keeps what this keeps). The facts are the reader's
+/// (`Thread::background_end` and `Thread::compacted` in
 /// `hide-session/src/thread/build.rs`); a test reads a real record through
 /// the reader to hold the two lists equal.
-pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
+pub(crate) fn kept_mark(update: &serde_json::Value) -> Option<serde_json::Value> {
     use serde_json::{Map, Value, json};
     let hide = update.pointer("/_meta/hide")?;
-    let (mark, facts) = ["background_end", "background_start"]
-        .into_iter()
-        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
     let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
-    let mut kept_facts = Map::new();
-    for (key, value) in facts {
-        let value = match key.as_str() {
-            "description" => word(value, MAX_CALL_TEXT_BYTES),
-            "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
-            "exit_code" | "duration_ms" | "tool_uses" => value.is_number().then(|| value.clone()),
-            _ => None,
-        };
-        if let Some(value) = value {
-            kept_facts.insert(key.clone(), value);
-        }
-    }
     let mut kept_hide = Map::new();
     if let Some(at) = hide.get("at_ms").filter(|at| at.is_u64()) {
         kept_hide.insert("at_ms".into(), at.clone());
     }
-    kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    if hide.get("compaction") == Some(&json!(true)) {
+        kept_hide.insert("compaction".into(), json!(true));
+    } else {
+        let (mark, facts) = background_facts(hide)?;
+        let mut kept_facts = Map::new();
+        for (key, value) in facts {
+            let value = match key.as_str() {
+                "description" => word(value, MAX_CALL_TEXT_BYTES),
+                "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
+                "exit_code" | "duration_ms" | "tool_uses" => {
+                    value.is_number().then(|| value.clone())
+                }
+                _ => None,
+            };
+            if let Some(value) = value {
+                kept_facts.insert(key.clone(), value);
+            }
+        }
+        kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    }
     let mut kept = Map::new();
     for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
         if let Some(value) = update
@@ -349,6 +363,14 @@ pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::
     Some(Value::Object(kept))
 }
 
+fn background_facts(
+    hide: &serde_json::Value,
+) -> Option<(&'static str, &serde_json::Map<String, serde_json::Value>)> {
+    ["background_end", "background_start"]
+        .into_iter()
+        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))
+}
+
 /// When a kept call or mark was seen (`_meta.hide.at_ms`).
 fn seen_at(call: &serde_json::Value) -> Option<u64> {
     call.pointer("/_meta/hide/at_ms")
@@ -363,6 +385,119 @@ fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
     }
 }
 
+/// A span of progress words between actual activities. The offsets inside it
+/// locate a background mark that lands after settlement. They never make
+/// separate Markdown blocks on their own.
+fn progress_line(
+    text: &str,
+    mut at_ms: Option<u64>,
+    starts: impl IntoIterator<Item = (u64, usize)>,
+) -> Option<DeskTurnLine> {
+    let content = text.trim_start_matches(['\r', '\n']);
+    let start = text.len() - content.len();
+    let content = content.trim_end_matches(['\r', '\n']);
+    if content.trim().is_empty() {
+        return None;
+    }
+    let mut starts: Vec<_> = starts
+        .into_iter()
+        .filter_map(|(when, offset)| {
+            if offset <= start {
+                at_ms = Some(when);
+                return None;
+            }
+            let offset = offset - start;
+            (offset < content.len()).then_some((when, offset))
+        })
+        .take(MAX_WORD_STARTS)
+        .collect();
+    // Each entry holds two numbers under desk_value_bytes. The line's
+    // keys, timestamp and ellipsis fit in the existing fixed allowance.
+    let max_text = MAX_PROGRESS_TEXT_BYTES - starts.len() * 16;
+    let text = cut_text(content, max_text);
+    let kept_len = if content.len() > max_text {
+        text.len() - '…'.len_utf8()
+    } else {
+        text.len()
+    };
+    starts.retain(|(_, offset)| *offset < kept_len);
+    Some(DeskTurnLine::Tool {
+        at: 0,
+        call: serde_json::json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": text},
+            "_meta": {"hide": {"at_ms": at_ms, "word_starts": starts}},
+        }),
+    })
+}
+
+/// A background mark can split between Markdown blocks. If its time falls
+/// inside one, it goes after the whole block. Both screens parse each line
+/// on its own, so an incomplete fence, quote or list changes what they draw.
+fn after_markdown_block(text: &str, offset: usize) -> usize {
+    use pulldown_cmark::{Event, Options, Parser};
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut depth = 0;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    if range.start >= offset {
+                        break;
+                    }
+                    if range.end > offset {
+                        return range.end;
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    offset
+}
+
+/// Where a stored progress span straddles a background mark's time. The
+/// original line stays whole unless a mark can sit between two of its blocks.
+fn split_progress(line: &DeskTurnLine, when: u64) -> Option<[Option<DeskTurnLine>; 2]> {
+    let DeskTurnLine::Tool { call, .. } = line else {
+        return None;
+    };
+    let starts = call.pointer("/_meta/hide/word_starts")?.as_array()?;
+    let text = call.pointer("/content/text")?.as_str()?;
+    let starts = || {
+        starts.iter().filter_map(|entry| {
+            let when = entry.get(0)?.as_u64()?;
+            let offset = usize::try_from(entry.get(1)?.as_u64()?).ok()?;
+            (offset < text.len() && text.is_char_boundary(offset)).then_some((when, offset))
+        })
+    };
+    let (right_at, offset) = starts().find(|(began, _)| *began > when)?;
+    let offset = after_markdown_block(text, offset);
+    if offset == text.len() {
+        return None;
+    }
+    let right_at = starts()
+        .take_while(|&(_, at)| at <= offset)
+        .last()
+        .map_or(right_at, |(began, _)| began);
+    let before = progress_line(
+        &text[..offset],
+        seen_at(call),
+        starts().take_while(|&(_, at)| at < offset),
+    );
+    let after = progress_line(
+        &text[offset..],
+        Some(right_at),
+        starts()
+            .filter(|&(_, at)| at > offset)
+            .map(|(when, at)| (when, at - offset)),
+    );
+    Some([before, after])
+}
+
 /// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
 /// [`MAX_TURN_LINE_BYTES`]: past either the oldest goes first and is
 /// counted in `cut`.
@@ -370,7 +505,14 @@ fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
 pub(crate) struct TurnLines {
     pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
     pub cut: u32,
+    /// Where the agent compacted during the turn, by its place among the
+    /// lines, kept beside them (`DeskCompaction`); at most
+    /// [`MAX_TURN_COMPACTIONS`], one past it dropped from the front.
+    pub compactions: Vec<DeskCompaction>,
     bytes: usize,
+    /// Newest tool identities, even if their lines have been dropped.
+    calls: std::collections::VecDeque<String>,
+    closing_start: usize,
     /// When each piece of the words began, with where in them: kept only
     /// while the turn runs (and for the read that lands as it ends), so a
     /// mark the agent's record dates is placed where the words stood then;
@@ -383,19 +525,33 @@ pub(crate) struct TurnLines {
 /// the oldest piece kept.
 const MAX_WORD_STARTS: usize = 256;
 
+/// The compactions one turn keeps; past it the one standing first goes.
+/// The separate cap keeps older clients' activity counts intact.
+pub(crate) const MAX_TURN_COMPACTIONS: usize = 16;
+
+/// Move the compactions of a turn whose lines lost a prefix.
+fn line_prefix_gone(compactions: &mut [DeskCompaction], count: usize) {
+    for compaction in compactions {
+        compaction.before = compaction.before.saturating_sub(count);
+    }
+}
+
 impl TurnLines {
     /// The lines a finished turn left, to place one more among them.
     fn of(
         lines: Vec<DeskTurnLine>,
         cut: u32,
+        compactions: Vec<DeskCompaction>,
         words: std::collections::VecDeque<(u64, usize)>,
     ) -> Self {
         let bytes = lines.iter().map(DeskTurnLine::bytes).sum();
         Self {
             lines: std::sync::Arc::new(lines),
             cut,
+            compactions,
             bytes,
             words,
+            ..Self::default()
         }
     }
 
@@ -407,7 +563,11 @@ impl TurnLines {
         let begins = match self.words.back() {
             None => true,
             Some(&(_, last)) if last == offset => false,
-            Some(&(_, last)) => paragraph || self.lines.last().is_some_and(|line| line.at() > last),
+            Some(&(_, last)) => {
+                paragraph
+                    || self.lines.last().is_some_and(|line| line.at() > last)
+                    || self.compactions.last().is_some_and(|mark| mark.at > last)
+            }
         };
         if !begins {
             return;
@@ -428,10 +588,12 @@ impl TurnLines {
     /// `at` in its words: a new one joins the end, one it holds is replaced
     /// where it stands. Answers whether anything changed.
     pub(crate) fn call(&mut self, at: usize, call: serde_json::Value) -> bool {
-        let id = call.get("toolCallId").cloned();
+        let Some(id) = call.get("toolCallId").and_then(serde_json::Value::as_str) else {
+            return false;
+        };
         let lines = std::sync::Arc::make_mut(&mut self.lines);
         if let Some(held) = lines.iter_mut().find(|line| {
-            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId") == id.as_ref())
+            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id))
         }) {
             let DeskTurnLine::Tool { call: held, .. } = held else {
                 unreachable!("found as a tool line");
@@ -447,22 +609,114 @@ impl TurnLines {
             self.bytes = self.bytes - crate::model::desk_value_bytes(held) + crate::model::desk_value_bytes(&call);
             *held = call;
         } else {
+            if self.calls.iter().any(|held| held == id) {
+                return false;
+            }
+            if self.calls.len() == hide_desk::session::MAX_TURN_CALLS {
+                self.calls.pop_front();
+            }
+            self.calls.push_back(id.to_owned());
+            self.closing_start = at;
             self.push(DeskTurnLine::Tool { at, call });
         }
         self.trim();
         true
     }
 
+    /// Moves the words up to the last new call to their own activity lines and
+    /// returns the remaining text, with every stored position now relative to it.
+    pub(crate) fn finish<'a>(&mut self, text: &'a str) -> &'a str {
+        let boundary = self.closing_start;
+        if boundary == 0 {
+            return text;
+        }
+        let closing = text[boundary..].trim_start_matches(['\r', '\n']);
+        let start = text.len() - closing.len();
+        let mut cursor = 0;
+        let mut words = self.words.iter().copied().peekable();
+        let mut lines = Vec::new();
+        let mut marks = Vec::new();
+        let mut at_ms = None;
+        let mut progress = |until: usize, lines: &mut Vec<DeskTurnLine>| {
+            let until = until.min(boundary);
+            if cursor >= until {
+                return;
+            }
+            let mut starts = Vec::new();
+            while let Some((when, offset)) = words.next_if(|(_, offset)| *offset < until) {
+                starts.push((when, offset - cursor));
+            }
+            lines.extend(progress_line(
+                &text[cursor..until],
+                at_ms,
+                starts.iter().copied(),
+            ));
+            at_ms = starts.last().map(|&(when, _)| when).or(at_ms);
+            cursor = until;
+        };
+        let mut compactions = self.compactions.iter_mut().peekable();
+        let turn_lines = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut self.lines));
+        for (index, line) in turn_lines.into_iter().map(Some).chain([None]).enumerate() {
+            // Compactions refer to the live lines. Re-anchor them after any
+            // progress text moved from the reply and before the next line.
+            while let Some(mark) = compactions.next_if(|mark| mark.before <= index) {
+                progress(mark.at, &mut lines);
+                mark.at = mark.at.saturating_sub(start);
+                mark.before = lines.len();
+            }
+            let Some(line) = line else { break };
+            match line {
+                DeskTurnLine::Tool { at, call }
+                    if at <= boundary
+                        && seen_at(&call).is_some()
+                        && call
+                            .pointer("/_meta/hide")
+                            .and_then(background_facts)
+                            .is_some() =>
+                {
+                    marks.push(call);
+                }
+                mut line => {
+                    progress(line.at(), &mut lines);
+                    line.rebase(start);
+                    lines.push(line);
+                }
+            }
+        }
+        progress(boundary, &mut lines);
+        self.bytes = lines.iter().map(DeskTurnLine::bytes).sum();
+        self.lines = std::sync::Arc::new(lines);
+        // Progress lines now carry these starts. Only the closing text
+        // still needs word offsets when a background mark arrives late.
+        self.words.retain(|(_, offset)| *offset >= boundary);
+        for (_, at) in &mut self.words {
+            *at = at.saturating_sub(start);
+        }
+        // The same placement rule serves marks that reach an active turn
+        // and marks that reach the stored reply. Settle the original
+        // Markdown first, then place the marks between intact blocks.
+        for mark in marks {
+            self.background(mark, closing.len());
+        }
+        self.trim();
+        closing
+    }
+
     /// Where background work started or ended, `line` (already
-    /// [`kept_background`]), placed where the turn stood when the agent's
+    /// [`kept_mark`]), placed where the turn stood when the agent's
     /// record wrote it (`_meta.hide.at_ms`, the agent's clock, which is this
     /// machine's, since Desk's agent runs beside its core): after the words
     /// begun before then and the calls Desk saw before then, so it reads
     /// above the words the agent wrote after it, however late the record was
     /// read. `written` is how far the words reach now, where a mark with no
-    /// time, or one newer than every piece, stands. A mark the turn holds
-    /// already changes nothing. Answers whether anything changed.
+    /// time, or one newer than every piece, stands. A compaction's mark is
+    /// kept beside the lines at the same place ([`TurnLines::compacted`]). A
+    /// mark the turn holds already changes nothing. Answers whether anything
+    /// changed.
     pub(crate) fn background(&mut self, line: serde_json::Value, written: usize) -> bool {
+        if line.pointer("/_meta/hide/compaction") == Some(&serde_json::Value::Bool(true)) {
+            return self.compacted(seen_at(&line), written);
+        }
         let same = |held: &DeskTurnLine| {
             matches!(held, DeskTurnLine::Tool { call, .. }
                 if call.get("toolCallId") == line.get("toolCallId")
@@ -471,31 +725,99 @@ impl TurnLines {
         if self.lines.iter().any(same) {
             return false;
         }
-        let (at, index) = match seen_at(&line) {
-            Some(when) => {
-                let at = self
-                    .words
-                    .iter()
-                    .find(|(began, _)| *began > when)
-                    .map_or(written, |(_, offset)| *offset);
-                let index = self
-                    .lines
-                    .iter()
-                    .position(|held| {
-                        held.at() > at
-                            || (held.at() == at
-                                && seen_at_line(held).is_some_and(|seen| seen > when))
-                    })
-                    .unwrap_or(self.lines.len());
-                (at, index)
+        let when = seen_at(&line);
+        let (at, index) = self.place(when, written);
+        let split = when.and_then(|when| {
+            self.lines[..index]
+                .iter()
+                .enumerate()
+                .find_map(|(i, held)| {
+                    if held.at() == at {
+                        return split_progress(held, when).map(|parts| (i, parts));
+                    }
+                    None
+                })
+        });
+        let (index, split) = split.map_or((index, None), |(i, parts)| (i, Some(parts)));
+        let added = split
+            .as_ref()
+            .map_or(1, |parts| parts.iter().flatten().count());
+        // A compaction standing where the mark goes keeps the one of the two
+        // the record wrote first before the other. A split preserves which
+        // side of the original progress span the compaction was on.
+        for mark in &mut self.compactions {
+            let first = at < mark.at
+                || (at == mark.at
+                    && matches!((when, mark.at_ms), (Some(when), Some(then)) if when < then));
+            if mark.before > index || (split.is_none() && mark.before == index && first) {
+                mark.before += added;
             }
-            None => (written, self.lines.len()),
-        };
+        }
         let line = DeskTurnLine::Tool { at, call: line };
         self.bytes += line.bytes();
-        std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
+        let lines = std::sync::Arc::make_mut(&mut self.lines);
+        if let Some([before, after]) = split {
+            self.bytes -= lines[index].bytes();
+            for part in before.iter().chain(&after) {
+                self.bytes += part.bytes();
+            }
+            lines.splice(index..=index, before.into_iter().chain([line]).chain(after));
+        } else {
+            lines.insert(index, line);
+        }
         self.trim();
         true
+    }
+
+    /// Where the agent compacted, written at `when` by its record, placed as
+    /// [`TurnLines::background`] places a mark and kept beside the lines; one
+    /// the turn holds already (the same time, read again) changes nothing.
+    fn compacted(&mut self, when: Option<u64>, written: usize) -> bool {
+        if self.compactions.iter().any(|mark| mark.at_ms == when) {
+            return false;
+        }
+        let (at, before) = self.place(when, written);
+        let place = self
+            .compactions
+            .iter()
+            .position(|mark| (mark.before, mark.at) > (before, at))
+            .unwrap_or(self.compactions.len());
+        self.compactions.insert(
+            place,
+            DeskCompaction {
+                at,
+                before,
+                at_ms: when,
+            },
+        );
+        if self.compactions.len() > MAX_TURN_COMPACTIONS {
+            self.compactions.remove(0);
+        }
+        true
+    }
+
+    /// Where a mark the agent's record wrote at `when` stands: the bytes of
+    /// the words begun before then, and the place among the lines after the
+    /// ones Desk saw before then; with no time, at `written` after every
+    /// line.
+    fn place(&self, when: Option<u64>, written: usize) -> (usize, usize) {
+        let Some(when) = when else {
+            return (written, self.lines.len());
+        };
+        let at = self
+            .words
+            .iter()
+            .find(|(began, _)| *began > when)
+            .map_or(written, |(_, offset)| *offset);
+        let index = self
+            .lines
+            .iter()
+            .position(|held| {
+                held.at() > at
+                    || (held.at() == at && seen_at_line(held).is_some_and(|seen| seen > when))
+            })
+            .unwrap_or(self.lines.len());
+        (at, index)
     }
 
     /// A piece of a thought at `at`: it joins the thought just before it
@@ -555,6 +877,7 @@ impl TurnLines {
         if drop > 0 {
             lines.drain(..drop);
             self.cut = self.cut.saturating_add(drop as u32);
+            line_prefix_gone(&mut self.compactions, drop);
         }
     }
 }
@@ -642,29 +965,27 @@ impl Conversation {
     /// question to the agent.
     pub(crate) fn trim(&mut self) {
         let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let mut left = self.items.len();
-        let over =
-            |left: usize, bytes: usize| left > MAX_ITEMS || (bytes > MAX_TEXT_BYTES && left > 1);
-        if over(left, bytes) {
-            let mut dropped = vec![false; self.items.len()];
-            for (at, item) in self.items.iter().enumerate() {
-                if !over(left, bytes) {
-                    break;
+        let is_end = |item: &DeskItem| matches!(item, DeskItem::SessionEnd { .. });
+        let mut ends = self.items.iter().filter(|item| is_end(item)).count();
+        let mut others = self.items.len() - ends;
+        let before = self.items.len();
+        if ends > MAX_END_ITEMS || others > MAX_ITEMS || bytes > MAX_TEXT_BYTES {
+            self.items.retain(|item| {
+                let over_bytes = bytes > MAX_TEXT_BYTES && ends + others > 1;
+                let (count, limit) = if is_end(item) {
+                    (&mut ends, MAX_END_ITEMS)
+                } else {
+                    (&mut others, MAX_ITEMS)
+                };
+                if (*count > limit || over_bytes) && !item.waits_for_answer() {
+                    *count -= 1;
+                    bytes -= item.text_bytes();
+                    false
+                } else {
+                    true
                 }
-                if item.waits_for_answer() {
-                    continue;
-                }
-                dropped[at] = true;
-                bytes -= item.text_bytes();
-                left -= 1;
-            }
-            let cut = self.items.len() - left;
-            let mut at = 0;
-            self.items.retain(|_| {
-                at += 1;
-                !dropped[at - 1]
             });
-            self.dropped += cut as u64;
+            self.dropped += (before - self.items.len()) as u64;
         }
         self.trim_lines();
     }
@@ -683,16 +1004,23 @@ impl Conversation {
         let Some(DeskItem::Reply {
             lines,
             lines_cut,
+            compactions,
             text,
             ..
         }) = self.items.iter_mut().find(|item| item.id() == id)
         else {
             return false;
         };
-        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut, words);
+        let mut turn = TurnLines::of(
+            std::mem::take(lines),
+            *lines_cut,
+            std::mem::take(compactions),
+            words,
+        );
         let changed = turn.background(line, text.len());
         *lines = std::sync::Arc::unwrap_or_clone(turn.lines);
         *lines_cut = turn.cut;
+        *compactions = turn.compactions;
         if changed {
             self.trim_lines();
         }
@@ -708,14 +1036,30 @@ impl Conversation {
         let mut bytes = 0;
         for item in &mut self.items {
             if let DeskItem::Reply {
-                lines, lines_cut, ..
+                lines,
+                lines_cut,
+                compactions,
+                ..
             } = item
             {
                 // A line past the one-line cap (a record from before it) is
                 // dropped wherever it stands.
-                let before = lines.len();
-                lines.retain(|line| line.bytes() <= MAX_LINE_BYTES);
-                *lines_cut = lines_cut.saturating_add((before - lines.len()) as u32);
+                let mut index = 0;
+                lines.retain(|line| {
+                    if line.bytes() <= MAX_LINE_BYTES {
+                        index += 1;
+                        return true;
+                    }
+                    for mark in &mut *compactions {
+                        if mark.before > index {
+                            mark.before -= 1;
+                        }
+                    }
+                    *lines_cut = lines_cut.saturating_add(1);
+                    false
+                });
+                let excess = compactions.len().saturating_sub(MAX_TURN_COMPACTIONS);
+                compactions.drain(..excess);
                 let mut turn_bytes: usize = lines.iter().map(DeskTurnLine::bytes).sum();
                 let mut drop = 0;
                 while lines.len() - drop > MAX_TURN_LINES
@@ -727,6 +1071,7 @@ impl Conversation {
                 if drop > 0 {
                     lines.drain(..drop);
                     *lines_cut = lines_cut.saturating_add(drop as u32);
+                    line_prefix_gone(compactions, drop);
                 }
                 count += lines.len();
                 bytes += turn_bytes;
@@ -737,7 +1082,10 @@ impl Conversation {
                 return;
             }
             let DeskItem::Reply {
-                lines, lines_cut, ..
+                lines,
+                lines_cut,
+                compactions,
+                ..
             } = item
             else {
                 continue;
@@ -751,6 +1099,7 @@ impl Conversation {
             }
             lines.drain(..drop);
             *lines_cut = lines_cut.saturating_add(drop as u32);
+            line_prefix_gone(compactions, drop);
         }
     }
 
@@ -853,6 +1202,19 @@ pub(crate) struct Stored {
         deserialize_with = "views_leniently"
     )]
     pub views: crate::view_layout::Layout,
+    /// Each Hide Bot thread's own desk (operator decision 2026-12-04), the
+    /// same tree as `views` under the thread's own key ([`DeskSlot`]): what
+    /// its bot, its sessions and the operator opened in that thread. Only a
+    /// desk holding a tab is kept, at most [`MAX_THREAD_DESKS`], in the order
+    /// they changed, the one changed longest ago first and going first. Read
+    /// on its own (`thread_views_leniently`), and an older Hide reads past
+    /// the key.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "thread_views_leniently"
+    )]
+    pub thread_views: Vec<ThreadDesk>,
     /// The sessions 한눈에 lists at Desk's right: the
     /// ones Desk started and the ones the operator opened beside Desk, by
     /// pane, the oldest first, at most [`MAX_GLANCE_SESSIONS`]. Each entry is
@@ -919,6 +1281,72 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
     layout.display_count() == 0
 }
 
+/// Which of Hide Bot's desks a View folder names (operator decision
+/// 2026-12-04): the room's own, for what is opened outside any thread (개요,
+/// a session opened from it), or a thread's, for what its bot, its sessions
+/// and the operator opened in that thread. Every place that asks whether a
+/// key is a desk, and which, reads [`DeskSlot::of_path`].
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum DeskSlot {
+    #[default]
+    Room,
+    Thread(u64),
+}
+
+/// The folder a thread's desk is keyed under, before the thread's number.
+const DESK_THREAD_PREFIX: &str = "hide:desk/thread/";
+
+impl DeskSlot {
+    /// The desk of `thread`, the room's for none.
+    pub fn of_thread(thread: Option<u64>) -> Self {
+        thread.map_or(Self::Room, Self::Thread)
+    }
+
+    /// The thread whose desk this is, none for the room's.
+    pub fn thread(self) -> Option<u64> {
+        match self {
+            Self::Room => None,
+            Self::Thread(thread) => Some(thread),
+        }
+    }
+
+    /// The folder the desk is keyed under on the core's node: Desk's caller
+    /// name for the room's, which no checkout's absolute path can be on any
+    /// system, and under it `/thread/<n>` for a thread's, which no seat's
+    /// caller id (`hide:desk:<grant>`) can be either.
+    pub fn path(self) -> String {
+        match self {
+            Self::Room => crate::workspace_control::DESK_CALLER.to_owned(),
+            Self::Thread(thread) => format!("{DESK_THREAD_PREFIX}{thread}"),
+        }
+    }
+
+    /// The desk `path` names, spelled as [`Self::path`] spells it, or none
+    /// for any other folder.
+    pub fn of_path(path: &str) -> Option<Self> {
+        if path == crate::workspace_control::DESK_CALLER {
+            return Some(Self::Room);
+        }
+        let number = path.strip_prefix(DESK_THREAD_PREFIX)?;
+        let thread: u64 = number.parse().ok()?;
+        (thread > 0 && thread.to_string() == number).then_some(Self::Thread(thread))
+    }
+}
+
+/// The thread desks Desk's store keeps; past it the one changed longest ago
+/// goes, its tabs closed (engineering principle 15).
+pub(crate) const MAX_THREAD_DESKS: usize = 16;
+
+/// One thread's own desk in Desk's store.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadDesk {
+    pub thread: u64,
+    /// When it last changed, which decides the one that goes past
+    /// [`MAX_THREAD_DESKS`].
+    pub used_ms: u64,
+    pub views: crate::view_layout::Layout,
+}
+
 /// Reads Desk's desk on its own and settles it as a Workspace's stored desk
 /// is settled (`Layout::repair`): a View this build would never write (an
 /// outside file, a diff, a run's summary, a file with no checkout, a card
@@ -928,7 +1356,11 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
 fn views_leniently<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<crate::view_layout::Layout, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(desk_views_of(serde_json::Value::deserialize(deserializer)?))
+}
+
+/// One desk's tree read as [`views_leniently`] reads it.
+fn desk_views_of(value: serde_json::Value) -> crate::view_layout::Layout {
     let mut layout: crate::view_layout::Layout = match serde_json::from_value(value) {
         Ok(layout) => layout,
         Err(error) => {
@@ -936,7 +1368,7 @@ fn views_leniently<'de, D: serde::Deserializer<'de>>(
                 "component": "desk", "kind": "desk_store.views_unreadable",
                 "error": error.to_string(),
             }));
-            return Ok(crate::view_layout::Layout::default());
+            return crate::view_layout::Layout::default();
         }
     };
     let notes = settle_desk_views(&mut layout);
@@ -946,7 +1378,53 @@ fn views_leniently<'de, D: serde::Deserializer<'de>>(
             "notes": notes,
         }));
     }
-    Ok(layout)
+    layout
+}
+
+/// Reads each thread's desk on its own, its tree as [`views_leniently`]
+/// reads one, then holds the list to one desk a thread, each holding a tab,
+/// and to the [`MAX_THREAD_DESKS`] changed last, oldest first.
+fn thread_views_leniently<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ThreadDesk>, D::Error> {
+    let entries = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries,
+        _ => {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk_store.thread_views_unreadable",
+            }));
+            return Ok(Vec::new());
+        }
+    };
+    let total = entries.len();
+    let mut desks: Vec<ThreadDesk> = entries
+        .into_iter()
+        .filter_map(|mut entry| {
+            let thread = entry.get("thread")?.as_u64().filter(|thread| *thread > 0)?;
+            let used_ms = entry.get("used_ms")?.as_u64()?;
+            let views = desk_views_of(entry.get_mut("views")?.take());
+            (views.display_count() > 0).then_some(ThreadDesk {
+                thread,
+                used_ms,
+                views,
+            })
+        })
+        .collect();
+    desks.sort_by_key(|desk| desk.used_ms);
+    let mut settled: Vec<ThreadDesk> = Vec::with_capacity(desks.len());
+    for desk in desks {
+        settled.retain(|kept| kept.thread != desk.thread);
+        settled.push(desk);
+    }
+    let excess = settled.len().saturating_sub(MAX_THREAD_DESKS);
+    settled.drain(..excess);
+    if settled.len() < total {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk", "kind": "desk_store.thread_views_dropped",
+            "dropped": total - settled.len(),
+        }));
+    }
+    Ok(settled)
 }
 
 /// What [`views_leniently`] does to a read tree, with a note per repair.
@@ -1224,9 +1702,17 @@ pub(crate) struct JobMark {
     /// (`DESK_MACHINE_FIELDS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
-    /// Its pane's tab was put in the reserved Desk group once; leaving it
-    /// after that is the operator's move (B37).
+    /// Its pane was placed in its bot's group once (an older Hide's: the
+    /// group every bot shared); leaving it after that is the operator's
+    /// move (B37).
     pub grouped: bool,
+    /// Hide placed its pane where its thread's sessions go, in its bot's own
+    /// group (ADR 0066, A thread's tab), recorded as it did so; anywhere else
+    /// after that is the operator's move, another bot's group too. False in
+    /// a mark an older Hide saved, whose `grouped` can be the group every
+    /// bot shared, which the update hands to each session's own bot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bot_placed: bool,
     pub moved_out: bool,
     pub closed: bool,
     /// The operator typed into its terminal (B36).
@@ -1240,6 +1726,24 @@ pub(crate) struct JobMark {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub glanced: bool,
     pub changed_at_ms: u64,
+}
+
+impl JobMark {
+    /// Makes the mark about `pane`: a start retried in a new pane is placed
+    /// and listed again, so what it said of the pane before starts over; a
+    /// mark saved before it named its pane is about the pane there now.
+    pub(crate) fn follow_pane(&mut self, pane: &str) {
+        if self.pane.as_deref() == Some(pane) {
+            return;
+        }
+        if self.pane.is_some() {
+            self.grouped = false;
+            self.bot_placed = false;
+            self.moved_out = false;
+            self.glanced = false;
+        }
+        self.pane = Some(pane.to_owned());
+    }
 }
 
 const SCHEMA_VERSION: u32 = 1;
@@ -1372,6 +1876,25 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
     };
     stored.lane.view_width = width(stored.lane.view_width);
     stored.lane.session_width = width(stored.lane.session_width);
+    if std::mem::take(&mut stored.lane.shared_glance_folded) {
+        stored
+            .lane
+            .change_side(bots::DEFAULT_BOT.to_owned(), |side| {
+                side.glance_folded = true;
+            });
+    }
+    // The sides of bots no longer kept go once the bots are read
+    // (`Runtime::desk_sides_settle`).
+    for side in stored.lane.bot_sides.values_mut() {
+        side.session = side
+            .session
+            .take()
+            .filter(|pane| !pane.is_empty() && pane.len() <= crate::model::DESK_SIDE_PANE_BYTES);
+    }
+    stored
+        .lane
+        .bot_sides
+        .retain(|_, side| *side != crate::model::DeskBotSide::default());
     stored.choices.truncate(AdapterId::all().count());
     for (_, choices) in &mut stored.choices {
         choices.models.truncate(hide_desk::session::MAX_CHOICES);
@@ -1390,6 +1913,54 @@ pub(crate) fn decode_for_test(bytes: &[u8]) -> Result<Stored, String> {
     decode(bytes)
 }
 
+/// Desk's stores as a start reads them, before the lock: `desk.json`, the
+/// bots (`bots.json`, made from `desk.json` on the first start of a build
+/// with many bots) and the threads, whose lines get back the bot an older
+/// Hide left out ([`thread_store::restore`]).
+pub(crate) struct Restored {
+    /// Desk's folder (`hide_kit::layout::desk_dir`).
+    pub folder: std::path::PathBuf,
+    /// Desk's sent files (`hide_kit::layout::desk_attachments`), where a
+    /// bot's picture is kept.
+    pub files: std::path::PathBuf,
+    /// Desk's folder with its links followed, when it is there.
+    pub folder_canonical: Option<std::path::PathBuf>,
+    pub store: DeskStore,
+    pub stored: Stored,
+    pub bots_restored: bots::BotsRestored,
+    pub threads: thread_store::ThreadStore,
+    pub threads_restored: thread_store::ThreadsRestored,
+}
+
+/// Reads Desk's stores under `state_dir`, off the lock.
+pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
+    use hide_kit::layout;
+    let store = DeskStore::new(layout::desk_store(state_dir));
+    let mut stored = store.restore();
+    let bots_path = layout::desk_bots_store(state_dir);
+    let bots_restored = bots::restore(&bots_path, &stored);
+    // Hide Bot's threads, and the move of an older Desk's one conversation
+    // into thread 1 (D-17).
+    let threads_dir = layout::desk_threads_dir(state_dir);
+    let threads_restored = thread_store::restore(
+        &threads_dir,
+        &layout::desk_store(state_dir),
+        &layout::desk_store_backup(state_dir),
+        &mut stored,
+        bots_restored.list.first_thread,
+    );
+    Restored {
+        folder: layout::desk_dir(state_dir),
+        files: layout::desk_attachments(state_dir),
+        folder_canonical: bots::canonical_folder(&layout::desk_dir(state_dir)),
+        store,
+        stored,
+        bots_restored,
+        threads: thread_store::ThreadStore::new(threads_dir, bots_path),
+        threads_restored,
+    }
+}
+
 /// Desk's file (`hide_kit::layout::desk_store`), written off the lock.
 pub(crate) struct DeskStore {
     path: PathBuf,
@@ -1398,6 +1969,13 @@ pub(crate) struct DeskStore {
 
 impl DeskStore {
     pub(crate) fn new(path: PathBuf) -> Self {
+        Self::with_encoder(path, encode)
+    }
+
+    pub(crate) fn with_encoder(
+        path: PathBuf,
+        encode: fn(&Stored) -> Result<Vec<u8>, String>,
+    ) -> Self {
         Self {
             file: LatestFile::new(path.clone(), "hide-desk-save", "desk", "desk_store", encode),
             path,
@@ -1424,6 +2002,11 @@ impl DeskStore {
 
     pub(crate) fn save(&self, stored: Stored) {
         self.file.save(stored);
+    }
+
+    /// [`Self::save`], with the wait for that write.
+    pub(crate) fn save_written(&self, stored: Stored) -> crate::latest_file::Written {
+        self.file.save_written(stored)
     }
 }
 
@@ -1602,18 +2185,127 @@ mod tests {
         assert_eq!(page.origin.as_ref(), Some(&origin));
     }
 
+    /// Operator decision 2026-12-04: the room's desk keeps Desk's caller
+    /// name and each thread's desk is keyed under it by its number, spelled
+    /// one way only, so no checkout's path and no seat's caller id
+    /// (`hide:desk:<grant>`) reads as a desk.
+    #[test]
+    fn a_desk_key_reads_as_the_room_or_one_thread_and_nothing_else_does() {
+        assert_eq!(DeskSlot::of_path("hide:desk"), Some(DeskSlot::Room));
+        assert_eq!(
+            DeskSlot::of_path("hide:desk/thread/12"),
+            Some(DeskSlot::Thread(12))
+        );
+        for slot in [
+            DeskSlot::Room,
+            DeskSlot::Thread(1),
+            DeskSlot::Thread(u64::MAX),
+        ] {
+            assert_eq!(DeskSlot::of_path(&slot.path()), Some(slot));
+        }
+        for other in [
+            "hide:desk:12",
+            "hide:desk/thread/",
+            "hide:desk/thread/0",
+            "hide:desk/thread/012",
+            "hide:desk/thread/+1",
+            "hide:desk/thread/12/x",
+            "hide:desk/thread/18446744073709551616",
+            "/work/hide:desk",
+            "C:/hide:desk/thread/1",
+            "",
+        ] {
+            assert_eq!(DeskSlot::of_path(other), None, "{other}");
+        }
+    }
+
+    /// A restart keeps each thread's desk as it was saved, one desk a
+    /// thread, and at most [`MAX_THREAD_DESKS`] of them, the ones changed
+    /// last; a desk with no tab or that does not read is dropped alone, and
+    /// an older Hide's store with no thread desks reads as none.
+    #[test]
+    fn a_restart_reads_back_the_sixteen_thread_desks_changed_last() {
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let desk = |thread: u64, used_ms: u64| {
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut file =
+                views.new_display(&format!("/p/t{thread}.md"), DisplayKind::File, None, false);
+            file.origin = Some(ViewOrigin {
+                device_id: "d".into(),
+                path: "/p".into(),
+            });
+            views.append(&area, file).unwrap();
+            ThreadDesk {
+                thread,
+                used_ms,
+                views,
+            }
+        };
+        let stored = Stored {
+            thread_views: (1..=18).map(|thread| desk(thread, thread * 10)).collect(),
+            ..Stored::default()
+        };
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        let desks = value["thread_views"].as_array_mut().unwrap();
+        // An older copy of thread 18's desk, an empty one and one that does
+        // not read.
+        desks.push(serde_json::to_value(desk(18, 1)).unwrap());
+        desks.push(
+            serde_json::to_value(ThreadDesk {
+                thread: 30,
+                used_ms: 999,
+                views: Layout::default(),
+            })
+            .unwrap(),
+        );
+        desks.push(serde_json::json!({"thread": "x", "used_ms": 1000, "views": {}}));
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+
+        let threads: Vec<u64> = read.thread_views.iter().map(|desk| desk.thread).collect();
+        assert_eq!(threads, (3..=18).collect::<Vec<_>>(), "the 16 changed last");
+        assert_eq!(
+            read.thread_views.last().unwrap().used_ms,
+            180,
+            "the newest copy"
+        );
+        assert_eq!(read.thread_views[0].views.display_count(), 1);
+
+        let mut older: serde_json::Value =
+            serde_json::from_slice(&encode(&Stored::default()).unwrap()).unwrap();
+        assert!(
+            older.get("thread_views").is_none(),
+            "no key while there is none"
+        );
+        older.as_object_mut().unwrap().remove("thread_views");
+        assert!(
+            decode(&serde_json::to_vec(&older).unwrap())
+                .unwrap()
+                .thread_views
+                .is_empty()
+        );
+    }
+
     /// The fields of Desk's store that name a machine, which the node-id
     /// migration does not map yet (with-hide/hide issue 3044): a View's
     /// checkout's machine and the machine of the agent that opened it (Desk's
     /// own agent's is the core's node), a 한눈에 session on a connected device
     /// and the pane a job's mark is about (each pane id spells the device), a
-    /// named session's machine and a queued spawn's machine. A new field that names a machine fails here,
-    /// so it reaches that issue's list instead of a renamed device unnoticed.
+    /// named session's machine, a queued spawn's machine and the session a
+    /// bot room keeps open at its right (`*` there is any bot's id). A new
+    /// field that names a machine fails here, so it reaches that issue's list
+    /// instead of a renamed device unnoticed.
     const DESK_MACHINE_FIELDS: &[&str] = &[
         "/glance/*/pane_id",
         "/marks/*/pane",
         "/named/*/session/device_id",
+        "/panel_widths/bot_sides/*/session",
         "/queue/*/command/machine",
+        "/thread_views/*/views/root/area/displays/*/opener/device_id",
+        "/thread_views/*/views/root/area/displays/*/openers/*/device_id",
+        "/thread_views/*/views/root/area/displays/*/origin/device_id",
         "/views/root/area/displays/*/opener/device_id",
         "/views/root/area/displays/*/openers/*/device_id",
         "/views/root/area/displays/*/origin/device_id",
@@ -1642,6 +2334,7 @@ mod tests {
                 provider: "codex".into(),
                 name: "Desk".into(),
                 profile: None,
+                thread: None,
             },
             1,
         );
@@ -1651,6 +2344,10 @@ mod tests {
             intent: "desk:2".into(),
             pane: Some("remote:d:pane:p3".into()),
             ..JobMark::default()
+        });
+        stored.lane.change_side("b1".into(), |side| {
+            side.thread = Some(1);
+            side.session = Some("remote:d:pane:p4".into());
         });
         let mut page = stored
             .views
@@ -1693,6 +2390,12 @@ mod tests {
             state: QueuedState::Waiting,
             code: None,
         });
+        // A thread's desk holds the same Views as the room's.
+        stored.thread_views.push(ThreadDesk {
+            thread: 1,
+            used_ms: 1,
+            views: stored.views.clone(),
+        });
         let saved: serde_json::Value = serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
 
         fn walk(
@@ -1702,8 +2405,14 @@ mod tests {
         ) {
             match value {
                 serde_json::Value::Object(map) => {
+                    // A map keyed by bot id names any bot's entry.
+                    let by_id = at.ends_with("/bot_sides");
                     for (key, value) in map {
-                        let here = format!("{at}/{key}");
+                        let here = if by_id {
+                            format!("{at}/*")
+                        } else {
+                            format!("{at}/{key}")
+                        };
                         if matches!(key.as_str(), "device_id" | "machine" | "node" | "device") {
                             found.insert(here.clone());
                         }
@@ -1775,6 +2484,128 @@ mod tests {
         }
     }
 
+    /// A thread's desk naming its device, as this build saves it, over every
+    /// folder a release wrote: a page loading from a connected device's
+    /// checkout and opened by an agent there. The start's migrations leave
+    /// both machine ids as they were, a second start writes nothing, and the
+    /// desk reads back the same. No release writes `thread_views` yet, so this
+    /// build's own code writes it (docs/TESTING.md, Upgrading a released state
+    /// folder).
+    #[test]
+    fn a_thread_desks_device_over_a_released_state_folder_is_the_same_at_the_next_start() {
+        use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+        use crate::view_feedback::Opener;
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let folders = fixtures();
+        assert!(!folders.is_empty(), "no released state folder was found");
+        let device = "de510000000000000000000000000002";
+        let opener = Opener {
+            device_id: device.into(),
+            terminal_id: "p1".into(),
+            session: None,
+            resume: None,
+            resume_path: None,
+            provider: "claude".into(),
+            name: "release-state-session".into(),
+            profile: None,
+            thread: Some(1),
+        };
+        for folder in folders {
+            let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+            let state = started(&folder);
+            let path = hide_kit::layout::desk_store(state.path());
+            let mut stored = DeskStore::new(path.clone()).restore();
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut page = views.new_display("", DisplayKind::Browser, None, false);
+            page.url = Some("file:///work/report.html".into());
+            page.origin = Some(ViewOrigin {
+                device_id: device.into(),
+                path: "/work".into(),
+            });
+            page.opener = Some(opener.clone());
+            page.openers = vec![opener.clone()];
+            views.append(&area, page).unwrap();
+            stored.thread_views.push(ThreadDesk {
+                thread: 1,
+                used_ms: 1,
+                views,
+            });
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+
+            assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+            let read = DeskStore::new(path).restore();
+            let desk = read
+                .thread_views
+                .iter()
+                .find(|desk| desk.thread == 1)
+                .unwrap_or_else(|| panic!("{tag}: the thread's desk is read"));
+            let page = desk
+                .views
+                .displays()
+                .next()
+                .unwrap_or_else(|| panic!("{tag}: its page is read"));
+            assert_eq!(
+                page.origin.as_ref().map(|origin| origin.device_id.as_str()),
+                Some(device),
+                "{tag}"
+            );
+            assert_eq!(
+                page.opener.as_ref().map(|opener| opener.device_id.as_str()),
+                Some(device),
+                "{tag}"
+            );
+            assert_eq!(page.openers, std::slice::from_ref(&opener), "{tag}");
+        }
+    }
+
+    /// A bot room's session on a connected device, kept at its right as this
+    /// build saves it, over every folder a release wrote: the start's
+    /// migrations leave the pane id, which spells the device, as it was, a
+    /// second start writes nothing, and the room reads back the same side.
+    /// No release writes `lane.bot_sides` yet, so this build's own code
+    /// writes it (docs/TESTING.md, Upgrading a released state folder).
+    #[test]
+    fn a_bot_rooms_device_session_over_a_released_state_folder_is_the_same_at_the_next_start() {
+        use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+        let folders = fixtures();
+        assert!(!folders.is_empty(), "no released state folder was found");
+        let pane = "remote:de510000000000000000000000000002:pane:p1";
+        for folder in folders {
+            let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+            let state = started(&folder);
+            let path = hide_kit::layout::desk_store(state.path());
+            let mut stored = DeskStore::new(path.clone()).restore();
+            stored.lane.change_side(bots::DEFAULT_BOT.into(), |side| {
+                side.session = Some(pane.into());
+                side.from = Some(1);
+            });
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+
+            assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+            let read = DeskStore::new(path).restore();
+            let side = read
+                .lane
+                .bot_sides
+                .get(bots::DEFAULT_BOT)
+                .unwrap_or_else(|| panic!("{tag}: the room's side is read"));
+            assert_eq!(side.session.as_deref(), Some(pane), "{tag}");
+            assert_eq!(side.from, Some(1), "{tag}");
+        }
+    }
+
     fn user(id: u64, text: &str) -> DeskItem {
         DeskItem::User {
             id,
@@ -1820,7 +2651,7 @@ mod tests {
             "content": [{"type": "content", "content": {"type": "text", "text": answer}}],
             "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended", "kind": "subagent",
                 "duration_ms": 1200, "tool_uses": 3, "description": "Review", "call": "toolu_9"}}}});
-        let kept = kept_background(&end).unwrap();
+        let kept = kept_mark(&end).unwrap();
         assert_eq!(kept["_meta"], end["_meta"]);
         assert_eq!(kept.get("rawOutput"), None);
         let block = &kept["content"][0]["content"];
@@ -1829,7 +2660,7 @@ mod tests {
         assert!(answer.starts_with(text.trim_end_matches('…')));
         let line = DeskTurnLine::Tool { at: 0, call: kept };
         assert!(line.bytes() <= MAX_LINE_BYTES);
-        assert_eq!(kept_background(&call(1)), None);
+        assert_eq!(kept_mark(&call(1)), None);
     }
 
     /// Where background work ended stands where the turn stood when the
@@ -1843,7 +2674,7 @@ mod tests {
             if let Some(at_ms) = at_ms {
                 hide["at_ms"] = at_ms.into();
             }
-            kept_background(&serde_json::json!({"sessionUpdate": "tool_call",
+            kept_mark(&serde_json::json!({"sessionUpdate": "tool_call",
                 "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}}))
             .unwrap()
         };
@@ -1890,6 +2721,325 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_streamed_markdown_block_keeps_its_fence_and_indentation_in_one_progress_line() {
+        use serde_json::json;
+
+        let mut turn = TurnLines::default();
+        let mut text = String::new();
+        for (when, chunk) in [(100, "```sh"), (110, "\n  printf ok"), (120, "\n```")] {
+            turn.words(when, text.len(), chunk.starts_with('\n'));
+            text.push_str(chunk);
+        }
+        turn.call(text.len(), kept_call(&json!({"toolCallId": "call:1"}), 200));
+        text.push_str("\n\nThe command ran.");
+        assert_eq!(turn.finish(&text), "The command ran.");
+
+        let [
+            DeskTurnLine::Tool { call: progress, .. },
+            DeskTurnLine::Tool { call, .. },
+        ] = turn.lines.as_slice()
+        else {
+            panic!("one complete progress line and its call: {:?}", turn.lines);
+        };
+        assert_eq!(seen_at(progress), Some(100));
+        assert_eq!(progress["content"]["text"], "```sh\n  printf ok\n```");
+        assert_eq!(call["toolCallId"], "call:1");
+    }
+
+    #[test]
+    fn background_ends_go_after_an_intact_markdown_block_at_either_read_time() {
+        use serde_json::json;
+
+        let ends = [("bg:2", 115), ("bg:1", 105)].map(|(id, at_ms)| {
+            kept_mark(&json!({"sessionUpdate": "tool_call", "toolCallId": id,
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        });
+        for (block, chunks) in [
+            (
+                "```sh\n  printf ok\n```",
+                ["```sh", "\n  printf ok", "\n```"],
+            ),
+            (
+                "> Résumé\n> a second line\n> a third line",
+                ["> Résumé", "\n> a second line", "\n> a third line"],
+            ),
+        ] {
+            for early in [true, false] {
+                let mut turn = TurnLines::default();
+                let mut text = String::new();
+                for (when, chunk) in [100, 110, 120].into_iter().zip(chunks) {
+                    turn.words(when, text.len(), chunk.starts_with('\n'));
+                    text.push_str(chunk);
+                }
+                turn.words(130, text.len(), true);
+                text.push_str("\n\nMore progress.");
+                turn.call(text.len(), kept_call(&json!({"toolCallId": "call:1"}), 140));
+                turn.words(150, text.len(), true);
+                text.push_str("\n\nWhich option?");
+                if early {
+                    for end in &ends {
+                        assert!(turn.background(end.clone(), text.len()));
+                    }
+                }
+                let closing = turn.finish(&text);
+                assert_eq!(closing, "Which option?");
+                let words = turn.word_starts();
+                let mut saved = reply(7, std::sync::Arc::unwrap_or_clone(turn.lines));
+                let DeskItem::Reply { text, .. } = &mut saved else {
+                    unreachable!()
+                };
+                *text = closing.to_owned();
+                let mut conversation = Conversation::default();
+                conversation.push(saved);
+                if !early {
+                    for end in &ends {
+                        assert!(conversation.background(7, words.clone(), end.clone()));
+                    }
+                }
+                let DeskItem::Reply { lines, .. } = conversation.items.last().unwrap() else {
+                    unreachable!()
+                };
+                let shown: Vec<_> = lines
+                    .iter()
+                    .map(|line| {
+                        let DeskTurnLine::Tool { call, .. } = line else {
+                            unreachable!()
+                        };
+                        let label = call
+                            .pointer("/content/text")
+                            .or_else(|| call.get("toolCallId"))
+                            .unwrap();
+                        (seen_at(call).unwrap(), label.as_str().unwrap())
+                    })
+                    .collect();
+                assert_eq!(
+                    shown,
+                    [
+                        (100, block),
+                        (105, "bg:1"),
+                        (115, "bg:2"),
+                        (130, "More progress."),
+                        (140, "call:1")
+                    ],
+                    "early={early}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_background_end_splits_the_same_progress_blocks_before_and_after_settlement() {
+        use serde_json::json;
+
+        let text = "첫 작업을 확인했어요.\n\n두 번째 작업을 확인할게요.\n\n세 번째 작업을 시작해요.\n\n어느 쪽으로 할까요?";
+        let offsets: Vec<_> = text.match_indices("\n\n").map(|(at, _)| at).collect();
+        let ends = [("bg:2", 250), ("bg:1", 150)].map(|(id, at_ms)| {
+            kept_mark(&json!({"sessionUpdate": "tool_call", "toolCallId": id,
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        });
+        let ordered = |read_before_settlement: bool| {
+            let mut turn = TurnLines::default();
+            turn.words(100, 0, false);
+            turn.words(200, offsets[0], true);
+            turn.words(300, offsets[1], true);
+            turn.call(offsets[2], kept_call(&json!({"toolCallId": "call:1"}), 400));
+            turn.words(500, offsets[2], true);
+            if read_before_settlement {
+                for end in &ends {
+                    assert!(turn.background(end.clone(), text.len()));
+                }
+            }
+            let closing = turn.finish(text);
+            assert_eq!(closing, "어느 쪽으로 할까요?");
+            let words = turn.word_starts();
+            let mut saved = reply(7, std::sync::Arc::unwrap_or_clone(turn.lines));
+            if let DeskItem::Reply { text, .. } = &mut saved {
+                *text = closing.to_owned();
+            }
+            let mut conversation = Conversation::default();
+            conversation.push(saved);
+            if !read_before_settlement {
+                for end in &ends {
+                    assert!(conversation.background(7, words.clone(), end.clone()));
+                }
+            }
+            let DeskItem::Reply { lines, .. } = conversation.items.pop().unwrap() else {
+                unreachable!();
+            };
+            lines
+                .into_iter()
+                .map(|line| {
+                    let DeskTurnLine::Tool { call, .. } = line else {
+                        unreachable!()
+                    };
+                    let stamp = seen_at(&call).unwrap();
+                    let words = call
+                        .pointer("/content/text")
+                        .or_else(|| call.get("toolCallId"));
+                    (stamp, words.unwrap().as_str().unwrap().to_owned())
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            (100, "첫 작업을 확인했어요.".to_owned()),
+            (150, "bg:1".to_owned()),
+            (200, "두 번째 작업을 확인할게요.".to_owned()),
+            (250, "bg:2".to_owned()),
+            (300, "세 번째 작업을 시작해요.".to_owned()),
+            (400, "call:1".to_owned()),
+        ];
+        assert_eq!(ordered(true), expected);
+        assert_eq!(ordered(false), expected);
+    }
+
+    fn compaction_mark(at_ms: Option<u64>) -> serde_json::Value {
+        let mut hide = serde_json::json!({"compaction": true});
+        if let Some(at_ms) = at_ms {
+            hide["at_ms"] = at_ms.into();
+        }
+        kept_mark(&serde_json::json!({"sessionUpdate": "tool_call_update",
+            "toolCallId": format!("compaction:{}", at_ms.unwrap_or(0)), "_meta": {"hide": hide}}))
+        .unwrap()
+    }
+
+    fn seen_call(id: &str, at_ms: u64) -> serde_json::Value {
+        kept_call(
+            &serde_json::json!({"toolCallId": id, "title": "Bash", "kind": "execute", "status": "completed"}),
+            at_ms,
+        )
+    }
+
+    /// Where the agent compacted stays beside the turn's lines, never among
+    /// them, so an older screen draws the turn as before; it stands where
+    /// the turn stood when the record wrote it, after the calls Desk saw
+    /// before then at the same place in the words and before the ones it saw
+    /// after, and a mark read later keeps that order around it.
+    #[test]
+    fn a_compaction_stands_beside_the_lines_in_the_order_the_turn_saw_them() {
+        let mut turn = TurnLines::default();
+        turn.words(100, 0, false);
+        turn.call(10, seen_call("c1", 150));
+        turn.words(200, 10, false);
+        turn.call(20, seen_call("c2", 260));
+        assert!(turn.background(compaction_mark(Some(250)), 20));
+        turn.call(20, seen_call("c3", 300));
+        assert_eq!(turn.lines.len(), 3);
+        assert_eq!(
+            turn.compactions,
+            [DeskCompaction {
+                at: 20,
+                before: 1,
+                at_ms: Some(250)
+            }]
+        );
+        // A background end written before the compaction, at its place in
+        // the words, goes before it; one written after it goes after.
+        let end = |task: &str, at_ms: u64| {
+            kept_mark(&serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"),
+                "_meta": {"hide": {"at_ms": at_ms, "background_end": {"result": "ended"}}}}))
+            .unwrap()
+        };
+        assert!(turn.background(end("early", 240), 20));
+        assert!(turn.background(end("late", 255), 20));
+        let order: Vec<&str> = turn
+            .lines
+            .iter()
+            .map(|line| match line {
+                DeskTurnLine::Tool { call, .. } => call["toolCallId"].as_str().unwrap(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(order, ["c1", "bg:early", "bg:late", "c2", "c3"]);
+        assert_eq!(turn.compactions[0].before, 2);
+        // The same mark read again changes nothing.
+        assert!(!turn.background(compaction_mark(Some(250)), 20));
+        assert_eq!(turn.compactions.len(), 1);
+    }
+
+    #[test]
+    fn a_compaction_keeps_its_place_when_progress_moves_out_of_the_reply() {
+        let text = "First.\n\nSecond.\n\nThird.\n\nWhich option?";
+        let offsets: Vec<_> = text.match_indices("\n\n").map(|(at, _)| at).collect();
+        for early in [true, false] {
+            let mut turn = TurnLines::default();
+            turn.words(100, 0, false);
+            turn.words(200, offsets[0], true);
+            turn.words(300, offsets[1], true);
+            turn.call(offsets[2], seen_call("call:1", 400));
+            turn.words(500, offsets[2], true);
+            assert!(turn.background(compaction_mark(Some(250)), text.len()));
+            let end = kept_mark(
+                &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:1",
+                "_meta": {"hide": {"at_ms": 150, "background_end": {"result": "ended"}}}}),
+            )
+            .unwrap();
+            if early {
+                assert!(turn.background(end.clone(), text.len()));
+            }
+            let closing = turn.finish(text);
+            assert_eq!(closing, "Which option?");
+            if !early {
+                assert!(turn.background(end, closing.len()));
+            }
+            let [one, end, two, three, call] = turn.lines.as_slice() else {
+                panic!(
+                    "three progress lines, the background end and the call: {:?}",
+                    turn.lines
+                );
+            };
+            for (line, pointer, expected) in [
+                (one, "/content/text", "First."),
+                (end, "/toolCallId", "bg:1"),
+                (two, "/content/text", "Second."),
+                (three, "/content/text", "Third."),
+                (call, "/toolCallId", "call:1"),
+            ] {
+                let DeskTurnLine::Tool { call, .. } = line else {
+                    unreachable!()
+                };
+                assert_eq!(call.pointer(pointer).unwrap(), expected);
+            }
+            assert_eq!(
+                turn.compactions,
+                [DeskCompaction {
+                    at: 0,
+                    before: 3,
+                    at_ms: Some(250)
+                }]
+            );
+        }
+    }
+
+    /// Past [`MAX_TURN_COMPACTIONS`] the one standing first goes without
+    /// changing the activity count. Lines a cap drops from the front move every
+    /// compaction's place with them.
+    #[test]
+    fn a_turn_caps_compactions_without_changing_the_activity_cut() {
+        let mut turn = TurnLines::default();
+        for at in 0..=MAX_TURN_COMPACTIONS as u64 {
+            assert!(turn.background(compaction_mark(Some(at)), 0));
+        }
+        assert_eq!(turn.compactions.len(), MAX_TURN_COMPACTIONS);
+        assert_eq!(turn.compactions[0].at_ms, Some(1));
+        assert_eq!(turn.cut, 0);
+
+        let mut turn = TurnLines::default();
+        for id in 0..10 {
+            turn.call(0, seen_call(&format!("c{id}"), 1));
+        }
+        assert!(turn.background(compaction_mark(None), 0));
+        assert_eq!(turn.compactions[0].before, 10);
+        for id in 10..MAX_TURN_LINES + 3 {
+            turn.call(0, seen_call(&format!("c{id}"), 1));
+        }
+        let dropped = turn.cut as usize;
+        assert!(dropped > 0);
+        assert_eq!(turn.compactions[0].before, 10 - dropped.min(10));
+    }
+
     /// Past [`MAX_WORD_STARTS`] the oldest piece goes, and a mark older
     /// than every piece kept stands before the oldest kept.
     #[test]
@@ -1899,7 +3049,7 @@ mod tests {
             turn.words(10 + 10 * piece as u64, piece, true);
         }
         assert_eq!(turn.word_starts().len(), MAX_WORD_STARTS);
-        let mark = kept_background(
+        let mark = kept_mark(
             &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a",
             "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended"}}}}),
         )
@@ -1909,10 +3059,11 @@ mod tests {
     }
 
     /// What Desk keeps of the reader's own output for a real Claude Code
-    /// record (hide-session's sample, cut from real records): each mark
-    /// with every fact the reader wrote, its time and a subagent's answer,
-    /// and nothing of any other update; a fact the reader adds or renames
-    /// fails here before Desk alone draws it blank.
+    /// record (hide-session's sample, cut from real records, with the summary
+    /// a compaction writes after it): each mark with every fact the reader
+    /// wrote, its time and a subagent's answer, the compaction whole, and
+    /// nothing of any other update; a fact the reader adds or renames fails
+    /// here before Desk alone draws it blank.
     #[test]
     fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
         let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
@@ -1925,11 +3076,14 @@ mod tests {
         std::fs::create_dir(&cwd).unwrap();
         let path = root.join(format!(".claude/projects/-work-app/{id}.jsonl"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let compaction = serde_json::json!({"type": "user", "uuid": "c1", "isCompactSummary": true,
+            "timestamp": "2026-11-01T00:00:00.000Z", "message": {"role": "user", "content": "요약"}});
         std::fs::write(
             &path,
             std::fs::read_to_string(sample)
                 .unwrap()
-                .replace("/work/app", cwd.to_str().unwrap()),
+                .replace("/work/app", cwd.to_str().unwrap())
+                + &format!("{compaction}\n"),
         )
         .unwrap();
         let page = hide_session::thread::read_thread(
@@ -1944,13 +3098,19 @@ mod tests {
         )
         .unwrap();
         let mut ends = 0;
+        let mut compactions = 0;
         for update in &page.updates {
             let update = serde_json::to_value(update).unwrap();
             let hide = &update["_meta"]["hide"];
+            if hide.get("compaction").is_some() {
+                assert_eq!(kept_mark(&update).as_ref(), Some(&update));
+                compactions += 1;
+                continue;
+            }
             let mark = ["background_end", "background_start"]
                 .into_iter()
                 .find(|mark| hide.get(*mark).is_some());
-            let kept = kept_background(&update);
+            let kept = kept_mark(&update);
             let Some(mark) = mark else {
                 assert_eq!(kept, None, "{update}");
                 continue;
@@ -1966,6 +3126,7 @@ mod tests {
             ends += usize::from(mark == "background_end");
         }
         assert_eq!(ends, 5);
+        assert_eq!(compactions, 1);
     }
 
     fn call(id: usize) -> serde_json::Value {
@@ -1986,9 +3147,11 @@ mod tests {
             thought_ms: None,
             lines,
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         }
     }
 
@@ -2027,6 +3190,13 @@ mod tests {
         assert!(
             matches!(&turn.lines[45], DeskTurnLine::Tool { at: 50, call } if call["status"] == "failed")
         );
+        // A late update of a dropped call must not move the start of the reply.
+        let mut dropped = call(0);
+        dropped["status"] = "completed".into();
+        let progress = "x".repeat(MAX_TURN_LINES + 4);
+        let full = format!("{progress}\n\nDone.");
+        assert!(!turn.call(full.len(), dropped));
+        assert_eq!(turn.finish(&full), "Done.");
 
         // Bytes cap too: a few large calls push the oldest out.
         let mut heavy = TurnLines::default();
@@ -2208,9 +3378,11 @@ mod tests {
                 text: "look".into(),
             }],
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -2243,9 +3415,11 @@ mod tests {
                 },
             ],
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -2278,9 +3452,11 @@ mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            compactions: Vec::new(),
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
+            automations: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
         assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
@@ -2546,18 +3722,27 @@ mod tests {
             "glance_groups": {"turn": "yes", "working": true, "ended": false, "later": true},
         });
         let restored = decode(&serde_json::to_vec(&file).unwrap()).expect("the store reads");
+        // The one fold an older Hide kept for the room is the default bot's.
+        let default_folded = std::collections::BTreeMap::from([(
+            bots::DEFAULT_BOT.to_owned(),
+            crate::model::DeskBotSide {
+                glance_folded: true,
+                ..Default::default()
+            },
+        )]);
         assert_eq!(
             restored.lane,
             crate::model::DeskLane {
                 view_width: Some(720),
                 session_width: None,
-                glance_folded: true,
+                bot_sides: default_folded,
                 glance_tab: crate::model::GlanceTab::Sessions,
                 glance_groups: crate::model::GlanceFolds {
                     turn: false,
                     working: true,
                     ended: false,
                 },
+                ..Default::default()
             }
         );
         assert_eq!(
@@ -2601,13 +3786,13 @@ mod tests {
                 crate::model::DeskLane {
                     view_width: Some(640),
                     session_width: None,
-                    glance_folded: false,
                     glance_tab: crate::model::GlanceTab::Files,
                     glance_groups: crate::model::GlanceFolds {
                         turn: true,
                         working: true,
                         ended: true,
                     },
+                    ..Default::default()
                 },
                 "ended {ended:?}"
             );

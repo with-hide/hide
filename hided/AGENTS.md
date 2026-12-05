@@ -1,7 +1,7 @@
 # Command line conventions
 
 This file covers the `hide` command under `hided/src/`: its words, shape, options and help (`cli.rs`, the `*_cli.rs` modules, `cli_contract.rs`, `guide.rs`), and the retired-words table every reader of a `hide` command shares (`hide-shell/src/retired.rs`).
-Read the repository `AGENTS.md` for architecture and [docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks) for the contract a calling tool checks.
+Read [hide-core/AGENTS.md](../hide-core/AGENTS.md), Runtime Architecture, for architecture and [docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks) for the contract a calling tool checks.
 Do not copy those contracts here.
 
 ## One name per thing
@@ -24,6 +24,7 @@ Do not copy those contracts here.
 | A plan document given on the command line | `--inline <plan>` | `--json <plan>`, retired on `mission plan` and `task set` |
 | A session's own plan and its steps | topic `task`, `node`, option `--plan-node` | a second topic for it; the glossary's `task` is the sidebar's unit of work, and this topic keeps the word it has |
 | A post to Hide Bot and the conversation under it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12` | `thread` for an agent's session or its record, which is `session` |
+| A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `automation add` and `edit`, cleared by `--no-bot`, its id or name as Hide Bot's rooms list them | topic `bot` and `HIDE_BOT`, a program outside Hide's panes with its own list of names; a second option word for the same Hide Bot bot |
 
 ## Shape
 

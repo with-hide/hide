@@ -153,6 +153,9 @@ struct Shared {
     /// The resumes typed since the core last took them
     /// ([`Engine::take_resumed`]), one per pane, so bounded by the panes.
     resumed: Mutex<Vec<crate::engine::ResumedPane>>,
+    /// The write of the session each pane's last hook named, until the core
+    /// takes it to answer that hook ([`Engine::saved_wait`]); one per pane.
+    named: Mutex<BTreeMap<String, store::SaveTicket>>,
 }
 
 /// A prompt file as long as a node's may name it, for the bound a start line
@@ -211,6 +214,18 @@ impl Restored {
     pub(super) fn finish(&self, result: Result<(), EngineError>) {
         *self.done.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
         self.finished.notify_all();
+    }
+}
+
+/// Tells the engine's watcher the session changed.
+fn wake_watcher(shared: &Shared) {
+    let wake = shared
+        .wake
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(wake) = wake {
+        wake();
     }
 }
 
@@ -320,14 +335,24 @@ impl OwnEngine<'static> {
         let saved = topology.panes().map(|(id, _)| id.to_owned()).collect();
         let mut engine = Self::with(topology, holders, Some(place), false)?;
         let session = Arc::clone(&engine.shared.topology);
-        let saver = store::Saver::start(path, move || {
-            Some(
-                session
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .to_saved(),
-            )
-        })?;
+        // The watcher hears of a session an agent named once it is saved.
+        let told = Arc::downgrade(&engine.shared);
+        let saver = store::Saver::start(
+            path,
+            move || {
+                Some(
+                    session
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .to_saved(),
+                )
+            },
+            move || {
+                if let Some(shared) = told.upgrade() {
+                    wake_watcher(&shared);
+                }
+            },
+        )?;
         let _ = engine.shared.saving.set(saver.signal());
         engine.saver = Some(saver);
         // A pane whose program exits on its own closes.
@@ -389,6 +414,7 @@ impl OwnEngine<'static> {
                 early: Mutex::default(),
                 healed: Mutex::default(),
                 resumed: Mutex::default(),
+                named: Mutex::default(),
             }),
             gates: Vec::new(),
             saver: None,
@@ -653,18 +679,33 @@ impl OwnEngine<'_> {
     /// Tells the watcher the session changed, once per change, and has it
     /// saved.
     fn changed(&self) {
-        self.settle_early();
-        if let Some(saving) = self.shared.saving.get() {
+        self.announce(false);
+    }
+
+    /// [`Self::changed`] for a change that names an agent's session: it is
+    /// written at once, and the save thread tells the watcher after the
+    /// write, so what the core learns of an agent's session a next daemon
+    /// restores, however this one ends. Nothing here waits for the disk.
+    fn session_named(&self) {
+        self.announce(true);
+    }
+
+    fn announce(&self, session_named: bool) {
+        let early_named = self.settle_early();
+        let Some(saving) = self.shared.saving.get() else {
+            // An engine that saves nothing tells at once.
+            wake_watcher(&self.shared);
+            return;
+        };
+        if session_named || early_named {
+            saving.changed_now();
+        } else {
             saving.changed();
         }
-        let wake = self
-            .shared
-            .wake
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(wake) = wake {
-            wake();
+        // A change that named a session is told of after its write; facts
+        // laid with it are its own.
+        if !session_named {
+            wake_watcher(&self.shared);
         }
     }
 
@@ -683,7 +724,9 @@ impl OwnEngine<'_> {
                 if applied.rules_for.is_some() {
                     self.give_rules(pane);
                 }
-                if applied.changed {
+                if applied.session_named {
+                    self.session_named();
+                } else if applied.changed {
                     self.changed();
                 }
             }
@@ -707,10 +750,10 @@ impl OwnEngine<'_> {
         }
     }
 
-    /// Lays the facts kept for panes that have entered the topology since.
-    /// A pane that never enters (its start failed) is dropped once
-    /// [`EARLY_FACTS_CAP`] newer ones wait.
-    fn settle_early(&self) {
+    /// Lays the facts kept for panes that have entered the topology since:
+    /// whether they named an agent's session. A pane that never enters (its
+    /// start failed) is dropped once [`EARLY_FACTS_CAP`] newer ones wait.
+    fn settle_early(&self) -> bool {
         let entered = {
             let mut early = self
                 .shared
@@ -718,7 +761,7 @@ impl OwnEngine<'_> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if early.is_empty() {
-                return;
+                return false;
             }
             let topology = self.topology();
             let (entered, waiting): (Vec<_>, Vec<_>) = early
@@ -728,6 +771,7 @@ impl OwnEngine<'_> {
             entered
         };
         let catalog = self.shared.definitions.get();
+        let mut named = false;
         for (pane, facts) in entered {
             let applied = self.topology().apply_facts(&pane, &facts, &catalog);
             if let Ok(applied) = applied {
@@ -738,8 +782,10 @@ impl OwnEngine<'_> {
                 if applied.rules_for.is_some() {
                     self.give_rules(&pane);
                 }
+                named |= applied.session_named;
             }
         }
+        named
     }
 
     /// Queues the pane's current decision in topology order. A caller that
@@ -1811,7 +1857,18 @@ impl<'g> Engine for OwnEngine<'g> {
         if applied.rules_for.is_some() {
             self.give_rules(pane);
         }
-        if applied.changed {
+        if applied.session_named {
+            self.session_named();
+            // The hook is answered once this session is written; a report
+            // that names the session the pane has already waits for nothing.
+            if let Some(saving) = self.shared.saving.get() {
+                self.shared
+                    .named
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(pane.to_owned(), saving.ticket());
+            }
+        } else if applied.changed {
             self.changed();
         }
         // The first session the resumed agent names is the conversation it
@@ -2385,11 +2442,11 @@ impl<'g> Engine for OwnEngine<'g> {
                 code: "unknown_agent".to_owned(),
                 message: format!("no agent definition names {kind}"),
             })?;
-        if self
+        let named = self
             .topology()
-            .set_agent_session(pane, &definition.id, session)?
-        {
-            self.changed();
+            .set_agent_session(pane, &definition.id, session)?;
+        if named {
+            self.session_named();
         }
         Ok(())
     }
@@ -2424,6 +2481,40 @@ impl<'g> Engine for OwnEngine<'g> {
             .read(pane, lines)
             .map_err(holder_error)?;
         Ok(PaneText { text, truncated })
+    }
+
+    fn read_pane_with_screen(
+        &self,
+        by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)> {
+        self.check()?;
+        let starting = self.topology().pane(pane)?.starting.clone();
+        if let Some(starting) = starting {
+            starting.wait_within(by.saturating_duration_since(Instant::now()))?;
+            self.known(pane)?;
+        }
+        let wait = by.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Err(refused(
+                "holder_read_timeout",
+                "the styled pane read reached its deadline".to_owned(),
+            ));
+        }
+        let lines = u16::try_from(lines.min(READ_LINES_CAP)).unwrap_or(u16::MAX);
+        let read = self
+            .shared
+            .holders
+            .read_with_screen(pane, lines, wait)
+            .map_err(holder_error)?;
+        Ok((
+            PaneText {
+                text: read.body.text,
+                truncated: read.body.truncated,
+            },
+            read.screen,
+        ))
     }
 
     fn read_screen(&self, _wait: Wait, pane: &str) -> Answer<PaneText> {
@@ -2519,6 +2610,24 @@ impl<'g> Engine for OwnEngine<'g> {
 
     fn wait_restored(&self, within: std::time::Duration) -> Answer<()> {
         self.restored_within(within)
+    }
+
+    fn save_now(&self, within: std::time::Duration) {
+        if let Some(saving) = self.shared.saving.get() {
+            saving.flush(within);
+        }
+    }
+
+    fn saved_wait(&self, pane: &str) -> Option<super::SavedWait> {
+        let ticket = self
+            .shared
+            .named
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(pane)?;
+        Some(super::SavedWait(Box::new(move |within| {
+            ticket.wait(within)
+        })))
     }
 
     fn pane_processes(&self, _wait: Wait, pane: &str) -> Answer<PaneProcessGroup> {
@@ -3270,6 +3379,18 @@ mod tests {
         }
         fn read(&self, _: &str, _: u16) -> Result<(String, bool), HolderError> {
             Ok(("rows".to_owned(), false))
+        }
+        fn read_with_screen(
+            &self,
+            pane: &str,
+            lines: u16,
+            _: std::time::Duration,
+        ) -> Result<hide_node_link::holders::PaneRead, HolderError> {
+            let (text, truncated) = self.read(pane, lines)?;
+            Ok(hide_node_link::holders::PaneRead {
+                body: hide_node_link::holders::PaneText { text, truncated },
+                screen: None,
+            })
         }
         fn read_styled(&self, _: &str, read: StyledRead) -> Result<(String, bool), HolderError> {
             Ok((format!("\u{1b}[1m{read:?}\u{1b}[0m"), false))
@@ -4152,6 +4273,132 @@ mod tests {
             holders.wait_typed(&pane),
             "claude --resume s-1 || printf 'hide: %s ended with a failure after its resume; this pane is a shell now.\\n' 'Claude Code'\r"
         );
+    }
+
+    /// 2026-12-04 (#3505): Windows' `hide stop` ends the daemon at once, and
+    /// an agent whose session was reported within the saver's settle came
+    /// back with none, so the next daemon refused every `hide` command from
+    /// it. When the engine tells its watcher of an agent's session (named by
+    /// the agent's hook, by the core, or by a hook report that waited for
+    /// its program to show), that session is already in the saved file, the
+    /// file a daemon ended at that moment leaves for the next.
+    #[test]
+    fn an_agent_session_is_saved_before_the_engine_tells_of_it() {
+        use hide_node_link::holders::ScreenState;
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let holders = Holders::found(HolderRecovery::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        let (_, _, hooked) = engine
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        let split = |at: &str| {
+            engine
+                .split_pane_at(
+                    WAIT,
+                    at,
+                    ClosedSplitDirection::Right,
+                    &wire(&folder),
+                    0.5,
+                    Env::new(),
+                )
+                .unwrap()
+        };
+        let reported = split(&hooked);
+        let waited = split(&reported);
+        holders.say(&hooked, &running("2.1.318", ScreenState::Working));
+        let (tell, told) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        engine.changes(Arc::new(move || {
+            let _ = tell.lock().unwrap().send(());
+        }));
+        let saved_on_telling = |pane: &str| {
+            told.recv_timeout(Duration::from_secs(10))
+                .expect("the engine tells of the session");
+            let saved = restore::read(
+                &hide_kit::layout::engine_session_in(&place.engine_dir),
+                &hide_kit::layout::engine_backups_in(&place.engine_dir),
+            )
+            .to_saved();
+            let session = saved
+                .workspaces
+                .into_iter()
+                .flat_map(|workspace| workspace.tabs)
+                .flat_map(|tab| tab.panes)
+                .find(|saved| saved.id == pane)
+                .and_then(|saved| saved.agent?.session);
+            while told.try_recv().is_ok() {}
+            session
+        };
+
+        engine
+            .hook_session(&hooked, "claude-code", "s-1", None)
+            .unwrap();
+        assert_eq!(saved_on_telling(&hooked).as_deref(), Some("s-1"));
+
+        engine
+            .report_agent_session(WAIT, &reported, "claude", "s-2", 1)
+            .unwrap();
+        assert_eq!(saved_on_telling(&reported).as_deref(), Some("s-2"));
+
+        // The hook speaks while the shell still holds the terminal: its
+        // session is laid on when the agent's program shows.
+        engine
+            .hook_session(&waited, "claude-code", "s-3", None)
+            .unwrap();
+        while told.try_recv().is_ok() {}
+        holders.say(&waited, &running("2.1.318", ScreenState::Working));
+        assert_eq!(saved_on_telling(&waited).as_deref(), Some("s-3"));
+    }
+
+    /// Every turn report of an agent carries its session: only the report
+    /// that names a new one waits for its write, so a turn report does not
+    /// wait behind another pane's change settling (#3505).
+    #[test]
+    fn only_a_hook_that_names_a_new_session_waits_for_its_write() {
+        use hide_node_link::holders::ScreenState;
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let holders = Holders::found(HolderRecovery::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        holders.say(&pane, &running("2.1.318", ScreenState::Working));
+        engine
+            .hook_session(&pane, "claude-code", "s-1", None)
+            .unwrap();
+        let named = engine
+            .saved_wait(&pane)
+            .expect("a new session is waited for");
+        assert!(named.wait(Duration::from_secs(10)));
+        // Another change settling, and the same session reported again.
+        engine.rename_pane(WAIT, &pane, Some("renamed")).unwrap();
+        engine
+            .hook_session(&pane, "claude-code", "s-1", None)
+            .unwrap();
+        assert!(
+            engine.saved_wait(&pane).is_none(),
+            "a turn report waits for nothing"
+        );
+        // A ticket is given once.
+        engine
+            .hook_session(&pane, "claude-code", "s-2", None)
+            .unwrap();
+        assert!(engine.saved_wait(&pane).is_some());
+        assert!(engine.saved_wait(&pane).is_none());
     }
 
     fn restore_error(engine: &OwnEngine<'_>, pane: &str) -> Option<String> {

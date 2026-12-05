@@ -145,6 +145,23 @@ pub fn browser_address(url: &str) -> bool {
         && rest.len() > 2
 }
 
+/// How a checkout's file opens, the one answer every open reads (operator
+/// decision 2026-12-04): an HTML file as its page, at its `file:` address,
+/// wherever it is opened, unless the open asks for its source; any other
+/// file as its document (`None`).
+pub fn page_of_file(path: &str, source: bool) -> Option<String> {
+    (!source && hide_platform::path::is_html_file(path))
+        .then(|| hide_platform::path::to_file_url(path, ""))
+}
+
+/// The HTML file a page shows, read from its `file:` address; `None` for a
+/// web page and for a file that is not HTML.
+pub fn file_of_page(url: &str) -> Option<String> {
+    hide_platform::path::from_file_url(url)
+        .map(|(path, _)| path)
+        .filter(|path| hide_platform::path::is_html_file(path))
+}
+
 /// A page title as a browser display keeps it: one line, cut at the cap.
 pub fn browser_title(title: &str) -> String {
     title
@@ -277,6 +294,12 @@ pub struct Display {
     /// first by it. 0 for a View stored before opens were stamped.
     #[serde(default)]
     pub opened_stamp: u64,
+    /// When an agent last opened it, by the wall clock (PRD Hide Bot 2
+    /// B51): what a bot room's 개요 says beside the session that opened it.
+    /// Absent for a View only the operator opened, and on one stored before
+    /// this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_opened_unix_ms: Option<u64>,
     /// What an agent opened here that the operator has not looked at yet
     /// (PRD unseen-agent-views D-07, D-19); absent once they have, and on a
     /// View stored before this was kept (D-27).
@@ -379,7 +402,7 @@ impl Display {
         use crate::view_feedback::OpenedBy;
         match by {
             OpenedBy::Agent(opener) => {
-                self.opened_by(opener, stamp);
+                self.opened_by(*opener, stamp);
                 true
             }
             OpenedBy::Operator => !std::mem::replace(&mut self.operator, true),
@@ -724,6 +747,7 @@ impl Layout {
             openers: Vec::new(),
             operator: false,
             opened_stamp: 0,
+            agent_opened_unix_ms: None,
             unseen: None,
             external: None,
             card: None,
@@ -1330,6 +1354,7 @@ mod tests {
             provider: "codex".into(),
             name: "Agent".into(),
             profile: None,
+            thread: None,
         };
         layout.display_mut(&marked).unwrap().opener = Some(opener.clone());
         assert!(layout.repair().is_empty(), "the move says nothing");

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { installKeyboard } from "../../keyboard";
+import { createActions } from "../../actions";
 import { Blob as NodeBlob } from "node:buffer";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -9,8 +11,9 @@ import { forgetSentPictures } from "../../sentPictures";
 import { keepSent, letGoTrays } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
-import type { DeskJob } from "../../desk";
-import type { AgentRow, AgentSleep, DeskMentions, SessionThreadSection, SleepingSession, SnapshotRest, ThreadPage } from "../../snapshot";
+import type { DeskJob, DeskSessionRef } from "../../desk";
+import type { AgentRow, AgentSleep, DeskMentions, DeskSection, DeskThreadRow, DeskThreadsSection, SessionThreadSection, SleepingSession, SnapshotRest, ThreadPage } from "../../snapshot";
+import { SCENE_BOTS } from "../../gallery/botFixtures";
 import { useShellStore } from "../../store";
 import { receiveThreadInputResult } from "../../sessionDraftSends";
 import { useUiStore } from "../../ui";
@@ -93,7 +96,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount(card: DeskJob | null = job, foot: ReactNode = null, { asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
+async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, paneConversation = false, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; paneConversation?: boolean; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
   const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
@@ -103,7 +106,7 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { asks 
   const answered = vi.fn();
   const draw = (asked: boolean, shownCard: DeskJob | null = card) => root.render(
     <TooltipProvider>
-      <ThreadPanel job={shownCard} paneId={pane} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={onCopy} />
+      <ThreadPanel paneConversation={paneConversation} job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
     </TooltipProvider>,
   );
   await act(async () => draw(answer));
@@ -132,6 +135,183 @@ it("opens its pane's thread while shown, draws what the core read, and closes it
   await act(async () => root.unmount());
   mounted = [];
   expect(actions.closeThread).toHaveBeenCalledTimes(1);
+});
+
+// Operator 2026-12-04: a message is written by whoever its input came from, beside Desk and over the pane alike.
+it("writes the task a bot handed and its thread's letters as that bot's, another session's letter into the agent's message, and only typed words as mine", async () => {
+  useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection, deskThreads: null });
+  const letter = (from: string, text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind: "request" } } });
+  const typed = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  const updates = [
+    typed("README 첫 줄을 읽고 편지로 알려 줘"), said("첫 줄은 shop이에요"),
+    letter("hide:thread:2", "고마워, 이제 끝내도 돼"), said("끝낼게요"),
+    letter("리뷰어", "테스트도 봐 줘"), { sessionUpdate: "tool_call", toolCallId: "sent", title: "", kind: "execute", status: "completed" }, said("볼게요"),
+    letter("hide:thread:9", "이 스레드는 이 창이 몰라요"), said("네"),
+    letter("Hide", "🦉 Hide 진행: Node activity-rail can start"), said("시작할게요"),
+    typed("다크도 찍어줘"), said("찍을게요"),
+  ];
+  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { handedBy: { bot: "b2" } });
+  const parts = { sent: { kind: "letter" as const, to: "리뷰어", body: "지금 볼게요", letter_kind: "reply", reply_to: "letter-7" } };
+  const sessions = { "hide:thread:2": { pane_id: "", machine: "mac", name: "배포 점검" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const heads = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
+    .map((message) => [message.dataset.deskMessage, message.querySelector("[data-desk-message-head] b")?.textContent]);
+  expect(heads).toEqual([
+    ["bot", "배포 점검"], ["agent", "Claude Code"],
+    ["bot", "배포 점검"],
+    // Option A (operator 2026-12-04): another session is no speaker; its letter is a node of the agent's message, which
+    // the answer it sent joins.
+    ["agent", "Claude Code"],
+    // A thread this window cannot place is no one's band, as a letter with no sender is.
+    ["agent", "Claude Code"],
+    // Hide's own notice is Hide's message (operator 2026-12-04), its face Hide's mark.
+    ["bot", "Hide"], ["agent", "Claude Code"],
+    ["me", "Me"], ["agent", "Claude Code"],
+  ]);
+  // The bot's own face stands beside what it wrote, and the thread's identity is never drawn.
+  expect(Array.from(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]'), (face) => face.getAttribute("data-bot-face"))).toEqual([expect.not.stringMatching(/^hide$/), expect.not.stringMatching(/^hide$/), "hide"]);
+  expect(container.textContent).not.toContain("hide:thread:2");
+  expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
+  // A bot's letter, in the bot's message, says its kind and line without the bot's name again; another session's letter
+  // reads ← its sender and the letter the session sent → whom it went to, both nodes of the agent's message.
+  const band = (message: string) => Array.from(container.querySelectorAll(`[data-desk-message="${message}"] [data-conversation-letter]`))
+    .map((one) => `${one.querySelector("[data-letter-arrow]")?.textContent ?? ""}${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
+  expect(band("bot")).toEqual(["", ""]);
+  expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
+  expect(band("agent")).toEqual(["←리뷰어", "→리뷰어"]);
+  expect(container.querySelector('[data-desk-message="session"]')).toBeNull();
+});
+
+// A session a bot started writes to its parent, the bot's thread, whose registration runs in no pane (verify round 1):
+// the line names that bot where the window knows it, else says 누군가, never the registration's id.
+it("names a letter sent to a bot's thread by that bot, and one to a thread this window cannot place as someone", async () => {
+  useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection, deskThreads: null });
+  const call = (id: string) => ({ sessionUpdate: "tool_call", toolCallId: id, title: "", kind: "execute", status: "completed" });
+  const updates = [said("보고할게요"), call("known"), call("unknown")];
+  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null);
+  const parts = {
+    known: { kind: "letter" as const, to: "agent-9", body: "끝났어요", letter_kind: "request", reply_to: null },
+    unknown: { kind: "letter" as const, to: "agent-10", body: "끝났어요", letter_kind: "request", reply_to: null },
+  };
+  const sessions = { "agent-9": { pane_id: "", machine: "mac", name: "배포 점검" }, "agent-10": { pane_id: "hide:thread:9", machine: "mac" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const lines = Array.from(container.querySelectorAll('[data-conversation-letter="sent"]'))
+    .map((one) => `${one.querySelector("[data-letter-arrow]")?.textContent ?? ""}${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
+  expect(lines).toEqual(["→배포 점검", "→someone"]);
+  expect(container.textContent).not.toMatch(/agent-(9|10)|hide:thread/);
+});
+
+it.each(["one page", "two pages"])("distinguishes Hide's notices from a session also called Hide across %s", async (pages) => {
+  const letter = (from: string, kind: string, summary: string) => ({
+    sessionUpdate: "user_message_chunk",
+    content: { type: "text", text: `🦉 ${from} ${kind}: ${summary}` },
+    _meta: { hide: { origin: "letter", from, kind, summary } },
+  });
+  const notice = letter("Hide", "progress", "Child worker stopped on an API error");
+  const oldNotice = letter("hide", "progress", "A worker is ready");
+  const request = letter("agent-5", "request", "Please review");
+  const place = { pane_id: "w1:p5", machine: "mac" };
+  const sessions = { Hide: place, hide: place, "agent-5": place };
+  const onSession = vi.fn();
+  const { container } = await mount(job, null, { onSession });
+  const history = { record: "r1", start: 0, updates: [notice, oldNotice], parts: {}, sessions: {} };
+  const tail = { record: "r1", start: 2, updates: [request], parts: {}, sessions };
+  const split = pages === "two pages";
+  const page = split ? tail : { ...tail, start: 0, updates: [...history.updates, request] };
+  await act(async () => useShellStore.setState({
+    agents: [{ ...claudeRow, pane_id: "w1:p5", identity_label: "Hide" }],
+    sessionThread: section({ tail: page }),
+    sessionThreadHistory: { generation: 4, pages: split ? [history] : [] },
+  }));
+  const messageFor = (text: string) => Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"))
+    .find((message) => message.textContent?.includes(text));
+  expect(messageFor("Child worker stopped on an API error")?.dataset.deskMessage).toBe("bot");
+  expect(messageFor("A worker is ready")?.dataset.deskMessage).toBe("bot");
+  expect(container.querySelector('[data-desk-message="bot"] [data-bot-face="hide"]')).not.toBeNull();
+  expect(messageFor("Please review")?.dataset.deskMessage).toBe("agent");
+  const open = messageFor("Please review")?.querySelector<HTMLButtonElement>('[data-conversation-letter] [aria-label="Open Hide"]');
+  expect(open).not.toBeNull();
+  await act(async () => open?.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pane_id: "w1:p5" }));
+});
+
+it("opens the received letter's sender by its name on the letter's node in the agent's message", async () => {
+  const onSession = vi.fn();
+  const updates = [{
+    sessionUpdate: "user_message_chunk",
+    content: { type: "text", text: "🦉 Review session request: Check the tests" },
+    _meta: { hide: { origin: "letter", from: "Review session", kind: "request", summary: "Check the tests" } },
+  }];
+  const sessions = { "Review session": { pane_id: "w1:p5", machine: "mac" } };
+  const { container } = await mount(job, null, { onSession });
+  await act(async () => useShellStore.setState({
+    sessionThread: section({ tail: { record: "r1", start: 0, updates, parts: {}, sessions } }),
+    sessionThreadHistory: { generation: 4, pages: [] },
+  }));
+  const node = container.querySelector('[data-desk-message="agent"] [data-conversation-letter="received"]');
+  expect(node?.closest("[data-desk-message]")?.querySelector("[data-desk-message-head] b")?.textContent).toBe("Claude Code");
+  const sender = node?.querySelector<HTMLButtonElement>('[data-letter-peer] button[aria-label="Open Review session"]');
+  expect(sender?.textContent).toBe("Review session");
+  expect(node?.querySelector("[data-letter-arrow]")?.textContent).toBe("←");
+  await act(async () => sender!.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "Review session", pane_id: "w1:p5" }));
+});
+
+// Review of mission-124 polish: a writer is told apart by who it is, and a held window is read for what it holds.
+it("keeps two bots of one name apart, joins one writer's next letter with a grouped post's room, and reads a window past the record's start as typed", async () => {
+  const twin = { ...SCENE_BOTS[2]!, id: "b7", look: { animal: "otter" as const, color: "coral" as const } };
+  useShellStore.setState({ desk: { bots: [...SCENE_BOTS, twin] } as DeskSection, deskThreads: { rows: [{ number: 5, bot: "b7" } as DeskThreadRow], live_rows: [] } as unknown as DeskThreadsSection });
+  const letter = (from: string, text: string, messageId: string) => ({ sessionUpdate: "user_message_chunk", messageId, content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind: "request" } } });
+  const typed = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  const updates = [
+    typed("README 첫 줄을 읽고 편지로 알려 줘"), said("네"),
+    letter("리뷰어", "테스트도 봐 줘", "m1"), letter("리뷰어", "다크도 봐 줘", "m2"), said("볼게요"),
+    letter("hide:thread:2", "고마워", "m3"), letter("hide:thread:5", "나도 고마워", "m4"), said("끝낼게요"),
+  ];
+  const { container } = await mount({ ...job, thread: 2, bot: "b2" }, null, { handedBy: { bot: "b2" } });
+  const shown = (extra: Partial<SessionThreadSection>, start: number) => act(async () => useShellStore.setState({ sessionThread: section({ ...extra, tail: { record: "r1", start, updates, parts: {}, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const heads = () => Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]")).filter((message) => !message.dataset.deskMessageGrouped)
+    .map((message) => [message.dataset.deskMessage, message.querySelector("[data-desk-message-head] b")?.textContent]);
+  await shown({}, 0);
+  // Two bots named alike each head what they wrote, each by its own face.
+  expect(heads()).toEqual([["bot", "배포 점검"], ["agent", "Claude Code"], ["bot", "배포 점검"], ["bot", "배포 점검"], ["agent", "Claude Code"]]);
+  // Another session's two letters join the agent's message on its rail (option A), the second on the same rail as the
+  // first, the rail keeping the room between the two so its line runs on unbroken.
+  const letters = Array.from(container.querySelectorAll<HTMLElement>('[data-desk-message="agent"] [data-conversation-letter="received"]'));
+  expect(letters.map((one) => one.getAttribute("data-rail-link"))).toEqual(["down", "up"]);
+  const joined = letters[1]!.closest<HTMLElement>("[data-desk-message]")!;
+  expect(joined.dataset.deskMessageGrouped).toBe("true");
+  expect(joined.classList.contains("pt-sm")).toBe(false);
+  expect(joined.classList.contains("pt-lg")).toBe(false);
+  // The pointer over the joined letter lights its whole message, its head too, and nothing else (operator 2026-12-04).
+  await act(async () => { joined.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })); });
+  expect(Array.from(container.querySelectorAll<HTMLElement>('[data-desk-message][data-lit="true"]')).map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["agent", null], ["agent", "true"], ["agent", "true"], ["agent", "true"]]);
+  // The record's newest page, or one a find opened, begins after the handed task: its first typed words are mine.
+  await shown({ has_older: true }, 40);
+  expect(heads()[0]).toEqual(["me", "Me"]);
+});
+
+// Review of mission-124 polish round 2: an answer is one message across a letter it sent and the minutes it took.
+it("keeps one answer one message across a letter it sent and the minutes after it, with no time of its own in the face column and one light", async () => {
+  const at = new Date(2026, 11, 4, 8, 30).getTime();
+  const theirs = (text: string, id: string, ms: number) => ({ ...said(text), messageId: id, _meta: { hide: { at_ms: ms } } });
+  const updates = [
+    { sessionUpdate: "user_message_chunk", content: { type: "text", text: "README 읽어 줘" } },
+    theirs("읽을게요", "m1", at), { sessionUpdate: "tool_call", toolCallId: "sent", title: "", kind: "execute", status: "completed" },
+    theirs("보냈어요", "m2", at + 60_000), theirs("다 끝났어요", "m3", at + 7 * 60_000),
+  ];
+  const parts = { sent: { kind: "letter" as const, to: "리뷰어", body: "봐 줘", letter_kind: "reply", reply_to: "letter-7" } };
+  const { container } = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const answer = Array.from(container.querySelectorAll<HTMLElement>('[data-desk-message="agent"]'));
+  expect(answer.length).toBeGreaterThan(2);
+  // One head over the words, the letter band and the words a minute and seven minutes on.
+  expect(answer.filter((one) => !one.dataset.deskMessageGrouped)).toHaveLength(1);
+  expect(answer.some((one) => one.querySelector("[data-conversation-letter]"))).toBe(true);
+  // No row of the answer shows a time of its own in the face column.
+  expect(answer.filter((one) => one.dataset.deskMessageGrouped).map((one) => one.firstElementChild?.textContent ?? "")).toEqual(answer.slice(1).map(() => ""));
+  await act(async () => { answer.at(-1)!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })); });
+  expect(container.querySelectorAll('[data-desk-message][data-lit="true"]')).toHaveLength(answer.length);
 });
 
 it("keeps an ended session's record above the foot that stands in its box's place", async () => {
@@ -878,7 +1058,7 @@ it("draws an image the session showed as its tile's picture, made from the file'
   expect(drawPreview).toHaveBeenCalledWith("image", new Uint8Array([1, 2]), "/repo/shots/dark.png", expect.any(AbortSignal));
 });
 
-it("draws a turn an agent recorded as interrupted as one quiet line, never as the operator's bubble", async () => {
+it("draws a turn an agent recorded as interrupted as one quiet line, never as the operator's message", async () => {
   const { container } = await mount();
   const interrupted = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "[Request interrupted by user]" }, _meta: { hide: { origin: "interrupted" } } };
   const tail = { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "다크도 찍어줘" } }, said("라이트는"), interrupted], parts: {}, sessions: {} };
@@ -886,8 +1066,83 @@ it("draws a turn an agent recorded as interrupted as one quiet line, never as th
   const line = container.querySelector('[data-desk-thread-line="interrupted"]');
   expect(line?.textContent).toBe("Interrupted");
   expect(container.textContent).not.toContain("Request interrupted");
-  // The only bubble is the operator's own words.
-  expect(Array.from(container.querySelectorAll('[data-desk-thread-line="user"] [data-desk-thread-bubble]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
+  // The only message of mine is the operator's own words; the quiet line stands in no one's message.
+  expect(Array.from(container.querySelectorAll('[data-desk-message="me"] [data-desk-thread-words]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
+  expect(line?.closest("[data-desk-message]")).toBeNull();
+});
+
+it("draws a session's turns as a bot thread's messages: mine as 나 at the left, the agent's under its logo and name, one turn's lines one message however long it took, and 글 복사 alone on hover", async () => {
+  const copied: string[] = [];
+  const { container } = await mount(job, null, { onCopy: async (text) => { copied.push(text); return true; } });
+  const at = new Date(2026, 11, 3, 13, 0).getTime();
+  const mine = (text: string, ms: number) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { at_ms: ms } } });
+  const theirs = (text: string, id: string, ms: number) => ({ ...said(text), messageId: id, _meta: { hide: { at_ms: ms } } });
+  const tail = { record: "r1", start: 0, updates: [mine("다크도 찍어줘", at), theirs("라이트는 찍었어요.", "m1", at + 60_000), theirs("다크도 찍었어요.", "m2", at + 3 * 60_000), theirs("한 시간 뒤에 다시 봤어요.", "m3", at + 70 * 60_000)], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
+  // Each line's writer and whether it joins the one before: the agent's second line is two minutes on, its third an
+  // hour, all one answer, so one message under one head, as a bot's reply is.
+  expect(messages.map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["me", null], ["agent", null], ["agent", "true"], ["agent", "true"]]);
+  const heads = messages.map((one) => one.querySelector("[data-desk-message-head]")?.querySelector("b")?.textContent ?? null);
+  expect(heads).toEqual(["Me", "Claude Code", null, null]);
+  // My words stand at the left with no bubble; the agent's face is its logo, not a bot's.
+  expect(container.querySelector("[data-desk-thread-bubble]")).toBeNull();
+  expect(messages[0]!.querySelector("[data-my-face]")).not.toBeNull();
+  expect(messages[1]!.querySelector('[data-agent-mark="claude"]')).not.toBeNull();
+  expect(messages[1]!.querySelector("[data-bot-face-agent]")).toBeNull();
+  // A session's box takes no quote: its tools copy the words and nothing else.
+  expect(Array.from(messages[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).map((one) => one.dataset.deskPostTool)).toEqual(["copy", "more"]);
+  // Icons only (operator 2026-12-04): each tool says its words in its name and tooltip, never beside its icon.
+  expect(messages[1]!.querySelector("[data-desk-post-tools]")!.textContent).toBe("");
+  expect(Array.from(messages[1]!.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).every((one) => one.getAttribute("aria-label"))).toBe(true);
+  // Review round 1 (C4): without a mouse, Tab reaches them; they are never taken out of the tree at rest.
+  const tools = messages[1]!.querySelector<HTMLElement>("[data-desk-post-tools]")!;
+  expect(tools.className.split(" ")).not.toContain("hidden");
+  expect(Array.from(tools.querySelectorAll<HTMLElement>("[data-desk-post-tool]")).every((one) => one.tabIndex >= 0 && !one.closest("[hidden],[aria-hidden=true],[inert]"))).toBe(true);
+  await act(async () => messages[1]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
+  await act(async () => messages[0]!.querySelector<HTMLElement>('[data-desk-post-tool="copy"]')!.click());
+  expect(copied).toEqual(["라이트는 찍었어요.", "다크도 찍어줘"]);
+});
+
+it.each(["session tab", "terminal conversation"])("copies the source of a question's explanation in the %s", async (place) => {
+  const copied: string[] = [];
+  const { container } = await mount(place === "session tab" ? { ...job, activity: "done" } : null, null, {
+    paneConversation: place === "terminal conversation",
+    onCopy: async (text) => { copied.push(text); return true; },
+  });
+  const explanation = "서명 키는 **내일** 만료돼요.";
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("서명을 확인해 줘"),
+      said(explanation),
+      { sessionUpdate: "tool_call", toolCallId: "choose", title: "AskUserQuestion", kind: "other", status: "pending",
+        _meta: { hide: { question: [{ text: "새 서명 키를 만들까요?", choices: ["새로 만들기", "유지"] }] } } },
+    ],
+    parts: {},
+    sessions: {},
+  });
+  const progress = container.querySelector("[data-rail-progress]");
+  const copy = progress?.closest("[data-desk-message]")?.querySelector<HTMLElement>('[data-desk-post-tool="copy"]');
+  expect(copy).toBeDefined();
+  await act(async () => copy!.click());
+  expect(copied).toEqual([explanation]);
+});
+
+// A picture left out for its size (hide-session's B10) is a line of the operator's with nothing to show: it takes no
+// message and no room, so a page of them moves nothing (session-thread-older.spec.ts reads on past it), and the words
+// after it keep their own head.
+it("draws no message for an operator line whose only picture was left out, and the words after it keep their head", async () => {
+  const { container } = await mount(job);
+  const at = new Date(2026, 11, 3, 13, 0).getTime();
+  const left = { sessionUpdate: "user_message_chunk", content: { type: "image", data: "", mimeType: "image/png", _meta: { hide: { truncated: true, bytes: 3_800_000 } } }, messageId: "u1", _meta: { hide: { at_ms: at } } };
+  const words = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "중간 질문" }, messageId: "u2", _meta: { hide: { at_ms: at + 1_000 } } };
+  const tail = { record: "r1", start: 0, updates: [left, words], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
+  expect(messages.map((one) => [one.dataset.deskMessage, one.dataset.deskMessageGrouped ?? null])).toEqual([["me", null]]);
+  expect(messages[0]!.textContent).toContain("중간 질문");
+  expect(container.querySelectorAll("[data-thread-row]")).toHaveLength(2);
+  expect(container.querySelector("[data-thread-row]")!.textContent, "the left-out picture's row draws nothing").toBe("");
 });
 
 const operator = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
@@ -1046,6 +1301,27 @@ it("opens a background end's line in place and folds it with one press", async (
   expect(line().getAttribute("data-conversation-background-line")).toBe("folded");
 });
 
+// Where the agent compacted stands between the messages as no one's divider, ending the agent's message before it,
+// and the messages before it stay (operator 2026-12-04).
+it("draws where the agent compacted as a divider between its messages, the ones before it kept", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("로그인 고쳐 줘"),
+      said("테스트가 실패해요."),
+      { sessionUpdate: "tool_call_update", toolCallId: "compaction:5000", _meta: { hide: { at_ms: 5_000, compaction: true } } },
+      said("고쳤어요."),
+    ],
+    parts: {}, sessions: {},
+  } as ThreadPage);
+  const lines = container.querySelectorAll<HTMLElement>("[data-conversation-compaction]");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]!.textContent).toBe("Conversation summarized");
+  expect(lines[0]!.closest("[data-desk-message]")).toBeNull();
+  const words = Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-text]"), (node) => node.textContent);
+  expect(words).toEqual(["테스트가 실패해요.", "고쳤어요."]);
+});
+
 it("tells parts apart by what they lead to, not by how they are drawn or typed", async () => {
   const { container } = await mount({ ...job, activity: "done" });
   await shown({
@@ -1068,6 +1344,113 @@ it("tells parts apart by what they lead to, not by how they are drawn or typed",
   // Two sessions that ended under one name are two sessions; one View opened under two spellings is one output.
   expect(container.querySelectorAll('[data-desk-hide-part="spawn"]')).toHaveLength(2);
   expect(container.querySelectorAll("[data-desk-output]")).toHaveLength(1);
+});
+
+// A new session, interim words and the session's end share the agent's activity rail.
+it("draws progress, a new session and its end on the agent's activity rail", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  const thought = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "서명부터" } };
+  const ended = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "✓ release-check" }, _meta: { hide: { notice: { name: "release-check", stopped: false, reason: null } } } };
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("1.3.1 서명 확인해 줘"),
+      thought, shell("c1", "codesign -dv Hide.app"), shell("c2", "spctl -a Hide.app"), shell("s1", "hide agent spawn --name release-check"),
+      said("세션 하나를 띄웠어요"),
+      shell("c3", "ls"),
+      ended,
+      said("서명이 codesign 단계에서 깨져 있었어요"),
+    ],
+    parts: { s1: { kind: "spawn", name: "release-check", agent_id: "agent-11", intent: null } },
+    sessions: {},
+  });
+  const rail = (message: Element) => Array.from(message.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink]);
+  const messages = Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"));
+  // The operator's words stand on no rail.
+  expect(messages.filter((one) => one.dataset.deskMessage === "me").flatMap(rail)).toEqual([]);
+  // The agent's intermediate words join the activity rail with the calls on both sides.
+  expect(messages.filter((one) => one.dataset.deskMessage === "agent").flatMap(rail)).toEqual([
+    ["step", "down"], ["step", "up down"], ["new", "up down"],
+    ["step", "up down"], ["step", "up down"], ["done", "up"],
+  ]);
+  expect(container.querySelector("[data-rail-progress]")?.textContent).toBe("세션 하나를 띄웠어요");
+  // Each step's line has no kind icon of its own; the rail's mark leads it.
+  expect(container.querySelector("[data-desk-message] [data-tool-mark]")).toBeNull();
+  // The end is a check in the agent's message, naming the session that ended.
+  const end = container.querySelector<HTMLElement>('[data-desk-message="agent"] [data-conversation-end]')!;
+  expect(end.dataset.railMark).toBe("done");
+  expect(end.querySelector("[data-end-session]")?.textContent).toBe("release-check");
+  expect(container.querySelector('[data-desk-message="session"]')).toBeNull();
+  // A new session Hide cannot place has nowhere to go: no press and no ›, though its name stands (review round 1).
+  const spawn = container.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
+  expect(spawn.querySelector("button")).toBeNull();
+  expect(spawn.querySelector("svg.lucide-chevron-right")).toBeNull();
+  expect(spawn.textContent).toContain("release-check");
+});
+
+it("goes to a new session from anywhere on its line once Hide places it, its project read from its card", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  await shown({
+    record: "r1", start: 0, updates: [operator("세션 하나 띄워 줘"), shell("s1", "hide agent spawn --name release-check")],
+    parts: { s1: { kind: "spawn", name: "release-check", agent_id: "agent-11", intent: null } },
+    sessions: { "agent-11": { pane_id: "w1:p11", machine: "mac" } },
+  });
+  const spawn = container.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
+  expect(spawn.textContent).toMatch(/^New session/);
+  expect(spawn.querySelector("svg.lucide-chevron-right")).not.toBeNull();
+  const line = spawn.querySelector<HTMLButtonElement>('button[aria-label="Open release-check"][tabindex="-1"]')!;
+  await act(async () => line.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pane_id: "w1:p11" }));
+});
+
+it("leaves a new-session line still when a different listed session has its name", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  await shown({
+    record: "r1", start: 0, updates: [operator("세션 하나 띄워 줘"), shell("s1", "hide agent spawn --name release-check")],
+    parts: { s1: { kind: "spawn", name: "release-check", agent_id: "agent-11", intent: null } },
+    sessions: { "agent-11": { pane_id: "", machine: "mac", name: "release-check" } },
+  });
+  await act(async () => useShellStore.setState({ agents: [{ ...claudeRow, pane_id: "w1:p12", identity_label: "release-check" }] }));
+  const line = container.querySelector<HTMLElement>('[data-desk-hide-part="spawn"]')!;
+  expect(line.textContent).toContain("release-check");
+  expect(line.querySelector("button, [tabindex], svg.lucide-chevron-right")).toBeNull();
+  await act(async () => line.click());
+  expect(onSession).not.toHaveBeenCalled();
+});
+
+it("reaches an ended session from its end's node, and draws the sessions and projects words and letters name as chips", async () => {
+  const onSession = vi.fn();
+  const { container } = await mount({ ...job, activity: "done" }, null, { onSession });
+  const fromChild = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from: "release-check", kind: "report" } } });
+  const ended = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "✓ release-check" }, _meta: { hide: { notice: { name: "release-check", stopped: false, reason: null } } } };
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("`@session(w1:p7 release-check)`와 @project(/repo repo) 확인해 줘"),
+      shell("c1", "ls"),
+      said("`@session(w1:p7 release-check)`에 맡겼어요"),
+      fromChild("@session(w1:p9 리뷰어)에게도 알렸어요"),
+      ended,
+    ],
+    parts: {},
+    sessions: {},
+  });
+  // Each row stands in its writer's message, one element per row.
+  const rows = (writer: string) => Array.from(container.querySelectorAll<HTMLElement>(`[data-desk-message="${writer}"]`));
+  const one = (writer: string, selector: string) => rows(writer).map((row) => row.querySelector<HTMLElement>(selector)).find(Boolean) ?? null;
+  // The operator's words draw the session and the project they spell as chips with no mentions list, the quoted one too.
+  expect(one("me", "[data-desk-thread-words] [data-desk-session-chip]")?.textContent).toBe("release-check");
+  expect(one("me", '[data-desk-thread-words] [data-mention-chip="project"]')?.textContent).toContain("repo");
+  expect(one("me", "[data-desk-thread-words]")?.textContent).not.toMatch(/@session\(|@project\(|`/);
+  // The agent's words and the child's letter draw the sessions they spell as chips, the quoted one too.
+  expect(one("agent", "[data-conversation-text] [data-desk-session-chip]")?.textContent).toBe("release-check");
+  expect(one("agent", "[data-conversation-text]")?.textContent).not.toContain("@session(");
+  expect(Array.from(container.querySelectorAll('[data-desk-message="agent"] [data-conversation-letter] [data-desk-session-chip]'), (chip) => chip.textContent)).toEqual(["release-check", "리뷰어"]);
+  // The end stands in the agent's message naming the child; its name is the chip that goes to the session.
+  const named = one("agent", "[data-conversation-end] [data-end-session] button")!;
+  expect(named.textContent).toBe("release-check");
+  await act(async () => named.click());
+  expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "release-check" }));
 });
 
 it("names the call still running whatever it was: a command under any input word, a search by its term, a read by its file", async () => {
@@ -1560,13 +1943,13 @@ it("folds several questions to 확인할 것 N and the first, unfolds them under
   expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
 });
 
-it("folds the unfolded question list on Esc before Esc reaches the panel it stands in", async () => {
+it("folds the unfolded question list on Esc before Esc reaches what is under it", async () => {
   const asks: AskLine[] = [
     { id: "missed-1-0", text: "다크도 찍을지", at_unix_ms: 1_500 },
     { id: "missed-2-0", text: "본인 확인을 직접 해 줄 수 있는지", at_unix_ms: 2_500 },
   ];
-  const panel = vi.fn();
-  const pop = useUiStore.getState().pushEscape(panel);
+  const under = vi.fn();
+  const pop = useUiStore.getState().pushEscape(under);
   try {
     const { container } = await mount(job, null, { asks });
     await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
@@ -1576,9 +1959,9 @@ it("folds the unfolded question list on Esc before Esc reaches the panel it stan
     // Esc runs the innermost layer, as keyboard.ts does.
     await act(async () => useUiStore.getState().escapeLayers.at(-1)!());
     expect(line().getAttribute("data-desk-thread-asks-open")).toBe("false");
-    expect(panel).not.toHaveBeenCalled();
-    // Folded, the next Esc is the panel's again.
-    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(panel);
+    expect(under).not.toHaveBeenCalled();
+    // Folded, the next Esc is the layer's under it again.
+    expect(useUiStore.getState().escapeLayers.at(-1)).toBe(under);
   } finally {
     pop();
   }
@@ -1920,21 +2303,35 @@ it("draws no working line and no ■ while the agent rests and its row waits on 
   expect(container.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
-// Mission-115 (stop-sync): Esc in the conversation's box stops the turn as ■ does while the agent works, and does
-// nothing new at rest or while it asks, where Escape keeps closing the session beside Desk.
-it("stops the turn with Esc in the box while the agent works, and leaves Esc alone at rest and while it asks", async () => {
+// Mission-115 (stop-sync), operator decision 2026-12-04: Escape is ■'s press while the agent works and nothing at rest or
+// while it asks. Beside Desk it reaches ■ from anywhere on the screen, through the shell's one Escape owner; over a pane,
+// whose screen holds other agents' terminals, only from the box.
+it.each(["desk", "workspace"] as const)("stops the turn with Escape as ■ does while the agent works, and does nothing at rest or while it asks (%s)", async (screen) => {
+  await act(async () => useUiStore.setState({ screen: { kind: screen }, escapeLayers: [], escapeStops: [] }));
   const { actions, box } = await mount();
-  // The shell's one Escape owner answers the innermost layer first (`keyboard.ts`), as it is called here.
-  const esc = async () => act(async () => { box().focus(); useUiStore.getState().escapeLayers.at(-1)?.(); });
-  await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
-  await esc();
-  expect(actions.interruptThread).not.toHaveBeenCalled();
-  await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
-  await esc();
-  expect(actions.interruptThread).not.toHaveBeenCalled();
-  await act(async () => useShellStore.setState({ agents: [workingRow()] }));
-  await esc();
-  expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
+  const remove = installKeyboard(createActions(() => true));
+  // The box's focus is drawn before the press, as a person's is.
+  const esc = async (from: HTMLElement) => {
+    await act(async () => from.focus());
+    await act(async () => { from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  };
+  try {
+    await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
+    await esc(box());
+    await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
+    await esc(box());
+    expect(actions.interruptThread).not.toHaveBeenCalled();
+    await act(async () => useShellStore.setState({ agents: [workingRow()] }));
+    await act(async () => box().blur());
+    await esc(document.body);
+    expect(actions.interruptThread).toHaveBeenCalledTimes(screen === "desk" ? 1 : 0);
+    if (screen === "workspace") {
+      await esc(box());
+      expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
+    }
+  } finally {
+    remove();
+  }
 });
 
 // CR-08/F9: a lost stop answer must recover like another accepted command,

@@ -38,6 +38,7 @@ import { PaneWorkChip } from "../PaneMissionChip";
 import { ConductorTab } from "../settings/ConductorTab";
 import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
+import { decisionAnswered } from "../missions";
 import { useShellStore } from "../store";
 import { MISSION_ENTRY, useUiStore } from "../ui";
 import { withCoreWaits } from "./missionWaits";
@@ -115,12 +116,14 @@ function plan(state: string, now: number): MissionNode[] {
     ];
   }
   if (state === "no-pr") {
-    // A release with no pull request: research, two direct changes on main and a check (PRD mission-plan-visibility B22, B23).
+    // A release with no pull request: research, two direct changes on main and two checks, one failed (PRD mission-plan-visibility B22, B23).
     return [
       node("rules", "열린 PR 정리 기준 정하기", { kind: "general", preset: "research", delivery: null, worker: opus("high"), ...done(180, 30), line: "19개 중 12개 닫기" }),
       node("bump", "1.0.0 버전 커밋", { delivery: "direct", depends_on: ["rules"], worker: astra("medium"), ...done(150, 20), branch: "release/1.0.0", stage: 4, commit: "c216793eb4a1" }),
       node("notes", "릴리스 노트", { delivery: "direct", depends_on: ["rules"], worker: sonnet, ...done(150, 40), branch: "release/notes", stage: 4, landing: inMain("8d1b0c4e92f7") }),
       node("agents", "Mac 에이전트 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["bump"], worker: astra("medium"), ...done(110, 50), line: "7개 항목 통과", verdict: "pass", checks: { passed: 7, total: 7 } }),
+      // A check that ended on a failed verdict: its card's faint failed surface beside done's faint green (operator decision 2026-12-04).
+      node("windows", "Windows 에이전트 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["bump"], worker: astra("medium"), ...done(105, 45), line: "2개 항목 실패", verdict: "fail", checks: { passed: 5, total: 7 } }),
       node("order", "배포 순서 확인", { kind: "general", preset: "research", delivery: null, depends_on: ["notes"], worker: opus("medium"), ...done(100, 20), line: "private 먼저, site 뒤" }),
     ];
   }
@@ -166,12 +169,12 @@ function plan(state: string, now: number): MissionNode[] {
     node("fix-1481", `이슈 ${no(1481)} 수정`, { worker: astra("high"), agent_id: "agent-1481", plan: workerPlan("worker-1481", ["빈 목록 재현", "필터 상태 보존", "구현 PR"], 3), launched: { agent_id: "agent-1481", agent: "codex", model: "Astra 2", effort: "high" }, ...done(40, 14), pr: 1501, pr_state: "mergeable", landing: MERGE_LEFT, stage: 3, hide: { action: "done", at_unix_ms: ago(26) }, ...finish(own(1, "빈 목록에서도 필터가 남는다"), line("check", "check", "pass"), ci("pass")) }),
     node("fix-1490", `이슈 ${no(1490)} 수정`, {
       worker: astra("medium"), pr: 1505, pr_url: "https://github.com/with-hide/hide/pull/1505", stage: 3, change: `${no(1483)}은 ${no(1490)}과 같은 원인이라 합침`,
-      ...(stack ? { ...done(40, 9), pr_state: "mergeable" as const, landing: MERGE_LEFT } : decision ? { status: "working" as const, started_at_unix_ms: ago(30), pr_state: "failed" as const, attempts: 2, line: "CI 실패 · 시도 2/2", hide: { action: "woke" as const, pr: 1505, why: "ci_failed" as const, at_unix_ms: ago(3) }, agent_runtime: "ended" as const, attention: { reason: "worker_ended" as const, pr: null, to: "conductor" as const, since_unix_ms: ago(2), on_row: false, item: false, choices: ["leave" as const, "drop" as const] } } : { ...review(30), pr_state: "pending" as const }),
+      ...(stack ? { ...done(40, 9), pr_state: "mergeable" as const, landing: MERGE_LEFT } : decision ? { status: "working" as const, started_at_unix_ms: ago(30), pr_state: "failed" as const, attempts: 2, line: "CI 실패 · 시도 2/2", hide: { action: "woke" as const, pr: 1505, why: "ci_failed" as const, at_unix_ms: ago(3) }, agent_runtime: "ended" as const, attention: { reason: "worker_ended" as const, pr: null, to: "conductor" as const, since_unix_ms: ago(2), choices: ["leave" as const, "drop" as const] } } : { ...review(30), pr_state: "pending" as const }),
       ...finish(own(1, "검색어를 지우면 처음 목록으로 돌아간다"), line("check", "check", "pass"), line("review", "review", stack ? "pass" : "open", { rule: "all", tally: { passed: stack ? 2 : 1, total: 2 }, checkers: [checker(opus("high"), "pass", "agent-21"), { ...checker(sonnet, stack ? "pass" : "open", stack || decision ? undefined : "agent-22"), ...(stack || decision ? {} : { pane_id: REVIEW_PANE }) }] }), ci(decision ? "fail" : "pass")),
     }),
     node("api", "API 추가", { worker: astra("high"), ...done(40, 17), pr: 1503, pr_state: state === "no-conductor" ? "merged" : stack ? "mergeable" : "merged", landing: stack && state !== "no-conductor" ? MERGE_LEFT : MERGED, stage: 4, ...finish(own(1, "목록 API가 페이지를 나눠 준다"), ci("pass")),
       // Merged with a line left unrecorded and no Conductor to ask: it waits on the operator (PRD mission-node-simple B13, B14).
-      ...(state === "no-conductor" ? { status: "working" as const, finished_at_unix_ms: null, landing: null, criteria_met: 0, criteria: [own(1, "목록 API가 페이지를 나눠 준다", "open"), ci("pass")], attention: { reason: "merged_unproven" as const, pr: 1503, to: "conductor" as const, since_unix_ms: ago(6), on_row: false, item: false, choices: ["done" as const] } } : {}) }),
+      ...(state === "no-conductor" ? { status: "working" as const, finished_at_unix_ms: null, landing: null, criteria_met: 0, criteria: [own(1, "목록 API가 페이지를 나눠 준다", "open"), ci("pass")], attention: { reason: "merged_unproven" as const, pr: 1503, to: "conductor" as const, since_unix_ms: ago(6), choices: ["done" as const] } } : {}) }),
     node("fix-1487", `${no(1487)} 수정`, {
       depends_on: ["cause"], worker: astra("medium"), pane_id: FIX_PANE, pr: 1506, pr_url: "https://github.com/with-hide/hide/pull/1506", stage: 3, reopened: stack ? 0 : 1, branch: "fix/1487-reopen-cells",
       plan: workerPlan("worker-1487", ["reopen 재현 테스트", "셀 초기화 순서 고치기", "실제 세션 replay", "전체 검사", "구현 PR"], stack ? 5 : 2),
@@ -179,7 +182,7 @@ function plan(state: string, now: number): MissionNode[] {
       ...finish(own(1, "reopen 뒤에도 셀이 남는다"), own(2, "실제 세션 50개 replay", "skipped", { skip: { reason: "기록된 세션이 31개뿐" } }), ...(stack ? [] : [line("d1", "defect", "open", { text: "다시 열면 첫 셀만 비어 있다", found_by: "check-1487" })]), ci(stack ? "pass" : "open")),
     }),
     node("check-1487", `${no(1487)} 실제 앱 확인`, { kind: "general", preset: "verify", delivery: null, depends_on: ["fix-1487"], worker: sonnet, ...(stack ? done(16, 6) : {}), line: stack ? "5개 항목 통과" : null, ...finish(line("verify", "verify", stack ? "pass" : "open", { rule: "all", checkers: [checker(sonnet, stack ? "pass" : "open")] })) }),
-    node("outside", "바깥: isolated 앱 실행기 정리", { kind: "wait", delivery: null, external: { pr: 1232 }, outside: { base: "main", state: decision ? "closed" : stack ? "merged" : "pending" }, status: decision ? "working" : stack ? "done" : "planned", pr: 1232, landing: stack ? OUTSIDE_LANDED : null, attention: decision ? { reason: "pr_closed", pr: 1232, to: "conductor", since_unix_ms: ago(4), on_row: false, item: false, choices: ["leave" as const, "drop" as const] } : null }),
+    node("outside", "바깥: isolated 앱 실행기 정리", { kind: "wait", delivery: null, external: { pr: 1232 }, outside: { base: "main", state: decision ? "closed" : stack ? "merged" : "pending" }, status: decision ? "working" : stack ? "done" : "planned", pr: 1232, landing: stack ? OUTSIDE_LANDED : null, attention: decision ? { reason: "pr_closed", pr: 1232, to: "conductor", since_unix_ms: ago(4), choices: ["leave" as const, "drop" as const] } : null }),
     decision
       ? node("screen", "API 쓰는 화면", { depends_on: ["api:c1", "outside"], worker: astra("high"), status: "working", started_at_unix_ms: ago(21), pr: 1504, base_pr: 1503, pr_state: "pending", stage: 3, review: "리뷰 전 · CI 통과 뒤 시작", ...finish(own(1, "새 API로 목록을 그린다", "open"), ci("open")) })
       : node("screen", "API 쓰는 화면", { depends_on: ["api:c1", "outside"], worker: astra("high"), agent_id: "agent-screen", launched: { agent_id: "agent-screen", agent: "codex", model: "Sol", effort: null }, pane_id: stack ? null : SCREEN_PANE, ...(stack ? done(33, 33) : working(12)), status: stack ? "done" : "working", pr: 1504, base_pr: 1503, pr_state: state === "no-conductor" ? "pending" : stack ? "mergeable" : "pending", stage: state === "no-conductor" ? 2 : 3, landing: stack ? MERGE_LEFT : null, line: state === "no-conductor" ? "옮기기 필요" : null, ...finish(own(1, "새 API로 목록을 그린다", stack ? "pass" : "open"), ci(stack ? "pass" : "open")) }),
@@ -195,7 +198,7 @@ function plan(state: string, now: number): MissionNode[] {
  * deadline that passed.
  */
 function waits(fixture: ReturnType<typeof missionFixture>, now: number) {
-  const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, on_row: false, item: false, choices: ["leave" as const, "drop" as const] });
+  const raise = (reason: "ci_failed" | "mission_cancelled" | "node_dropped" | "wait_expired" | "pr_closed") => ({ reason, pr: null, to: "conductor" as const, since_unix_ms: now - 4 * MINUTE, choices: ["leave" as const, "drop" as const] });
   const waiting = (key: string, title: string, extra: Partial<MissionNode>) => node(key, title, { kind: "wait", delivery: null, status: "working", started_at_unix_ms: now - 50 * MINUTE, wait_until_unix_ms: now + 6 * 24 * 60 * MINUTE, ...extra });
   const met = { status: "done" as const, finished_at_unix_ms: now - 12 * MINUTE };
   const soon = { wait_until_unix_ms: now + 5 * 60 * MINUTE - MINUTE };
@@ -445,7 +448,38 @@ function destinationFixture(shown: string, now: number): { mission: Mission; res
   return null;
 }
 
+/** A gallery mission with what the core would ask of the operator for it laid on (`fixtureAsks`), in the published missions too. */
 export function missionFixture(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
+  const fixture = fixtureOf(shown, now);
+  fixture.mission.asks = fixtureAsks(fixture.mission);
+  for (const item of fixture.rest.missions?.items ?? []) item.asks = fixtureAsks(item);
+  return fixture;
+}
+
+/**
+ * What the core asks of the operator for a gallery mission (`runtime/mission_asks.rs`), as far as a scene shows it: an open decision,
+ * no Conductor or else the safety net, held letters, a raise only the operator settles and a merge due, the first asked first. A
+ * worker's escalation and a gate the decision asks are the core's to judge and no scene draws them.
+ */
+export function fixtureAsks(mission: Mission): NonNullable<Mission["asks"]> {
+  const open = mission.status === "planning" || mission.status === "running" || mission.status === "merge_wait";
+  if (!open && mission.status !== "done") return [];
+  const asks: NonNullable<Mission["asks"]> = [];
+  const deciding = open && mission.decision != null && !decisionAnswered(mission);
+  if (deciding) asks.push({ kind: "decision", since_unix_ms: mission.question?.asked_at_unix_ms ?? mission.created_at_unix_ms });
+  if (open && !deciding) {
+    if (mission.status !== "merge_wait" && !mission.conductor.present) asks.push({ kind: "takeover", since_unix_ms: mission.safety_net?.since_unix_ms ?? mission.started_at_unix_ms ?? mission.created_at_unix_ms });
+    else if (mission.safety_net) asks.push({ kind: "safety_net", since_unix_ms: mission.safety_net.since_unix_ms });
+  }
+  const letters = open ? mission.conductor_letters : null;
+  if (letters && (letters.count > 0 || (letters.notices ?? 0) > 0)) asks.push({ kind: "letters", since_unix_ms: letters.since_unix_ms });
+  for (const node of mission.nodes) if (node.attention?.to === "operator" && node.status !== "dropped") asks.push({ kind: "attention", node: node.key, since_unix_ms: node.attention.since_unix_ms });
+  const due = open ? mission.landing_order.flatMap((key) => mission.nodes.filter((node) => node.key === key && node.merge?.state === "due")) : [];
+  if (due.length > 0) asks.push({ kind: "merge", nodes: due.map((node) => node.key), since_unix_ms: Math.min(...due.map((node) => node.finished_at_unix_ms ?? 0)) });
+  return asks.sort((a, b) => a.since_unix_ms - b.since_unix_ms);
+}
+
+function fixtureOf(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
   const destination = destinationFixture(shown, now);
   if (destination) return destination;
   // A still-open PR remains the merge target after the most recently held PR merged.
@@ -475,6 +509,20 @@ export function missionFixture(shown: string, now: number): { mission: Mission; 
   if (shown === "delay" || shown === "stall" || shown === "hold") return stalledOrHeld(missionFixture("running", now), now, shown);
   // `decided`: nothing is the operator's turn and the Conductor's own skips are listed; `net`: one cause on five nodes behind one safety net card.
   if (shown === "decided" || shown === "net") return decidedOrNet(missionFixture("running", now), now, shown);
+  // `net-untold`: the same card while Hide's notice about a held node waits behind text in the Conductor's input (B2).
+  if (shown === "net-untold") {
+    const fixture = decidedOrNet(missionFixture("running", now), now, "net");
+    if (fixture.mission.safety_net) fixture.mission.safety_net.notice_held = "draft";
+    return fixture;
+  }
+  // `notice-held`: Hide's notice to the Conductor held two minutes behind its input's text, 내 차례's letters row counting it (B2).
+  if (shown === "notice-held") {
+    const fixture = missionFixture("running", now);
+    fixture.mission.decision = null;
+    fixture.mission.question = null;
+    fixture.mission.conductor_letters = { count: 0, notices: 1, reason: "draft", since_unix_ms: now - 3 * MINUTE };
+    return fixture;
+  }
   // `waits`: the running mission with a waiting node for each target the core waits on in each state its card draws (PRD core-wait D-15-D-17, option A).
   if (shown === "waits") return waits(missionFixture("running", now), now);
   // `human-turn`: the running mission whose screen worker declared a step only a person can take; the scene gives its row.
@@ -512,7 +560,7 @@ export function missionFixture(shown: string, now: number): { mission: Mission; 
     // No Conductor holds the mission and the node's worker has no row: the reached gate is the mission's own Needs You item.
     const since = now - 30 * 60 * MINUTE;
     const screen = at("screen");
-    Object.assign(screen, { status: "working" as const, line: "시안 2장 완성", pr_state: "mergeable" as const, attention: { reason: "human_gate" as const, pr: null, to: "operator" as const, since_unix_ms: since, on_row: false, item: true, choices: [] } });
+    Object.assign(screen, { status: "working" as const, line: "시안 2장 완성", pr_state: "mergeable" as const, attention: { reason: "human_gate" as const, pr: null, to: "operator" as const, since_unix_ms: since, choices: [] } });
     screen.criteria = screen.criteria.map((criterion) => ({ ...criterion, state: "pass" as const }));
     gated(screen, "open", "화면 시안 2장", { since_unix_ms: since, long_wait_at_unix_ms: since + 24 * 60 * MINUTE, pin: 2 });
     gated(at("cause"), "passed", "원인 결론", { via: "card", said: "계속 진행", pin: 3 });
@@ -627,7 +675,7 @@ function stalledOrHeld({ mission, rest }: { mission: Mission; rest: SnapshotRest
     return { mission, rest };
   }
   // The raise is the Conductor's; standing 31 minutes unsettled, it is the mission's safety net.
-  node.attention = { reason: "not_started", pr: null, to: "conductor", since_unix_ms: now - 31 * MINUTE, on_row: false, item: false, choices: ["leave", "drop"] };
+  node.attention = { reason: "not_started", pr: null, to: "conductor", since_unix_ms: now - 31 * MINUTE, choices: ["leave", "drop"] };
   mission.safety_net = { conductor_present: true, since_unix_ms: now - 31 * MINUTE, nodes: [{ key: node.key, title: node.title, reason: "not_started", pr: null, since_unix_ms: now - 31 * MINUTE }] };
   return { mission, rest };
 }
@@ -664,7 +712,7 @@ function decidedOrNet({ mission, rest }: { mission: Mission; rest: SnapshotRest 
     const cell = { reason: at.reason, pr: at.pr ? one.pr : null };
     // A raise stands on its node; any other standing cell is the Conductor's alone.
     if (MISSION_ATTENTION_REASONS.some((reason) => reason === cell.reason)) {
-      one.attention = { reason: cell.reason as MissionAttentionReason, pr: cell.pr, to: "conductor", since_unix_ms: since, on_row: false, item: false, choices: ["leave", "drop"] };
+      one.attention = { reason: cell.reason as MissionAttentionReason, pr: cell.pr, to: "conductor", since_unix_ms: since, choices: ["leave", "drop"] };
     }
     return { key: one.key, title: one.title, reason: cell.reason, pr: cell.pr, since_unix_ms: since };
   });
@@ -681,7 +729,7 @@ function closeRefused({ mission, rest }: { mission: Mission; rest: SnapshotRest 
   });
   const first = mission.nodes[0]!;
   first.title = "카톡 통화 기록";
-  first.attention = { reason: "close_refused", pr: null, to: "conductor", since_unix_ms: now - 6 * MINUTE, on_row: false, item: false, choices: ["done"], unmet_nodes: 3 };
+  first.attention = { reason: "close_refused", pr: null, to: "conductor", since_unix_ms: now - 6 * MINUTE, choices: ["done"], unmet_nodes: 3 };
   mission.decision = null;
   mission.safety_net = absentNet(mission);
   return { mission, rest };
@@ -689,11 +737,16 @@ function closeRefused({ mission, rest }: { mission: Mission; rest: SnapshotRest 
 
 /**
  * `rest` with the no-Conductor mission waiting on the operator, counted on
- * `deviceId`'s scope as the core counts a mission no row carries (PRD
- * mission-node-simple B14): named in `mission_asks` and in its Needs You number.
+ * `deviceId`'s scope as the core counts a mission that asks anything (PRD
+ * mission-node-simple B14, mission-126 A1): named in `mission_asks` and in its
+ * Needs You number.
  */
 export function withMissionAsk(rest: SnapshotRest, deviceId: string, now: number, shown = "no-conductor"): SnapshotRest {
   const { mission, rest: fixture } = missionFixture(shown, now);
+  // The row shows the raise its safety net holds: no decision asks first.
+  mission.decision = null;
+  mission.question = null;
+  mission.asks = fixtureAsks(mission);
   const devices = rest.navigator?.devices?.map((device) => device.id !== deviceId ? device : {
     ...device,
     agent_scope: { ...device.agent_scope, mission_asks: [mission.id], overview_needs_you: device.agent_scope.overview_needs_you + 1, groups: { ...device.agent_scope.groups, needs_you: device.agent_scope.groups.needs_you + 1 } },

@@ -121,12 +121,10 @@ enum Asked {
 /// it (`ask_id`).
 type CoreAsk = (Asked, u64, AskSubject, String);
 
-/// What laying a core question changed on a row: whom the questions laid
-/// there were asked of, the question it put there, what it asks, and the
-/// demand the row had before.
+/// What laying a core question changed on a row: the question it put
+/// there, what it asks, and the demand the row had before.
 #[derive(Clone)]
 struct Laid {
-    asked: Asked,
     turn: hide_session::turns::UserTurnFact,
     subject: AskSubject,
     demand: String,
@@ -136,11 +134,9 @@ struct Laid {
 /// its words or when it was laid, so the operator's read of a question
 /// holds while it stands and a question raised again or anew is news
 /// (docs/status-model.md, A question laid on a row stays read). Each names
-/// one raise: a plan put up for review again, a mission's next question or
-/// next raise, is another.
+/// one raise: a plan put up for review again is another.
 mod ask_id {
     use crate::links::ledger::SessionIdentity;
-    use crate::missions::{Attention, Mission, Node};
     use crate::plans::Plan;
 
     /// A question the session put to the operator, by the session and the
@@ -162,20 +158,6 @@ mod ask_id {
             plan.id(),
             plan.asked_at_unix_ms.unwrap_or_default()
         )
-    }
-
-    /// A mission's decision, by its question's key; a decision from before
-    /// questions carried one is the mission's only one.
-    pub(super) fn decision(mission: &Mission) -> String {
-        match &mission.question {
-            Some(question) => format!("decision:{}#{}", mission.id, question.key),
-            None => format!("decision:{}", mission.id),
-        }
-    }
-
-    /// A node's attention, by the mission's count of raises that names it.
-    pub(super) fn attention(mission: &Mission, node: Node<'_>, attention: &Attention) -> String {
-        format!("attention:{}/{}#{}", mission.id, node.key, attention.key)
     }
 
     /// Typed input not taken, by the brief's spawn or the letter.
@@ -1094,9 +1076,8 @@ impl Runtime {
     }
 
     /// Lays on each resting row the core's questions for its session: its
-    /// plan waiting for review, the open decision of the mission it
-    /// conducts (needs-you-cleanup D-12) and the questions it put to the
-    /// operator that still wait. One question holds the row, the one asked
+    /// plan waiting for review and the questions it put to the operator
+    /// that still wait. One question holds the row, the one asked
     /// first; the others are counted behind it (D-13). The open questions
     /// are also carried on the row whatever it does, for its `?N`.
     fn lay_reviews_on(
@@ -1146,16 +1127,11 @@ impl Runtime {
                 agent.held_asks = mine.iter().map(|(.., id)| id.clone()).collect();
                 continue;
             }
-            let Some((asked, since, subject, lead)) = mine.first() else {
+            let Some((_, since, subject, lead)) = mine.first() else {
                 continue;
             };
-            let (asked, since, subject, lead, more) = (
-                asked.clone(),
-                *since,
-                subject.clone(),
-                lead.clone(),
-                mine.len() - 1,
-            );
+            let (since, subject, lead, more) =
+                (*since, subject.clone(), lead.clone(), mine.len() - 1);
             // The question holds the row as a native one does; it carries
             // no words, only its subject.
             let turn = hide_session::turns::UserTurnFact {
@@ -1165,7 +1141,6 @@ impl Runtime {
             self.plans.laid.insert(
                 agent.pane_id.clone(),
                 Laid {
-                    asked,
                     turn: turn.clone(),
                     subject: subject.clone(),
                     demand: std::mem::replace(&mut agent.demand, "question".to_owned()),
@@ -1182,8 +1157,10 @@ impl Runtime {
     }
 
     /// The core's questions, oldest first, each with the session it is asked
-    /// for and when: a plan waiting for review and the open decision of a
-    /// mission its Conductor's session answers.
+    /// for and when: a plan waiting for review, an input Hide could not
+    /// confirm and the questions a session put to the operator that still
+    /// wait. A mission's decision and raises are never among them: they are
+    /// the mission's own 내 차례 row (`mission_asks`), not its Conductor's.
     fn core_asks(&self) -> Vec<CoreAsk> {
         let reviews = self
             .plans
@@ -1198,47 +1175,6 @@ impl Runtime {
                     ask_id::plan_review(plan),
                 )
             });
-        let decisions = self.missions.book.missions.iter().filter_map(|mission| {
-            let line = mission.decision.as_ref()?;
-            let session = mission.conductor.session.as_ref()?;
-            if !mission.status.open() {
-                return None;
-            }
-            // Answered from the map, it leaves the row at once, while the
-            // answer is still on its way to the Conductor (B3).
-            if mission.answer.as_ref().is_some_and(|answer| {
-                mission
-                    .question
-                    .as_ref()
-                    .is_none_or(|question| question.key == answer.key)
-            }) {
-                return None;
-            }
-            // A decision from before questions carried their time is dated
-            // by its mission, a stamp no later edit moves.
-            let since = mission
-                .question
-                .as_ref()
-                .map_or(mission.created_at_unix_ms, |question| {
-                    question.asked_at_unix_ms
-                });
-            Some((
-                Asked::Session(session.clone()),
-                since,
-                AskSubject::MissionDecision {
-                    line: line.clone(),
-                    // The open ones: a closed View stays on the card (D-20) but not in the eye's count.
-                    views: u32::try_from(
-                        self.decision_views(mission)
-                            .iter()
-                            .filter(|view| !view.closed)
-                            .count(),
-                    )
-                    .unwrap_or(u32::MAX),
-                },
-                ask_id::decision(mission),
-            ))
-        });
         let inputs = self
             .plans
             .input_asks
@@ -1251,14 +1187,8 @@ impl Runtime {
                     ask_id::input(id),
                 )
             });
-        let attentions = self.mission_attention_asks();
         let open = self.open_asks();
-        let mut asks: Vec<_> = reviews
-            .chain(decisions)
-            .chain(inputs)
-            .chain(attentions)
-            .chain(open)
-            .collect();
+        let mut asks: Vec<_> = reviews.chain(inputs).chain(open).collect();
         asks.sort_by_key(|(_, since, ..)| *since);
         asks
     }
@@ -1296,97 +1226,6 @@ impl Runtime {
                 })
             })
             .collect()
-    }
-
-    /// The mission nodes that wait on the operator, a raise only they settle
-    /// (`AttentionReason::operator_first`; PRD mission-node-simple D-05,
-    /// B14), each laid on the Conductor's row while it holds the mission,
-    /// else on the node worker's row while one runs or sleeps.
-    fn mission_attention_asks(&self) -> Vec<CoreAsk> {
-        let ledger = self.delivery_state().ok();
-        let mut out = Vec::new();
-        for mission in &self.missions.book.missions {
-            if !mission.status.asks() {
-                continue;
-            }
-            for node in mission.nodes() {
-                let Some(attention) = &node.state.attention else {
-                    continue;
-                };
-                // Only a raise the operator settles is laid on a row: a raise
-                // of the Conductor's is never the operator's per node, and the
-                // safety net is the mission's own item.
-                if !attention.reason.operator_first() {
-                    continue;
-                }
-                let since = attention.since_unix_ms;
-                let subject = AskSubject::MissionAttention {
-                    node: node.plan.title.clone(),
-                    reason: attention.reason,
-                    unmet: if attention.reason == crate::missions::AttentionReason::CloseRefused {
-                        u32::try_from(self.unmet_done_nodes(mission).len()).unwrap_or(u32::MAX)
-                    } else {
-                        0
-                    },
-                };
-                if let Some(asked) = self.mission_attention_row(ledger.as_deref(), mission, node) {
-                    out.push((
-                        asked,
-                        since,
-                        subject,
-                        ask_id::attention(mission, node, attention),
-                    ));
-                }
-            }
-        }
-        out
-    }
-
-    /// The Needs You row a node's attention is laid on (PRD
-    /// mission-node-simple B5): the Conductor's while it is there, else the
-    /// node's worker's while its registration stands. None when neither
-    /// stands, and the operator is told by notice instead
-    /// (`claim_mission_notices`).
-    fn mission_attention_row(
-        &self,
-        ledger: Option<&crate::delivery::ledger::Ledger>,
-        mission: &crate::missions::Mission,
-        node: Node<'_>,
-    ) -> Option<Asked> {
-        let conductor = self
-            .conductor_present(&mission.conductor.actor)
-            .then(|| mission.conductor.session.clone())
-            .flatten()
-            .map(Asked::Session);
-        conductor.or_else(|| {
-            let agent = node.agent_id.as_deref()?;
-            let record = ledger?
-                .agents
-                .iter()
-                .find(|record| record.id == agent && !record.ended)?;
-            Some(Asked::Pane(record.actor.pane_id.clone()))
-        })
-    }
-
-    /// Whether a node's attention is on a Needs You row shown now: laid on
-    /// the Conductor's or the worker's row, first or counted behind its
-    /// first question. A row that works, or holds its own question, carries
-    /// none, and a registration with no row shown carries none, so the
-    /// mission is its own Needs You item then (PRD mission-node-simple B14).
-    pub(super) fn mission_attention_has_row(
-        &self,
-        ledger: Option<&crate::delivery::ledger::Ledger>,
-        mission: &crate::missions::Mission,
-        node: Node<'_>,
-    ) -> bool {
-        self.mission_attention_row(ledger, mission, node)
-            .is_some_and(|asked| self.plans.laid.values().any(|laid| laid.asked == asked))
-    }
-
-    /// The rows that carry a core question now, which decide where a
-    /// mission's attention shows: an input of the mission views.
-    pub(super) fn laid_panes(&self) -> Vec<String> {
-        self.plans.laid.keys().cloned().collect()
     }
 
     /// `plan` as the screen draws it from `pane`, each handed step's child

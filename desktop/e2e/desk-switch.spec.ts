@@ -29,16 +29,16 @@ test("the View menu keeps Conversation ⇄ terminal and its chord while Settings
     app = launched.app;
     const page = launched.page;
     await enterWorkspace(page, "fixture");
-    await expect(page.locator("[data-desk-sidebar-row]")).toHaveCount(0);
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
     const command = { accelerator: process.platform === "darwin" ? "Command+J" : "Control+Shift+J" };
     expect(await deskItem(app)).toEqual(command);
 
     await switchDesk(page, true);
-    await expect(page.locator("[data-desk-sidebar-row]")).toBeVisible();
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toBeVisible();
     await expect.poll(() => deskItem(app!)).toEqual(command);
 
     await switchDesk(page, false);
-    await expect(page.locator("[data-desk-sidebar-row]")).toHaveCount(0);
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
     await expect.poll(() => deskItem(app!)).toEqual(command);
   } finally {
     await app?.close().catch(() => undefined);

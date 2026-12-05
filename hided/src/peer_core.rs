@@ -171,6 +171,10 @@ pub trait Cores: Send + Sync + 'static {
     /// This machine's store of skills and MCP servers as the JSON that
     /// crosses, for machine `key` to take in, on the same terms.
     fn store(&self, key: &str) -> Result<Vec<u8>, String>;
+    /// This machine's usage days from the first day `ask` names, for
+    /// machine `key` to count beside its own: the core hands them only to a
+    /// machine that holds an active grant to open this one.
+    fn usage(&self, key: &str, ask: Value) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -207,6 +211,10 @@ impl Cores for CoreHandle {
 
     fn store(&self, key: &str) -> Result<Vec<u8>, String> {
         self.core_store(key, STORE_READ_WITHIN)
+    }
+
+    fn usage(&self, key: &str, ask: Value) -> Result<Value, String> {
+        self.core_usage(key, ask)
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -727,6 +735,13 @@ impl PeerCore {
         if mine {
             standing.tell(&standing.names);
         }
+        let hex = key.to_hex();
+        let mut notice_states = (!mine && self.reads_state(&hex)).then(|| {
+            let mut states = self.desktop.peer_notices().subscribe();
+            states.mark_changed();
+            states
+        });
+        let mut told_notices = None;
         let ended = 'stream: loop {
             tokio::select! {
                 () = self.shutdown.ended() => break None,
@@ -753,10 +768,25 @@ impl PeerCore {
                         }
                     }
                 }
+                () = async {
+                    match notice_states.as_mut() {
+                        Some(states) => { let _ = states.changed().await; }
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let state = bounded_notice_state(self.notice_tags(&hex));
+                    if told_notices.as_ref() != Some(&state) {
+                        let message = CoreMessage::NoticeState { state: state.clone() };
+                        if let Err(error) = write_message(&mut send, &message).await {
+                            break 'stream Some(error.to_string());
+                        }
+                        told_notices = Some(state);
+                    }
+                }
                 message = reader.next() => match message {
                     Ok(Some(body)) => match CoreMessage::parse(&body) {
                         Ok(Some(message)) => {
-                            let Some(answer) = self.take(key, message, &out).await else {
+                            let Some(answer) = self.take(key, message, &out, mine).await else {
                                 continue;
                             };
                             if let Err(error) = write_message(&mut send, &answer).await {
@@ -770,7 +800,18 @@ impl PeerCore {
                     Ok(None) => break None,
                     Err(error) => break Some(error.to_string()),
                 },
-                Some(message) = outbound.recv() => {
+                Some(mut message) = outbound.recv() => {
+                    if let CoreMessage::Notice { id, notice, notice_state } = &mut message
+                        && notice_states.is_some()
+                    {
+                        let tags = self.notice_tags(&hex);
+                        if !self.desktop.awaits_notice(&hex, *id) || !tags.contains(&notice.tag()) {
+                            continue;
+                        }
+                        let state = bounded_notice_state(tags);
+                        told_notices = Some(state.clone());
+                        *notice_state = Some(state);
+                    }
                     if let Err(error) = write_message(&mut send, &message).await {
                         break Some(error.to_string());
                     }
@@ -779,6 +820,15 @@ impl PeerCore {
         };
         self.closed(&key, id);
         record("peer_core.closed", &key, json!({"reason": ended}));
+    }
+
+    fn notice_tags(&self, peer: &str) -> Vec<String> {
+        self.desktop
+            .peer_notices()
+            .borrow()
+            .get(peer)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Forgets stream `id` of `key`. With its last stream gone, the
@@ -800,6 +850,9 @@ impl PeerCore {
                 open.remove(key);
             }
             self.want_names(&open);
+            if !opened {
+                self.desktop.stop_peer_state(&key.to_hex());
+            }
             // A machine this one opens no longer tells nothing of its work.
             let tells_no_more = !opened && {
                 let mut heard = lock(&self.heard);
@@ -886,6 +939,7 @@ impl PeerCore {
         key: PeerKey,
         message: CoreMessage,
         out: &mpsc::Sender<CoreMessage>,
+        mine: bool,
     ) -> Option<CoreMessage> {
         let hex = key.to_hex();
         match message {
@@ -1001,6 +1055,8 @@ impl PeerCore {
                         let (from, asked) = match (ask, from) {
                             // No agent asks it, and it takes no command.
                             (Ask::Settings, _) => return core.settings(&hex),
+                            // No agent asks it; its command names a day.
+                            (Ask::Usage, _) => return core.usage(&hex, command),
                             // Answered on a stream of its own, above.
                             (Ask::Store, _) => return Err("invalid_request".to_owned()),
                             // An agent's command names who asks it.
@@ -1106,16 +1162,36 @@ impl PeerCore {
                 None
             }
             // A notice of its work, from a machine this one may open.
-            CoreMessage::Notice { id, notice } => Some(CoreMessage::NoticeAnswer {
+            CoreMessage::Notice {
                 id,
-                taken: self.has(&key, true) && self.desktop.show(&hex, &notice),
-            }),
+                notice,
+                notice_state,
+            } => {
+                let allowed = self.has(&key, true);
+                if allowed
+                    && mine
+                    && self.reads_state(&hex)
+                    && let Some(state) = notice_state
+                {
+                    self.desktop.sync_peer_notices(&hex, &state);
+                }
+                Some(CoreMessage::NoticeAnswer {
+                    id,
+                    taken: allowed && self.desktop.show(&hex, &notice),
+                })
+            }
+            CoreMessage::NoticeState { state } => {
+                if mine && self.has(&key, true) && self.reads_state(&hex) {
+                    self.desktop.sync_peer_notices(&hex, &state);
+                }
+                None
+            }
             CoreMessage::NoticeAnswer { id, taken } => {
                 self.desktop.answered(&hex, id, taken);
                 None
             }
             CoreMessage::NoticeClear { tags } => {
-                if self.has(&key, true) {
+                if self.has(&key, true) && !self.reads_state(&hex) {
                     self.desktop.withdraw(&hex, &tags);
                 }
                 None
@@ -1389,12 +1465,40 @@ async fn hand_store(
     Ok(())
 }
 
+fn bounded_notice_state(tags: Vec<String>) -> hide_peer::protocol::core::NoticeState {
+    // Leave room for the notice itself and the outer message.
+    crate::notifier::notice_state(tags, hide_peer::protocol::core::MAX_NOTICE_STATE_BYTES)
+}
+
 impl Computers for PeerCore {
     fn tell(&self, key: &str, message: CoreMessage) -> bool {
         PeerKey::from_hex(key)
             .ok()
-            .and_then(|key| self.out(&key))
+            .and_then(|key| {
+                if !matches!(message, CoreMessage::Notice { .. }) {
+                    return self.out(&key);
+                }
+                lock(&self.open)
+                    .get(&key)?
+                    .iter()
+                    .find(|stream| !stream.mine)
+                    .map(|stream| stream.out.clone())
+            })
             .is_some_and(|out| out.try_send(message).is_ok())
+    }
+
+    fn reads_state(&self, key: &str) -> bool {
+        PeerKey::from_hex(key)
+            .ok()
+            .and_then(|key| self.host.peers().and_then(|peers| peers.link(&key)))
+            .is_some_and(|link| link.agreed().has(hide_peer::protocol::hello::NOTICE_STATE))
+    }
+
+    fn reads_lines(&self, key: &str) -> bool {
+        PeerKey::from_hex(key)
+            .ok()
+            .and_then(|key| self.host.peers().and_then(|peers| peers.link(&key)))
+            .is_some_and(|link| link.agreed().has(hide_peer::protocol::hello::NOTICE_LINES))
     }
 }
 
@@ -1443,6 +1547,11 @@ impl CoreLink for PeerCore {
             Answered::Store(bytes) => Ok(bytes),
             Answered::Value(_) => Err("invalid_response".to_owned()),
         }
+    }
+
+    fn usage(&self, key: &str, ask: Value, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Usage, ask, within)?.value()
     }
 
     fn outbox_moved(&self) {
@@ -1609,6 +1718,13 @@ mod tests {
         fn store(&self, key: &str) -> Result<Vec<u8>, String> {
             lock(&self.stores_asked).push(key.to_owned());
             lock(&self.stores).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn usage(&self, key: &str, ask: Value) -> Result<Value, String> {
+            lock(&self.settings_asked).push(key.to_owned());
+            self.moved();
+            let _ = ask;
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
 
         fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -1861,7 +1977,6 @@ mod tests {
         // Someone is at the Mac, whose window shows notifications.
         let mac_desktop = Arc::new(DesktopNotices::new());
         mac_desktop.set(1, true);
-        mac_desktop.set_waiting(1, true);
         mac_desktop.activity(1, true);
         let mut windows = mac_desktop.subscribe();
         let pair = Pair::with(Duration::from_secs(30), mac_desktop).await;
@@ -1872,7 +1987,6 @@ mod tests {
         // whose agent asks.
         let at = Instant::now();
         pair.pc_list.send_replace(list("working", "none"));
-        pair.pc_desktop.observe(&list("working", "none"), at);
         pair.pc_list.send_replace(list("needs_you", "question"));
         pair.mac_core
             .until("the PC's Needs You on the Mac", |core| {
@@ -1885,30 +1999,100 @@ mod tests {
         assert_eq!(from, pair.pc_key);
         assert_eq!(work.unwrap()["rows"][0]["title"], "Fix login");
 
-        assert_eq!(
-            pair.pc_desktop.observe(&list("needs_you", "question"), at),
-            [],
-            "the Mac is the place, not the phones"
+        // The PC's notifier rings the line: the Mac is its place.
+        let asking = list("needs_you", "question");
+        let agent = asking.agents().next().unwrap();
+        let key = hide_core::agent_state::phone::AgentKey {
+            device_id: agent.device_id.clone(),
+            pane_id: agent.pane_id.clone(),
+        };
+        let notice = hide_core::agent_state::push::agent_notice(&key, agent);
+        let own_tag = notice.key.tag();
+        DesktopNotices::publish_peers(
+            &pair.pc_desktop.peer_notices(),
+            &[(
+                crate::notifier::Recipient::Peer(pair.mac_key.clone()),
+                vec![own_tag],
+            )]
+            .into_iter()
+            .collect(),
         );
-        let frame: Value = serde_json::from_str(
-            &within("the notice on the Mac", windows.recv())
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        assert_eq!(
+            pair.pc_desktop
+                .ring(&crate::notifier::ringing(&notice, &notice), at),
+            crate::desktop_notices::Placed::Computer {
+                key: pair.mac_key.clone(),
+                tag: notice.key.tag(),
+                reads_state: true,
+            },
+        );
+        let frame = within("the notice on the Mac", async {
+            loop {
+                let frame: Value = serde_json::from_str(&windows.recv().await.unwrap()).unwrap();
+                if !frame["payload"]["notices"].as_array().unwrap().is_empty() {
+                    break frame;
+                }
+            }
+        })
+        .await;
         let tag = format!("peer:{}|node|w1:p1", pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["tag"], tag);
         assert_eq!(frame["payload"]["notices"][0]["peer"], pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["place"], "shop-api");
 
-        pair.pc_desktop.observe(&list("seen", "none"), at);
-        let frame: Value = serde_json::from_str(
-            &within("the close on the Mac", windows.recv())
-                .await
-                .unwrap(),
+        let peers = pair.mac.host.peers().unwrap();
+        let pc = pair.pc.host.peers().unwrap().key();
+        let old_link = peers.link(&pc).unwrap();
+        old_link.close(hide_peer::protocol::close::CloseCode::Shutdown);
+        within("the Mac loses the PC's core stream", async {
+            while pair.mac_service.has(&pc, true)
+                || pair.pc_service.has(&peers.key(), false)
+                || lock(&pair.mac_service.opening).contains(&pc)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        while windows.try_recv().is_ok() {}
+        let remaining = "node|w1:p2";
+        pair.pc_desktop
+            .withdraw_notices(std::slice::from_ref(&notice.key));
+        DesktopNotices::publish_peers(
+            &pair.pc_desktop.peer_notices(),
+            &[(
+                crate::notifier::Recipient::Peer(pair.mac_key.clone()),
+                vec![remaining.to_owned()],
+            )]
+            .into_iter()
+            .collect(),
+        );
+        assert!(
+            windows.try_recv().is_err(),
+            "nothing sent to an offline receiver"
+        );
+        within("the Mac reconnects", peers.dial(&pair.pc.addr()))
+            .await
+            .unwrap();
+        within(
+            "the current standing set on the Mac after reconnect",
+            async {
+                loop {
+                    let frame: Value =
+                        serde_json::from_str(&windows.recv().await.unwrap()).unwrap();
+                    let state = &frame["payload"]["peer_notice_state"];
+                    if state.is_object() {
+                        assert_eq!(state["peer"], pair.pc_key);
+                        assert_eq!(
+                            state["kept"],
+                            json!([format!("peer:{}|{remaining}", pair.pc_key)])
+                        );
+                        assert_eq!(frame["payload"]["clear"], json!([]));
+                        break;
+                    }
+                }
+            },
         )
-        .unwrap();
-        assert_eq!(frame["payload"]["clear"], json!([tag]));
+        .await;
 
         // The PC may not open the Mac: its seat is not kept there, and
         // the Mac's work is not kept on the PC. Each is followed on the
@@ -2250,12 +2434,16 @@ mod tests {
         within("the Mac's seat on the PC", pair.pc_desktop.judge_wanted()).await;
 
         assert_eq!(pair.pc_desktop.phone_paired("Pixel"), 1);
-        let frame: Value = serde_json::from_str(
-            &within("the new phone on the Mac", mac_windows.recv())
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let frame = within("the new phone on the Mac", async {
+            loop {
+                let frame: Value =
+                    serde_json::from_str(&mac_windows.recv().await.unwrap()).unwrap();
+                if frame["payload"]["phones"].is_array() {
+                    break frame;
+                }
+            }
+        })
+        .await;
         assert_eq!(
             frame["payload"]["phones"],
             json!([{
@@ -2390,10 +2578,15 @@ mod tests {
         // more.
         let (first, answers) = mpsc::channel(OUTBOUND);
         for n in 0..at_once {
-            assert_eq!(pair.pc_service.take(mac, call(n), &first).await, None);
+            assert_eq!(
+                pair.pc_service.take(mac, call(n), &first, false).await,
+                None
+            );
         }
         assert_eq!(
-            pair.pc_service.take(mac, call(at_once), &first).await,
+            pair.pc_service
+                .take(mac, call(at_once), &first, false)
+                .await,
             refused(at_once)
         );
         pair.pc_core
@@ -2408,7 +2601,10 @@ mod tests {
         for stream in 1..=3 {
             let (again, _answers) = mpsc::channel(OUTBOUND);
             let n = at_once + stream;
-            assert_eq!(pair.pc_service.take(mac, call(n), &again).await, refused(n));
+            assert_eq!(
+                pair.pc_service.take(mac, call(n), &again, false).await,
+                refused(n)
+            );
         }
         assert_eq!(lock(&pair.pc_core.asked).len(), CALLS_AT_ONCE);
         let room = Arc::clone(&lock(&pair.pc_service.rooms)[&mac]);
@@ -2426,7 +2622,10 @@ mod tests {
         drop(free);
         lock(&pair.pc_core.calls).push_back(Ok(json!({"agents": []})));
         let (last, mut answers) = mpsc::channel(OUTBOUND);
-        assert_eq!(pair.pc_service.take(mac, call(99), &last).await, None);
+        assert_eq!(
+            pair.pc_service.take(mac, call(99), &last, false).await,
+            None
+        );
         assert_eq!(
             within("the answer to the call taken", answers.recv()).await,
             Some(CoreMessage::CallAnswer {
@@ -2607,7 +2806,10 @@ mod tests {
                 ask,
                 command,
             };
-            assert_eq!(pair.pc_service.take(mac, unnamed, &stream).await, None);
+            assert_eq!(
+                pair.pc_service.take(mac, unnamed, &stream, false).await,
+                None
+            );
             assert_eq!(
                 within("the refusal", answers.recv()).await,
                 Some(CoreMessage::CallAnswer {

@@ -1,8 +1,8 @@
 //! Lifecycle, completion, read and ownership axes, including lineage.
-use super::agent_turn::reports_nothing;
 pub(crate) use super::agent_turn::{
     TurnProjection, agent_activity, agent_blocked, agent_demand, background_left, native_user_turn,
 };
+use super::agent_turn::{background_pending, reports_nothing};
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
 use crate::labels::analysis::LabelEnd;
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};
@@ -83,9 +83,10 @@ pub enum Ownership {
     /// the agent's own demand, which every row carries.
     HideAi {
         operator_turn: bool,
-        /// A View the agent opened calls the operator, as on their own row
-        /// (`TaskHome::calls_on_look`, PRD automations B15).
-        look_calls: bool,
+        /// A View the agent opened is the work's result, the operator's to
+        /// read once the work stopped, as on their own row
+        /// (`TaskHome::reads_on_look`, PRD automations B15).
+        look_reads: bool,
     },
     /// Work an external tool started and keeps (PRD hide-external-control
     /// D-09): a root whose `tool` mark says its connection stands at Act.
@@ -440,7 +441,7 @@ fn quiet(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
 /// as finished: a finished turn is not hidden by tasks it left behind
 /// (status-marks D-16, B27, B28).
 fn background_wait(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
-    quiet(agent, laid_aside) && background_left(agent) > 0 && !turn_read_finished(agent)
+    quiet(agent, laid_aside) && background_pending(&agent.hook, agent.row_facts.as_ref())
 }
 
 /// A quiet row whose session still runs subagents inside itself, by its
@@ -482,20 +483,21 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     if !agent.children_moving && !subagents {
         return;
     }
-    agent.wait = if agent.own_unread && agent.completed && turn_read_finished(agent) {
-        agent.own_wait
-    } else if agent.children_moving {
-        Some(AgentWait::Children)
-    } else {
-        Some(AgentWait::Subagents)
-    };
+    agent.wait =
+        if agent.own_unread && agent.completed && turn_read_finished(agent.row_facts.as_ref()) {
+            agent.own_wait
+        } else if agent.children_moving {
+            Some(AgentWait::Children)
+        } else {
+            Some(AgentWait::Subagents)
+        };
 }
 
 /// Whether the label read the turn's end as finished, before any wait is
 /// laid: the same reading `stop_verdict` makes once the row is known to wait
 /// on nothing.
-fn turn_read_finished(agent: &SidebarAgentSnapshot) -> bool {
-    agent.row_facts.as_ref().and_then(verdict_of) == Some(StopVerdict::Finished)
+pub(super) fn turn_read_finished(facts: Option<&crate::request_view::RowFacts>) -> bool {
+    facts.and_then(verdict_of) == Some(StopVerdict::Finished)
 }
 
 /// Whether the row moves its own work on: running with nothing asked of
@@ -560,7 +562,7 @@ fn own_wait(agent: &SidebarAgentSnapshot, answering: bool, laid_aside: bool) -> 
 /// lineage pass, with no Hide AI needed beyond the finished reading the
 /// waits already take; read by `record_covers_turn`.
 fn rests_on_work(agent: &SidebarAgentSnapshot, answering: bool, children: bool) -> bool {
-    let finished = agent.completed && turn_read_finished(agent);
+    let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
     own_wait(agent, answering, true).is_some()
         || (!finished && quiet(agent, true) && (children || agent.subagents > 0))
 }
@@ -763,14 +765,16 @@ pub(crate) fn axes_of(agent: &SidebarAgentSnapshot) -> (AgentDemand, AgentActivi
 
 /// Reads a row's ownership back off its published fields.
 pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
-    if agent.delegated {
+    // A mission worker whose own step or block its mission carries is
+    // delegated to the mission: its demand stands on the mission's row.
+    if agent.delegated || agent.mission_carried {
         Ownership::Delegated
     } else if let Some(home) = agent.hide_ai.as_ref().filter(|mark| mark.home.is_some()) {
         Ownership::HideAi {
             operator_turn: home.turn.is_some(),
             // A once automation's run calls by its end instead
             // (mission-104 O-4).
-            look_calls: home.home.is_some_and(|home| home.calls_on_look()) && !home.once,
+            look_reads: home.home.is_some_and(|home| home.reads_on_look()) && !home.once,
         }
     } else if tool_keeps(agent) {
         Ownership::Tool
@@ -805,12 +809,20 @@ pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
 /// 태스크 list, the checkout counts, the phone): a row Hide AI's home or an
 /// external tool keeps is listed only while it is in Needs You, the one
 /// place its owner calls the operator out (PRD hide-ai-work-home D-13, PRD
-/// hide-external-control B26, B29). The group is the row's as derived, a
-/// raise and a person's turn included, so the lists agree with the raised
-/// Needs You and the phone, which read the same group. This is the one
-/// decision, so no list filters on its own; `unlisted` publishes it.
+/// hide-external-control B26, B29), and a home's row whose View is its
+/// result ([`Ownership::HideAi`]'s `look_reads`, a repeating automation's
+/// run) also while that View waits to be read, in Working or Unread as its
+/// group says (operator decision 2026-12-03). The group is the row's as
+/// derived, a raise and a person's turn included, so the lists agree with
+/// the raised Needs You and the phone, which read the same group. This is
+/// the one decision, so no list filters on its own; `unlisted` publishes it.
 pub fn listed_for_operator(agent: &SidebarAgentSnapshot) -> bool {
-    !kept_elsewhere(agent) || agent.group == AgentGroup::NeedsYou.name()
+    match ownership_of(agent) {
+        Ownership::HideAi {
+            look_reads: true, ..
+        } if look_unread(agent) => true,
+        _ => !kept_elsewhere(agent) || agent.group == AgentGroup::NeedsYou.name(),
+    }
 }
 
 /// The demand axis of a projected row, for callers outside this module.
@@ -970,11 +982,12 @@ fn views_opened(agent: &SidebarAgentSnapshot) -> Option<u64> {
         .max()
 }
 
-/// Whether the row's Views to look at call the operator: one is unseen and
+/// Whether the row's Views to look at wait to be read: one is unseen and
 /// the operator has not read the row since, neither the agent's turn nor the
-/// View's open. Read, the row stands where its own axes put it and keeps the
-/// View's chip (operator decision 2026-11-23).
-pub(crate) fn look_calls(agent: &SidebarAgentSnapshot) -> bool {
+/// View's open. Such a row is something to read, never Needs You (operator
+/// decision 2026-12-03). Read, the row stands where its own axes put it and
+/// keeps the View's chip (operator decision 2026-11-23).
+pub(crate) fn look_unread(agent: &SidebarAgentSnapshot) -> bool {
     !agent.unseen_views.is_empty() && (agent.unread || agent.views_unread)
 }
 

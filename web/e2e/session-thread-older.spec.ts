@@ -6,6 +6,7 @@ import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { nativeSessionId, PI_ID, prepareEngineWriter } from "./session-reader-fixture";
 import { enterWorkspace } from "./wire";
+import { openBesideHideBot } from "./hide-bot-room";
 
 // mission-125 older-pages: scrolling up a session's conversation reads older pages by itself all the way to the
 // session's first message, through pages that draw nothing, and coming back down (or `최신으로`) brings the newest
@@ -117,12 +118,8 @@ test("Desk's session panel scrolls up to the session's first message the same wa
     await page.locator("[data-desk-use]").click();
     await expect(page.locator("[data-desk-use]")).toHaveAttribute("data-desk-use", "true");
     await page.locator("[data-settings-close]").click();
-    await page.locator("[data-desk-sidebar-row]").click();
-    const row = page.locator(`[data-agent-open="${pane}"]`);
-    const folded = page.locator('nav[data-sidebar] [data-checkout-toggle][aria-expanded="false"]');
-    await expect(row.or(folded)).toBeVisible();
-    if (!(await row.isVisible())) await folded.click();
-    await row.click();
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await openBesideHideBot(page, pane);
     const box = page.locator(`[data-desk-thread-panel="${pane}"] [data-desk-thread-conversation]`);
     await expect(box.getByText("24번째 최근 질문")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the Pi session file
 

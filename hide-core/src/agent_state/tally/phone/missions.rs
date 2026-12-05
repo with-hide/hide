@@ -39,13 +39,21 @@ pub struct PhoneMissions {
     /// Missions past the caps, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The listed missions that are their own 내 차례 item, no Conductor's or
-    /// worker's row carrying it (a merge due, a safety net, a raise), oldest
+    /// The listed missions that ask the operator anything (`PhoneMission::asks`),
+    /// each its own 내 차례 item, never a Conductor's row as well, oldest
     /// first as the core counts them in Needs You
-    /// (`navigator.agent_scope.mission_asks`): the phone's 내 차례 draws and
-    /// counts them as the desktop's does, so the two show one number.
+    /// (`navigator.agent_scope.mission_asks`): the phone draws and counts
+    /// them in the group `own_groups.mission_asks` names, as the desktop
+    /// does, so the two show one number.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<String>,
+    /// The core's asks of missions past the caps, which `asks` cannot name:
+    /// with it the phone knows 내 차례's whole count and that a mission's
+    /// notice missing from `asks` may still stand (mission-126). Always
+    /// sent, so a phone tells a computer that says none from an older one.
+    pub asks_omitted: usize,
+    /// The group each own line stands in, the scope's one table.
+    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
 }
 
 impl PhoneMissions {
@@ -88,6 +96,11 @@ pub struct PhoneMission {
     /// The mission's one card for the raises its Conductor has not settled
     /// (`MissionView::safety_net`), which the shared 내 차례 rule reads.
     pub safety_net: Option<PhoneSafetyNet>,
+    /// Everything the mission asks of the operator now, the first asked
+    /// first (`MissionView::asks`): its 내 차례 row leads with the first and
+    /// counts the rest. Empty while it asks nothing, and sent even then: a
+    /// core before it sends none, which the phone reads by its older rule.
+    pub asks: Vec<PhoneAsk>,
     /// The lines the Conductor skipped on its own (`MissionView::skipped_alone`):
     /// the detail's `Conductor가 정한 것`. Left out with the steps of a
     /// finished mission that has no room for them.
@@ -106,13 +119,21 @@ pub struct PhoneMission {
     pub stale: bool,
 }
 
-/// How many letters wait for the Conductor, what the operator does about
-/// them and since when (`delivery::held::HeldLetters`).
+/// How many letters, and how many of Hide's notices, wait for the
+/// Conductor, what the operator does about them and since when
+/// (`delivery::held::HeldLetters`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneHeldLetters {
     pub count: u32,
+    /// Absent from a core before held notices were counted, read as none.
+    #[serde(default, skip_serializing_if = "no_notices")]
+    pub notices: u32,
     pub reason: String,
     pub since_unix_ms: u64,
+}
+
+fn no_notices(count: &u32) -> bool {
+    *count == 0
 }
 
 /// The safety net as its card draws it (`SafetyNetView`).
@@ -121,6 +142,11 @@ pub struct PhoneSafetyNet {
     pub conductor_present: bool,
     pub since_unix_ms: u64,
     pub nodes: Vec<PhoneHeldNode>,
+    /// Why the Conductor has not got Hide's notice about a held node, when
+    /// the operator lifts it (`SafetyNetView::notice_held`); absent
+    /// otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_held: Option<String>,
 }
 
 /// One node the safety net holds (`HeldNodeView`).
@@ -184,8 +210,6 @@ pub struct PhoneAttention {
     pub reference: Option<crate::code_host::ChangeRequestRef>,
     pub to: String,
     pub since_unix_ms: u64,
-    pub on_row: bool,
-    pub item: bool,
 }
 
 /// Where a node's work is on its way to main (`NodeLanding`), copied variant
@@ -531,8 +555,25 @@ pub struct PhoneDecisionReopen {
     pub refused: bool,
 }
 
+/// One thing a mission asks of the operator (`MissionAskView`), its words cut.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneAsk {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human: Option<PhoneHuman>,
+    pub since_unix_ms: u64,
+}
+
 /// What a person's turn asks and where, as a step's waiting reason says it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PhoneHuman {
     pub kind: String,
     pub place: String,
@@ -561,6 +602,8 @@ struct MissionIn {
     conductor_letters: Option<PhoneHeldLetters>,
     #[serde(default)]
     safety_net: Option<PhoneSafetyNet>,
+    #[serde(default)]
+    asks: Vec<PhoneAsk>,
     #[serde(default)]
     skipped_alone: Vec<PhoneSkip>,
     #[serde(default)]
@@ -1066,20 +1109,25 @@ impl PhoneMissions {
         let mut closed: Vec<PhoneMission> = closed.into_iter().map(project).collect();
         omitted += fit(&mut open, &mut closed, LIST_BUDGET);
         open.append(&mut closed);
-        let asks = rest
+        let every: Vec<&str> = rest
             .pointer("/navigator/agent_scope/mission_asks")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .filter(|id| open.iter().any(|mission| mission.id == *id))
-            .map(str::to_owned)
+            .collect();
+        let asks: Vec<String> = every
+            .iter()
+            .filter(|id| open.iter().any(|mission| mission.id == **id))
+            .map(|id| (*id).to_owned())
             .collect();
         Self {
             items: open,
             failed,
             omitted,
+            asks_omitted: every.len() - asks.len(),
             asks,
+            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
         }
     }
 
@@ -1315,6 +1363,18 @@ fn phone_mission(
                 .collect(),
             ..net
         }),
+        asks: mission
+            .asks
+            .into_iter()
+            .map(|ask| PhoneAsk {
+                line: ask.line.as_deref().map(cut),
+                human: ask.human.map(|human| PhoneHuman {
+                    place: cut(&human.place),
+                    ..human
+                }),
+                ..ask
+            })
+            .collect(),
         skipped_alone: mission
             .skipped_alone
             .into_iter()
@@ -1472,7 +1532,8 @@ mod tests {
 
     /// A mission that is its own 내 차례 item reaches the phone named, in the
     /// core's order, so the phone counts it where the desktop does; one the
-    /// frame does not list is not named.
+    /// frame does not list is not named but counted (`asks_omitted`), so the
+    /// phone neither closes its notice nor counts 내 차례 short.
     #[test]
     fn the_missions_the_core_counts_in_needs_you_reach_the_phone_named() {
         let mut rest = rest(
@@ -1483,18 +1544,45 @@ mod tests {
             json!({}),
         );
         assert!(projected(&rest).asks.is_empty());
-        assert!(
-            !serde_json::to_string(&projected(&rest))
-                .unwrap()
-                .contains("asks")
-        );
+        let none = serde_json::to_value(projected(&rest)).unwrap();
+        assert!(none.get("asks").is_none());
+        assert_eq!(none["asks_omitted"], json!(0), "said even when none");
         rest["navigator"]["agent_scope"] = json!({"mission_asks": ["m2", "gone", "m1"]});
         let missions = projected(&rest);
         assert_eq!(missions.asks, ["m2", "m1"]);
+        assert_eq!(missions.asks_omitted, 1);
         assert_eq!(
             serde_json::to_value(&missions).unwrap()["asks"],
             json!(["m2", "m1"])
         );
+    }
+
+    /// Mission-126 A1: what a mission asks of the operator reaches the phone
+    /// as the core ordered it, its words cut, so the phone's row leads with
+    /// the same first ask; a mission that asks nothing sends an empty list.
+    #[test]
+    fn a_missions_asks_reach_the_phone_in_the_cores_order_with_their_words_cut() {
+        let long = "x".repeat(400);
+        let mut asking = mission("m1", 10, "running", vec![node("a", json!({}))]);
+        asking["asks"] = json!([
+            {"kind": "worker_blocked", "node": "a", "cause": "child_blocked", "line": long, "since_unix_ms": 1},
+            {"kind": "human_turn", "node": "a", "human": {"kind": "auth", "place": long}, "since_unix_ms": 2},
+            {"kind": "safety_net", "since_unix_ms": 3},
+        ]);
+        let quiet = mission("m2", 11, "running", vec![node("a", json!({}))]);
+        let missions = projected(&rest(vec![asking, quiet], json!({})));
+        let asks = &missions.find("m1").unwrap().asks;
+        assert_eq!(
+            asks.iter().map(|ask| ask.kind.as_str()).collect::<Vec<_>>(),
+            ["worker_blocked", "human_turn", "safety_net"]
+        );
+        assert_eq!(asks[0].line.as_deref(), Some(cut(&long).as_str()));
+        assert_eq!(asks[1].human.as_ref().unwrap().place, cut(&long));
+        assert!(cut(&long).chars().count() < long.chars().count());
+        let wire = serde_json::to_value(&missions).unwrap();
+        let items = wire["items"].as_array().unwrap();
+        let quiet = items.iter().find(|item| item["id"] == "m2").unwrap();
+        assert_eq!(quiet["asks"], json!([]));
     }
 
     #[test]
@@ -1557,6 +1645,68 @@ mod tests {
             missions.items[0].nodes[0].worker_agent.as_deref(),
             Some("codex")
         );
+    }
+
+    /// B2 review, finding 4: the Conductor's held notices and the safety
+    /// net's reason that it was not told reach the phone, and a core before
+    /// them reads as none.
+    #[test]
+    fn held_notices_and_the_untold_net_reach_the_phone_and_an_older_core_reads_as_none() {
+        let net = |extra: Value| {
+            let mut net = json!({"conductor_present": true, "since_unix_ms": 5, "nodes": [
+                {"key": "a", "title": "A", "reason": "warning_stopped", "pr": null, "since_unix_ms": 5}]});
+            for (name, field) in extra.as_object().unwrap() {
+                net[name] = field.clone();
+            }
+            net
+        };
+        let with = |letters: Value, net: Value| {
+            let mut one = mission("m1", 10, "running", vec![node("a", json!({}))]);
+            one["conductor_letters"] = letters;
+            one["safety_net"] = net;
+            projected(&rest(vec![one], json!({})))
+        };
+        let only = with(
+            json!({"count": 0, "notices": 1, "reason": "draft", "since_unix_ms": 7}),
+            net(json!({"notice_held": "draft"})),
+        );
+        let mission = &only.items[0];
+        let letters = mission.conductor_letters.as_ref().unwrap();
+        assert_eq!((letters.count, letters.notices), (0, 1));
+        assert_eq!(
+            mission.safety_net.as_ref().unwrap().notice_held.as_deref(),
+            Some("draft")
+        );
+        let sent = serde_json::to_value(&only).unwrap();
+        assert_eq!(sent["items"][0]["conductor_letters"]["notices"], 1);
+        assert_eq!(sent["items"][0]["safety_net"]["notice_held"], "draft");
+
+        let mixed = with(
+            json!({"count": 2, "notices": 1, "reason": "draft", "since_unix_ms": 7}),
+            net(json!({})),
+        );
+        let letters = mixed.items[0].conductor_letters.as_ref().unwrap();
+        assert_eq!((letters.count, letters.notices), (2, 1));
+
+        let older = with(
+            json!({"count": 2, "reason": "draft", "since_unix_ms": 7}),
+            net(json!({})),
+        );
+        assert_eq!(
+            older.items[0].conductor_letters.as_ref().unwrap().notices,
+            0
+        );
+        assert_eq!(
+            older.items[0].safety_net.as_ref().unwrap().notice_held,
+            None
+        );
+        let sent = serde_json::to_value(&older).unwrap();
+        assert!(
+            sent["items"][0]["conductor_letters"]
+                .get("notices")
+                .is_none()
+        );
+        assert!(sent["items"][0]["safety_net"].get("notice_held").is_none());
     }
 
     #[test]

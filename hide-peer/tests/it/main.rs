@@ -57,14 +57,20 @@ impl Machine {
         Self::with_clock(net, name, dir, Clock::system())
     }
 
-    /// A machine that says it is called `shown` in its hello.
-    pub fn calling_itself(net: &Arc<Net>, name: &'static str, shown: &'static str) -> Self {
+    /// A machine that says in its hello it is called `shown` and runs on
+    /// `system`.
+    pub fn calling_itself(
+        net: &Arc<Net>,
+        name: &'static str,
+        shown: &'static str,
+        system: &'static str,
+    ) -> Self {
         Self::started(
             net,
             name,
             Arc::new(tempfile::tempdir().unwrap()),
             Clock::system(),
-            Some(shown),
+            (Some(shown), Some(system)),
         )
     }
 
@@ -75,7 +81,7 @@ impl Machine {
         dir: Arc<tempfile::TempDir>,
         clock: Clock,
     ) -> Self {
-        Self::started(net, name, dir, clock, None)
+        Self::started(net, name, dir, clock, (None, None))
     }
 
     fn started(
@@ -83,7 +89,7 @@ impl Machine {
         name: &'static str,
         dir: Arc<tempfile::TempDir>,
         clock: Clock,
-        shown: Option<&'static str>,
+        (shown, system): (Option<&'static str>, Option<&'static str>),
     ) -> Self {
         let (key, _) = MachineKey::load_or_create(&layout::machine_key(dir.path()), name).unwrap();
         let config = Config {
@@ -92,6 +98,7 @@ impl Machine {
             device: name,
             release: false,
             name: shown,
+            system,
             clock,
             pacing: Default::default(),
             capabilities: hide_peer::protocol::hello::CAPABILITIES,
@@ -169,6 +176,7 @@ pub fn pair(host: &Machine, guest: &Machine) {
                 device: host.name.to_owned(),
                 name: host.name.to_owned(),
                 chosen_name: None,
+                system: None,
                 grant: grant.id,
                 state: KnownState::Active,
                 candidates: Vec::new(),

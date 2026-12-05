@@ -1,25 +1,25 @@
-import { ChevronRightIcon, LaptopIcon, PlusIcon, SmartphoneIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { LaptopIcon, PlusIcon, ServerIcon, SmartphoneIcon, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Actions } from "../actions";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Group, Note, Row } from "../components/settings-rows";
 import { RowButton } from "../components/ui/row-button";
-import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { latestDraft } from "../editor/draft";
-import { Trans } from "react-i18next";
 import { useInterfaceTranslation } from "../i18n/client";
 import { coreMachineName, isCoreMachine, machineName, registeredName, windowDeviceId, windowFirst } from "../screenMachine";
 import { deviceRemovalLines, draftExported, kitRemovalLine, unstoredDeviceDrafts } from "../settings";
 import type { Device } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
-import { AddByLink, AddDevice } from "./AddDevice";
+import { AddDevice } from "./AddDevice";
+import { ComputerLinkDialog } from "./ComputerLink";
+import { DeviceTile } from "../components/device-tile";
 import { DeviceDetails } from "./DeviceDetails";
 import { DeviceRow, type DeviceRowHandlers } from "./DeviceRow";
-import { PeerRows, ShareDialog } from "./PairingRows";
-import { listedDevices, ownWindow, pairedMachines } from "../pairing";
+import { PeerRows } from "./PairingRows";
+import { listedDevices, ownWindow } from "../pairing";
 import { openPractice } from "../practice/channel";
 import { PhoneGroup } from "./PhoneRows";
 import { RenameDevice } from "./RenameDevice";
@@ -27,9 +27,8 @@ import { KitTerms } from "./MachineKit";
 import { coreErrorText } from "../coreError";
 import { useErrorSince } from "../errorSince";
 
-type AddKind = "hide" | "ssh";
-/** What the Add dialog shows: the question computer or phone, then a computer's two ways. */
-type AddStep = "choose" | "computer";
+/** What Add device shows: its three choices (Doop ③), then the SSH server list (⑥) or the two ways two Hides pair (⑤); a phone goes to the QR window (④). */
+type AddStep = "choose" | "ssh" | "hide";
 
 export function DevicesTab({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
@@ -40,13 +39,9 @@ export function DevicesTab({ actions }: { actions: Actions }) {
   const [revoking, setRevoking] = useState<Device | null>(null);
   const [details, setDetails] = useState<Device | null>(null);
   const [renaming, setRenaming] = useState<Device | null>(null);
-  const [sharing, setSharing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
-  // The Add dialog, which closes itself once what it added is listed or connected.
-  const [adding, setAdding] = useState(false);
-  // Which kind of machine the Add dialog adds; it opens on a Hide's link.
-  const [addKind, setAddKind] = useState<AddKind>("hide");
-  const [addStep, setAddStep] = useState<AddStep>("choose");
+  // The Add dialog and the step it shows; each step closes itself once what it added is listed or connected.
+  const [adding, setAdding] = useState<AddStep | null>(null);
   // The QR window, which Add device › 폰 opens: the one way to pair a phone (operator review 2026-11-23).
   const [pairingPhone, setPairingPhone] = useState(false);
   const phonesRef = useRef<HTMLDivElement>(null);
@@ -70,8 +65,7 @@ export function DevicesTab({ actions }: { actions: Actions }) {
   // A paired machine's row is its pairing's; its device has none of its own.
   const listed = listedDevices(rows);
   // Adding a machine is this computer's own window's to do (B52).
-  const ownScreen = useShellStore((s) => ownWindow(s.pairing));
-  const canAdd = ownScreen;
+  const canAdd = useShellStore((s) => ownWindow(s.pairing));
   const registrations = useShellStore((s) => s.rest?.ui_state?.workspace_registrations);
   const editorTabs = useShellStore((s) => s.editor?.tabs);
   const recoveryDrafts = useShellStore((s) => s.recoveryDrafts);
@@ -83,7 +77,7 @@ export function DevicesTab({ actions }: { actions: Actions }) {
     : [];
   const unstored = removing ? unstoredDeviceDrafts(removing.id, editorTabs ?? [], bufferWarnings, released) : [];
   // Settings opened to add a device (the rail's `+`, Add a project's host
-  // list, which adds a computer) or to a phone's settings: done once.
+  // list) or to a phone's settings: done once.
   const request = useUiStore((s) => s.devicesRequest);
   useEffect(() => {
     if (!request || devices === undefined) return;
@@ -92,8 +86,7 @@ export function DevicesTab({ actions }: { actions: Actions }) {
       phonesRef.current?.scrollIntoView({ block: "start" });
       return;
     }
-    setAddStep(request === "add_computer" ? "computer" : "choose");
-    setAdding(true);
+    setAdding("choose");
   }, [request, devices]);
   // hided rechecks the phone checklist while a window shows the tab, this
   // machine's or a paired machine's view, and the pairing code ends with the
@@ -104,13 +97,9 @@ export function DevicesTab({ actions }: { actions: Actions }) {
     actions.observeMobile(true);
     return () => actions.observeMobile(false);
   }, [actions, live]);
-  useEffect(() => {
-    if (adding) return;
-    setAddKind("hide");
-    setAddStep("choose");
-  }, [adding]);
   // A row opened on how its device is connected is folded again when the tab closes, so the next opening reads its machine again.
   useEffect(() => () => useUiStore.getState().closeDevices(), []);
+  const closeAdding = useCallback(() => setAdding(null), []);
   const handlers: DeviceRowHandlers = {
     onAct: () => setActedAt(Date.now()),
     onDetails: setDetails,
@@ -119,7 +108,6 @@ export function DevicesTab({ actions }: { actions: Actions }) {
     onRevoke: setRevoking,
     onRemove: setRemoving,
     onDisconnect: () => setDisconnecting(true),
-    onShare: () => setSharing(true),
   };
   const row = (device: Device) => (
     <DeviceRow
@@ -136,33 +124,27 @@ export function DevicesTab({ actions }: { actions: Actions }) {
       handlers={handlers}
     />
   );
-  // The list stands in two groups (operator review 2026-11-23): this
-  // computer, with its share; then every other machine, the Hides it is
-  // paired with and the devices it reaches over SSH or WSL, with no mark
-  // that tells the two apart. One Add device above them adds either kind.
+  // One group of computers (Doop ①): this computer first, then the Hides it
+  // is paired with and the devices it reaches over SSH or WSL; the phones
+  // after it. One Add device above them adds any kind.
   const ownRows = listed.filter((device) => device.id === own);
   const otherRows = listed.filter((device) => device.id !== own);
-  const peerCount = useShellStore((s) => pairedMachines(s.rest).length);
-  const ownName = machineName(devices, own, t);
-  const empty = otherRows.length === 0 && peerCount === 0;
   return (
     <>
-      <div className="mb-md flex items-start justify-between gap-md">
+      <div className="mb-lg flex items-start justify-between gap-md">
         <p className="min-w-0 break-keep text-body text-muted-foreground" data-devices-intro="true">
-          {t("devices.intro", { machine: ownName })}{" "}
-          <Button variant="text" size="inline" onClick={() => openPractice("connect", true)} data-devices-try="true">
+          {t("devices.intro")}{" "}
+          <Button variant="text" size="inline" className="font-semibold text-foreground" onClick={() => openPractice("connect", true)} data-devices-try="true">
             {t("devices.introTry")} ›
           </Button>
         </p>
         {/* A paired machine's view adds no computer (B52), so its Add device is a phone's: the QR window (D-70, D-76). */}
         <Button
           variant="secondary"
-          size="sm"
           className="shrink-0"
           onClick={() => {
             if (!canAdd) return setPairingPhone(true);
-            setAddStep("choose");
-            setAdding(true);
+            setAdding("choose");
           }}
           data-device-add-open="true"
         >
@@ -170,19 +152,15 @@ export function DevicesTab({ actions }: { actions: Actions }) {
           {t("devices.addTitle")}
         </Button>
       </div>
-      <Group title={t("devices.section.thisComputer")} data-device-section="this">
+      <Group title={t("devices.section.computers")} data-device-section="computers">
         {ownRows.map(row)}
-        {deviceError ? <Row label={<Note tone="error" data-device-error="true" data-core-error={deviceError.kind}>{coreErrorText(deviceError, t)}</Note>} /> : null}
-      </Group>
-      <Group title={t("devices.section.other")} data-device-section="other">
         <PeerRows actions={actions} />
         {otherRows.map(row)}
-        {empty ? <Row label={canAdd ? <FirstDeviceGuide machine={ownName} /> : <Note>{t("devices.empty.none")}</Note>} data-devices-empty="true" /> : null}
+        {deviceError ? <Row label={<Note tone="error" data-device-error="true" data-core-error={deviceError.kind}>{coreErrorText(deviceError, t)}</Note>} /> : null}
       </Group>
       <div ref={phonesRef} className="scroll-mt-md">
-        <PhoneGroup actions={actions} pairing={pairingPhone} onPairingClose={() => setPairingPhone(false)} />
+        <PhoneGroup actions={actions} pairing={pairingPhone} onPair={() => setPairingPhone(true)} onPairingClose={() => setPairingPhone(false)} />
       </div>
-      {sharing && ownScreen ? <ShareDialog actions={actions} onClose={() => setSharing(false)} /> : null}
       {renaming ? (
         <RenameDevice
           id={renaming.id}
@@ -195,53 +173,56 @@ export function DevicesTab({ actions }: { actions: Actions }) {
           onClose={() => setRenaming(null)}
         />
       ) : null}
-      {adding && canAdd ? (
-        <Dialog open onOpenChange={setAdding}>
-          <DialogContent showCloseButton data-add-device-dialog="true">
+      {adding === "choose" && canAdd ? (
+        <Dialog open onOpenChange={(next) => { if (!next) closeAdding(); }}>
+          <DialogContent showCloseButton className="w-(--size-dialog-wide)" data-add-device-dialog="true">
             <DialogHeader>
               <DialogTitle>{t("devices.addTitle")}</DialogTitle>
             </DialogHeader>
             <DialogBody className="space-y-md">
-              {addStep === "choose" ? (
-                // A computer or a phone first (operator review 2026-11-23): a phone goes to the QR window, the one way to pair it.
-                <div className="grid grid-cols-2 gap-sm" data-add-choose="true">
-                  <AddChoice icon={<LaptopIcon aria-hidden="true" />} title={t("devices.addKind.computer")} line={t("devices.addKind.computerLine")} onPick={() => setAddStep("computer")} data-add-choice="computer" />
-                  <AddChoice
-                    icon={<SmartphoneIcon aria-hidden="true" />}
-                    title={t("devices.addKind.phone")}
-                    line={t("devices.addKind.phoneLine")}
-                    onPick={() => {
-                      setAdding(false);
-                      setPairingPhone(true);
-                    }}
-                    data-add-choice="phone"
-                  />
-                </div>
-              ) : null}
-              {/* Which kind of machine is added: one that runs its own Hide, by its link, or one reached over SSH or WSL (PRD device-connect-iroh B2, B7). */}
-              {addStep === "computer" ? <ToggleGroup type="single" value={addKind} onValueChange={(next) => { if (next) setAddKind(next as AddKind); }} aria-label={t("devices.addTitle")} className="w-full" data-add-kind={addKind}>
-                <ToggleGroupItem value="hide" size="sm" className="flex-1" data-add-kind-choice="hide">{t("pairing.add.kindHide")}</ToggleGroupItem>
-                <ToggleGroupItem value="ssh" size="sm" className="flex-1" data-add-kind-choice="ssh">{t("pairing.add.kindSsh")}</ToggleGroupItem>
-              </ToggleGroup> : null}
-              {addStep !== "computer" ? null : addKind === "hide" ? (
-                <AddByLink actions={actions} onStarted={() => setAdding(false)} />
-              ) : (
-                <AddDevice
-                  actions={actions}
-                  devices={rows}
-                  helperRoot={localRoot}
-                  cliDir={localCliDir}
-                  onClose={() => setAdding(false)}
-                  onShowDevice={(id) => {
-                    setAdding(false);
-                    useUiStore.getState().openDevice(id);
+              <p className="text-body text-muted-foreground">{t("devices.addQuestion")}</p>
+              {/* Three choices from the start, the most used first (Doop ③). */}
+              <div className="grid grid-cols-3 gap-sm" data-add-choose="true">
+                <AddChoice
+                  icon={SmartphoneIcon}
+                  title={t("devices.addKind.phone")}
+                  line={t("devices.addKind.phoneLine")}
+                  onPick={() => {
+                    closeAdding();
+                    setPairingPhone(true);
                   }}
+                  data-add-choice="phone"
                 />
-              )}
+                <AddChoice icon={ServerIcon} title={t("devices.addKind.ssh")} line={t("devices.addKind.sshLine")} onPick={() => setAdding("ssh")} data-add-choice="ssh" />
+                <AddChoice icon={LaptopIcon} title={t("devices.addKind.hide")} line={t("devices.addKind.hideLine")} onPick={() => setAdding("hide")} data-add-choice="hide" />
+              </div>
             </DialogBody>
           </DialogContent>
         </Dialog>
       ) : null}
+      {adding === "ssh" && canAdd ? (
+        <Dialog open onOpenChange={(next) => { if (!next) closeAdding(); }}>
+          <DialogContent showCloseButton className="w-(--size-dialog-wide)" data-add-device-dialog="ssh">
+            <DialogHeader>
+              <DialogTitle>{t("devices.addKind.ssh")}</DialogTitle>
+            </DialogHeader>
+            <DialogBody>
+              <AddDevice
+                actions={actions}
+                devices={rows}
+                helperRoot={localRoot}
+                cliDir={localCliDir}
+                onClose={closeAdding}
+                onShowDevice={(id) => {
+                  closeAdding();
+                  useUiStore.getState().openDevice(id);
+                }}
+              />
+            </DialogBody>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+      {adding === "hide" && canAdd ? <ComputerLinkDialog actions={actions} onClose={closeAdding} /> : null}
       {disconnecting ? (
         <AlertDialog open onOpenChange={(next) => { if (!next) setDisconnecting(false); }}>
           <AlertDialogContent data-core-disconnect-confirm="true">
@@ -364,35 +345,15 @@ export function DevicesTab({ actions }: { actions: Actions }) {
   );
 }
 
-/** One answer to Add device's question, computer or phone: its mark, its name and how it connects. */
-function AddChoice({ icon, title, line, onPick, ...data }: { icon: ReactNode; title: string; line: string; onPick: () => void } & Record<`data-${string}`, string>) {
+/** One of Add device's three choices: its icon, its name and how it connects, the whole card one press. */
+function AddChoice({ icon, title, line, onPick, ...data }: { icon: LucideIcon; title: string; line: string; onPick: () => void } & Record<`data-${string}`, string>) {
   return (
-    <RowButton className="items-start gap-sm rounded-md border border-border bg-card px-md py-md [&_svg]:size-(--size-icon)" onClick={onPick} {...data}>
-      <span className="mt-xxs shrink-0 text-muted-foreground">{icon}</span>
-      <span className="flex min-w-0 flex-1 flex-col gap-xxs">
+    <RowButton className="h-full flex-col items-start gap-md rounded-md border border-border px-md py-md" onClick={onPick} {...data}>
+      <DeviceTile icon={icon} />
+      <span className="flex min-w-0 flex-col gap-xxs">
         <span className="text-subhead font-semibold text-foreground">{title}</span>
         <span className="break-keep text-body text-muted-foreground">{line}</span>
       </span>
-      <ChevronRightIcon aria-hidden="true" className="mt-xxs shrink-0 text-muted-foreground" />
     </RowButton>
-  );
-}
-
-/**
- * What the other devices' group says while there is none (operator review
- * 2026-11-23): three steps, the last that the other computer is then used
- * as this one is.
- */
-function FirstDeviceGuide({ machine }: { machine: string }) {
-  const { t, i18n } = useInterfaceTranslation();
-  return (
-    <div className="space-y-xs" data-devices-guide="true">
-      <p className="text-body font-semibold text-foreground">{t("devices.empty.title")}</p>
-      <ol className="list-decimal space-y-xxs pl-lg text-body text-muted-foreground">
-        <li><Trans i18n={i18n} t={t} i18nKey="devices.empty.step1" components={{ b: <span className="font-semibold text-foreground" /> }} /></li>
-        <li>{t("devices.empty.step2")}</li>
-        <li>{t("devices.empty.step3", { machine })}</li>
-      </ol>
-    </div>
   );
 }

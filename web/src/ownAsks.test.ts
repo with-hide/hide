@@ -3,6 +3,7 @@ import { standOwnAsks, type OwnAsk } from "./ownAsks";
 
 const ask = (thread: number, since: number, device = "local"): OwnAsk => ({
   kind: "desk",
+  group: "needs_you",
   ask: { id: `desk:${thread}:1`, thread, title: `thread ${thread}`, since_unix_ms: since, ask: { kind: "question", line: "?" }, device_id: device },
 });
 type Row = { name: string; since: number | null; device: string };

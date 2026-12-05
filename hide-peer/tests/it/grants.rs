@@ -135,6 +135,7 @@ async fn a_connection_kept_by_a_pending_grant_closes_when_that_grant_stops_waiti
                 device: host.name.to_owned(),
                 name: host.name.to_owned(),
                 chosen_name: None,
+                system: None,
                 grant: pending.id.clone(),
                 state: KnownState::Confirming,
                 candidates: Vec::new(),
@@ -220,13 +221,16 @@ async fn one_kind_at_its_cap_is_refused_and_frees_its_place_when_a_stream_ends()
 
 /// A paired machine renamed since its pairing is shown by its new name from
 /// its next connection, on both sides, with no pairing again, every space
-/// in it a plain one; one that says no name keeps the name it paired under.
+/// in it a plain one, and the system it says it runs on is kept beside it;
+/// one from before either (an older build) says none, still connects, and
+/// keeps the name it paired under.
 #[tokio::test]
 async fn a_paired_machine_is_named_by_what_it_calls_itself_from_its_next_connection() {
     let net = Net::new();
-    let mut mini = Machine::calling_itself(&net, "mini", "Mac mini");
+    let mut mini = Machine::calling_itself(&net, "mini", "Mac mini", "macos aarch64");
     // A Mac's computer name spells `MacBook Pro` with U+00A0.
-    let mut mac = Machine::calling_itself(&net, "macbook", "작업용 MacBook\u{a0}Pro");
+    let mut mac =
+        Machine::calling_itself(&net, "macbook", "작업용 MacBook\u{a0}Pro", "windows x86_64");
     let plain = Machine::new(&net, "plain");
     pair(&mini, &mac);
     pair(&mini, &plain);
@@ -250,6 +254,22 @@ async fn a_paired_machine_is_named_by_what_it_calls_itself_from_its_next_connect
         mac.peers.host(&mini.key()).map(|host| host.name).as_deref(),
         Some("Mac mini")
     );
+    let system_of = |machine: &Machine, key| {
+        machine
+            .peers
+            .grants(|grants, _| grants.current(&key).and_then(|grant| grant.system.clone()))
+    };
+    assert_eq!(
+        system_of(&mini, mac.key()).as_deref(),
+        Some("windows x86_64")
+    );
+    assert_eq!(
+        mac.peers
+            .host(&mini.key())
+            .and_then(|host| host.system)
+            .as_deref(),
+        Some("macos aarch64")
+    );
 
     plain.peers.dial(&mini.addr()).await.unwrap();
     let plain_key = plain.key();
@@ -258,4 +278,5 @@ async fn a_paired_machine_is_named_by_what_it_calls_itself_from_its_next_connect
     })
     .await;
     assert_eq!(name_of(&mini, plain.key()).as_deref(), Some("plain"));
+    assert_eq!(system_of(&mini, plain.key()), None);
 }

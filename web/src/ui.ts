@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import type { DeskQuote } from "./deskQuote";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
@@ -27,6 +28,9 @@ import type { AutomationExample } from "./automationDraft";
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
 /** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
+/** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
+export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
+
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -138,11 +142,13 @@ export type AutomationPlace = {
   arriving: boolean;
   /** The starting point a new automation's form opens on, picked on the empty screen (B2, B4); null opens it blank. */
   example: AutomationExample | null;
+  /** The bot a new automation's form opens on, 실행할 것 = 봇, from that bot's 개요 (PRD bot-automation B6); null opens it on the agent. */
+  bot: string | null;
   /** The done once automations are unfolded under the table (mission-104 S-1); folded each time the screen is entered. */
   doneOpen: boolean;
 };
 
-export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
+export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, bot: null, doneOpen: false };
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
@@ -150,9 +156,9 @@ export type DeskDraft = { text: string; mentions: DeskMention[] };
 /** At most this many Hide Bot threads keep a box's words or files while the operator is elsewhere, as their trays (`deskComposer.ts`). */
 export const DESK_BOXES_KEPT = 16;
 
-/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first; the center box (`0`) always stays. */
+/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first. */
 function capDeskBoxes<T>(boxes: Record<number, T>): Record<number, T> {
-  const threads = Object.keys(boxes).map(Number).filter((box) => box !== 0).sort((a, b) => a - b);
+  const threads = Object.keys(boxes).map(Number).sort((a, b) => a - b);
   for (const box of threads.slice(0, Math.max(0, threads.length - DESK_BOXES_KEPT))) delete boxes[box];
   return boxes;
 }
@@ -209,7 +215,7 @@ export function toggledFold(folds: readonly string[], fold: string): string[] {
 export type HideAiTab = "suggestions" | "memory";
 
 /** What Settings › Devices was opened for (`devicesRequest`). */
-export type DevicesRequest = "add" | "add_computer" | "phones";
+export type DevicesRequest = "add" | "phones";
 
 export type Overlay = "none" | "shortcuts" | "find" | "add_project" | "file_palette" | "diff_palette" | "search" | "settings" | "project_settings";
 
@@ -359,17 +365,26 @@ type UiStore = {
    */
   remoteShowing: Record<string, ShownGuestPane | null>;
   setRemoteShowing: (device: string, shown: ShownGuestPane | null) => void;
-  /** The share window is open, and shows the allow step a pasted link asks for in place of the allow window. */
-  sharing: boolean;
-  setSharing: (sharing: boolean) => void;
-  deskDraft: DeskDraft;
-  setDeskDraft: (draft: DeskDraft) => void;
+  /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
+  deskDrafts: Readonly<Record<string, DeskDraft>>;
+  setDeskDraft: (bot: string, draft: DeskDraft) => void;
+  /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
+  deskLastBox: DeskBox | null;
+  /** The bot whose delete asks once (B28), by id; null while no delete asks. */
+  botDelete: string | null;
+  setBotDelete: (bot: string | null) => void;
   /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
   deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
   setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
-  /** Files a Hide Bot box got back, by box (`0` the center box, else its thread): a cancelled post's or a send refused after hided took them, which the box sends again as `kept` paths (B24). */
+  /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
+  deskQuotes: Readonly<Record<number, DeskQuote>>;
+  setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
+  /** Files a thread's reply box got back, by thread: a send refused after hided took them, which the box sends again as `kept` paths (B24). */
   deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
-  setDeskKept: (box: number, files: readonly DeskAttachment[]) => void;
+  setDeskKept: (thread: number, files: readonly DeskAttachment[]) => void;
+  /** The same for each bot's new-post box, by bot (PRD Hide Bot 2 D-06): a cancelled post's files go back to its own room's box. */
+  deskPostKept: Readonly<Record<string, readonly DeskAttachment[]>>;
+  setDeskPostKept: (bot: string, files: readonly DeskAttachment[]) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
@@ -419,6 +434,8 @@ type UiStore = {
   explorerSelection: string | null;
   /** Bumped by ⌘F while a document shows; the editor of `editorFindDisplay` opens its find panel. */
   editorFindRequest: number;
+  /** ⇧⌘E on a Hide Bot thread's replies tab: its `파일` takes it, toggling its one project's folder or opening the menu of several (Doop 12-04 ⑨, 3). */
+  deskFilesRequest: number;
   /** The display the latest ⌘F is for; one display answers it, whichever else shows the document. */
   editorFindDisplay: string | null;
   /** The `pane_find_open` whose answer ⌘F waits for, until the find bar or the agent's own search takes it, with where the keyboard was when ⌘F was pressed. */
@@ -542,6 +559,8 @@ type UiStore = {
    * confirmation closes before the sheet behind it.
    */
   escapeLayers: (() => void)[];
+  /** What each ■ standing on Hide Bot's screen does; the newest is Escape's last answer there (`useEscapeStop`). */
+  escapeStops: (() => void)[];
   /**
    * The closers of the tooltips open on hover or focus (`Hint` and the
    * checkout card). Not Escape layers: a tooltip must not take the Escape a
@@ -561,6 +580,7 @@ type UiStore = {
   toggleTaskFold: (key: string) => void;
   setExplorerSelection: (path: string | null) => void;
   requestEditorFind: (displayId: string | null) => void;
+  requestDeskFiles: () => void;
   setAgentFindRequest: (request: { id: string; owner: KeyboardOwner } | null) => void;
   setViewFocusRequest: (request: ViewFocusRequest | null) => void;
   setPageWiden: (workspace: string | null) => void;
@@ -584,7 +604,7 @@ type UiStore = {
   openSettings: (tab: SettingsTab) => void;
   openProjectSettings: (target: ProjectSettingsTarget, returnFocus?: HTMLElement | null, focus?: "name") => void;
   /** Opens Settings on Devices with the Add device dialog in front, asking computer or phone unless `kind` names a computer. */
-  openAddDevice: (kind?: "computer") => void;
+  openAddDevice: () => void;
   /** Opens Settings on Devices with its phone group in view, where every way to a phone's settings leads. */
   openPhones: () => void;
   clearDevicesRequest: () => void;
@@ -625,6 +645,8 @@ type UiStore = {
    * so the close chords pass it (`coveringLayer`).
    */
   pushEscape: (handler: () => void, base?: boolean, inline?: boolean) => () => void;
+  /** Registers ■'s press in `escapeStops` and returns its removal. */
+  holdEscapeStop: (stop: () => void) => () => void;
   /** Registers an open tooltip's close and returns its removal. */
   pushTooltip: (close: () => void) => () => void;
 };
@@ -648,23 +670,43 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
-  sharing: false,
-  setSharing: (sharing) => set({ sharing }),
-  deskDraft: { text: "", mentions: [] },
-  setDeskDraft: (deskDraft) => set({ deskDraft }),
+  deskDrafts: {},
+  setDeskDraft: (bot, draft) => set((state) => {
+    const next = { ...state.deskDrafts };
+    if (draft.text === "" && draft.mentions.length === 0) delete next[bot];
+    else next[bot] = draft;
+    return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
+  }),
+  deskLastBox: null,
+  botDelete: null,
+  setBotDelete: (botDelete) => set({ botDelete }),
   deskThreadDrafts: {},
+  deskQuotes: {},
+  setDeskQuote: (thread, quote) => set((state) => {
+    const next = { ...state.deskQuotes };
+    if (quote) next[thread] = quote;
+    else delete next[thread];
+    return { deskQuotes: capDeskBoxes(next) };
+  }),
   setDeskThreadDraft: (thread, draft) => set((state) => {
     const next = { ...state.deskThreadDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
     else next[thread] = draft;
-    return { deskThreadDrafts: capDeskBoxes(next) };
+    return { deskThreadDrafts: capDeskBoxes(next), deskLastBox: { kind: "thread", thread } };
   }),
   deskKept: {},
-  setDeskKept: (box, files) => set((state) => {
+  setDeskKept: (thread, files) => set((state) => {
     const next = { ...state.deskKept };
-    if (files.length === 0) delete next[box];
-    else next[box] = files;
+    if (files.length === 0) delete next[thread];
+    else next[thread] = files;
     return { deskKept: capDeskBoxes(next) };
+  }),
+  deskPostKept: {},
+  setDeskPostKept: (bot, files) => set((state) => {
+    const next = { ...state.deskPostKept };
+    if (files.length === 0) delete next[bot];
+    else next[bot] = files;
+    return { deskPostKept: next };
   }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {
@@ -712,6 +754,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   taskFoldsOpen: [],
   explorerSelection: null,
   editorFindRequest: 0,
+  deskFilesRequest: 0,
   editorFindDisplay: null,
   agentFindRequest: null,
   viewFocusRequest: null,
@@ -760,6 +803,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   recordingShortcut: false,
   hint: null,
   escapeLayers: [],
+  escapeStops: [],
   tooltips: [],
   // Moving by hand drops an open still waiting for its Workspace, so a late
   // answer does not pull the screen away from where the operator went.
@@ -782,6 +826,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   setExplorerSelection: (explorerSelection) => set({ explorerSelection }),
   requestEditorFind: (displayId) => set({ editorFindRequest: get().editorFindRequest + 1, editorFindDisplay: displayId }),
+  requestDeskFiles: () => set({ deskFilesRequest: get().deskFilesRequest + 1 }),
   setAgentFindRequest: (agentFindRequest) => set({ agentFindRequest }),
   setViewFocusRequest: (viewFocusRequest) => set({ viewFocusRequest }),
   setPageWiden: (pageWiden) => {
@@ -805,7 +850,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   setMissions: (patch) => set({ missions: { ...get().missions, ...patch } }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
-  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, ...patch } }),
+  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, bot: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),
   taskTable: { filter: "all", task: null },
   showTaskTable: (filter, task) => set({ taskTable: { filter, task } }),
@@ -830,7 +875,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   openSettings: (settingsTab) => set({ overlay: "settings", settingsTab }),
   openProjectSettings: (projectSettingsTarget, returnFocus, focus) => set({ overlay: "project_settings", projectSettingsTarget, projectSettingsFocus: focus ?? null, projectSettingsReturnFocus: returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) }),
-  openAddDevice: (kind) => set({ overlay: "settings", settingsTab: "devices", devicesRequest: kind === "computer" ? "add_computer" : "add" }),
+  openAddDevice: () => set({ overlay: "settings", settingsTab: "devices", devicesRequest: "add" }),
   openPhones: () => set({ overlay: "settings", settingsTab: "devices", devicesRequest: "phones" }),
   clearDevicesRequest: () => set({ devicesRequest: null }),
   openStoreAsk: (id) => set({ overlay: "settings", settingsTab: "skills", storeAskRequested: id }),
@@ -870,6 +915,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
     if (inline) inlineLayers.add(handler);
     set({ escapeLayers: base ? [handler, ...get().escapeLayers] : [...get().escapeLayers, handler] });
     return () => set({ escapeLayers: get().escapeLayers.filter((layer) => layer !== handler) });
+  },
+  holdEscapeStop: (stop) => {
+    set({ escapeStops: [...get().escapeStops, stop] });
+    return () => set({ escapeStops: get().escapeStops.filter((held) => held !== stop) });
   },
   pushTooltip: (close) => {
     set({ tooltips: [...get().tooltips, close] });

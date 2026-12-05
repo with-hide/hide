@@ -34,7 +34,7 @@ Grok has three differences today:
 ## How do I connect my phone?
 
 1. On your computer, open Settings > Devices, choose **+ Add device**, then **Phone**.
-2. The QR window turns on **Open hide from your phone** when it is off, and shows the QR once the relay is connected.
+2. The QR window shows the QR once the relay is connected. Every phone pairs with this one QR, and there is nothing to turn on first.
 3. On an iPhone, install [Hide from the App Store](https://apps.apple.com/app/hide-remote-coding-agents/id6832780181), and on an Android phone [Hide from Google Play](https://play.google.com/store/apps/details?id=me.grab.hide.android); then choose **Scan QR code**. On any other phone, scan the code with the camera; it opens `app.withhide.dev`; tap **Connect**.
 4. In a browser, you can keep it as an app with Share, then Add to Home Screen.
 
@@ -45,7 +45,7 @@ Each computer allows four paired phones; Settings > Devices lists them under **P
 On Android, notifications also need a computer running a Hide release that sends them to the Android app; an older Hide tells the app that the computer is older, and the rest of the app still works.
 To get notifications, allow them in the phone app, then choose when the computer pushes them in Settings > Notifications: `Off`, `Only when the app is closed` or `Always`.
 The phone is told only when an agent needs your answer, a question, an approval or a block, and an agent that settles on its question within a few seconds is one notification.
-Tailscale remains as an advanced direct option under `Advanced · Connect directly with Tailscale`.
+If your computer and phone are on the same Tailscale network, the iOS and Android apps go straight to the computer over Tailscale and fall back to the relay on their own; nothing needs setting up, and the conversation stays encrypted the same way. A phone paired through the older Tailscale address asks you to scan the QR again.
 If the connection does not work, see [Troubleshooting](/docs/reference/troubleshooting/).
 
 ## Can the relay read my conversations?

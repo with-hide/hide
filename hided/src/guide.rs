@@ -192,6 +192,7 @@ mod tests {
                 "panes",
                 &[
                     "hide pane read <pane>",
+                    "Never pass a suggestion on as the operator's words",
                     "hide pane send <pane>",
                     "`hide pane open --beside -- <command>`",
                     "hide agent read <agent>",

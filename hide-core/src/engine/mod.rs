@@ -151,6 +151,18 @@ pub(crate) fn same_engine(left: &SharedEngine, right: &SharedEngine) -> bool {
 pub(crate) use answers::*;
 pub use answers::{PaneProof, PaneRows, PaneSession, PaneSessionKind, PaneText, ServerPong};
 
+/// A wait for an engine's save ([`Engine::saved_wait`]), taken on the core's
+/// owner thread and waited on off it.
+pub struct SavedWait(Box<dyn FnOnce(Duration) -> bool + Send>);
+
+impl SavedWait {
+    /// Returns once the write has finished, failed or not: false when
+    /// `within` passed first.
+    pub fn wait(self, within: Duration) -> bool {
+        (self.0)(within)
+    }
+}
+
 /// What `hide agent exec` reported of a profile's start
 /// (`HookCommand::AgentExec`), with the process that sent it as the pane's
 /// machine says it is that attempt's executor.
@@ -465,6 +477,14 @@ pub(crate) trait Engine: Send + Sync {
     /// The last `lines` of a pane's text from `source` (`recent`,
     /// `visible`, ...), unwrapped and without styling.
     fn read_pane(&self, wait: Wait, pane: &str, source: &str, lines: u32) -> Answer<PaneText>;
+    /// An ordinary recent read and the active styled screen from that same
+    /// terminal state, when its node and holder can supply it by `by`.
+    fn read_pane_with_screen(
+        &self,
+        by: Instant,
+        pane: &str,
+        lines: u32,
+    ) -> Answer<(PaneText, Option<String>)>;
     /// The visible screen of a pane with its styling kept.
     fn read_screen(&self, wait: Wait, pane: &str) -> Answer<PaneText>;
     /// The last `lines` rows of a pane with soft wraps joined, escape
@@ -498,6 +518,17 @@ pub(crate) trait Engine: Send + Sync {
     /// into it reads nothing. An engine that restores nothing answers at once.
     fn wait_restored(&self, _within: Duration) -> Answer<()> {
         Ok(())
+    }
+    /// Writes what the engine has not saved yet and returns once it is on
+    /// disk, or `within` has passed: the core's stop, which the process may
+    /// not outlive. An engine that saves nothing answers at once.
+    fn save_now(&self, _within: Duration) {}
+    /// What waits, on any thread, for the write of the session `pane`'s
+    /// last hook named ([`Engine::hook_session`]), given once; none when
+    /// that hook named the session the pane already had, or for an engine
+    /// that saves nothing.
+    fn saved_wait(&self, _pane: &str) -> Option<SavedWait> {
+        None
     }
     /// The pane's shell and its foreground processes.
     fn pane_processes(&self, wait: Wait, pane: &str) -> Answer<PaneProcessGroup>;

@@ -4,7 +4,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { LetterBand } from "./letter-band";
+import { LetterTag } from "../letter-mark";
 import { QuestionLineView } from "./question-line";
+import { SessionEndLine } from "./session-end-line";
+import { CompactionLine } from "./compaction-line";
 import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
@@ -92,10 +95,10 @@ it("draws a letter's band by its arrow, name, kind and first line, opens the who
   // A screen's own word stands at the band's end, before the chevron.
   const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
   expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
-  // A reply whose letter the record does not hold names no one.
+  // A reply whose addressee Hide cannot name says so, never leaving the slot empty (operator 2026-12-04).
   const nameless = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={toggle} />);
-  expect(nameless.querySelector("[data-letter-peer]")).toBeNull();
-  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→Reply1) 지웠어요");
+  expect(nameless.querySelector("[data-letter-peer]")?.textContent).toBe("someone");
+  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→someoneReply1) 지웠어요");
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {
@@ -145,4 +148,38 @@ it("is the phone's failure line by its kind and result alone, with no chevron", 
   const line = host.querySelector("[data-conversation-background-line]")!;
   expect(line.getAttribute("data-conversation-background-line")).toBe("still");
   expect(line.textContent).toBe("Background command failed");
+});
+
+// The screen's chip stands for the session's name when it hands one in.
+it("draws a session's end as its mark, the session, how it ended and when", async () => {
+  const session = { name: "fix-login", mark: null, agent_kind: null, pane_id: "w1:p2" };
+  const host = await render(
+    <>
+      <SessionEndLine end={{ session, stopped: false, reason: null, atMs: Date.UTC(2026, 11, 3, 12, 27) }} />
+      <SessionEndLine end={{ session, stopped: true, reason: "error", atMs: null }} name={<b>deploy</b>} />
+      <SessionEndLine end={{ session, stopped: true, reason: "exited", atMs: null }} />
+    </>,
+  );
+  const lines = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
+  expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "stopped", "exited"]);
+  expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
+  expect(lines[1]?.textContent).toBe("■deployStopped · error");
+  expect(lines[2]?.textContent).toBe("■fix-loginExited");
+});
+
+// Every letter line draws the other session after its direction's arrow (operator 2026-12-04), the session record's
+// line too; a run of letters names no single session and has none.
+it("puts ← before a letter's sender and → before its addressee on the session record's tag, and no arrow on a run", async () => {
+  const tag = async (direction?: "sent" | "received") => (await render(<LetterTag who="release-check" label="letter" direction={direction} />)).querySelector("[data-letter-tag]")!.textContent;
+  expect(await tag("received")).toBe("←release-check");
+  expect(await tag("sent")).toBe("→release-check");
+  expect(await tag()).toBe("release-check");
+});
+
+// Where the agent compacted: the words alone between two rules, no count, no summary and nothing to press.
+it("draws where the agent compacted as one divider that says so and nothing more", async () => {
+  const host = await render(<CompactionLine />);
+  const line = host.querySelector<HTMLElement>("[data-conversation-compaction]")!;
+  expect(line.textContent).toBe("Conversation summarized");
+  expect(line.querySelector("button")).toBeNull();
 });

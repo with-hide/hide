@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pairOn, pairingPage } from "./pairingPage";
 
-// The phone's socket to hided with only the browser's WebSocket and clock
-// substituted: what a half-open socket to a sleeping Mac looks like from the
-// page is a socket that stays open and says nothing.
+// The phone's session with hided, its socket and the clock substituted (the
+// pairing page's stand-in, pairingPage.ts): what a half-open session to a
+// sleeping Mac looks like from the page is a socket that stays open and says
+// nothing.
 class FakeSocket {
   static CONNECTING = 0;
   static OPEN = 1;
@@ -55,7 +57,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", FakeSocket);
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
-  window.localStorage.setItem("hide.phone.credential", "c".repeat(64));
+  // A retry's jitter at its middle: each retry waits exactly its step.
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  pairingPage();
 });
 
 afterEach(() => {
@@ -63,6 +67,7 @@ afterEach(() => {
   current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   window.localStorage.clear();
   vi.resetModules();
 });
@@ -73,7 +78,7 @@ async function connectedPhone() {
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
-  connection.start();
+  await pairOn(connection);
   const socket = FakeSocket.all[0]!;
   socket.open();
   socket.receive(HELLO);
@@ -230,7 +235,7 @@ it("counts silence from the first frame sent, not from when a slow socket was ma
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
-  connection.start();
+  await pairOn(connection);
   const socket = FakeSocket.all[0]!;
   // The relay and its handshake take 10 s before the first frame leaves; hided starts counting then.
   await vi.advanceTimersByTimeAsync(10_000);
@@ -301,7 +306,7 @@ it("gives up a new socket that never says hello after 15 s and tries again", asy
   const connection = await import("./connection");
   current = connection;
   const { usePhone } = await import("./store");
-  connection.start();
+  await pairOn(connection);
   const socket = FakeSocket.all[0]!;
   await vi.advanceTimersByTimeAsync(14_999);
   expect(socket.closed).toBe(false);

@@ -17,6 +17,7 @@
 //! with the process.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -88,6 +89,13 @@ pub(super) enum SeatReport {
     Starting {
         tag: u64,
     },
+    /// The process for turn `tag` is bound to `hide:desk:<grant>`, before
+    /// its session opens, so the hooks its session start runs act as the
+    /// seat (ADR 0068).
+    Bound {
+        tag: u64,
+        grant: u64,
+    },
     /// The session for turn `tag` opened in a process that acts as
     /// `hide:desk:<grant>`.
     Opened {
@@ -131,7 +139,7 @@ pub(super) enum SeatReport {
     },
     /// Where the agent's background work started or ended, as its own
     /// record says (`super::record`), kept as a line
-    /// (`crate::desk::kept_background`), dated by the record.
+    /// (`crate::desk::kept_mark`), dated by the record.
     Background {
         tag: u64,
         line: Value,
@@ -335,6 +343,9 @@ pub(super) struct Send {
     /// The other threads a new session is told of (D-04).
     pub recent: hide_desk::Recent,
     pub resume: Option<String>,
+    /// `resume` was told older instructions than the current ones, which
+    /// its next ordinary message carries (`hide_desk::Guide::replacing`).
+    pub retell: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Where Settings › Labs › Desk puts each task's work (B19).
@@ -352,6 +363,73 @@ pub(super) struct Send {
     /// which [`Runner::send`] writes over what the runtime put here: an end
     /// asked after it means the runtime gave the turn up.
     pub ends: u64,
+    /// What the thread's bot gives its session (PRD Hide Bot 2 D-09, D-17).
+    pub bot: Box<SeatBot>,
+}
+
+/// What a turn takes from its thread's bot.
+#[derive(Clone, Default)]
+pub(super) struct SeatBot {
+    /// The made bot whose own folder its sessions open in, made here if it
+    /// is not there yet and refused when it is not the bot's own
+    /// (`desk::bots::bot_folder`); none for the default bot, whose sessions
+    /// open in Desk's own working folder.
+    pub made: Option<String>,
+    /// What the bot adds to a new session's first message.
+    pub brief: hide_desk::BotBrief,
+    /// Where the bot's Memory is read for a new session, while it is on.
+    pub memory: Option<SeatMemory>,
+}
+
+/// The bot's Memory a new session reads (PRD Hide Bot 2 B25): its folder as
+/// a Memory project, in the store at `database`.
+#[derive(Clone)]
+pub(super) struct SeatMemory {
+    pub database: PathBuf,
+    pub node: crate::node::NodeId,
+    /// The project the bot's Memory was turned on as, read as it is, never
+    /// by the folder's path again (review round 1).
+    pub memory: crate::desk::bots::BotMemory,
+}
+
+/// The longest a new session waits for its bot's Memory, as an agent's own
+/// session-start hook does; past it the session starts without it.
+const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl SeatMemory {
+    /// What the bot's Memory gives session `session_id` of `adapter`; none
+    /// when it holds nothing or cannot be read in time.
+    fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
+        let until = std::time::Instant::now() + MEMORY_READ;
+        let root = hide_platform::path::from_wire(&self.memory.root)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_unread",
+                    "error": error.to_string(),
+                }));
+            })
+            .ok()?;
+        let identity = hide_project::ProjectIdentity {
+            id: self.memory.id.clone(),
+            checkout_root: root.clone(),
+            root,
+            device_id: self.node.as_str().to_owned(),
+            kind: hide_project::ProjectKind::Folder,
+        };
+        hide_memory::hook::context_until(
+            &self.database,
+            &identity,
+            hide_memory::hook::HookRequest {
+                runtime_id: adapter.as_str(),
+                event: hide_memory::hook::HookEvent::SessionStart,
+                session_id,
+                prompt: None,
+                task_context: None,
+            },
+            move || std::time::Instant::now() >= until,
+        )
+        .context
+    }
 }
 
 /// What a report answers, which the runtime checks against its seat first.
@@ -368,9 +446,9 @@ impl SeatReport {
     /// `Background` line also against the turns that just ended).
     pub(super) fn answers(&self) -> Option<Answers> {
         match self {
-            SeatReport::Starting { tag } | SeatReport::Opened { tag, .. } => {
-                Some(Answers::Turn(*tag))
-            }
+            SeatReport::Starting { tag }
+            | SeatReport::Bound { tag, .. }
+            | SeatReport::Opened { tag, .. } => Some(Answers::Turn(*tag)),
             SeatReport::OpenFailed { turn, .. } => Some(Answers::Turn(*turn)),
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
@@ -446,6 +524,9 @@ struct Running {
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
+    /// The folder its session opened in: Desk's working folder, or its
+    /// bot's (PRD Hide Bot 2 D-17).
+    work: PathBuf,
     /// The thread that reads the session's own record, for an agent whose
     /// record writes where its background work ended, through `node`, the
     /// core's own, as the last message carried it.
@@ -625,9 +706,20 @@ impl SeatWorker {
             self.end_process();
             return false;
         }
-        if send.resume.is_none() || resume_failed {
-            running.guide =
-                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone());
+        let fresh = send.resume.is_none() || resume_failed;
+        if fresh || send.retell {
+            let mut brief = send.bot.brief.clone();
+            brief.memory = send
+                .bot
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.context(send.adapter, &running.session_id));
+            let guide = if fresh {
+                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+            } else {
+                hide_desk::Guide::replacing(send.recent.clone())
+            };
+            running.guide = guide.with_bot(brief);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -686,7 +778,23 @@ impl SeatWorker {
         if let Err(error) = self.platform.bind(&credential, host.pid(), host.started()) {
             return Err(close(&self.platform, host, OpenError::Failed(error)));
         }
-        let work = adapter::work_dir(&places.desk);
+        self.tell(SeatReport::Bound {
+            tag: send.tag,
+            grant,
+        });
+        let work = match &send.bot.made {
+            Some(bot) => match crate::desk::bots::bot_folder(&places.desk, bot, true) {
+                Ok(Some(work)) => work,
+                refused => {
+                    return Err(close(
+                        &self.platform,
+                        host,
+                        OpenError::Failed(format!("the bot's folder: {refused:?}")),
+                    ));
+                }
+            },
+            None => adapter::work_dir(&places.desk),
+        };
         let opened = match session::open(host.connection(), &work, send.resume.as_deref()) {
             Ok(opened) => opened,
             Err(error) => {
@@ -744,6 +852,7 @@ impl SeatWorker {
                 node: None,
                 since_ms: 0,
                 now: None,
+                work,
             },
             opened.resume_failed,
             choices,
@@ -947,6 +1056,15 @@ impl SeatWorker {
                 };
                 if current {
                     self.read_record(tag);
+                    // What the turn's message carried is told only now, so
+                    // a turn that did not end done leaves it owed for the
+                    // next ordinary message on this process, as the core
+                    // keeps the thread's instructions untold (ADR 0032).
+                    if matches!(outcome, TurnOutcome::Done)
+                        && let Some(running) = &mut self.running
+                    {
+                        running.guide.told();
+                    }
                 }
                 let past_cap = self.past_cap();
                 self.turn_ended(tag, outcome, past_cap);
@@ -1017,7 +1135,7 @@ impl SeatWorker {
         let request = permission::read_request(params, announced);
         let places = self.platform.places();
         let hide = places.hide_dir.join(hide_program());
-        let cwd = hide_platform::path::to_wire_lossy(&adapter::work_dir(&places.desk));
+        let cwd = hide_platform::path::to_wire_lossy(&running.work);
         let home = hide_platform::host::home_dir()
             .ok()
             .map(|home| hide_platform::path::to_wire_lossy(&home));
@@ -1257,6 +1375,8 @@ pub(super) mod tests {
 
     /// The variable that puts this test binary in a waiting process's role.
     const IDLE: &str = "HIDE_CORE_DESK_IDLE_PROCESS";
+    /// The file the idle process writes what it reads to, when set.
+    const IDLE_RECORD: &str = "HIDE_CORE_DESK_IDLE_RECORD";
 
     /// A process that only reads its input until it closes: this binary run
     /// again with [`IDLE`], so a worker test ends a real process. Run as a
@@ -1264,7 +1384,23 @@ pub(super) mod tests {
     #[test]
     fn idle_process() {
         if std::env::var_os(IDLE).is_some() {
-            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            match std::env::var_os(IDLE_RECORD) {
+                Some(path) => {
+                    let mut file = std::fs::File::create(path).unwrap();
+                    let mut input = std::io::stdin().lock();
+                    let mut line = String::new();
+                    // A line at a time, so a test reads each request as it
+                    // comes.
+                    while std::io::BufRead::read_line(&mut input, &mut line).unwrap_or(0) > 0 {
+                        std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
+                        std::io::Write::flush(&mut file).unwrap();
+                        line.clear();
+                    }
+                }
+                None => {
+                    let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+                }
+            }
         }
     }
 
@@ -1315,6 +1451,22 @@ pub(super) mod tests {
         adapter: AdapterId,
         tag: u64,
     ) -> SeatWorker {
+        worker_recording(runtime, cwd, adapter, tag, None)
+    }
+
+    /// [`worker_running`] over a process that writes every request it gets
+    /// to `record`, when one is named.
+    fn worker_recording(
+        runtime: &Arc<Mutex<Runtime>>,
+        cwd: &std::path::Path,
+        adapter: AdapterId,
+        tag: u64,
+        record: Option<&std::path::Path>,
+    ) -> SeatWorker {
+        let mut env = vec![(OsString::from(IDLE), OsString::from("1"))];
+        if let Some(record) = record {
+            env.push((IDLE_RECORD.into(), record.into()));
+        }
         let launch = adapter::Launch {
             program: std::env::current_exe().unwrap(),
             args: [
@@ -1325,7 +1477,7 @@ pub(super) mod tests {
             ]
             .map(OsString::from)
             .to_vec(),
-            env: vec![(IDLE.into(), "1".into())],
+            env,
             cwd: cwd.to_owned(),
         };
         let arrivals = session::Arrivals::default();
@@ -1372,6 +1524,7 @@ pub(super) mod tests {
                 node: None,
                 since_ms: 0,
                 now: None,
+                work: PathBuf::new(),
             }),
         }
     }
@@ -1696,6 +1849,117 @@ pub(super) mod tests {
         assert!(items.iter().any(|item| matches!(item,
             DeskItem::Notice { notice: DeskNotice::TurnFailed, detail: Some(detail), .. }
                 if detail == "exceeded retry limit, last status: 429 Too Many Requests")));
+        worker.end_process();
+    }
+
+    /// Review F4-R2: a loaded session told older instructions gets the
+    /// current ones with every ordinary message on the same process until a
+    /// turn carrying them ends done. A prompt the agent refused leaves them
+    /// owed, a late answer to an older prompt acknowledges nothing, and the
+    /// thread keeps them untold until the turn that carried them ends done.
+    #[test]
+    fn replaced_instructions_go_again_on_the_same_process_until_a_turn_ends_done() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CODEX);
+        let record = root.path().join("requests.jsonl");
+        let mut worker =
+            worker_recording(&runtime, root.path(), AdapterId::CODEX, tag, Some(&record));
+        let done = |tag: u64| Incoming::Reply {
+            tag,
+            result: Ok(json!({"stopReason": "end_turn"})),
+        };
+        let refused = |tag: u64| Incoming::Reply {
+            tag,
+            result: Err(CallError::Rejected(hide_desk::rpc::RpcError {
+                code: -32603,
+                message: "Internal error".into(),
+            })),
+        };
+        let told = |runtime: &Arc<Mutex<Runtime>>| {
+            let runtime = runtime.lock().unwrap();
+            runtime.desk.threads.line(1).unwrap().guide.clone()
+        };
+        let process = |worker: &SeatWorker| {
+            let running = worker.running.as_ref().expect("the process stays");
+            (running.host.pid(), running.session_id.clone())
+        };
+        // The prompts the agent process received, in order.
+        let prompts = || -> Vec<String> {
+            std::fs::read_to_string(&record)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter(|request| request["method"] == "session/prompt")
+                .map(|request| {
+                    request["params"]["prompt"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        };
+        let next = |runtime: &Arc<Mutex<Runtime>>, worker: &mut SeatWorker, text: &str| {
+            say(&mut runtime.lock().unwrap(), json!({ "text": text }));
+            let send = sent(&received);
+            let tag = send.tag;
+            worker.send(send);
+            tag
+        };
+        let replaced = |text: &str| text.starts_with(hide_desk::INSTRUCTIONS_REPLACED);
+
+        // The first turn ends; then the thread reads as one made before the
+        // instructions changed, its session loaded and owed the current ones.
+        worker.incoming(100, done(tag));
+        runtime
+            .lock()
+            .unwrap()
+            .desk
+            .threads
+            .line_mut(1)
+            .unwrap()
+            .guide = None;
+        worker.running.as_mut().unwrap().guide =
+            hide_desk::Guide::replacing(hide_desk::Recent::default());
+        let opened = process(&worker);
+
+        // The agent refuses the prompt that carries them; the process and
+        // its session stay, and the thread keeps them untold.
+        let two = sent(&received);
+        let first = two.tag;
+        worker.send(two);
+        worker.incoming(101, refused(first));
+        assert_eq!(process(&worker), opened);
+        assert_eq!(told(&runtime), None);
+
+        // The next message carries them again; an older prompt's late answer
+        // while it runs acknowledges nothing, so they are still owed after
+        // this one is refused too.
+        let three = next(&runtime, &mut worker, "three");
+        worker.incoming(102, done(first));
+        assert_eq!(told(&runtime), None);
+        worker.incoming(103, refused(three));
+        assert_eq!(told(&runtime), None);
+
+        // Carried again, and told once its turn ends done.
+        let four = next(&runtime, &mut worker, "four");
+        worker.incoming(104, done(four));
+        assert_eq!(process(&worker), opened);
+        assert_eq!(told(&runtime), Some(hide_desk::instructions_digest()));
+
+        next(&runtime, &mut worker, "five");
+        crate::runtime::tests::wait_for("the agent process to read four prompts", || {
+            prompts().len() >= 4
+        });
+        let texts = prompts();
+        assert_eq!(texts.len(), 4, "{texts:?}");
+        for (text, ends) in texts.iter().zip(["two", "three", "four"]) {
+            assert!(replaced(text) && text.ends_with(ends), "{text}");
+        }
+        assert!(
+            !replaced(&texts[3]) && texts[3].ends_with("five"),
+            "{}",
+            texts[3]
+        );
         worker.end_process();
     }
 
@@ -2043,30 +2307,34 @@ pub(super) mod tests {
         else {
             panic!("the turn left no reply: {items:?}");
         };
-        assert_eq!(text, "Starting.\n\nIt failed.");
+        assert_eq!(text, "It failed.");
         let read: Vec<(usize, &str, &str)> = lines
             .iter()
             .map(|line| {
                 let crate::model::DeskTurnLine::Tool { at, call } = line else {
-                    panic!("only calls: {lines:?}");
+                    panic!("only activity and calls: {lines:?}");
                 };
                 (
                     *at,
                     call["sessionUpdate"].as_str().unwrap(),
-                    call["toolCallId"].as_str().unwrap(),
+                    call["toolCallId"]
+                        .as_str()
+                        .or_else(|| call.pointer("/content/text").and_then(Value::as_str))
+                        .unwrap(),
                 )
             })
             .collect();
         assert_eq!(
             read,
             [
-                (9, "tool_call", "toolu_1"),
-                (9, "tool_call", "toolu_2"),
-                (9, "tool_call_update", "bg:b1"),
-                (9, "tool_call", "bg:b1"),
+                (0, "agent_message_chunk", "Starting."),
+                (0, "tool_call", "toolu_1"),
+                (0, "tool_call", "toolu_2"),
+                (0, "tool_call_update", "bg:b1"),
+                (0, "tool_call", "bg:b1"),
             ]
         );
-        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[3] else {
+        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[4] else {
             unreachable!()
         };
         assert_eq!(

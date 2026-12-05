@@ -356,6 +356,7 @@ fn send_written(
         // hand over to the next agent in the pane (`coordination::succeed`).
         from: crate::coordination::registered_id(ledger, sender),
         to: crate::coordination::registered_id(ledger, recipient),
+        sent_to: None,
         sender: crate::coordination::named(ledger, sender),
         recipient: crate::coordination::named(ledger, recipient),
         kind: kind.to_owned(),
@@ -389,6 +390,7 @@ fn send_written(
         core_id: None,
     };
     ledger.letters.push(letter.clone());
+    crate::coordination::turn_end::note_said(ledger, &letter);
     Ok(letter)
 }
 
@@ -498,6 +500,8 @@ pub fn apply_in(
                 stored.immediate = true;
                 stored.forced = *force;
                 letter = stored.clone();
+                // A forced progress letter rings, so it is a word too.
+                crate::coordination::turn_end::note_said(ledger, &letter);
             }
             Ok(json!(letter.read_by(actor.pane_reader())))
         }

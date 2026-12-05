@@ -261,8 +261,8 @@ function Head({ mission, actions }: { mission: Mission; actions: Actions }) {
       <ToolMark tool={mission.tool} className="max-w-2/5" />
       {/* The head stays one line (B24): the options take what room is left and truncate, moving to a line of their own only when less than their least width is left. */}
       <MissionOptionsLine options={options} className="min-w-(--size-mission-options-min) flex-1 basis-0" />
-      {/* An end the Conductor was asked for says so until it closes the mission. */}
-      {mission.end_asked && mission.conductor.present && missionOpen(mission) ? <span className="shrink-0 text-caption text-mission-hold" data-mission-end-asked="true">{t("mission.end.askedNote")}</span> : null}
+      {/* An end the Conductor was asked for says so in grey until it closes the mission: the Conductor does the rest (B2). */}
+      {mission.end_asked && mission.conductor.present && missionOpen(mission) ? <span className="shrink-0 text-caption text-muted-foreground" data-mission-end-asked="true">{t("mission.end.askedNote")}</span> : null}
       <span className="ml-auto flex shrink-0 items-center gap-xs">
         {/* A closed mission opens again from its map (PRD mission-node-simple B18); a cancelled one never does. */}
         {mission.status === "done" || mission.status === "merge_wait" ? (

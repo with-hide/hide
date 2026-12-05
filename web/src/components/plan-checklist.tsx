@@ -1,7 +1,7 @@
 import { CheckIcon, HistoryIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { AgentMark } from "../AgentMark";
-import { StatusMark } from "./status-mark";
+import { MissionNodeMark } from "./mission-node-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -104,7 +104,7 @@ function StepMark({ step, current }: { step: PlanStep; current: boolean }) {
   const { t } = useInterfaceTranslation();
   const label = t(`plan.status.${step.status}`);
   if (step.status === "done") return <CheckIcon role="img" aria-label={label} className="mt-xxs size-(--size-icon-sm) shrink-0 text-mission-done" />;
-  if (current || step.status === "working") return <StatusMark mark="going" label={label} className="mt-xxs" />;
+  if (current || step.status === "working") return <MissionNodeMark look="working" label={label} className="mt-xxs" />;
   return <span role="img" aria-label={label} className="mt-xxs inline-block size-(--size-agent-mark) shrink-0 rounded-full border border-muted-foreground" />;
 }
 
@@ -120,7 +120,7 @@ function StepTail({ step, now }: { step: PlanStep; now: boolean }) {
   const { t } = useInterfaceTranslation();
   const word = stepDelegationWord(step);
   if (word) return <DelegationWord word={word} />;
-  if (now) return <span className="shrink-0 text-micro font-semibold text-status-working">{t("plan.current")}</span>;
+  if (now) return <span className="shrink-0 text-micro font-semibold text-mission-working">{t("plan.current")}</span>;
   const left = stepLeft(step);
   if (left?.kind === "evidence") {
     return <span className="shrink-0 font-mono text-micro text-mission-done" data-step-evidence={left.evidence.kind}>{evidenceWords(left.evidence)}</span>;

@@ -10,9 +10,12 @@ function phoneWorker() {
   const stored = new Map<string, Response>();
   const shown: { title: string; body: string; tag: string }[] = [];
   const closed: string[] = [];
+  // The app origin's root worker (`/sw.js` at `/`), as the app registers it.
   const self = {
     addEventListener: (kind: string, listener: (event: Event) => void) => listeners.set(kind, listener),
+    location: new URL("https://app.withhide.dev/sw.js"),
     registration: {
+      scope: "https://app.withhide.dev/",
       showNotification: async (title: string, options: { body: string; tag: string }) => { shown.push({ title, body: options.body, tag: options.tag }); },
       getNotifications: async () => [{ tag: "old", close: () => closed.push("old") }],
     },
@@ -131,6 +134,23 @@ it("words a new phone paired with a computer, under that computer's name", async
   await phone.words({ needs_you: "내 차례", done: "읽을 것" });
   await phone.push({ title: "build-box", state: "phone_paired", detail: "Pixel 9", place: "", tag: "|" });
   expect(phone.shown.map(({ title, body }) => `${title}: ${body}`)).toEqual(["build-box: 새 폰이 연결됐어요 · Pixel 9", "build-box: Pixel 9"]);
+});
+
+// mission-126: lines that enter 내 차례 within one window are one notice, worded by the page's batch words with its count and
+// first line; a page from before them words it as its first line, and a single line keeps its own words.
+it("words several lines at once as one notice of 내 차례 with its count and first line", async () => {
+  const phone = phoneWorker();
+  const batch = { title: "Add a dark mode switch", state: "needs_you", status_code: "question", detail: "배포할 환경을 골라 주세요", place: "my-app", kind: "list", count: 3, tag: "hide:list|1700000000000-3" };
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "확인할 것", notice_batch_title: "내 차례 {{count}}건", notice_batch_body: "{{first}} 외 {{rest}}건" });
+  await phone.push(batch);
+  await phone.push({ ...batch, kind: "agent", count: undefined, tag: "node|w1:p1" });
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "확인할 것" });
+  await phone.push(batch);
+  expect(phone.shown).toEqual([
+    { title: "내 차례 3건", body: "Add a dark mode switch 외 2건", tag: "hide:list|1700000000000-3" },
+    { title: "Add a dark mode switch", body: "확인할 것 · 배포할 환경을 골라 주세요 · my-app", tag: "node|w1:p1" },
+    { title: "Add a dark mode switch", body: "확인할 것 · 배포할 환경을 골라 주세요 · my-app", tag: "hide:list|1700000000000-3" },
+  ]);
 });
 
 it("a hosted push stays bound to its registration's device and opens that agent in the loader", async () => {

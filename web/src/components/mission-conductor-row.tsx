@@ -6,7 +6,7 @@ import { AgentMark } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { RunText, useRunWords } from "../missionParts";
-import { conductorState, type ConductorState } from "../missions";
+import { conductorState, decisionAnswered, type ConductorState } from "../missions";
 import { allAgents, agentsByPane } from "../paneAgents";
 import type { Mission } from "../snapshot";
 import { useShellStore } from "../store";
@@ -27,7 +27,7 @@ const STATE_WORD: Record<Exclude<ConductorState, "gone" | "unknown">, MessageKey
   asleep: "mission.conductor.state.asleep",
 };
 
-const STATE_TONE: Partial<Record<ConductorState, string>> = { working: "text-status-working", deciding: "text-mission-hold" };
+const STATE_TONE: Partial<Record<ConductorState, string>> = { working: "text-mission-working", deciding: "text-mission-hold" };
 
 /**
  * The row under a work page's head that names who does the work: a mission's
@@ -66,7 +66,8 @@ export function ConductorRow({ mission, actions }: { mission: Mission; actions: 
       <span className="flex min-w-0 flex-1 items-center gap-xs text-caption text-muted-foreground">
         {run ? <RunText run={run} className="min-w-0 shrink" /> : null}
         {run && word ? <span aria-hidden="true" className="shrink-0">·</span> : null}
-        {word ? <span className={cn("shrink-0", STATE_TONE[state])} data-mission-conductor-state={state}>{word}</span> : null}
+        {/* The decision's word stays in the operator's colour only while they owe the answer; once answered it is grey (B3). */}
+        {word ? <span className={cn("shrink-0", state === "deciding" && decisionAnswered(mission) ? "text-muted-foreground" : STATE_TONE[state])} data-mission-conductor-state={state}>{word}</span> : null}
       </span>
       <Button
         size="sm"

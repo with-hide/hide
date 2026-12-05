@@ -14,6 +14,7 @@ import { agentSessionsCatalogs, agentSessionsEnglish } from "./resources/agentSe
 import { taskLensCatalogs, taskLensEnglish } from "./resources/taskLens";
 import { missionsCatalogs, missionsEnglish } from "./resources/missions";
 import { mobileAutomationsCatalogs, mobileAutomationsEnglish } from "./resources/mobileAutomations";
+import { mobileBotsCatalogs, mobileBotsEnglish } from "./resources/mobileBots";
 import { missionScreenCatalogs, missionScreenEnglish } from "./resources/missionScreen";
 import { automationWordsCatalogs, automationWordsEnglish } from "./resources/automationWords";
 import { whatsNewScenesCatalogs, whatsNewScenesEnglish } from "./resources/whatsNewScenes";
@@ -22,6 +23,7 @@ import { kindsCatalogs, kindsEnglish } from "./resources/kinds";
 import { plansCatalogs, plansEnglish } from "./resources/plans";
 import { conversationCatalogs, conversationEnglish } from "./resources/conversation";
 import { deskCatalogs, deskEnglish } from "./resources/desk";
+import { deskBotsCatalogs, deskBotsEnglish } from "./resources/deskBots";
 import { archiveCatalogs, archiveEnglish } from "./resources/archive";
 import { boardCatalogs, boardEnglish } from "./resources/board";
 import { cleanupCatalogs, cleanupEnglish } from "./resources/cleanup";
@@ -96,6 +98,7 @@ export const english = {
   ...taskLensEnglish,
   ...missionsEnglish,
   ...mobileAutomationsEnglish,
+  ...mobileBotsEnglish,
   ...missionScreenEnglish,
   ...automationWordsEnglish,
   ...whatsNewScenesEnglish,
@@ -103,6 +106,7 @@ export const english = {
   ...plansEnglish,
   ...kindsEnglish,
   ...deskEnglish,
+  ...deskBotsEnglish,
   ...conversationEnglish,
   ...archiveEnglish,
   ...shellEnglish,
@@ -184,6 +188,7 @@ export const catalogs = {
     ...taskLensCatalogs.ko,
     ...missionsCatalogs.ko,
     ...mobileAutomationsCatalogs.ko,
+    ...mobileBotsCatalogs.ko,
     ...missionScreenCatalogs.ko,
     ...automationWordsCatalogs.ko,
     ...whatsNewScenesCatalogs.ko,
@@ -191,6 +196,7 @@ export const catalogs = {
     ...plansCatalogs.ko,
     ...kindsCatalogs.ko,
     ...deskCatalogs.ko,
+    ...deskBotsCatalogs.ko,
     ...conversationCatalogs.ko,
     ...archiveCatalogs.ko,
     ...shellCatalogs.ko,
@@ -267,6 +273,7 @@ export const catalogs = {
     ...taskLensCatalogs["zh-CN"],
     ...missionsCatalogs["zh-CN"],
     ...mobileAutomationsCatalogs["zh-CN"],
+    ...mobileBotsCatalogs["zh-CN"],
     ...missionScreenCatalogs["zh-CN"],
     ...automationWordsCatalogs["zh-CN"],
     ...whatsNewScenesCatalogs["zh-CN"],
@@ -274,6 +281,7 @@ export const catalogs = {
     ...plansCatalogs["zh-CN"],
     ...kindsCatalogs["zh-CN"],
     ...deskCatalogs["zh-CN"],
+    ...deskBotsCatalogs["zh-CN"],
     ...conversationCatalogs["zh-CN"],
     ...archiveCatalogs["zh-CN"],
     ...shellCatalogs["zh-CN"],
@@ -350,6 +358,7 @@ export const catalogs = {
     ...taskLensCatalogs.ja,
     ...missionsCatalogs.ja,
     ...mobileAutomationsCatalogs.ja,
+    ...mobileBotsCatalogs.ja,
     ...missionScreenCatalogs.ja,
     ...automationWordsCatalogs.ja,
     ...whatsNewScenesCatalogs.ja,
@@ -357,6 +366,7 @@ export const catalogs = {
     ...plansCatalogs.ja,
     ...kindsCatalogs.ja,
     ...deskCatalogs.ja,
+    ...deskBotsCatalogs.ja,
     ...conversationCatalogs.ja,
     ...archiveCatalogs.ja,
     ...shellCatalogs.ja,

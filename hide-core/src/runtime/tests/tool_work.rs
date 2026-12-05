@@ -139,12 +139,16 @@ fn reach(agent: SidebarAgentSnapshot) -> Reach {
 
 /// Where the row `subject` shows among `agents`.
 fn reach_among(agents: Vec<SidebarAgentSnapshot>) -> Reach {
-    let runtime = settled(agents);
+    reach_in(&settled(agents))
+}
+
+/// Where the row `subject` shows in a settled `runtime`.
+fn reach_in(runtime: &Runtime) -> Reach {
     let project = &runtime.snapshot.navigator.workspaces[0];
     let scope = &project.agent_scope;
     let device = &runtime.snapshot.navigator.devices[0].agent_scope;
     let summary = &project.checkouts[0].agent_summary;
-    let phone = phone_of(&runtime);
+    let phone = phone_of(runtime);
     Reach {
         tree: !project.checkouts[0]
             .agent_scope
@@ -280,10 +284,12 @@ fn each_row_reaches_the_operators_lists_by_whose_work_it_is() {
         (Owner::HideAi, Doing::Question, called_out(true)),
         (Owner::HideAi, Doing::Done, pool_only()),
         (Owner::HideAi, Doing::HumanTurn, called_out(false)),
+        // A View to look at is to read, never the operator's turn
+        // (operator decision 2026-12-03).
         (
             Owner::Operator,
             Doing::Look,
-            everywhere("needs_you", Some("needs_you")),
+            everywhere("done", Some("done")),
         ),
         (Owner::HideAi, Doing::Look, pool_only()),
     ];
@@ -418,6 +424,59 @@ fn a_bot_threads_session_reaches_none_of_the_operators_lists() {
     crate::agent_state::rederive(&mut asking);
     assert_eq!(asking.mark, crate::agent_state::RowMark::Waiting);
     assert!(asking.unlisted, "the phone reads the core's one decision");
+}
+
+/// Operator 2026-12-04: a thread's session in a tab of its bot's group, its
+/// thread's tab or one the operator moved it to there, is drawn in its
+/// checkout's tree under the tab, and still reaches none of the other lists
+/// B20 keeps it out of; the phone reads the same `unlisted` as before.
+#[test]
+fn a_bot_threads_session_in_a_tab_of_its_bot_group_is_drawn_in_the_tree_alone() {
+    for (doing, thread_tab) in [
+        (Doing::Working, true),
+        (Doing::Question, true),
+        (Doing::Done, true),
+        (Doing::Working, false),
+    ] {
+        let mut runtime = settled(vec![row(Owner::Bot, doing)]);
+        assert_eq!(
+            reach_in(&runtime),
+            pool_only(),
+            "{doing:?}: in no bot group yet"
+        );
+        let threads = if thread_tab {
+            vec![crate::model::AgentGroupThreadSnapshot {
+                thread: 7,
+                tab_id: "work:tab".into(),
+                title: None,
+            }]
+        } else {
+            Vec::new()
+        };
+        runtime.snapshot.navigator.workspaces[0].checkouts[0].agent_groups =
+            Some(crate::model::AgentGroupsSnapshot {
+                selected: None,
+                groups: vec![crate::model::AgentGroupSnapshot {
+                    id: Some("bot-group".into()),
+                    name: Some("Hide".into()),
+                    tabs: vec!["work:tab".into()],
+                    role: Some(crate::agent_groups::GroupRole::Desk),
+                    bot: Some("hide".into()),
+                    threads,
+                }],
+                drafts: Vec::new(),
+                start_receipts: Vec::new(),
+            });
+        runtime.refresh_agent_scopes();
+        assert_eq!(
+            reach_in(&runtime),
+            Reach {
+                tree: true,
+                ..pool_only()
+            },
+            "{doing:?}, in its thread's tab: {thread_tab}"
+        );
+    }
 }
 
 /// B20 with the Conductor's addition (letter-55123): a child the bot's

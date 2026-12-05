@@ -26,6 +26,7 @@ const TONE_CLASS: Record<RecordTone, string> = {
   skipped: "text-muted-foreground",
   running: "text-status-working",
   stopped: "text-muted-foreground",
+  asking: "text-warning",
 };
 
 /** A record's mark: ✓, ✗, –, ● or ■ (B3, B16, B20, B22); `quiet` leaves it in the line's grey. */
@@ -40,6 +41,9 @@ export function ToneMark({ tone, quiet = false }: { tone: RecordTone; quiet?: bo
       return <MinusIcon aria-hidden="true" className={className} />;
     case "running":
       return <StatusMark mark="going" />;
+    case "asking":
+      // The operator's turn in a bot automation's thread (PRD bot-automation B13), drawn as the room draws it.
+      return <StatusMark mark="turn" />;
     case "stopped":
       // ■, filled, so it never reads as an empty checkbox.
       return <SquareIcon aria-hidden="true" className={cn(className, "fill-current")} />;

@@ -165,6 +165,14 @@ impl Drop for Core {
                 );
             }
         }
+        // What each engine has not saved yet (a split, a name, a tab moved
+        // within its settle) is on disk before the process goes: an engine
+        // a worker still holds is not dropped here, so its saver would not
+        // write it. Each waits outside the lock, a few seconds at most.
+        let engines = { lock_recover(&self.runtime).every_engine() };
+        for engine in engines {
+            engine.save_now(std::time::Duration::from_secs(2));
+        }
         // A layout or View tab changed just before quitting is on disk before
         // the process goes (B19).
         let views_worker = { lock_recover(&self.runtime).take_workspace_views_save_worker() };
@@ -200,6 +208,35 @@ impl ExecAsk {
     /// the owner thread.
     pub fn ask(self) -> hide_agent_hooks::hook_request::ExecProfile {
         crate::launch::exec_start(self.node.as_deref(), &self.checked)
+    }
+}
+
+/// A Hide Bot thread call's answer, held until the files it changed are on
+/// disk: a thread delete's index without its line and its removed file
+/// (review round 1, C1). The owner thread hands it on and the caller waits.
+pub struct DeskThreadAnswer {
+    value: serde_json::Value,
+    saving: Vec<crate::latest_file::Written>,
+}
+
+impl DeskThreadAnswer {
+    pub(crate) fn new(value: serde_json::Value, saving: Vec<crate::latest_file::Written>) -> Self {
+        Self { value, saving }
+    }
+
+    /// Blocks until every write is on disk, never on the owner thread, and
+    /// answers the call's value; `desk_thread_unsaved` when one failed or
+    /// took past the disk wait, which the same call asked again writes anew.
+    pub fn settle(self) -> Result<serde_json::Value, String> {
+        for written in &self.saving {
+            if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk.thread_call_unsaved", "reason": reason,
+                }));
+                return Err("desk_thread_unsaved".into());
+            }
+        }
+        Ok(self.value)
     }
 }
 
@@ -563,18 +600,8 @@ impl Core {
                 std::collections::HashMap::new()
             });
             let moving = matches!(restored, Restored::Moving(_));
-            let desk = crate::desk::DeskStore::new(hide_kit::layout::desk_store(directory));
-            let mut desk_restored = desk.restore();
-            // Hide Bot's threads, and the move of an older Desk's one
-            // conversation into thread 1, before the lock (D-17).
-            let threads_dir = hide_kit::layout::desk_threads_dir(directory);
-            let threads_restored = crate::desk::thread_store::restore(
-                &threads_dir,
-                &hide_kit::layout::desk_store(directory),
-                &hide_kit::layout::desk_store_backup(directory),
-                &mut desk_restored,
-            );
-            let threads = crate::desk::thread_store::ThreadStore::new(threads_dir);
+            // Desk's bots and threads, before the lock (D-17).
+            let desk = crate::desk::restore(directory);
             let desk_commands = crate::agent_commands::AgentCommandsStore::with_legacy(
                 hide_kit::layout::agent_commands(directory),
                 hide_kit::layout::desk_commands(directory),
@@ -596,7 +623,7 @@ impl Core {
             if moving {
                 guard.save_missions();
             }
-            guard.install_desk_store(desk, desk_restored, threads, threads_restored);
+            guard.install_desk_store(desk);
             guard.install_agent_commands(desk_commands, desk_commands_restored);
             guard.install_input_queue(input_queue, input_queue_restored);
             guard.install_access_store(access, access_restored);
@@ -747,6 +774,8 @@ impl Core {
                             progress: Vec::new(),
                             failure: Some(code),
                             price_failure: None,
+                            devices: Vec::new(),
+                            own: Default::default(),
                         },
                         crate::links::now_ms(),
                     );
@@ -979,6 +1008,16 @@ impl Core {
         })
     }
 
+    /// Machine `key` asks for this machine's usage days: answered only to a
+    /// machine that holds an active grant to open this one; the caller
+    /// builds the answer off this thread ([`crate::core_calls::UsageRead::run`]).
+    pub fn core_usage(&self, key: &str) -> Result<crate::core_calls::UsageRead, String> {
+        if !check_owner_thread(self, "core_calls.usage") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_usage(key)
+    }
+
     /// One call hided makes for an external tool (PRD
     /// hide-external-control): its request, status, leave, its key's proof
     /// or a command's check, under one short lock; the list is saved by its
@@ -1036,23 +1075,24 @@ impl Core {
     pub fn desk_thread_call(
         &self,
         call: crate::model::DeskThreadCall,
-    ) -> Result<serde_json::Value, String> {
+        surface: crate::product_analytics::ActiveSurface,
+    ) -> Result<DeskThreadAnswer, String> {
         if !check_owner_thread(self, "desk.thread_call") {
             return Err("desk_thread_unavailable".into());
         }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
         let read = self.desk_thread_read(thread);
-        let (answer, changed) = {
+        let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
-            let answered = runtime.desk_thread_call(call);
+            let answered = runtime.desk_thread_call(call, surface);
             runtime.desk_thread_let_go(loaded);
             answered?
         };
         if changed {
             notify_change(self);
         }
-        Ok(answer)
+        Ok(DeskThreadAnswer::new(value, saving))
     }
 
     /// `hide thread list|read` (D-05): the thread a read names is read off
@@ -1264,14 +1304,17 @@ impl Core {
     /// (`HookCommand::Status`), with the processes from its sender up to the
     /// pane's shell when that machine's kernel could name them. A short
     /// admission that records it in memory; the coordinator it wakes
-    /// publishes what changed.
+    /// publishes what changed. A report that names a new session answers the
+    /// wait for the engine's write of it, which the caller waits on off this
+    /// thread before it answers the hook, so an agent goes on only once its
+    /// session is on disk for the next daemon (#3505).
     pub fn hook_status(
         &self,
         device: &str,
         caller: &str,
         report: &hide_node_link::panes::HookStatusReport,
         lineage: Option<&[hide_agent_hooks::hook_request::ExecProcess]>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<crate::engine::SavedWait>, &'static str> {
         if !check_owner_thread(self, "hook.status") {
             return Err("hook_status_unavailable");
         }
@@ -1292,6 +1335,8 @@ impl Core {
                     let mut runtime = lock_recover(&self.runtime);
                     runtime.take_heal(device, engine.as_ref(), crate::links::now_ms());
                     runtime.hook_after_heal(device, caller, healed);
+                    drop(runtime);
+                    return Ok(engine.saved_wait(&pane));
                 }
                 Err(error) => crate::diagnostic!(serde_json::json!({
                     "component": "agent_hooks", "kind": "hook_session.refused",
@@ -1300,7 +1345,7 @@ impl Core {
                 })),
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// What `hide agent exec` in `caller`'s pane on `device` reported of
@@ -1537,13 +1582,13 @@ impl Core {
         lock_recover(&self.runtime).prepare_memory(device, caller, expected, command)
     }
 
-    /// The operator acted from `surface` somewhere the core does not see
-    /// (a phone's action): its first action of a UTC day counts once.
-    pub fn note_operator_active(&self, surface: crate::product_analytics::ActiveSurface) {
+    /// The operator acted from a phone, somewhere the core does not see,
+    /// over `road`: its first action of a UTC day counts once.
+    pub fn note_phone_active(&self, road: crate::product_analytics::PhoneRoad) {
         if !check_owner_thread(self, "product_analytics.active") {
             return;
         }
-        lock_recover(&self.runtime).note_operator_active(surface);
+        lock_recover(&self.runtime).note_phone_active(road);
     }
 
     /// The operator used a main feature somewhere the core does not see (a
@@ -1663,6 +1708,16 @@ impl Core {
         lock_recover(&self.runtime)
             .desk_authority(device, grant)
             .is_ok()
+    }
+
+    /// The checkout the hooks of the Hide Bot seat holding `grant` are
+    /// answered for (ADR 0068), none when its bot has no default project
+    /// on this machine or no seat holds the grant.
+    pub fn desk_seat_context(&self, grant: u64) -> Option<crate::workspace_control::Context> {
+        if !check_owner_thread(self, "desk_seat_context") {
+            return None;
+        }
+        lock_recover(&self.runtime).desk_seat_context(grant)
     }
 
     /// The paths of the files Desk's waiting messages and its turn under way
@@ -2115,30 +2170,37 @@ impl Core {
         lock_recover(&self.runtime).phone_looks(pane_id)
     }
 
-    /// The account the agent in this machine's pane `pane_id` reads its
-    /// sessions in, by the rule every reader of a pane's account follows
-    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
-    /// alone. `None` while no agent row shows there. One short read under
-    /// the lock.
     /// Where each session a page of a thread names runs now, as the
     /// desktop's thread page places them (`ThreadPage::sessions`): a
     /// letter's addressee, a spawn's new agent and a letter's sender, for
-    /// the phone's conversation. Only the ledger's handle is taken under the
-    /// lock; the names are found in it after the lock is let go.
+    /// the phone's conversation; first each reply whose answer the record
+    /// does not hold is addressed by the letter it sent from `session`, the
+    /// conversation's native session, the same lookup the desktop's page
+    /// reader makes (`address_replies`). The ledger is read outside the lock;
+    /// local bot names use Desk's indexes under a separate short lock.
     pub fn thread_sessions(
         &self,
+        session: &str,
         updates: &[serde_json::Value],
-        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        parts: &mut std::collections::BTreeMap<String, hide_session::thread::HideCall>,
     ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
         if !check_owner_thread(self, "thread_sessions") {
             return std::collections::BTreeMap::new();
         }
         let (ledger, node) = lock_recover(&self.runtime).thread_places();
         ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
-            crate::runtime::page_sessions(updates, parts, &ledger, &node)
+            crate::runtime::address_replies(updates, parts, &ledger, (&node, session));
+            let mut sessions = crate::runtime::page_sessions(updates, parts, &ledger, &node);
+            lock_recover(&self.runtime).name_thread_bots(&mut sessions);
+            sessions
         })
     }
 
+    /// The account the agent in this machine's pane `pane_id` reads its
+    /// sessions in, by the rule every reader of a pane's account follows
+    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
+    /// alone. `None` while no agent row shows there. One short read under
+    /// the lock.
     pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
         if !check_owner_thread(self, "pane_account") {
             return None;

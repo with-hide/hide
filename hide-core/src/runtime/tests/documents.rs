@@ -476,6 +476,7 @@ fn a_diff_shown_in_a_devices_checkout_behind_brings_it_forward_with_its_device()
         provider: "claude".into(),
         name: "worker".into(),
         profile: None,
+        thread: None,
     };
     let mut runtime = f.shared.lock().unwrap();
     runtime.install_remote_control(RemoteControlContext::new(

@@ -16,7 +16,9 @@ fn desk_runtime(name: &str) -> (Runtime, String, PathBuf) {
     (runtime, checkout_id, directory)
 }
 
-/// `desk_runtime` with a second checkout, not in front.
+/// `desk_runtime` with a second checkout, not in front, and Desk's agent
+/// sitting in a thread's seat, whose desk the window shows, as it does while
+/// the operator is in that thread.
 pub(super) fn desk_runtime_with_other(name: &str) -> (Runtime, PathBuf, String) {
     let (mut runtime, _, directory) = strip_checkout(name);
     let (other, other_checkout) = second_checkout(&mut runtime, &directory);
@@ -24,6 +26,8 @@ pub(super) fn desk_runtime_with_other(name: &str) -> (Runtime, PathBuf, String) 
     // This machine's engine is connected, as an agent's file open requires.
     runtime.snapshot.status.engine.state = "connected".into();
     runtime.open_test_desk(4);
+    let seat = runtime.test_thread();
+    show_desk(&mut runtime, Some(seat));
     (runtime, other, other_checkout)
 }
 
@@ -56,10 +60,11 @@ fn open_on_desk_as(
     runtime.dispatch_json(&explorer_event("desk_view_open", payload));
 }
 
+/// A `view_layout` on the desk in front, the one the window draws.
 fn desk_layout(runtime: &mut Runtime, action: serde_json::Value) {
     let mut payload = action;
     payload["workspace"] =
-        serde_json::json!({"device_id": runtime.node.as_str(), "path": "hide:desk"});
+        serde_json::json!({"device_id": runtime.node.as_str(), "path": runtime.front_desk_key().1});
     runtime.dispatch_json(&explorer_event("view_layout", payload));
 }
 
@@ -151,8 +156,43 @@ fn a_file_desk_opens_is_on_desks_desk_in_front_and_in_no_workspace_view() {
 }
 
 // An HTML file Desk opens is its page, as a terminal's click on it opens one
-// (operator decision 2026-12-02, mission-123 conv-marks): a page of Desk's
-// desk at the file's `file:` address, loading from the file's checkout.
+// (operator decisions 2026-12-02, mission-123 conv-marks, and 2026-12-04, an
+// HTML file opens as its page everywhere): a page of Desk's desk at the
+// file's `file:` address, loading from the file's checkout.
+/// An HTML file has one tab on Desk's desk too: its source, opened first,
+/// turns into its page where it stands when the file is opened again.
+#[test]
+fn an_html_files_source_on_desks_desk_turns_into_its_page_in_the_same_tab() {
+    use crate::view_layout::DisplayKind;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("own-desk-page-turn");
+    let file = other.join("report.html");
+    std::fs::write(&file, "<title>Report</title>\n").expect("fixture");
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &file,
+        serde_json::json!({"source": true}),
+    );
+    let source = desk_views(&mut runtime)[0].id.clone();
+
+    open_on_desk(&mut runtime, "workspace:other", &other_checkout, &file);
+
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    let shown: Vec<_> = runtime
+        .desk_views()
+        .expect("Desk's desk")
+        .displays()
+        .map(|display| (display.id.clone(), display.kind, display.url.clone()))
+        .collect();
+    let url = hide_platform::path::to_file_url(&file.to_string_lossy(), "");
+    assert_eq!(
+        shown,
+        vec![(source.clone(), DisplayKind::Browser, Some(url))]
+    );
+    assert_eq!(desk_front(&runtime), source);
+}
+
 #[test]
 fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout() {
     use crate::view_layout::DisplayKind;
@@ -166,7 +206,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "workspace:other",
         &other_checkout,
         &file,
-        serde_json::json!({"kind": "page", "request_id": "page-1"}),
+        serde_json::json!({"kind": "file"}),
     );
 
     assert_eq!(runtime.snapshot.status.last_error, None);
@@ -194,9 +234,6 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "it loads from the file's checkout"
     );
     assert_eq!(desk_front(&runtime), *id);
-    let receipt = open_receipt(&runtime, "page-1").expect("its receipt");
-    assert!(receipt.ok);
-    assert_eq!(receipt.display_id.as_deref(), Some(id.as_str()));
     assert!(
         open_tab(&runtime, &file).is_none(),
         "no document is read for it"
@@ -208,7 +245,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "workspace:other",
         &other_checkout,
         &file,
-        serde_json::json!({"kind": "page"}),
+        serde_json::json!({"kind": "file"}),
     );
     let count = runtime
         .desk_views()
@@ -224,20 +261,18 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         "workspace:other",
         "checkout:gone",
         &file,
-        serde_json::json!({"kind": "page", "request_id": "page-2"}),
+        serde_json::json!({"kind": "file"}),
     );
     assert_eq!(
         error_kind(&runtime).as_deref(),
         Some("file.invalid_context")
     );
-    assert!(!open_receipt(&runtime, "page-2").expect("its receipt").ok);
 
     // hided checked the path only for an event naming this machine: one that
     // names another machine for a checkout of this one, or a path that is not
     // absolute, opens no page.
     let other_file = other.join("다른 목업.html");
-    let spoofed =
-        serde_json::json!({"kind": "page", "device_id": "another-machine", "request_id": "page-3"});
+    let spoofed = serde_json::json!({"kind": "file", "device_id": "another-machine"});
     open_on_desk_as(
         &mut runtime,
         "workspace:other",
@@ -245,8 +280,7 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         &other_file,
         spoofed,
     );
-    let relative =
-        serde_json::json!({"kind": "page", "path": "목업 1.html", "request_id": "page-4"});
+    let relative = serde_json::json!({"kind": "file", "path": "목업 1.html"});
     open_on_desk_as(
         &mut runtime,
         "workspace:other",
@@ -254,12 +288,6 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         &file,
         relative,
     );
-    for request in ["page-3", "page-4"] {
-        assert!(
-            !open_receipt(&runtime, request).expect("its receipt").ok,
-            "{request}"
-        );
-    }
     let urls: Vec<_> = runtime
         .desk_views()
         .unwrap()
@@ -269,7 +297,8 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
     assert_eq!(urls, std::slice::from_ref(&url), "no page beside the first");
     // Naming this machine is the same as naming none.
     let node = runtime.node.as_str().to_owned();
-    let named = serde_json::json!({"kind": "page", "device_id": node, "request_id": "page-5"});
+    let named = serde_json::json!({"kind": "file", "device_id": node});
+    std::fs::write(&other_file, "<title>다른</title>\n").expect("fixture");
     open_on_desk_as(
         &mut runtime,
         "workspace:other",
@@ -277,7 +306,13 @@ fn an_html_file_desk_opens_as_a_page_is_a_page_of_desks_desk_from_its_checkout()
         &other_file,
         named,
     );
-    assert!(open_receipt(&runtime, "page-5").expect("its receipt").ok);
+    let pages = runtime
+        .desk_views()
+        .unwrap()
+        .displays()
+        .filter(|display| display.kind == DisplayKind::Browser)
+        .count();
+    assert_eq!(pages, 2, "a page of the second file");
 }
 
 #[test]
@@ -579,6 +614,7 @@ pub(super) fn agent_open(
         id,
         Action::OpenFile {
             path: path.to_string_lossy().into_owned(),
+            source: false,
         },
     )
 }
@@ -613,11 +649,19 @@ fn a_file_desks_agent_opens_goes_in_front_of_desks_desk() {
 fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_again_after_room_is_made()
  {
     let (mut runtime, other, checkout) = desk_runtime_with_other("own-desk-agent-full");
-    // Thirty-two Views of unsaved work, none of which may close to make room (B28).
+    // Thirty-two Views of unsaved work on the seat's thread's desk, none of
+    // which may close to make room (B28).
+    let seat = serde_json::json!({"thread": runtime.test_thread()});
     for n in 0..crate::view_layout::MAX_VIEW_DISPLAYS {
         let file = other.join(format!("f{n:02}.md"));
         std::fs::write(&file, "x\n").expect("fixture");
-        open_on_desk(&mut runtime, "workspace:other", &checkout, &file);
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &checkout,
+            &file,
+            seat.clone(),
+        );
         let tab = open_tab(&runtime, &file).expect("open");
         runtime.dispatch_json(&explorer_event(
             "file_draft",
@@ -702,6 +746,221 @@ fn desk_is_refused_a_diff_another_action_a_path_outside_every_project_and_a_miss
     assert!(desk_views(&mut runtime).is_empty(), "nothing refused opens");
 }
 
+/// Desk's agent's `hide browser open` of `url`, as its `hide` sends it.
+pub(super) fn agent_page(
+    runtime: &mut Runtime,
+    id: &str,
+    url: &str,
+) -> Result<ActionResult, Refusal> {
+    desk_action(
+        runtime,
+        id,
+        Action::OpenBrowser {
+            url: url.to_owned(),
+            area_id: None,
+            new_target: false,
+        },
+    )
+}
+
+/// Desk's agent's `hide browser open` puts a page in front of its thread's desk as
+/// its file open puts a file (operator decision 2026-12-04): an HTML file of
+/// a project as its page loading from that checkout, a web address as a page
+/// of the core's machine, each answered with its display and load, the bot's
+/// open for the operator to look at, bringing no checkout forward, and the
+/// same request id answering the same open.
+#[test]
+fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at() {
+    use crate::view_layout::DisplayKind;
+    let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-page");
+    let deck = other.join("덱 1.html");
+    std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
+    let url = hide_platform::path::to_file_url(&deck.to_string_lossy(), "");
+    // The seat's thread's desk, which the fixture keeps in front.
+    let desk = runtime.front_desk_key();
+    let before = front(&runtime);
+    let page = |runtime: &Runtime, id: &str| {
+        runtime
+            .desk_views()
+            .expect("Desk's desk")
+            .display(id)
+            .cloned()
+            .expect("the page")
+    };
+
+    let opened = agent_page(&mut runtime, "p-1", &url).expect("Desk opens a project's HTML file");
+
+    assert_eq!(opened.context, desk_context(), "it answers as Desk");
+    let shown = page(&runtime, &opened.view_id);
+    assert_eq!(
+        (shown.kind, shown.url.as_deref(), opened.load),
+        (DisplayKind::Browser, Some(url.as_str()), Some(shown.load)),
+        "the answer names the page and its load"
+    );
+    assert_eq!(
+        shown.origin.map(|origin| origin.path),
+        Some(other.to_string_lossy().into_owned()),
+        "it loads from the file's checkout"
+    );
+    assert_eq!(desk_front(&runtime), opened.view_id);
+    assert_eq!(front(&runtime), before, "no checkout comes forward");
+    desk_views(&mut runtime);
+    assert_eq!(
+        runtime.snapshot.desk_view.as_ref().map(|view| view.opened),
+        Some(1),
+        "a window showing Desk shows the desk for it"
+    );
+    assert!(
+        shown
+            .opener
+            .as_ref()
+            .is_some_and(|opener| runtime.is_desk_opener(opener)),
+        "it is the bot's open"
+    );
+    assert!(
+        unseen(&runtime, &desk, &opened.view_id),
+        "and waits to be looked at"
+    );
+
+    let again = agent_page(&mut runtime, "p-1", &url).unwrap();
+    assert_eq!(again, opened, "the same request answers the same open");
+    assert_eq!(
+        agent_page(&mut runtime, "p-1", "https://example.com/other")
+            .unwrap_err()
+            .reason,
+        "request_id_reused",
+        "and a different open with it is refused, as a pane's is"
+    );
+    let pages = |runtime: &Runtime| {
+        runtime
+            .desk_views()
+            .unwrap()
+            .displays()
+            .filter(|display| display.kind == DisplayKind::Browser)
+            .count()
+    };
+    assert_eq!(pages(&runtime), 1);
+
+    let web = agent_page(&mut runtime, "p-2", "https://example.com/report")
+        .expect("Desk opens a web address");
+    let shown = page(&runtime, &web.view_id);
+    assert_eq!(
+        (shown.url.as_deref(), shown.origin, web.load),
+        (Some("https://example.com/report"), None, Some(shown.load)),
+        "a web page loads on the core's machine, where Desk runs"
+    );
+    assert_eq!(desk_front(&runtime), web.view_id);
+    assert!(unseen(&runtime, &desk, &web.view_id));
+    assert_eq!(pages(&runtime), 2);
+
+    // A deck opened at a slide lands there: the address keeps its fragment.
+    let slide = hide_platform::path::to_file_url(&deck.to_string_lossy(), "#slide3");
+    let at = agent_page(&mut runtime, "p-3", &slide).expect("Desk opens the deck at a slide");
+    assert_eq!(
+        page(&runtime, &at.view_id).url.as_deref(),
+        Some(slide.as_str())
+    );
+}
+
+/// A page is checked as Desk's file is: an HTML file outside every project,
+/// a file that is not HTML, a missing one and an address no page may hold
+/// open nothing, and a page's own new target, a window gateway's, is no
+/// open of Desk's.
+#[test]
+fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_and_a_pages_own_target()
+ {
+    let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-page-refused");
+    let page = |path: &Path| hide_platform::path::to_file_url(&path.to_string_lossy(), "");
+    let reason = |result: Result<ActionResult, Refusal>| result.unwrap_err().reason;
+    let outside = other.with_file_name("own-desk-agent-page-refused-outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("mock.html"), "<p>x</p>\n").unwrap();
+    std::fs::write(other.join("notes.md"), "x\n").unwrap();
+
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "outside",
+            &page(&outside.join("mock.html"))
+        )),
+        "desk_file_outside_project"
+    );
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "not-html",
+            &page(&other.join("notes.md"))
+        )),
+        "not_html"
+    );
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "missing",
+            &page(&other.join("gone.html"))
+        )),
+        "html_unavailable"
+    );
+    assert_eq!(
+        reason(agent_page(&mut runtime, "address", "https://exa mple.com/")),
+        "invalid_address"
+    );
+    // A `..` that leaves the project is read where it leads.
+    let up = format!(
+        "{}/../{}/mock.html",
+        other.to_string_lossy(),
+        outside.file_name().unwrap().to_string_lossy()
+    );
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "up",
+            &hide_platform::path::to_file_url(&up, "")
+        )),
+        "path_outside_checkout"
+    );
+    // A file on another host is no file of a project here.
+    assert_eq!(
+        reason(agent_page(
+            &mut runtime,
+            "host",
+            &format!(
+                "file://elsewhere{}",
+                other.join("mock.html").to_string_lossy()
+            )
+        )),
+        "invalid_address"
+    );
+    // A link inside the project to a page outside it is not read through.
+    #[cfg(unix)]
+    {
+        let link = other.join("link.html");
+        std::os::unix::fs::symlink(outside.join("mock.html"), &link).unwrap();
+        assert_eq!(
+            reason(agent_page(&mut runtime, "link", &page(&link))),
+            "html_unavailable"
+        );
+    }
+    assert_eq!(
+        reason(desk_action(
+            &mut runtime,
+            "target",
+            Action::OpenBrowser {
+                url: "https://example.com/".into(),
+                area_id: None,
+                new_target: true,
+            }
+        )),
+        "desk_has_no_checkout"
+    );
+    assert!(desk_views(&mut runtime).is_empty(), "nothing refused opens");
+    assert_eq!(
+        runtime.snapshot.desk_view.as_ref().map(|view| view.opened),
+        Some(0)
+    );
+    assert_eq!(runtime.snapshot.status.last_error, None);
+}
+
 #[test]
 fn desk_opens_nothing_while_its_process_is_not_running() {
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-stopped");
@@ -766,7 +1025,7 @@ fn a_page_of_desks_desk_is_the_core_machines_and_resolves_to_load_there() {
         Some(node.clone())
     );
     let load = runtime
-        .view_display(&runtime.desk_key(), &page.id)
+        .view_display(&runtime.front_desk_key(), &page.id)
         .map(|display| display.load)
         .expect("the page's display");
     let source = runtime
@@ -1082,7 +1341,7 @@ fn an_output_that_does_not_open_on_desks_desk_stays_to_look_at() {
 #[test]
 fn a_file_of_a_device_that_is_away_waits_naming_it_and_no_read_begins() {
     let (mut runtime, _, _) = desk_runtime("own-desk-device-wait");
-    let views = runtime.desk_views_mut().expect("Desk's desk");
+    let views = runtime.room_desk_for_test();
     let area = views.active_area().id.clone();
     let mut file = views.new_display(
         &format!("{DEVICE_ROOT}/plan.md"),
@@ -1268,4 +1527,462 @@ fn a_named_output_open_gets_a_receipt_naming_the_display_it_placed_in_front_of_d
     open_output_named(&mut runtime, &key, &outside, "follow:outside");
     let refused = open_receipt(&runtime, "follow:outside").expect("the refusal's receipt");
     assert_eq!((refused.ok, refused.display_id), (false, None));
+}
+
+// A desk per Hide Bot thread (operator decision 2026-12-04): each thread has
+// its own desk and the room one of its own; the core keeps one desk in
+// front, which the window names (`desk_front`) and an open in a thread
+// brings forward, and only that desk is the snapshot's `desk_view`.
+
+fn show_desk(runtime: &mut Runtime, thread: Option<u64>) {
+    runtime.dispatch_json(&explorer_event(
+        "desk_front",
+        serde_json::json!({"bot": "hide", "thread": thread}),
+    ));
+}
+
+fn desk_paths(runtime: &mut Runtime) -> Vec<String> {
+    desk_views(runtime)
+        .into_iter()
+        .map(|display| display.path)
+        .collect()
+}
+
+fn desk_in_front(runtime: &Runtime) -> (Option<u64>, String, u64) {
+    let view = runtime.snapshot.desk_view.as_ref().expect("Desk's desk");
+    (view.thread, view.path.clone(), view.opened)
+}
+
+fn write(path: &Path) -> String {
+    std::fs::write(path, "text\n").expect("fixture");
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn each_thread_opens_on_its_own_desk_and_only_the_desk_in_front_is_published() {
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("thread-desks-own");
+    let first = runtime.test_thread();
+    let second = runtime.test_new_thread();
+    let plan = other.join("plan.md");
+    let notes = other.join("notes.md");
+    let (plan_path, notes_path) = (write(&plan), write(&notes));
+
+    let thread = |thread: u64| serde_json::json!({"thread": thread});
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &plan,
+        thread(first),
+    );
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &notes,
+        thread(second),
+    );
+
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    assert_eq!(
+        desk_paths(&mut runtime),
+        std::slice::from_ref(&notes_path),
+        "the open's thread is in front"
+    );
+    assert_eq!(
+        desk_in_front(&runtime),
+        (Some(second), format!("hide:desk/thread/{second}"), 0)
+    );
+    show_desk(&mut runtime, Some(first));
+    assert_eq!(
+        desk_paths(&mut runtime),
+        std::slice::from_ref(&plan_path),
+        "each thread its own tabs"
+    );
+    show_desk(&mut runtime, None);
+    assert!(
+        desk_paths(&mut runtime).is_empty(),
+        "the room's desk holds neither"
+    );
+    assert_eq!(desk_in_front(&runtime), (None, "hide:desk".to_owned(), 0));
+
+    // Every desk holds its documents, and the documents section carries the
+    // front desk's alone.
+    let plan_tab = open_tab(&runtime, &plan).expect("its document");
+    let notes_tab = open_tab(&runtime, &notes).expect("its document");
+    assert!(runtime.desk_holds_tab(&plan_tab) && runtime.desk_holds_tab(&notes_tab));
+    show_desk(&mut runtime, Some(first));
+    assert!(runtime.visible_view_documents().contains(&plan_tab));
+    assert!(!runtime.visible_view_documents().contains(&notes_tab));
+
+    // A thread that is not there has no desk to bring in front.
+    show_desk(&mut runtime, Some(second + 100));
+    assert_eq!(desk_in_front(&runtime).0, Some(first));
+}
+
+#[test]
+fn a_seats_open_lands_on_its_threads_desk_and_shows_only_where_that_thread_is_in_front() {
+    let (mut runtime, other, _) = desk_runtime_with_other("thread-desks-seat");
+    let seat = runtime.test_thread();
+    let elsewhere = runtime.test_new_thread();
+    let file = other.join("plan.md");
+    let path = write(&file);
+    show_desk(&mut runtime, Some(elsewhere));
+
+    agent_open(&mut runtime, "r-1", &file).expect("Desk opens a file of a project");
+
+    assert!(
+        desk_paths(&mut runtime).is_empty(),
+        "another thread's desk takes nothing"
+    );
+    assert_eq!(desk_in_front(&runtime).2, 0, "nothing moves there");
+    show_desk(&mut runtime, Some(seat));
+    assert_eq!(desk_paths(&mut runtime), std::slice::from_ref(&path));
+    assert!(
+        desk_in_front(&runtime).2 > 0,
+        "the seat's thread's desk counts the open"
+    );
+    let layout = runtime.desk_views().expect("the seat's thread's desk");
+    let active = layout.active_area().active.clone().expect("a tab in front");
+    assert_eq!(
+        layout.display(&active).map(|display| display.path.clone()),
+        Some(path.clone()),
+        "in front of its desk"
+    );
+
+    // With its thread in front, the next open moves the number a window
+    // showing that thread unfolds its desk by, in front of that desk
+    // (the operator's install 2026-12-04: a folded desk swallowed it).
+    let before = desk_in_front(&runtime).2;
+    let next = other.join("part3-lessons.md");
+    let next_path = write(&next);
+    agent_open(&mut runtime, "r-2", &next).expect("a second open");
+    assert_eq!(desk_paths(&mut runtime), [path, next_path.clone()]);
+    assert!(
+        desk_in_front(&runtime).2 > before,
+        "the open asks to show it"
+    );
+    let layout = runtime.desk_views().expect("the seat's thread's desk");
+    let active = layout.active_area().active.clone().expect("a tab in front");
+    assert_eq!(
+        layout.display(&active).map(|display| display.path.clone()),
+        Some(next_path)
+    );
+}
+
+#[test]
+fn past_sixteen_thread_desks_the_one_changed_longest_ago_goes_and_lets_its_document_go() {
+    use crate::desk::MAX_THREAD_DESKS;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("thread-desks-cap");
+    let threads: Vec<u64> = (0..=MAX_THREAD_DESKS)
+        .map(|_| runtime.test_new_thread())
+        .collect();
+    let files: Vec<PathBuf> = (0..threads.len())
+        .map(|n| {
+            let file = other.join(format!("t{n}.md"));
+            write(&file);
+            file
+        })
+        .collect();
+    // The first thread's desk changed again, after the second's.
+    for (thread, file) in threads.iter().zip(&files).take(2) {
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &other_checkout,
+            file,
+            serde_json::json!({"thread": thread}),
+        );
+    }
+    let again = other.join("again.md");
+    write(&again);
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &again,
+        serde_json::json!({"thread": threads[0]}),
+    );
+    for (thread, file) in threads.iter().zip(&files).skip(2) {
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &other_checkout,
+            file,
+            serde_json::json!({"thread": thread}),
+        );
+    }
+
+    let kept: Vec<u64> = runtime
+        .desk_stored_for_test()
+        .thread_views
+        .iter()
+        .map(|desk| desk.thread)
+        .collect();
+    assert_eq!(kept.len(), MAX_THREAD_DESKS);
+    assert!(
+        !kept.contains(&threads[1]),
+        "the desk changed longest ago went"
+    );
+    assert!(kept.contains(&threads[0]), "one changed since stays");
+    assert!(
+        open_tab(&runtime, &files[1]).is_none(),
+        "its document was let go"
+    );
+    assert!(open_tab(&runtime, &files[0]).is_some());
+    show_desk(&mut runtime, Some(threads[1]));
+    assert!(
+        desk_paths(&mut runtime).is_empty(),
+        "its thread comes back to an empty desk"
+    );
+}
+
+#[test]
+fn past_sixteen_thread_desks_the_one_in_front_stays_however_long_ago_it_changed() {
+    use crate::desk::MAX_THREAD_DESKS;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("thread-desks-cap-front");
+    let seat = runtime.test_thread();
+    let threads: Vec<u64> = (0..MAX_THREAD_DESKS)
+        .map(|_| runtime.test_new_thread())
+        .collect();
+    for (n, thread) in threads.iter().enumerate() {
+        let file = other.join(format!("t{n}.md"));
+        write(&file);
+        open_on_desk_as(
+            &mut runtime,
+            "workspace:other",
+            &other_checkout,
+            &file,
+            serde_json::json!({"thread": thread}),
+        );
+    }
+    // The operator goes back to the desk changed longest ago, and the seat's
+    // thread, behind it, makes a seventeenth desk.
+    show_desk(&mut runtime, Some(threads[0]));
+    let file = other.join("seat.md");
+    write(&file);
+    agent_open(&mut runtime, "r-cap", &file).expect("the seat opens on its thread's desk");
+
+    let kept: Vec<u64> = runtime
+        .desk_stored_for_test()
+        .thread_views
+        .iter()
+        .map(|desk| desk.thread)
+        .collect();
+    assert_eq!(kept.len(), MAX_THREAD_DESKS);
+    assert!(kept.contains(&threads[0]), "the desk in front stays");
+    assert!(kept.contains(&seat), "the new desk stays");
+    assert!(
+        !kept.contains(&threads[1]),
+        "the one changed longest ago behind it goes"
+    );
+    assert_eq!(desk_in_front(&runtime).0, Some(threads[0]));
+}
+
+#[test]
+fn a_threads_desk_reads_its_document_back_when_its_thread_comes_in_front_after_a_restart() {
+    let (mut runtime, checkout_id, directory) = desk_runtime("thread-desk-restart");
+    let thread = runtime.test_new_thread();
+    let file = directory.join("notes.md");
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:order",
+        &checkout_id,
+        &file,
+        serde_json::json!({"thread": thread}),
+    );
+    let bytes = crate::desk::encode_for_test(runtime.desk_stored_for_test());
+
+    // A second runtime over the same checkout, Desk's store read from the
+    // file and the same thread line there, as a start reads them.
+    let (second, _) = tab_order_runtime(&directory.to_string_lossy());
+    let mut second = with_new_views(second, "thread-desk-restart-second");
+    second.read_desk_store_for_test(
+        crate::desk::decode_for_test(&bytes).expect("the saved store reads"),
+    );
+    let mut made = 0;
+    while made < thread {
+        made = second.test_new_thread();
+    }
+    assert_eq!(made, thread);
+    second.start_test_desk();
+    assert!(
+        desk_views(&mut second).is_empty(),
+        "the room's desk is in front at launch"
+    );
+
+    show_desk(&mut second, Some(thread));
+    let views = desk_views(&mut second);
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].path, file.to_string_lossy());
+    assert_eq!(views[0].state, crate::model::ViewDisplayState::Open);
+    assert!(
+        open_tab(&second, &file).is_some(),
+        "its document was read back"
+    );
+}
+
+/// A window naming a desk starts its count of opens there again
+/// (`in_front_since`): an open made after the window came to a thread shows
+/// that thread's desk even when the window's first sight of it already
+/// holds the open, and an open made before does not.
+#[test]
+fn a_desk_counts_the_opens_made_since_a_window_last_named_it() {
+    let (mut runtime, other, _) = desk_runtime_with_other("thread-desks-since");
+    let seat = runtime.test_thread();
+    let elsewhere = runtime.test_new_thread();
+    let since = |runtime: &mut Runtime| {
+        runtime.sync_workspace_view();
+        let view = runtime.snapshot.desk_view.as_ref().expect("Desk's desk");
+        (view.thread, view.opened, view.in_front_since)
+    };
+    let behind = other.join("behind.md");
+    write(&behind);
+    show_desk(&mut runtime, Some(elsewhere));
+    agent_open(&mut runtime, "r-behind", &behind).expect("an open behind");
+
+    show_desk(&mut runtime, Some(seat));
+    let (_, opened, came) = since(&mut runtime);
+    assert!(opened <= came, "an open made behind is not one since");
+
+    let after = other.join("after.md");
+    write(&after);
+    agent_open(&mut runtime, "r-after", &after).expect("an open in front");
+    let (thread, opened, still) = since(&mut runtime);
+    assert_eq!(thread, Some(seat));
+    assert_eq!(still, came, "an open does not move it");
+    assert!(opened > came, "an open made since it came in front");
+
+    // A window naming the desk already in front starts the count again.
+    show_desk(&mut runtime, Some(seat));
+    assert_eq!(since(&mut runtime).2, opened);
+}
+
+/// A View of an HTML file an agent opened as a file, Desk's own agent's on
+/// its thread's desk (its `hide file open` is the only open it has) or a session's
+/// in its checkout, opens from its row (a `뷰 N` row, a file of 개요) as the
+/// page a terminal's click on the file opens (operator decision 2026-12-02):
+/// a page of Desk's at the file's `file:` address, loading from the file's
+/// checkout, in front and named by the open's receipt. The View pressed stays
+/// where it is and is seen, and a second press brings the same page forward.
+#[test]
+fn a_view_of_an_html_file_opens_from_its_row_as_its_page_whoever_opened_it() {
+    use crate::view_layout::DisplayKind;
+    let (mut runtime, other, _) = desk_runtime_with_other("own-desk-html-view");
+    let deck = other.join("1-4 덱.html");
+    std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
+    let url = hide_platform::path::to_file_url(&deck.to_string_lossy(), "");
+    let node = runtime.node.as_str().to_owned();
+    // The seat's thread's desk, which the fixture keeps in front.
+    let desk = runtime.front_desk_key();
+    let pages = |runtime: &Runtime| -> Vec<(String, Option<String>, Option<String>)> {
+        runtime
+            .desk_views()
+            .expect("Desk's desk")
+            .displays()
+            .filter(|display| display.kind == DisplayKind::Browser)
+            .map(|display| {
+                (
+                    display.id.clone(),
+                    display.url.clone(),
+                    display.origin.as_ref().map(|origin| origin.path.clone()),
+                )
+            })
+            .collect()
+    };
+
+    agent_open(&mut runtime, "r-1", &deck).expect("Desk's agent opens the deck");
+    let bots = desk_views(&mut runtime)[0].id.clone();
+    assert!(
+        unseen(&runtime, &desk, &bots),
+        "the bot's View waits to be looked at"
+    );
+
+    open_output_named(&mut runtime, &desk, &bots, "follow:bot");
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    let opened = pages(&runtime);
+    assert_eq!(
+        opened
+            .iter()
+            .map(|(_, url, origin)| (url.clone(), origin.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            Some(url.clone()),
+            Some(other.to_string_lossy().into_owned())
+        )],
+        "one page at the deck's address, loading from its checkout"
+    );
+    let page = opened[0].0.clone();
+    assert_eq!(desk_front(&runtime), page, "the page is in front");
+    let receipt = open_receipt(&runtime, "follow:bot").expect("its receipt");
+    assert!(receipt.ok);
+    assert_eq!(receipt.display_id.as_deref(), Some(page.as_str()));
+    assert!(
+        runtime.desk_views().unwrap().display(&bots).is_some(),
+        "the bot's View stays where it is"
+    );
+    assert!(!unseen(&runtime, &desk, &bots), "and is seen");
+
+    // A session's View of the same file, in its checkout, opens the same page.
+    let key = (node, other.to_string_lossy().into_owned());
+    let session = session_view(
+        &mut runtime,
+        &key,
+        DisplayKind::File,
+        &deck.to_string_lossy(),
+    );
+    open_output_named(&mut runtime, &key, &session, "follow:session");
+    assert_eq!(pages(&runtime).len(), 1, "no second page");
+    let receipt = open_receipt(&runtime, "follow:session").expect("its receipt");
+    assert_eq!(receipt.display_id.as_deref(), Some(page.as_str()));
+    assert_eq!(desk_front(&runtime), page);
+    assert!(
+        !unseen(&runtime, &key, &session),
+        "the session's View is seen"
+    );
+}
+
+/// A View of an HTML file whose last read could not read it opens from its
+/// row as any file's View does, its tab saying why, rather than as a page
+/// that cannot load.
+#[cfg(unix)]
+#[test]
+fn a_view_of_an_html_file_desk_could_not_read_opens_from_its_row_as_its_tab_saying_why() {
+    use crate::view_layout::DisplayKind;
+    use std::os::unix::fs::PermissionsExt;
+    let (mut runtime, other, other_checkout) = desk_runtime_with_other("own-desk-html-locked");
+    let deck = other.join("locked.html");
+    std::fs::write(&deck, "<title>덱</title>\n").expect("fixture");
+    std::fs::set_permissions(&deck, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    // A mode bit locks a file only for an account that is not root.
+    if std::fs::read(&deck).is_ok() {
+        return;
+    }
+    // Its source, as the Explorer's Open source opens it: any other open of
+    // an HTML file is its page.
+    open_on_desk_as(
+        &mut runtime,
+        "workspace:other",
+        &other_checkout,
+        &deck,
+        serde_json::json!({"source": true}),
+    );
+    let view = desk_views(&mut runtime)[0].id.clone();
+    // The room's desk, which an open outside any thread brings in front.
+    let desk = runtime.front_desk_key();
+
+    open_output_named(&mut runtime, &desk, &view, "follow:locked");
+
+    assert!(
+        runtime
+            .desk_views()
+            .unwrap()
+            .displays()
+            .all(|display| display.kind != DisplayKind::Browser),
+        "no page opens"
+    );
+    assert_eq!(desk_front(&runtime), view, "its tab is in front");
+    let receipt = open_receipt(&runtime, "follow:locked").expect("its receipt");
+    assert_eq!(receipt.display_id.as_deref(), Some(view.as_str()));
+    std::fs::set_permissions(&deck, std::fs::Permissions::from_mode(0o644)).expect("unlock");
 }

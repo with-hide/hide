@@ -2380,6 +2380,13 @@
                         "sender": {
                             "$ref": "#/definitions/Actor"
                         },
+                        "sent_to": {
+                            "description": "The registration named by a reply's send receipt before its first handoff. An unhanded reply still has that registration in `to`.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
                         "state": {
                             "$ref": "#/definitions/State"
                         },
@@ -2977,6 +2984,13 @@
                 "sender": {
                     "$ref": "#/definitions/Actor"
                 },
+                "sent_to": {
+                    "description": "The registration named by a reply's send receipt before its first handoff. An unhanded reply still has that registration in `to`.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "state": {
                     "$ref": "#/definitions/State"
                 },
@@ -3164,8 +3178,73 @@
         },
         "pane_read": {
             "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {
+                "InputAuthor": {
+                    "description": "Who put the input box's text there.",
+                    "oneOf": [
+                        {
+                            "description": "Nothing, or only a hint the agent always draws there.",
+                            "enum": [
+                                "empty"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "The agent's own guess at the next prompt, drawn in the pen its definition names for one: nobody typed it, and it is no one's words.",
+                            "enum": [
+                                "suggestion"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Typed or pasted into the box and not sent, by whoever typed into the pane: the operator, Hide or another agent.",
+                            "enum": [
+                                "typed"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Hide cannot tell who put it there: the agent draws its guesses in a pen typed text can take, or the box was not found or read.",
+                            "enum": [
+                                "unknown"
+                            ],
+                            "type": "string"
+                        }
+                    ]
+                },
+                "PaneInput": {
+                    "description": "What an agent's input box shows and who put it there. `text` keeps the same words wherever the box shows them; only this says whose they are.",
+                    "properties": {
+                        "author": {
+                            "$ref": "#/definitions/InputAuthor"
+                        },
+                        "text": {
+                            "description": "What the box shows, its lines joined by newlines; null for an empty box and for one Hide did not find.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "author"
+                    ],
+                    "type": "object"
+                }
+            },
             "description": "`hide pane read` and `hide agent read`: text in the requested form.",
             "properties": {
+                "input": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/definitions/PaneInput"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "Who put what the agent's input box shows there, read from the pane's visible screen by the agent's composer declaration; absent for a pane that runs no agent Hide observes (`docs/delivery/pane-commands.md`)."
+                },
                 "pane": {
                     "description": "The pane read, as the caller uses it: a pane of the caller's own machine bare, as `hide ps` lists it there (`w1:p2`), one this core runs on another machine as `remote:<device>:pane:<id>`, and one another machine's own core keeps as `core:<device>:pane:<id>`.",
                     "type": "string"
@@ -10007,6 +10086,10 @@
             ],
             "arguments": [],
             "command": "automation add",
+            "needs_one_of": [
+                "--kind",
+                "--bot"
+            ],
             "options": [
                 {
                     "name": "--name",
@@ -10034,13 +10117,28 @@
                 },
                 {
                     "name": "--kind",
-                    "required": true,
+                    "required": false,
                     "requires": [],
                     "value": {
                         "type": "text"
                     }
                 },
                 {
+                    "conflicts": [
+                        "--profile",
+                        "--worktree"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -10079,6 +10177,9 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--worktree",
                     "required": false,
                     "requires": [
@@ -10136,7 +10237,11 @@
                 "automation_home_unknown",
                 "automation_cap",
                 "automation_running",
-                "automation_changed_unread"
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -10260,7 +10365,9 @@
                 "--own-folder",
                 "--no-repo",
                 "--worktree",
-                "--no-worktree"
+                "--no-worktree",
+                "--bot",
+                "--no-bot"
             ],
             "options": [
                 {
@@ -10296,6 +10403,36 @@
                     }
                 },
                 {
+                    "conflicts": [
+                        "--no-bot",
+                        "--profile",
+                        "--own-folder",
+                        "--no-repo",
+                        "--worktree",
+                        "--no-worktree"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--no-bot",
+                    "required": false,
+                    "requires": [
+                        "--kind"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
                     "name": "--profile",
                     "required": false,
                     "requires": [
@@ -10340,7 +10477,8 @@
                 {
                     "conflicts": [
                         "--folder",
-                        "--repo"
+                        "--repo",
+                        "--bot"
                     ],
                     "name": "--no-repo",
                     "required": false,
@@ -10349,7 +10487,8 @@
                 },
                 {
                     "conflicts": [
-                        "--no-worktree"
+                        "--no-worktree",
+                        "--bot"
                     ],
                     "name": "--worktree",
                     "required": false,
@@ -10358,7 +10497,8 @@
                 },
                 {
                     "conflicts": [
-                        "--worktree"
+                        "--worktree",
+                        "--bot"
                     ],
                     "name": "--no-worktree",
                     "required": false,
@@ -10390,7 +10530,8 @@
                 {
                     "conflicts": [
                         "--folder",
-                        "--repo"
+                        "--repo",
+                        "--bot"
                     ],
                     "name": "--own-folder",
                     "required": false,
@@ -10424,7 +10565,11 @@
                 "automation_home_unknown",
                 "automation_cap",
                 "automation_running",
-                "automation_changed_unread"
+                "automation_changed_unread",
+                "automation_bot_unknown",
+                "automation_bot_off",
+                "automation_project_unknown",
+                "automation_runs_bot"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -11827,6 +11972,12 @@
             "command": "file open",
             "options": [
                 {
+                    "name": "--source",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--repo",
                     "required": false,
                     "requires": [],
@@ -12711,7 +12862,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5ee300548b987b58aa99a9b5f1a9242d1be666add03451ce80c5da253a379649",
+    "digest": "sha256:e83d27d88e4bfe03ab27f55804439e139c453ddf0126f7b4b30ba08d9e193219",
     "envelopes": {
         "access": {
             "answer": "value",

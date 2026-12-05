@@ -1,14 +1,14 @@
 // Another computer's Settings › Devices › Phones works on its screen in this
 // window as on its own (UI_BEHAVIOR.md, Settings › Devices' phones; D-70,
-// D-76): two candidates paired by link on this Mac, the guest's window
-// showing the host's screen. That screen turns the host's phones on, opens
-// the QR from Add device with no computer to add, and the host's code ends
-// once the screen leaves the page. An e2e because the flow crosses the
-// window, the screen's page, the peer link and the host's Mobile, which no
-// unit test sees together.
+// D-76; mission-127): two candidates paired by link on this Mac, the guest's
+// window showing the host's screen. That screen opens the host's QR from Add
+// device with no computer to add, which brings the host's relay up, and the
+// host's code ends once the screen leaves the page. An e2e because the flow
+// crosses the window, the screen's page, the peer link and the host's Mobile,
+// which no unit test sees together.
 import { expect, type ElectronApplication } from "@playwright/test";
 import { WebSocket } from "ws";
-import { FakeTailscale } from "../../web/e2e/fake-tailscale";
+import { startLoopbackRelay, type LoopbackRelay } from "../../web/e2e/loopback-relay";
 import { onLoopback, pairCandidates } from "./device-lan-fixture";
 import { connectHome, isolate, launch, screenshot, test } from "./fixture";
 import { finishNative } from "./native-teardown";
@@ -29,12 +29,10 @@ async function hostMobile(host: { origin: string; token: string }): Promise<{ qr
   return { qr: () => last?.qr, close: () => ws.terminate() };
 }
 
-test("another computer's screen turns its phones on and shows the QR, and the code ends when it leaves the page", async () => {
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+test("another computer's screen shows its QR, and the code ends when it leaves the page", async () => {
+  const relay: LoopbackRelay = await startLoopbackRelay();
   const host = onLoopback(isolate({}, "phones-host"), "phones-host");
-  host.env.HIDE_TAILSCALE_BIN = tailscale.bin;
+  host.env.HIDE_RELAY_URL = relay.url;
   const guest = onLoopback(isolate({}, "phones-guest"), "phones-guest");
   guest.env.HIDE_DESKTOP_SYSTEM_LANGUAGE = "ko-KR";
   let app: ElectronApplication | null = null;
@@ -57,22 +55,16 @@ test("another computer's screen turns its phones on and shows the QR, and the co
     const group = screen.locator('[data-mobile-tab="true"]');
     await expect(group).toBeVisible();
 
-    // The host's way and switch, from its screen.
-    await screen.locator("[data-mobile-method-open]").click();
-    const way = screen.locator("[data-mobile-method-dialog]");
-    await way.locator("[data-mobile-advanced] summary").click();
-    await way.getByRole("switch").click();
-    await expect(screen.locator('[data-mobile-method-dialog="tailscale"]')).toBeVisible();
-    await screen.keyboard.press("Escape");
-    await screen.locator('[data-mobile-switch="true"]').click();
-    await expect(group).toHaveAttribute("data-mobile-exposure", "exposed", { timeout: 20_000 }); // wait-ok: the host's Mobile checks the fake Tailscale and serves
+    // The host's group from its screen: no switch and no way to choose.
+    await expect(group.getByRole("switch")).toHaveCount(0);
+    await expect(group.locator("[data-mobile-method-open]")).toHaveCount(0);
     await screenshot(screen, "remote-phones-group-ko");
 
     // Add device there is a phone's: the QR window, with no computer to add.
     await screen.locator('[data-device-add-open="true"]').click();
     await expect(screen.locator("[data-add-device-dialog], [data-add-choose]")).toHaveCount(0);
     const qr = screen.locator("[data-mobile-qr]");
-    await expect(qr).toBeVisible({ timeout: 20_000 }); // wait-ok: the host makes the code and sends its frame over the link
+    await expect(qr).toBeVisible({ timeout: 20_000 }); // wait-ok: the host's relay comes up for the code and the frame crosses the link
     // The code shown there is the host's one code, the one its own windows show.
     await expect.poll(() => typeof mobile!.qr()).toBe("string");
     await expect(qr).toHaveAttribute("data-mobile-qr", mobile.qr()!);
@@ -90,6 +82,6 @@ test("another computer's screen turns its phones on and shows the QR, and the co
     ["close the window", async () => { await app?.close(); }],
     ["clean the guest", () => guest.cleanup()],
     ["clean the host", () => host.cleanup()],
-    ["remove the fake Tailscale", () => tailscale.remove()],
+    ["stop the relay", () => relay.stop()],
   ]);
 });

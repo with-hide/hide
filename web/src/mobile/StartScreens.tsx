@@ -1,26 +1,26 @@
 // The start page's screens that connect a computer: the first screen that says what to do, in order, with the QR scan as
-// the one big button, and the settings reached from its corner; and the add page, the same steps with a way back and the
-// pasted link folded under the scan. They are the loader's own and hold no store: the page with a computer keeps the list
+// the one big button, and the settings reached from its corner; and 컴퓨터 추가, the add page, with a way back, the pasted
+// link folded under the scan and one line for SSH servers. They are the loader's own and hold no store: the page with a computer keeps the list
 // screen, and its Settings is the fourth tab of the phone app.
 
 import { useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, QrCodeIcon, ServerIcon, SettingsIcon } from "lucide-react";
+import { ChevronLeftIcon, PlayIcon, QrCodeIcon, SettingsIcon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { decodeQr, type PairingQr } from "../../../hide-relay-protocol/web";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { appHost } from "./appHost";
-import { DeviceTile } from "./HostList";
 import { relayReady } from "./relayRuntime";
-import { scanInApp, WebScanner } from "./ScanQr";
+import { isScannerFailure, isScanRefusal, scanInApp, WebScanner, type ScanError } from "./ScanQr";
 import { AboutSection, DisplaySection, ROW_INSET, Section } from "./SettingsParts";
 
-function Step({ n, title, children }: { n: number; title: string; children?: React.ReactNode }) {
+/** One numbered step: a bold title with an optional line under it, or, `plain`, one sentence in the body's weight. */
+function Step({ n, title, plain, children }: { n: number; title: string; plain?: boolean; children?: React.ReactNode }) {
   return (
     <li className="flex gap-md">
       <span aria-hidden="true" className="grid size-(--size-icon-lg) shrink-0 place-items-center rounded-full bg-muted text-body font-semibold text-muted-foreground">{n}</span>
       <div className="flex min-w-0 flex-col">
-        <b className="break-keep text-subhead font-semibold wrap-anywhere">{title}</b>
+        <b className={plain ? "break-keep text-subhead font-normal text-subtle-foreground wrap-anywhere" : "break-keep text-subhead font-semibold wrap-anywhere"}>{title}</b>
         {children ? <span className="break-keep text-body text-muted-foreground wrap-anywhere">{children}</span> : null}
       </div>
     </li>
@@ -37,8 +37,27 @@ function Steps({ t }: { t: TFunction }) {
   );
 }
 
-/** The first screen: what Hide is, the three steps, the QR scan as the big button, and the demo under it. */
-export function FirstScreen({ t, onScan, onDemo, onSettings }: { t: TFunction; onScan: () => void; onDemo: () => void; onSettings: () => void }) {
+/** What the start page says went wrong, each a `mobile.relay.*` line: a scan's, the saved computers' storage, the page's load, the browser's limit. */
+export type StartError = ScanError | "storage" | "loadError" | "limit";
+
+/**
+ * The QR scan as the screen's one big button, with why the last try gave no pairing on one warning line above it (a
+ * `mobile.relay.*` key); after a code was read and refused the button reads 다시 스캔. On a screen with the paste row
+ * (`paste`), a scanner that did not open also says the link can be pasted there.
+ */
+function ScanButton({ t, error, onScan, paste }: { t: TFunction; error: StartError | null; onScan: () => void; paste?: boolean }) {
+  return <>
+    {error ? <p role="alert" className="break-keep pb-md text-center text-body text-warning wrap-anywhere" data-phone-scan-error={error}>
+      {t(`mobile.relay.${error}`)}{paste && isScannerFailure(error) ? <> {t("mobile.relay.scannerPaste")}</> : null}
+    </p> : null}
+    <Button className="min-h-(--size-touch-target) gap-sm text-subhead" data-phone-scan="true" onClick={onScan}>
+      <QrCodeIcon aria-hidden="true" className="size-(--size-icon)" />{t(isScanRefusal(error) ? "mobile.relay.scanAgain" : "mobile.relay.scan")}
+    </Button>
+  </>;
+}
+
+/** The first screen: what Hide is, the three steps, the QR scan as the big button with why the last try failed, and the demo under it. */
+export function FirstScreen({ t, error, onScan, onDemo, onSettings }: { t: TFunction; error: StartError | null; onScan: () => void; onDemo: () => void; onSettings: () => void }) {
   return (
     <main className="phone-safe-top phone-safe-bottom flex min-h-full flex-col px-xl" data-phone-first="true">
       <header className="flex items-center justify-between pt-lg">
@@ -51,9 +70,7 @@ export function FirstScreen({ t, onScan, onDemo, onSettings }: { t: TFunction; o
       <p className="pt-xs text-subhead text-subtle-foreground">{t("mobile.first.lead")}</p>
       <Steps t={t} />
       <div className="min-h-xl flex-1" />
-      <Button className="min-h-(--size-touch-target) gap-sm text-subhead" data-phone-scan="true" onClick={onScan}>
-        <QrCodeIcon aria-hidden="true" className="size-(--size-icon)" />{t("mobile.relay.scan")}
-      </Button>
+      <ScanButton t={t} error={error} onScan={onScan} />
       <Button variant="ghost" className="mt-xs min-h-(--size-touch-target) gap-sm text-subhead" data-phone-demo-entry="true" onClick={onDemo}>
         <PlayIcon aria-hidden="true" className="size-(--size-icon)" />{t("mobile.demo.try")}
       </Button>
@@ -62,55 +79,20 @@ export function FirstScreen({ t, onScan, onDemo, onSettings }: { t: TFunction; o
   );
 }
 
-function ChoiceText({ title, body }: { title: string; body: string }) {
-  return <span className="flex min-w-0 flex-1 flex-col gap-xxs">
-    <b className="break-keep text-subhead font-semibold text-foreground wrap-anywhere">{title}</b>
-    <span className="whitespace-normal break-keep text-body font-normal text-muted-foreground wrap-anywhere">{body}</span>
-  </span>;
-}
-
 /**
- * 기기 추가 (`/?add=1`): what is added, first. A computer with Hide goes on to its QR scan and paste page; an SSH server is added in
- * that computer's Hide and shows under it by itself, so its choice only says where, and presses nothing.
- */
-export function AddChoice({ t, onBack, onComputer }: { t: TFunction; onBack: () => void; onComputer: () => void }) {
-  return (
-    <main className="phone-safe-top phone-safe-bottom flex min-h-full flex-col px-xl" data-phone-add-choice="true">
-      <header className="-ml-sm flex items-center gap-xs pt-lg">
-        <Button variant="ghost" size="icon" className="min-h-(--size-touch-target) min-w-(--size-touch-target) text-muted-foreground" aria-label={t("common.back")} data-phone-back="add-choice" onClick={onBack}>
-          <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-        </Button>
-        <h1 className="text-headline font-semibold">{t("mobile.relay.add")}</h1>
-      </header>
-      <div className="flex flex-col gap-md pt-xl">
-        <Button variant="outline" className="h-auto min-h-(--size-touch-target) items-start justify-start gap-md whitespace-normal rounded-lg p-md text-left" data-phone-add-kind="computer" onClick={onComputer}>
-          <DeviceTile icon={QrCodeIcon} />
-          <ChoiceText title={t("mobile.add.computer")} body={t("mobile.add.computerBody")} />
-          <ChevronRightIcon aria-hidden="true" className="mt-xs size-(--size-icon) shrink-0 text-muted-foreground" />
-        </Button>
-        <div className="flex items-start gap-md rounded-lg border border-border p-md" data-phone-add-kind="server">
-          <DeviceTile icon={ServerIcon} />
-          <ChoiceText title={t("mobile.add.server")} body={t("mobile.add.serverBody")} />
-        </div>
-      </div>
-    </main>
-  );
-}
-
-type AddError = "cameraError" | "cameraBusy" | "qrError";
-
-/**
- * The add page (`/?add=1`): the first screen's steps with a back arrow, the QR scan as the big button, and the pasted link as one
- * small row under it that opens a field and 연결 in place. In the app the scan is the app's own camera; in a browser it is the
- * browser's camera, drawn like it. A browser that keeps as many computers as it can says so before anything is scanned.
+ * 컴퓨터 추가, the add page every 기기 추가 opens (`/?add=1`): a back arrow and the title, the three steps that start at the
+ * computer's 설정 › 기기 › 기기 추가 › 폰, the QR scan as the big button, the pasted link as one small row under it that opens a
+ * field and 연결 in place, and one quiet line saying an SSH server is added in the computer's Hide and shows under it by itself.
+ * In the app the scan is the app's own camera; in a browser it is the browser's camera, drawn like it. A browser that keeps
+ * as many computers as it can says so before anything is scanned.
  */
 export function AddScreen({ t, full, onBack, onPair }: { t: TFunction; full: boolean; onBack: () => void; onPair: (pair: PairingQr) => void }) {
   const [camera, setCamera] = useState(false);
   const [pasting, setPasting] = useState(false);
   const [link, setLink] = useState("");
-  const [error, setError] = useState<AddError | null>(null);
+  const [error, setError] = useState<ScanError | null>(null);
   const paste = () => void relayReady().then(() => { const pair = decodeQr(link.trim()); setLink(""); onPair(pair); }).catch(() => setError("qrError"));
-  if (camera) return <WebScanner t={t} onPair={(pair) => { setCamera(false); onPair(pair); }} onClose={() => setCamera(false)}
+  if (camera) return <WebScanner t={t} onPair={(pair) => { setCamera(false); onPair(pair); }} onRefused={(why) => { setCamera(false); setError(why); }} onClose={() => setCamera(false)}
     onPaste={() => { setCamera(false); setPasting(true); }} />;
   return (
     <main className="phone-safe-top phone-safe-bottom flex min-h-full flex-col px-xl" data-phone-add-screen="true">
@@ -118,31 +100,32 @@ export function AddScreen({ t, full, onBack, onPair }: { t: TFunction; full: boo
         <Button variant="ghost" size="icon" className="min-h-(--size-touch-target) min-w-(--size-touch-target) text-muted-foreground" aria-label={t("common.back")} data-phone-add-back="true" data-phone-back="add" onClick={onBack}>
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-        <h1 className="text-headline font-semibold">hide</h1>
+        <h1 className="text-headline font-semibold">{t("mobile.add.title")}</h1>
       </header>
-      <h2 className="pt-lg text-headline font-semibold">{t("mobile.first.title")}</h2>
-      <Steps t={t} />
+      <ol className="flex flex-col gap-lg pt-xl">
+        <Step n={1} plain title={t("mobile.add.step1")} />
+        <Step n={2} plain title={t("mobile.add.step2")} />
+        <Step n={3} plain title={t("mobile.add.step3")} />
+      </ol>
       <div className="min-h-xl flex-1" />
       {full ? <p role="status" className="break-keep pb-md text-body text-muted-foreground wrap-anywhere" data-phone-add-full="true">{t("mobile.relay.limit")}</p> : null}
-      <Button className="min-h-(--size-touch-target) gap-sm text-subhead" data-phone-scan="true" onClick={() => {
+      <ScanButton t={t} error={error} paste onScan={() => {
         setError(null);
         if (appHost()) void scanInApp(t, onPair, setError);
         else setCamera(true);
-      }}>
-        <QrCodeIcon aria-hidden="true" className="size-(--size-icon)" />{t("mobile.relay.scan")}
-      </Button>
-      {error ? <p role="alert" className="break-keep pt-sm text-center text-body text-warning wrap-anywhere">{t(`mobile.relay.${error}`)}</p> : null}
+      }} />
       {pasting ? (
-        <form className="flex gap-sm pt-md pb-lg" onSubmit={(event) => { event.preventDefault(); setError(null); paste(); }}>
+        <form className="flex gap-sm pt-md" onSubmit={(event) => { event.preventDefault(); setError(null); paste(); }}>
           <Input autoFocus aria-label={t("mobile.relay.paste")} placeholder={t("mobile.relay.paste")} value={link} autoComplete="off" maxLength={1024}
             className="h-(--size-touch-target) flex-1 text-subhead" onChange={(event) => setLink(event.target.value)} />
           <Button type="submit" variant="secondary" disabled={!link.trim()} className="min-h-(--size-touch-target) shrink-0 px-lg text-subhead" data-phone-paste-connect="true">{t("mobile.relay.connect")}</Button>
         </form>
       ) : (
-        <Button variant="text" className="mt-xs mb-lg min-h-(--size-touch-target) gap-xs self-center text-body" data-phone-paste-open="true" onClick={() => setPasting(true)}>
-          {t("mobile.relay.paste")}<ChevronRightIcon aria-hidden="true" className="size-(--size-icon)" />
+        <Button variant="text" className="mt-xs min-h-(--size-touch-target) self-center text-body" data-phone-paste-open="true" onClick={() => setPasting(true)}>
+          {t("mobile.relay.paste")}
         </Button>
       )}
+      <p className="break-keep pt-sm pb-lg text-center text-caption text-muted-foreground wrap-anywhere" data-phone-add-server="true">{t("mobile.add.server")}</p>
     </main>
   );
 }

@@ -198,6 +198,10 @@ fn device_engine(
     // The pane was closed: the engine has no such pane until it makes one.
     let closed = Arc::new(AtomicBool::new(false));
     FakeEngine::start(move |method, _| {
+        let last_shell_output = || crate::engine::PaneText {
+            text: "Last login: today\n".to_owned(),
+            truncated: false,
+        };
         if matches!(method, "create_worktree" | "open_worktree" | "launch_tab") {
             closed.store(false, Ordering::SeqCst);
         }
@@ -246,10 +250,9 @@ fn device_engine(
             "shell_pid": 4100, "foreground_process_group_id": 4100,
             "foreground_processes": [{"pid": 4100, "name": "zsh"}]}))),
             // What a shell stopped in its startup files shows last.
-            "read_pane" => reply(crate::engine::PaneText {
-                text: "Last login: today\n".to_owned(),
-                truncated: false,
-            }),
+            "read_pane" => reply(last_shell_output()),
+            // A device on an older node supplies the body without styling.
+            "read_pane_with_screen" => reply((last_shell_output(), None::<String>)),
             "start_agent" if refused.lock().unwrap().is_some() => {
                 let (code, message) = refused.lock().unwrap().take().unwrap();
                 self::refused(code, message)
@@ -502,6 +505,9 @@ fn spawner() -> Spawner {
                 terminal_id: None,
                 forked: false,
                 successor: None,
+                end: None,
+                said_at: None,
+                child_turn: None,
             },
             check: false,
         },
@@ -1362,6 +1368,9 @@ fn a_ledger_left_with_a_bound_child_and_no_folder_answers_that_child() {
         terminal_id: Some("device-terminal".into()),
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     };
     ledger.agents.push(child);
     ledger.next_id = ledger.next_id.max(10);
@@ -3414,6 +3423,11 @@ fn an_own_mode_bots_spawn_on_a_device_is_its_own_work() {
         .unwrap();
     assert_eq!(shown["pane"], pane, "{shown}");
     assert_eq!(shown["text"], "Last login: today\n", "{shown}");
+    assert_eq!(
+        shown["input"],
+        json!({"author": "unknown", "text": null}),
+        "{shown}"
+    );
     let typed = pane_command(send(pane))
         .and_then(|prepared| prepared.run())
         .unwrap();

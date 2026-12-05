@@ -50,7 +50,7 @@ export const keychain = {
 /** The words the native scanner draws (`ScannerText`): it owns no catalog, so the page sends them in its language. */
 export interface ScannerWords { title: string; hint: string; whereTitle: string; whereBody: string; deniedTitle: string; deniedBody: string; openSettings: string; close: string }
 
-/** The camera scanner: the text of one Hide pairing link, or a rejection with `cancelled`, `busy` or `invalid_text`. The camera permission is asked here, on the person's tap, and a camera that is refused or unusable is the scanner's own guidance screen, closed by the person. */
+/** The camera scanner: the text of one Hide pairing link, or a rejection with `cancelled`, `busy` or `invalid_text`, or, for a code that is not a pairing link, only why: `not_hide_qr` or `old_hide_qr` (an older Hide's Tailscale QR). The camera permission is asked here, on the person's tap, and a camera that is refused or unusable is the scanner's own guidance screen, closed by the person. */
 export async function scanQr(text: ScannerWords): Promise<string> {
   const answer = await bridge().nativePromise("HideScanner", "scan", { text: { ...text } }) as { value?: unknown };
   if (typeof answer.value !== "string") throw new Error("scan_invalid");
@@ -132,7 +132,27 @@ export const push = {
   async openSettings(): Promise<void> {
     await bridge().nativePromise("HidePush", "openSettings");
   },
+  /** The computers whose notices this phone opens, and the notifications it shows of them, each with its computer and line. */
+  async notices(): Promise<ShownNotices> {
+    const answer = await bridge().nativePromise("HidePush", "notices") as { rooms?: unknown; delivered?: unknown };
+    const rooms = Array.isArray(answer.rooms) ? answer.rooms.filter((room): room is string => typeof room === "string") : [];
+    const delivered = Array.isArray(answer.delivered)
+      ? answer.delivered.flatMap((one: { room?: unknown; tag?: unknown }) => typeof one?.room === "string" && typeof one.tag === "string" ? [{ room: one.room, tag: one.tag }] : [])
+      : [];
+    return { rooms, delivered };
+  },
+  /**
+   * One computer's list has arrived: its notifications whose lines left its 내 차례 (`close`) close, never another computer's, and
+   * its 내 차례 count joins the icon number (iOS; Android has no number of its own to set).
+   */
+  async settle(room: string, close: readonly string[], count: number | null): Promise<void> {
+    // No count where the page could not count 내 차례: the icon keeps the number it had.
+    await bridge().nativePromise("HidePush", "settle", { room, close: [...close], ...(count === null ? {} : { count }) });
+  },
 };
+
+/** What the app shows of the computers whose notices it opens (`push.notices`). */
+export type ShownNotices = { rooms: string[]; delivered: { room: string; tag: string }[] };
 
 /** Called when a tap named an agent; the event carries no target, `takeOpen` does. Returns the way to stop listening. */
 export function onPushOpen(callback: () => void): () => void {

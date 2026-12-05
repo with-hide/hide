@@ -17,7 +17,6 @@ import { withProbe, type Probe } from "./terminal-probe";
 function onLoopback(run: Isolated, machine: string): void {
   run.env.HIDE_MACHINE_ID = machine;
   run.env.HIDE_PEER_DIRECT = "127.0.0.1:0";
-  run.env.HIDE_RELAY_URL = "ws://127.0.0.1:9/ws";
 }
 
 /** Both fixture agents with history, so ⌘F opens Hide's bar rather than the agent's own search, and their sessions known. */

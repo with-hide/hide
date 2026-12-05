@@ -44,6 +44,7 @@ pub(crate) fn spawn_worker(
     guard.usage_ledger_client = Some(worker.client());
     guard.feed_usage_ledger();
     guard.feed_usage_projects();
+    guard.feed_usage_sources();
     Ok(worker)
 }
 
@@ -67,7 +68,27 @@ impl Runtime {
         surface: crate::product_analytics::ActiveSurface,
     ) {
         use crate::product_analytics::{Daily, Event};
-        self.note_daily(Daily::Surface(surface), Event::Active { surface });
+        self.note_daily(
+            Daily::Surface(surface),
+            Event::Active {
+                surface,
+                road: None,
+            },
+        );
+    }
+
+    /// A phone's own action reached this core by `road`: the phone's first
+    /// action of a UTC day sends `hide_active` with the road, as
+    /// `note_operator_active` does for a surface (mission-127).
+    pub(crate) fn note_phone_active(&mut self, road: crate::product_analytics::PhoneRoad) {
+        use crate::product_analytics::{ActiveSurface, Daily, Event};
+        self.note_daily(
+            Daily::Surface(ActiveSurface::Phone),
+            Event::Active {
+                surface: ActiveSurface::Phone,
+                road: Some(road),
+            },
+        );
     }
 
     /// The operator used a main feature: its first use of a UTC day sends
@@ -140,8 +161,107 @@ impl Runtime {
         );
     }
 
+    /// Names the other machines the ledger counts: each device with no Hide
+    /// of its own that is connected (SSH, WSL), read through its node, and
+    /// each machine this one opens that runs its own Hide and counts usage,
+    /// asked for its days. A device that is a paired machine's helper, or
+    /// the WSL distribution a paired machine is, is that machine and is
+    /// counted by its own Hide, never read too. Every other machine Hide
+    /// still knows (a registered device, a machine this one opens) that is
+    /// not reachable now is named away, shown as of its last update; a
+    /// machine removed from Hide is not named, and its kept days only count.
+    /// Called where a device's link or the paired machines change; an
+    /// unchanged list wakes nothing.
+    pub(super) fn feed_usage_sources(&self) {
+        use crate::usage_ledger::worker::{Reach, Source};
+        let Some(client) = &self.usage_ledger_client else {
+            return;
+        };
+        let peers = &self.snapshot.navigator.peers;
+        let mut sources: Vec<Source> = self
+            .ready_device_channels()
+            .into_iter()
+            .filter(|(device, _)| match self.link_origin(device) {
+                Some(crate::model::LinkOrigin::Dialed { .. }) => !peers
+                    .iter()
+                    .any(|peer| peer.helper_device.as_deref() == Some(device.as_str())),
+                Some(crate::model::LinkOrigin::Wsl { distro }) => !peers
+                    .iter()
+                    .any(|peer| peer.wsl.as_deref() == Some(distro.as_str())),
+                _ => false,
+            })
+            .map(|(device, link)| Source {
+                device,
+                reach: Reach::Read(link),
+            })
+            .collect();
+        if let Some(link) = self.core_link() {
+            sources.extend(
+                peers
+                    .iter()
+                    .filter(|peer| {
+                        peer.connected
+                            && peer.usage_days
+                            && peer.opens == Some(crate::peer_machines::PeerOpens::Active)
+                            && peer.device_id != self.node.as_str()
+                    })
+                    .map(|peer| Source {
+                        device: peer.device_id.clone(),
+                        reach: Reach::Ask {
+                            key: peer.key.clone(),
+                            link: std::sync::Arc::clone(&link),
+                        },
+                    }),
+            );
+        }
+        let known: std::collections::BTreeSet<&str> = self
+            .snapshot
+            .ui_state
+            .device_registrations
+            .iter()
+            .map(|registration| registration.id.as_str())
+            .chain(
+                peers
+                    .iter()
+                    .filter(|peer| peer.opens == Some(crate::peer_machines::PeerOpens::Active))
+                    .map(|peer| peer.device_id.as_str()),
+            )
+            .filter(|device| *device != self.node.as_str())
+            .collect();
+        let away: Vec<Source> = known
+            .into_iter()
+            .filter(|device| !sources.iter().any(|source| source.device == *device))
+            .map(|device| Source {
+                device: device.to_owned(),
+                reach: Reach::Away,
+            })
+            .collect();
+        sources.extend(away);
+        client.sources(sources);
+    }
+
+    /// Machine `key` asks for this machine's usage days: answered only to a
+    /// machine that holds an active grant to open this one, from the rows
+    /// the ledger last read, built off this thread
+    /// ([`crate::core_calls::UsageRead::run`]). The ask also keeps the
+    /// ledger reading for a while, so a core with no window answers current
+    /// days from the next ask on.
+    pub(crate) fn core_usage(&self, key: &str) -> Result<crate::core_calls::UsageRead, String> {
+        let machine = self.peer_keyed(key)?;
+        crate::access::usage_admit(machine)?;
+        let Some(client) = &self.usage_ledger_client else {
+            return Err("usage_unavailable".to_owned());
+        };
+        client.asked();
+        Ok(crate::core_calls::UsageRead {
+            device: self.node.to_string(),
+            own: self.ledger_own.clone(),
+        })
+    }
+
     pub(crate) fn ingest_ledger(&mut self, value: Publication) -> bool {
         self.ledger_spends = value.projects.built;
+        self.ledger_own = value.own;
         let mut changed = self.publish_project_tasks();
         changed |= self.price_automation_runs();
         let own = &mut self.snapshot.usage.nodes[0];

@@ -51,13 +51,15 @@
       "delivery",
       "pane",
       "settings",
-      "store"
+      "store",
+      "usage"
     ],
     "items": [
       "agent",
       "pane"
     ],
     "max_clear_tags": 64,
+    "max_notice_state_tags": 4096,
     "max_phone_name_chars": 64,
     "max_work_branch_bytes": 255,
     "max_work_mark_bytes": 16,
@@ -111,7 +113,8 @@
       "notice": {
         "fields": [
           "id",
-          "notice"
+          "notice",
+          "notice_state"
         ],
         "since": 1
       },
@@ -124,6 +127,13 @@
       },
       "notice_clear": {
         "fields": [
+          "tags"
+        ],
+        "since": 1
+      },
+      "notice_state": {
+        "fields": [
+          "complete",
           "tags"
         ],
         "since": 1
@@ -157,14 +167,23 @@
       }
     },
     "notice_fields": [
+      "count",
       "detail",
       "device_id",
+      "kind",
       "pane_id",
       "place",
       "state",
       "status_code",
       "subject",
       "title"
+    ],
+    "notice_kinds": [
+      "agent",
+      "mission",
+      "bot",
+      "automation",
+      "list"
     ],
     "notice_states": [
       "needs_you",
@@ -358,7 +377,10 @@
   "hello": {
     "capabilities": [
       "ssh_path",
-      "settings_copy"
+      "settings_copy",
+      "usage_days",
+      "notice_lines",
+      "notice_state"
     ],
     "fields": [
       "build",
@@ -371,6 +393,7 @@
       "name",
       "replaces",
       "supersedes",
+      "system",
       "update"
     ],
     "frames": {

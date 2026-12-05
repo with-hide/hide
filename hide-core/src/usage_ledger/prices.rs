@@ -171,12 +171,13 @@ impl Table {
                     .iter()
                     .rev()
                     .find_map(|field| key.strip_prefix(field))
-                    .is_some_and(|suffix| {
-                        suffix.starts_with("_above_")
-                            && suffix.ends_with("_tokens")
-                            && !THRESHOLDS
-                                .iter()
-                                .any(|n| suffix == format!("_above_{}k_tokens", n / 1000))
+                    .and_then(|suffix| suffix.strip_prefix("_above_")?.strip_suffix("_tokens"))
+                    // Only a bare size is a boundary. `_above_12hr_above_272k_tokens`
+                    // prices a cache lifetime no native record reports (12-hour
+                    // writes), which the estimate never reads, as `_above_12hr`.
+                    .is_some_and(|size| {
+                        !size.contains('_')
+                            && !THRESHOLDS.iter().any(|n| size == format!("{}k", n / 1000))
                     })
             });
             if unknown_tier {

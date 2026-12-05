@@ -18,10 +18,9 @@ use serde_json::{Value, json};
 use super::{Mobile, phones};
 use crate::pairing::Caller;
 
-/// How long `pair` waits for Mobile to reach the relay (or Tailscale) before
-/// it can show a code: a relay socket opens in well under this, and a
-/// network that does not answer by then is not going to while a person
-/// waits at the terminal.
+/// How long `pair` waits for the relay before it can show a code: a relay
+/// socket opens in well under this, and a network that does not answer by
+/// then is not going to while a person waits at the terminal.
 const EXPOSED_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Deserialize, Eq, PartialEq)]
@@ -84,6 +83,8 @@ pub fn next_action(code: &str) -> &'static str {
         "mobile_unreachable" => {
             "Hide could not reach its relay from this computer: check the network and run hide phone pair again"
         }
+        // Made by no build since the phone switch went (mission-127); kept
+        // because the contract only grows (hided/AGENTS.md, Renaming).
         "mobile_failed" => {
             "Mobile could not be set up on this computer: hide status and Settings › Devices say why"
         }
@@ -138,12 +139,10 @@ impl Mobile {
                         .phones
                         .code()
                         .is_some_and(|(code, _)| code_id(code) == wanted);
-                    if shown {
-                        inner.phones.clear_code();
-                    }
-                    shown
+                    shown && inner.end_pairing()
                 };
                 if ended {
+                    self.roads_changed();
                     self.publish();
                 }
                 json!({"ok": true})
@@ -155,9 +154,11 @@ impl Mobile {
     fn cli_list(&self) -> Value {
         let frame = self.subscribe_frame().borrow().clone();
         let phones = frame.get("phones").cloned().unwrap_or_else(|| json!([]));
+        // `enabled` stays in the answer, always true since the phone switch
+        // went (mission-127): a calling tool may read it (docs/delivery.md).
         json!({
             "ok": true,
-            "enabled": frame.get("enabled").cloned().unwrap_or(json!(false)),
+            "enabled": true,
             "phones": phones,
             "max_phones": phones::MAX_PHONES,
         })
@@ -211,79 +212,55 @@ impl Mobile {
         json!({"ok": true, "phone_id": id, "name": shown})
     }
 
-    /// Turns Mobile on when it is off, waits for it to be reachable, and
-    /// issues a code, which voids any earlier one as Settings' QR button
-    /// does. The answer carries the QR's link and when the code expires.
+    /// Asks for a code as the QR window does, which voids any earlier one,
+    /// and waits for the relay to carry it. The answer carries the QR's link
+    /// and when the code expires.
     async fn cli_pair(self: &Arc<Self>) -> Value {
-        let (enabled, full) = {
-            let inner = self.lock();
-            (
-                inner.settings.enabled,
-                inner.phones.current().count() >= phones::MAX_PHONES,
-            )
-        };
-        if full {
+        if self.lock().phones.current().count() >= phones::MAX_PHONES {
             return refused("phone_limit");
         }
         let mut frames = self.subscribe_frame();
-        if !enabled
-            && let Err(message) = self.handle_event(
-                0,
-                &json!({"kind": "mobile_enable", "payload": {"enabled": true}}),
-            )
-        {
-            hide_core::diagnostic!(json!({
-                "component": "mobile_pairing", "kind": "cli.enable_failed", "message": message,
-            }));
-            return refused("mobile_failed");
-        }
+        self.show_code();
         let reached = tokio::time::timeout(EXPOSED_WITHIN, async {
             loop {
-                let exposure = frames.borrow_and_update()["exposure"]
-                    .as_str()
-                    .unwrap_or("off")
-                    .to_owned();
-                match exposure.as_str() {
-                    "exposed" => return Ok(()),
-                    "failed" | "blocked" | "foreign" => return Err("mobile_failed"),
-                    _ => {}
+                if frames.borrow_and_update()["qr"].is_string() {
+                    return true;
                 }
                 if frames.changed().await.is_err() {
-                    return Err("mobile_failed");
+                    return false;
                 }
             }
         })
         .await;
-        match reached {
-            Ok(Ok(())) => {}
-            Ok(Err(code)) => return refused(code),
-            Err(_) => return refused("mobile_unreachable"),
-        }
-        if let Err(message) = self.handle_event(0, &json!({"kind": "mobile_show_code"})) {
-            hide_core::diagnostic!(json!({
-                "component": "mobile_pairing", "kind": "cli.code_refused", "message": message,
-            }));
-            return refused("mobile_unreachable");
-        }
         let frame = self.subscribe_frame().borrow().clone();
         let shown = self.lock().phones.code().map(|(code, _)| code_id(code));
-        match (frame["qr"].as_str(), shown) {
-            (Some(qr), Some(code_id)) => json!({
+        match (reached, frame["qr"].as_str(), shown) {
+            (Ok(true), Some(qr), Some(code_id)) => json!({
                 "ok": true,
                 "qr": qr,
                 "code_id": code_id,
                 "name": self.mac_name(),
             }),
-            // The relay dropped between the wait and the code, which takes
-            // the code with it.
-            _ => refused("mobile_unreachable"),
+            // The relay did not answer, or dropped between the wait and the
+            // code, which takes the code with it: nothing stays up for it
+            // but what an open QR window wants.
+            _ => {
+                let ended = {
+                    let mut inner = self.lock();
+                    inner.observers.is_empty() && inner.end_pairing()
+                };
+                if ended {
+                    self.roads_changed();
+                    self.publish();
+                }
+                refused("mobile_unreachable")
+            }
         }
     }
 
     /// `paired` with the phone's name once a phone paired with the code
     /// `code_id` names, `waiting` while that code is live, and `ended` once
-    /// it expired or a newer code, Mobile switching off or the last Settings >
-    /// Mobile closing voided it.
+    /// it expired or a newer code or the QR window closing voided it.
     fn cli_pair_status(&self, wanted: &str) -> Value {
         let inner = self.lock();
         if let Some((spent, name)) = &inner.paired_code
@@ -315,13 +292,12 @@ mod tests {
         super::super::test_mobile(directory, &gate)
     }
 
-    /// Exposes Mobile on the relay and issues a code, as `pair` does once the
-    /// relay answers, without a relay to answer: the code and its id.
+    /// Issues a code as `pair` does once the relay answers, without a relay
+    /// to answer: the code and its id.
     fn exposed_code(mobile: &Mobile) -> (String, String) {
         let mut inner = mobile.lock();
-        inner.settings.enabled = true;
-        inner.exposure = super::super::Exposure::Relay;
-        let (code, _) = inner.phones.new_code(super::super::now_ms());
+        let (code, expires) = inner.phones.new_code(super::super::now_ms());
+        inner.pairing = Some(expires);
         let id = code_id(&code);
         (code, id)
     }
@@ -438,8 +414,8 @@ mod tests {
         // The language its refusal is worded in is anyone's to read: none chosen yet.
         let language = mobile.answer_cli(Ask::Language, Caller::Pane).await;
         assert_eq!(language, json!({"ok": true, "interface_language": null}));
-        // Nothing was turned on for it.
-        assert!(!mobile.lock().settings.enabled);
+        // Nothing was started for it.
+        assert!(mobile.lock().pairing.is_none());
     }
 
     /// mission-87: a bot reads the phones in the whole Hide's mode, and
@@ -530,6 +506,10 @@ mod tests {
         impl Computers for Recording {
             fn tell(&self, key: &str, message: CoreMessage) -> bool {
                 self.0.lock().unwrap().push((key.to_owned(), message));
+                true
+            }
+
+            fn reads_lines(&self, _: &str) -> bool {
                 true
             }
         }

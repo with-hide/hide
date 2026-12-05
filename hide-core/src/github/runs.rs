@@ -131,15 +131,26 @@ struct Workflow {
 /// A run judges the pull request when the pull request or a push to its
 /// branch started it, the runs GitHub's own pull request checks list; one
 /// started by hand or on a schedule on the same commit is someone else's.
-fn judges_the_pull_request(event: &str) -> bool {
-    event == "push" || event.starts_with("pull_request")
+///
+/// A `pull_request_target` run that never started judges nothing either: it
+/// runs the base branch's workflow file, so what stopped it (that file, or an
+/// Actions policy such as GitHub's default block of the event on a public
+/// repository) is the repository's to change, never the pull request's, and
+/// GitHub's checks list does not show it. A `pull_request` or `push` run that
+/// never started still fails, since the pull request's own workflow file can
+/// be what broke.
+fn judges_the_pull_request(suite: &Suite, run: &WorkflowRun) -> bool {
+    match run.event.as_str() {
+        "pull_request_target" => suite.conclusion.as_deref() != Some("STARTUP_FAILURE"),
+        event => event == "push" || event.starts_with("pull_request"),
+    }
 }
 
 fn verdict(suites: &[Suite]) -> Result<HeadRuns, String> {
     let mut workflows: BTreeMap<u64, Vec<(&Suite, &WorkflowRun)>> = BTreeMap::new();
     for suite in suites {
         if let Some(run) = &suite.run
-            && judges_the_pull_request(&run.event)
+            && judges_the_pull_request(suite, run)
         {
             workflows
                 .entry(run.workflow.id)
@@ -373,6 +384,80 @@ mod tests {
             PullRequestChecks::Passing
         );
         assert_eq!(judged(&[]), PullRequestChecks::None);
+    }
+
+    /// with-hide/hide #3472 the day GitHub began blocking
+    /// `pull_request_target` on public repositories: the contribution gate,
+    /// run from main's workflow file, never started, while the pull request's
+    /// own workflows ran and then passed.
+    #[test]
+    fn a_base_branch_run_that_never_started_does_not_judge_the_pull_request() {
+        const GATE: u64 = 7;
+        let gate = suite(
+            GATE,
+            "pull_request_target",
+            "COMPLETED",
+            r#""STARTUP_FAILURE""#,
+            "2026-12-03T08:13:31Z",
+        );
+        let design = suite(
+            VERIFY + 1,
+            "pull_request",
+            "COMPLETED",
+            r#""SUCCESS""#,
+            "2026-12-03T08:13:47Z",
+        );
+        let running = suite(
+            VERIFY,
+            "pull_request",
+            "IN_PROGRESS",
+            "null",
+            "2026-12-03T08:18:15Z",
+        );
+        let passed = suite(
+            VERIFY,
+            "pull_request",
+            "COMPLETED",
+            r#""SUCCESS""#,
+            "2026-12-03T08:38:41Z",
+        );
+        assert_eq!(
+            judged(&[gate.clone(), design.clone(), running]),
+            PullRequestChecks::Pending
+        );
+        assert_eq!(
+            judged(&[gate.clone(), design, passed]),
+            PullRequestChecks::Passing
+        );
+        assert_eq!(judged(&[gate]), PullRequestChecks::None);
+    }
+
+    /// The pull request's own workflow file decides whether its run starts,
+    /// so a run of it that never started is the pull request's failure.
+    #[test]
+    fn a_pull_request_run_that_never_started_fails_it() {
+        let broken = suite(
+            VERIFY,
+            "pull_request",
+            "COMPLETED",
+            r#""STARTUP_FAILURE""#,
+            "2026-12-03T08:13:31Z",
+        );
+        assert_eq!(judged(&[broken]), PullRequestChecks::Failed);
+    }
+
+    /// A base branch's run that started and failed is a check of the pull
+    /// request like any other, which GitHub lists with its jobs.
+    #[test]
+    fn a_base_branch_run_that_started_and_failed_fails_the_pull_request() {
+        let failed = suite(
+            VERIFY,
+            "pull_request_target",
+            "COMPLETED",
+            r#""FAILURE""#,
+            "2026-12-03T08:13:31Z",
+        );
+        assert_eq!(judged(&[failed]), PullRequestChecks::Failed);
     }
 
     #[test]

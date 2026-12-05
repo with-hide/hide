@@ -3,10 +3,12 @@
 // panel share, each over values the core sent. The core decides a thread's
 // state, its counts and what is unread; these only say how a state reads,
 // which thread a count press opens next, which rows the center list draws
-// and how many session tabs fit before `+n`.
+// and what the replies tab's chip line gathers.
 
+import type { DeskJob, DeskOutput } from "./desk";
 import type { MessageKey } from "./i18n/catalogs";
-import type { DeskThreadRow, DeskThreadsSection, DeskThreadState } from "./snapshot";
+import { rowPulls } from "./prMark";
+import type { AgentRow, DeskGlanceFile, DeskMission, DeskThreadRow, DeskThreadsSection, DeskThreadState, SessionPull } from "./snapshot";
 
 /** How a thread's state reads in words (D-11): its colour and its word; its mark is the core's (`DeskThreadRow.mark`). */
 export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: MessageKey }> = {
@@ -72,35 +74,96 @@ export function threadRow(number: number, section: Pick<DeskThreadsSection, "row
   return section.rows.find((row) => row.number === number) ?? section.live_rows.find((row) => row.number === number) ?? older.find((row) => row.number === number) ?? null;
 }
 
-/**
- * Which session tabs stand in the strip and which fold into `+n` (D-15,
- * B13, B52): tabs in their order while they fit `room` with the `+n`
- * button's width kept for the rest; the chosen tab always stands, taking the
- * place of the last one that would have, so a tab picked from `+n` comes
- * into the strip. Widths are the tabs' own drawn widths.
- */
-export function fitTabs(widths: readonly number[], room: number, more: number, chosen: number | null): { shown: number[]; folded: number[] } {
-  const all = widths.map((_, index) => index);
-  const total = widths.reduce((sum, width) => sum + width, 0);
-  if (total <= room) return { shown: all, folded: [] };
-  const shown: number[] = [];
-  let used = more;
-  for (const index of all) {
-    if (used + widths[index]! > room) break;
-    shown.push(index);
-    used += widths[index]!;
-  }
-  if (chosen !== null && chosen < widths.length && !shown.includes(chosen)) {
-    while (shown.length > 0 && used + widths[chosen]! > room) used -= widths[shown.pop()!]!;
-    shown.push(chosen);
-    shown.sort((a, b) => a - b);
-  }
-  return { shown, folded: all.filter((index) => !shown.includes(index)) };
-}
-
 /** Two posts on the same calendar day of this window's clock share one day caption (frame ①'s `오늘`). */
 export function sameDay(a: number, b: number): boolean {
   const one = new Date(a);
   const two = new Date(b);
   return one.getFullYear() === two.getFullYear() && one.getMonth() === two.getMonth() && one.getDate() === two.getDate();
 }
+
+/** How close two posts by one writer stand to read as one group (Doop page `가독성 (Slack처럼) 12-03`, RoomPost and ThreadMsg `cont`). */
+export const GROUP_MS = 5 * 60 * 1000;
+
+/** Who wrote a post, as the room groups posts: the operator, or one automation by its id (PRD bot-automation B9). */
+export function writerOf(row: Pick<DeskThreadRow, "opener">): string {
+  return row.opener?.kind === "automation" ? `automation:${row.opener.id}` : "operator";
+}
+
+/**
+ * A post at `at` joins the group of the one before it at `before` by the same writer: the same day, under five minutes
+ * apart either way, since a card an answer raised carries the moment it was raised, before the answer's own time; it
+ * then drops its face and its head.
+ */
+export function groupsWith(before: number, at: number): boolean {
+  return Math.abs(at - before) < GROUP_MS && sameDay(before, at);
+}
+
+/** What a thread's replies tab gathers under its head (PRD Hide Bot 2 D-43, B47), and whose each one is. */
+export type ThreadShelf = {
+  missions: DeskMission[];
+  outputs: DeskOutput[];
+  pulls: SessionPull[];
+  /** The pane whose pull request each is, by its address: a press opens it as that session's tab would. */
+  pullPane: ReadonlyMap<string, string>;
+  /** The project each View's session works in, by `outputKey`; a View the bot opened has none. */
+  outputProject: ReadonlyMap<string, string>;
+};
+
+/** One View wherever it is listed: its id on its machine and checkout. */
+export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.checkout}:${output.id}`;
+
+/**
+ * What a View shows, whoever opened it: the file on its machine, the page, or with neither the View itself. A
+ * session's View of a file in its checkout and the bot's View of it on Desk's desk are two Views of one file, which a
+ * list names once (operator 2026-12-03).
+ */
+export const shownKey = (output: DeskOutput) => `${output.device_id}:${output.path ?? output.url ?? `${output.checkout}:${output.id}`}`;
+
+/** `items` with each file or page once (`shownKey`), where it was first listed, not looked at while any of its Views is not. */
+export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {
+  const rows = new Map<string, T>();
+  for (const item of items) {
+    const key = shownKey(item);
+    const listed = rows.get(key);
+    if (!listed) rows.set(key, item);
+    else if (listed.seen && !item.seen) rows.set(key, { ...listed, seen: false });
+  }
+  return [...rows.values()];
+}
+
+/**
+ * The replies tab's chips (D-43, B47): every mission the thread's sessions lead, each once; the Views each session
+ * opened and the ones the bot opened in this thread (`glance.files` naming it), each once; and each session's pull
+ * requests with its descendants', a mission's workers' among them (`rowPulls`), each once.
+ */
+export function threadShelf(thread: number, cards: readonly DeskJob[], rows: ReadonlyMap<string, AgentRow>, files: readonly DeskGlanceFile[]): ThreadShelf {
+  const missions: DeskMission[] = [];
+  const outputs: DeskOutput[] = [];
+  const pulls: SessionPull[] = [];
+  const pullPane = new Map<string, string>();
+  const outputProject = new Map<string, string>();
+  const add = (output: DeskOutput, project: string | null) => {
+    const shown = shownKey(output);
+    const at = outputs.findIndex((one) => shownKey(one) === shown);
+    // Listed already by another opener: one row, not looked at while either View is not.
+    if (at >= 0) {
+      if (outputs[at]!.seen && !output.seen) outputs[at] = { ...outputs[at]!, seen: false };
+      return;
+    }
+    outputs.push(output);
+    if (project) outputProject.set(outputKey(output), project);
+  };
+  for (const card of cards) {
+    if (card.mission && !missions.some((one) => one.id === card.mission?.id)) missions.push(card.mission);
+    for (const output of card.outputs) add(output, card.project.workspace_id);
+    const row = card.pane_id ? rows.get(card.pane_id) : undefined;
+    for (const pull of row ? rowPulls(row) : []) {
+      if (pullPane.has(pull.url)) continue;
+      pullPane.set(pull.url, card.pane_id!);
+      pulls.push(pull);
+    }
+  }
+  for (const file of files) if (file.thread === thread) add(file, null);
+  return { missions, outputs, pulls, pullPane, outputProject };
+}
+

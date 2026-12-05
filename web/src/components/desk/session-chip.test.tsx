@@ -51,6 +51,18 @@ it("draws every session a reply names as a chip, the seventeenth on too, and dim
   expect([...host.querySelectorAll('[data-desk-session-gone="true"]')].map((chip) => chip.textContent)).toEqual(["job-20"]);
 });
 
+it("draws a session or project the answer spells as Desk does as its chip, with no list of mentions and when quoted as code", async () => {
+  // Operator 2026-12-04: an answer whose list missed a session, or that quoted the token as code, still names it.
+  const text = "`@session(h1:p2 readme-first-line)`이 끝났고, @session(w1:p20 old-run)은 기록이 없어요. @project(/Users/me/proj proj)도 봤어요.";
+  const facts = (session: DeskSessionRef): SessionFacts | null =>
+    session.pane_id === "w1:p20" ? null : { listed: true, pane_id: session.pane_id ?? null, name: null, mark: "going", agent_kind: "claude", card: null, since: null, parent: null, record: null };
+  const host = await render(<SessionChipProvider source={{ facts, onOpen: () => undefined }}><DeskReply text={text} /></SessionChipProvider>);
+  expect([...host.querySelectorAll("[data-desk-session-chip]")].map((chip) => chip.textContent)).toEqual(["readme-first-line", "old-run"]);
+  expect(host.querySelector('[data-mention-chip="project"]')?.textContent).toContain("proj");
+  expect(host.textContent).not.toMatch(/@session\(|@project\(|h1:p2|`/);
+  expect(host.querySelector("code")).toBeNull();
+});
+
 it("names a session by its sidebar row while the sidebar lists it, whatever id the reply wrote, and by the reply's words once it is gone", async () => {
   const mentions: DeskMention[] = [
     { kind: "session", id: "w1:p1", name: "agent-47656", mark: null, agent_kind: null },
@@ -75,6 +87,21 @@ it("shows a session's card with its place, line, plan, pull request, outputs and
   await act(async () => host.querySelector<HTMLElement>("[data-desk-session-card-open]")!.click());
   await act(async () => host.querySelector<HTMLElement>('[data-desk-session-card-parent] [data-desk-session-chip]')!.click());
   expect(opened).toEqual(["thread", "agent-14586"]);
+});
+
+// Operator 2026-12-04: each part only when known, and no line when none is.
+it("says the agent, model and effort under the title in words, leaving out what is not known", async () => {
+  const line = async (job: DeskJob, run?: { model: string | null; effort: string | null }) => {
+    const host = await render(<SessionCard job={job} run={run} since={null} parent={null} />);
+    const drawn = host.querySelector("[data-desk-session-card-agent]");
+    expect(drawn?.querySelector("img, svg") ?? null).toBeNull();
+    return drawn?.textContent ?? null;
+  };
+  expect(await line(card, { model: "Sol", effort: "high" })).toBe("Codex · Sol · high");
+  expect(await line(card, { model: null, effort: "high" })).toBe("Codex · high");
+  expect(await line(card, { model: "Sol", effort: null })).toBe("Codex · Sol");
+  expect(await line(card)).toBe("Codex");
+  expect(await line({ ...card, agent_kind: "" })).toBeNull();
 });
 
 it("draws each mission the reply item carries in place of its token, a title with parentheses whole, and leaves the text of one it does not carry", async () => {
@@ -186,4 +213,26 @@ it("marks the chip of the session open beside Desk as the open one, and no other
   expect(marked(await open("w1:p1"))).toEqual(["Windows 설치 폴더 OneDrive 문제"]);
   document.body.innerHTML = "";
   expect(marked(await open("w1:p9"))).toEqual([]);
+});
+
+it("draws an automation a bot's reply names as its chip of name, schedule and next time, which opens it, and keeps the name of one the app does not hold (PRD bot-automation B7)", async () => {
+  const saved = useShellStore.getState();
+  const automation = { id: "85hleh", name: "아침 이슈 정리", task: "새 이슈 정리", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: Date.UTC(2026, 11, 7, 0, 0), paused: false, records: [] };
+  useShellStore.setState({ automations: { items: [automation], zone: "UTC" } } as unknown as Partial<ReturnType<typeof useShellStore.getState>>);
+  try {
+    const opened: string[] = [];
+    const automations = [{ id: "85hleh", name: "아침 이슈 정리" }, { id: "gone1", name: "지운 자동화" }];
+    const text = "매주 월요일에 쓸게요: @automation(85hleh 아침 이슈 정리). 예전 것: @automation(gone1 지운 자동화).";
+    const host = await render(<DeskReply text={text} automations={automations} onAutomation={(id) => opened.push(id)} />);
+    const chip = host.querySelector<HTMLElement>("[data-desk-automation-chip]")!;
+    expect(chip.getAttribute("data-desk-automation-chip")).toBe("85hleh");
+    expect(chip.textContent).toContain("아침 이슈 정리");
+    expect(chip.getAttribute("aria-label")!.split(" · ").length).toBe(3);
+    expect([...host.querySelectorAll("[data-desk-automation-mention]")].map((one) => one.textContent)).toEqual(["지운 자동화"]);
+    expect(host.textContent).not.toContain("@automation(");
+    await act(async () => chip.click());
+    expect(opened).toEqual(["85hleh"]);
+  } finally {
+    useShellStore.setState(saved, true);
+  }
 });

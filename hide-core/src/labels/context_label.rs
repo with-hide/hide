@@ -450,6 +450,16 @@ pub(crate) struct AskChecks {
 }
 
 impl JudgedWork {
+    /// Which already known questions the assistant actually put to the operator in this reply.
+    pub(crate) fn relayed_questions(&self, answer: &str) -> impl Iterator<Item = &str> {
+        let answer = quote_form(answer);
+        self.missed.iter().filter_map(move |line| {
+            (line.addressed_to == Some(Addressee::Operator) && line.asked_in(&answer))
+                .then_some(line.same_as.as_deref())
+                .flatten()
+        })
+    }
+
     /// The open questions a turn that ended on a question (`end`) only asked
     /// again: each line naming an open one (`same_as`) whose quoted sentence
     /// is in the turn's own answer `answer`. Empty unless Hide AI said the
@@ -1079,6 +1089,138 @@ mod tests {
         .work
         .unwrap()
         .checked(answer)
+    }
+
+    #[test]
+    fn a_relay_needs_a_quoted_child_question_put_to_the_operator() {
+        let answer = "Which signing key should the session use? Which name do you want?";
+        let ask = |quote, id, to| line("ask", quote, id, Some("decision"), Some(to));
+        let work = json!({"missed": [
+            ask("Which signing key should the session use?", Some("child-0"), "operator"),
+            ask("Which deployment branch?", Some("child-1"), "operator"),
+            ask("Which name do you want?", Some("child-2"), "parent"),
+            ask("Which name do you want?", None, "operator"),
+        ], "resolved": []});
+        let analysis = parse(
+            AnalysisPhase::TurnEnd,
+            OutputLanguage::English,
+            end_answer(work, "question"),
+        )
+        .unwrap();
+        assert_eq!(
+            analysis
+                .work
+                .unwrap()
+                .relayed_questions(answer)
+                .collect::<Vec<_>>(),
+            ["child-0"]
+        );
+    }
+
+    #[test]
+    fn a_bot_reply_reads_every_batch_of_child_questions() {
+        use super::super::{DeskReplyQuestion, desk_reply_jobs};
+
+        let questions: Vec<_> = (0..11)
+            .map(|at| DeskReplyQuestion {
+                key: (format!("pane-{at}"), 5),
+                name: format!("Child {at}"),
+                text: format!("Sign release {at}?"),
+            })
+            .collect();
+        let answer = (0..10)
+            .map(|at| format!("Sign release {at}?"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (send, reads) = std::sync::mpsc::channel();
+        let jobs = desk_reply_jobs(
+            OutputLanguage::English,
+            1,
+            7,
+            "Report the decisions",
+            &answer,
+            &questions,
+            move |read| send.send(read.unwrap()).unwrap(),
+        );
+        assert_eq!(jobs.len(), 2);
+        for (batch, job) in jobs.into_iter().enumerate() {
+            let context = job.request.input.split_once("<open-missed>").unwrap().1;
+            let framed = context.split_once("</open-missed>").unwrap().0;
+            let supplied: Vec<Value> = serde_json::from_str(framed).unwrap();
+            assert_eq!(supplied.len(), [9, 2][batch]);
+            let reported = supplied
+                .iter()
+                .map(|question| {
+                    let (_, text) = question["text"].as_str().unwrap().split_once(": ").unwrap();
+                    line(
+                        "ask",
+                        text,
+                        question["id"].as_str(),
+                        Some("decision"),
+                        Some("operator"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let analysis = parse(
+                AnalysisPhase::TurnEnd,
+                OutputLanguage::English,
+                end_answer(json!({"missed": reported, "resolved": []}), "question"),
+            )
+            .unwrap();
+            (job.done)(Ok((hide_ai::ProviderId::CODEX, analysis)));
+            let read = reads.try_recv().unwrap();
+            let expected = if batch == 0 { 0..9 } else { 9..10 };
+            assert_eq!(
+                read.relayed,
+                expected
+                    .map(|at| (format!("pane-{at}"), 5))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(read.verdict.is_some(), batch == 0);
+        }
+    }
+
+    #[test]
+    fn a_long_bot_reply_preserves_questions_outside_the_summary_tail() {
+        use super::super::{DeskReplyQuestion, desk_reply_jobs};
+
+        let question = "May the release team reuse the existing signing key?";
+        let answer = format!(
+            "{question}\nContact: synthetic@example.test\n{}All checks are complete.",
+            "The last build completed successfully.\n".repeat(256),
+        );
+        let key = ("release-pane".into(), 3);
+        let (send, reads) = std::sync::mpsc::channel();
+        let mut jobs = desk_reply_jobs(
+            OutputLanguage::English,
+            4,
+            7,
+            "What is still needed?",
+            &answer,
+            &[DeskReplyQuestion {
+                key: key.clone(),
+                name: "Release".into(),
+                text: "Which credentials should we use for signing?".into(),
+            }],
+            move |read| send.send(read.unwrap()).unwrap(),
+        );
+        let job = jobs.pop().unwrap();
+        let input = &job.request.input;
+        assert!(input.contains(question));
+        assert!(input.contains("All checks are complete."));
+        assert!(!input.contains("synthetic@example.test"));
+        let work = json!({
+            "missed": [line("ask", question, Some("child-0"), Some("decision"), Some("operator"))],
+            "resolved": [],
+        });
+        let analysis = parse(
+            AnalysisPhase::TurnEnd,
+            OutputLanguage::English,
+            end_answer(work, "done"),
+        )
+        .unwrap();
+        (job.done)(Ok((hide_ai::ProviderId::CODEX, analysis)));
+        assert_eq!(reads.try_recv().unwrap().relayed, [key]);
     }
 
     /// What a stopped turn's end reads as, decided in one place and in one

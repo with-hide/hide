@@ -2949,10 +2949,12 @@ fn rows(
                 device_id: host.device.clone(),
                 name: host.shown_name().to_owned(),
                 named: host.chosen_name.is_some(),
+                system: host.system.clone(),
                 opens: Some(opens),
                 opened_by: None,
                 connected: link.is_some(),
                 settings_copy: link.as_ref().is_some_and(copies_settings),
+                usage_days: link.as_ref().is_some_and(counts_usage),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -2984,6 +2986,11 @@ fn rows(
         });
         if let Some(known) = paired.iter_mut().find(|paired| paired.key == guest.key) {
             known.machine.opened_by = opened_by;
+            // One hello writes both records; a host record saved before
+            // that build named none.
+            if known.machine.system.is_none() {
+                known.machine.system.clone_from(&guest.system);
+            }
             continue;
         }
         let link = link(&guest.key);
@@ -2994,10 +3001,12 @@ fn rows(
                 device_id: guest.device.clone(),
                 name: guest.shown_name().to_owned(),
                 named: guest.chosen_name.is_some(),
+                system: guest.system.clone(),
                 opens: None,
                 opened_by,
                 connected: link.is_some(),
                 settings_copy: link.as_ref().is_some_and(copies_settings),
+                usage_days: link.as_ref().is_some_and(counts_usage),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3077,6 +3086,12 @@ fn copies_settings(link: &Link) -> bool {
     link.agreed().has(hide_peer::protocol::hello::SETTINGS_COPY)
 }
 
+/// Whether both builds of a connection named `usage_days`: only then may
+/// one ask the other for its usage days.
+fn counts_usage(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::USAGE_DAYS)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3114,10 +3129,12 @@ mod tests {
             device_id: "windows-pc".into(),
             name: "Windows PC".into(),
             named: false,
+            system: None,
             opens: opens.then_some(PeerOpens::Active),
             opened_by: opened_by.then_some(PeerOpenedBy::Active),
             connected: false,
             settings_copy: false,
+            usage_days: false,
             path: None,
             reason: None,
             update: None,
@@ -3198,6 +3215,7 @@ mod tests {
             device: format!("device-{key}"),
             name: format!("Machine {key}"),
             chosen_name: None,
+            system: None,
             grant: "grant".into(),
             state,
             candidates: Vec::new(),
@@ -3679,6 +3697,7 @@ mod tests {
             device: format!("device-{key}"),
             name: format!("Machine {key}"),
             chosen_name: chosen_name.map(str::to_owned),
+            system: None,
             grant: "grant".into(),
             state: KnownState::Active,
             candidates: Vec::new(),
@@ -3730,5 +3749,60 @@ mod tests {
             .collect();
         shown.sort();
         assert_eq!(shown, [("Machine 2", false), ("거실 Mac mini", true)]);
+    }
+
+    /// A row names the system a machine's last hello told, from the record
+    /// kept of it in either direction, connected or not; a machine whose
+    /// build told none names nothing.
+    #[test]
+    fn a_row_names_the_system_its_records_keep_while_it_is_away() {
+        let mac = Host {
+            system: Some("macos aarch64".into()),
+            ..host(1, None)
+        };
+        let guest = |key: u8, system: Option<&str>| Grant {
+            id: format!("grant-{key}"),
+            key: PeerKey::from_bytes([key; 32]),
+            device: format!("device-{key}"),
+            name: format!("Machine {key}"),
+            chosen_name: None,
+            system: system.map(str::to_owned),
+            state: GrantStatus::Active,
+            generation: 1,
+            created_unix_ms: 0,
+            via: Via::Link,
+        };
+        let (rows, _) = rows(
+            &[mac, host(2, None)],
+            // A machine both ways whose host record a build before systems
+            // saved, and one that only opens this machine.
+            &[
+                guest(2, Some("linux x86_64")),
+                guest(3, Some("windows x86_64")),
+                guest(4, None),
+            ],
+            |_| None,
+            &HashMap::new(),
+            |_| None,
+        );
+        let systems: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.machine.name.as_str(),
+                    row.machine.system.as_deref(),
+                    row.machine.connected,
+                )
+            })
+            .collect();
+        assert_eq!(
+            systems,
+            [
+                ("Machine 1", Some("macos aarch64"), false),
+                ("Machine 2", Some("linux x86_64"), false),
+                ("Machine 3", Some("windows x86_64"), false),
+                ("Machine 4", None, false),
+            ]
+        );
     }
 }

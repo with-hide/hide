@@ -8,11 +8,10 @@ import { create } from "zustand";
 import { translate } from "../i18n/translator";
 import { attentionReasonText } from "../missions";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
-import { staleTags, type AgentGroup } from "./protocol";
+import { NOTICE_OPENS, staleTags, type AgentGroup, type OwnListed, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 import { send, currentHost } from "./connection";
 import { serviceWorkerAllowed } from "./appHost";
-import { hostedPhone } from "./relayRuntime";
 import { dropHostPush, hostStore, registerHostPush } from "./hosts";
 
 export function pushSupported(): boolean {
@@ -34,25 +33,22 @@ function applicationServerKey(base64url: string): Uint8Array<ArrayBuffer> {
 async function registration(host = currentHost()): Promise<ServiceWorkerRegistration | null> {
   if (!serviceWorkerAllowed()) return null;
   try {
-    if (hostedPhone()) {
-      if (!host || usePhone.getState().relayError === "storage") return null;
-      const worker = await registerHostPush(host.room);
-      if (worker.active) return worker;
-      const pending = worker.installing ?? worker.waiting;
-      if (!pending) return null;
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => { pending.removeEventListener("statechange", changed); reject(new Error("worker_timeout")); }, 15_000);
-        const changed = () => {
-          if (pending.state !== "activated" && pending.state !== "redundant") return;
-          clearTimeout(timeout); pending.removeEventListener("statechange", changed);
-          if (pending.state === "activated") resolve(); else reject(new Error("worker_failed"));
-        };
-        pending.addEventListener("statechange", changed);
-        changed();
-      });
-      return worker;
-    }
-    return await navigator.serviceWorker.ready;
+    if (!host || usePhone.getState().relayError === "storage") return null;
+    const worker = await registerHostPush(host.room);
+    if (worker.active) return worker;
+    const pending = worker.installing ?? worker.waiting;
+    if (!pending) return null;
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => { pending.removeEventListener("statechange", changed); reject(new Error("worker_timeout")); }, 15_000);
+      const changed = () => {
+        if (pending.state !== "activated" && pending.state !== "redundant") return;
+        clearTimeout(timeout); pending.removeEventListener("statechange", changed);
+        if (pending.state === "activated") resolve(); else reject(new Error("worker_failed"));
+      };
+      pending.addEventListener("statechange", changed);
+      changed();
+    });
+    return worker;
   } catch {
     return null;
   }
@@ -66,10 +62,11 @@ export async function postWords(worker: ServiceWorkerRegistration | null = null)
   worker ??= await registration();
   const statusWords = Object.fromEntries((["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished"] as const).map((code) => [`status_${code}`, translate(`agents.status.${code}`)]));
   // A subject's words keep their `{{count}}` for the worker to fill: an interpolation marker no catalog uses leaves it as written.
+  const keepMarkers = (key: Parameters<typeof translate>[0]) => translate(key, { interpolation: { prefix: "\u0000", suffix: "\u0000" } });
   const planReview = translate("plan.askReview", { count: 0, interpolation: { prefix: "\u0000", suffix: "\u0000" } });
   // A mission node raised to the operator is worded by why, the node's title put before it by the worker (PRD mission-node-simple B14).
   const attentionWords = Object.fromEntries(MISSION_ATTENTION_REASONS.map((reason) => [`subject_mission_attention_${reason}`, attentionReasonText(reason, null, translate)]));
-  worker?.active?.postMessage({ type: "words", words: { needs_you: translate("mobile.group.needs_you"), done: translate("mobile.group.done"), observer_unconfirmed: translate("mobile.notice.observerUnconfirmed"), letter_undelivered: translate("mobile.notice.letterUndelivered"), phone_paired: translate("mobile.notice.phonePaired"), subject_plan_review: planReview, subject_mission_decision: translate("mission.askDecision"), subject_mission_attention: translate("mission.attention"), subject_input_unconfirmed_brief: translate("agents.input.brief"), subject_input_unconfirmed_letter: translate("agents.input.letter"), subject_input_unconfirmed_brief_held: translate("agents.input.briefHeld"), subject_input_unconfirmed_letter_held: translate("agents.input.letterHeld"), subject_human_turn: translate("agents.human.mark"), subject_human_turn_auth: translate("agents.human.auth"), subject_human_turn_permission: translate("agents.human.permission"), subject_human_turn_install: translate("agents.human.install"), ...attentionWords, ...statusWords, status_look: translate("agents.mark.look") } });
+  worker?.active?.postMessage({ type: "words", words: { needs_you: translate("mobile.group.needs_you"), done: translate("mobile.group.done"), observer_unconfirmed: translate("mobile.notice.observerUnconfirmed"), letter_undelivered: translate("mobile.notice.letterUndelivered"), phone_paired: translate("mobile.notice.phonePaired"), notice_batch_title: keepMarkers("mobile.notice.batchTitle"), notice_batch_body: keepMarkers("mobile.notice.batchBody"), subject_plan_review: planReview, subject_mission_decision: translate("mission.askDecision"), subject_mission_attention: translate("mission.attention"), subject_input_unconfirmed_brief: translate("agents.input.brief"), subject_input_unconfirmed_letter: translate("agents.input.letter"), subject_input_unconfirmed_brief_held: translate("agents.input.briefHeld"), subject_input_unconfirmed_letter_held: translate("agents.input.letterHeld"), subject_human_turn: translate("agents.human.mark"), subject_human_turn_auth: translate("agents.human.auth"), subject_human_turn_permission: translate("agents.human.permission"), subject_human_turn_install: translate("agents.human.install"), ...attentionWords, ...statusWords, status_look: translate("agents.mark.look") } });
 }
 
 const PREF_KEY = "hide.phone.web-push";
@@ -119,6 +116,22 @@ async function unsubscribe(subscription: PushSubscription | null | undefined): P
   if (subscription && !(await subscription.unsubscribe())) throw new Error("unsubscribe_failed");
 }
 
+/**
+ * Whether this connection's computer was given this phone's subscription with what it opens. A subscription made before
+ * the phone said `opens` was never given again, so the first sync of each connection gives it once (`pushConnected`).
+ */
+let given = false;
+
+/** A new connection's hello: its computer is told this phone's subscription again at the next sync. */
+export function pushConnected(): void {
+  given = false;
+}
+
+/** The message that gives the computer this phone's Web Push subscription and the notices it opens. */
+function subscriptionMessage(endpoint: string, p256dh: string, auth: string): PhoneMessage {
+  return { type: "push_subscription", subscription: { endpoint, keys: { p256dh, auth } }, opens: NOTICE_OPENS };
+}
+
 async function subscribe(): Promise<boolean> {
   const host = currentHost();
   const key = usePhone.getState().vapidKey;
@@ -139,8 +152,15 @@ async function subscribe(): Promise<boolean> {
       if (!current()) return false;
       const previousKey = subscription?.options?.applicationServerKey;
       const sameKey = previousKey && previousKey.byteLength === wantedKey.length && new Uint8Array(previousKey).every((byte, index) => byte === wantedKey[index]);
-      // A valid existing subscription belongs to its host, not this attempt.
-      if (subscription && usePhone.getState().notifications === "on" && sameKey) { void postWords(worker); return true; }
+      // A valid existing subscription belongs to its host, not this attempt. It is given again as it is once a connection,
+      // so the computer learns what this phone opens (`opens`), which an older phone's registration did not say; the
+      // computer keeps the same subscription and nothing is asked of the browser.
+      if (subscription && usePhone.getState().notifications === "on" && sameKey) {
+        void postWords(worker);
+        const json = subscription.toJSON();
+        if (!given && json.endpoint && json.keys?.p256dh && json.keys.auth) given = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
+        return true;
+      }
       // unasked also covers 404/410: never register that expired endpoint again.
       await unsubscribe(subscription);
       if (!current()) return false;
@@ -150,8 +170,8 @@ async function subscribe(): Promise<boolean> {
       const json = owned.toJSON();
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return false;
       void postWords(worker);
-      const sent = send({ type: "push_subscription", subscription: { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } } });
-      if (sent) owned = null;
+      const sent = send(subscriptionMessage(json.endpoint, json.keys.p256dh, json.keys.auth));
+      if (sent) { owned = null; given = true; }
       return sent;
     } catch {
       return false;
@@ -217,14 +237,10 @@ async function stopSubscriptions(): Promise<void> {
         const subscription = await worker?.pushManager?.getSubscription();
         if (wantsOff()) await unsubscribe(subscription);
       };
-      const outcomes = hostedPhone()
-        ? await Promise.allSettled((await hostStore().list()).map(async (host) => {
-          const worker = await navigator.serviceWorker.getRegistration(`/push/${host.room}/`);
-          if (worker && new URL(worker.scope).pathname === `/push/${host.room}/`) await stop(worker);
-        }))
-        : await Promise.allSettled([navigator.serviceWorker.getRegistration("/m/").then(async (worker) => {
-          if (worker && new URL(worker.scope).pathname === "/m/") await stop(worker);
-        })]);
+      const outcomes = await Promise.allSettled((await hostStore().list()).map(async (host) => {
+        const worker = await navigator.serviceWorker.getRegistration(`/push/${host.room}/`);
+        if (worker && new URL(worker.scope).pathname === `/push/${host.room}/`) await stop(worker);
+      }));
       failed = outcomes.some((outcome) => outcome.status === "rejected");
     } catch { failed = true; }
     if (wantsOff()) setPush({ failure: failed ? "off" : null });
@@ -258,22 +274,16 @@ export async function syncPush(): Promise<void> {
 export async function forgetPush(): Promise<void> {
   if (!serviceWorkerAllowed()) return;
   const host = currentHost();
-  if (hostedPhone()) { if (host) await dropHostPush(host.room); return; }
-  try {
-    const worker = await registration();
-    await (await worker?.pushManager.getSubscription())?.unsubscribe();
-  } catch {
-    // The device already refuses this phone; a subscription left behind is never sent to.
-  }
+  if (host) await dropHostPush(host.room);
 }
 
 /** Closes the notifications of agents no longer waiting or done, once the list is known (D-21). */
-export async function closeStaleNotifications(groups: AgentGroup[]): Promise<void> {
+export async function closeStaleNotifications(groups: AgentGroup[], own?: OwnListed, agentsWhole = true): Promise<void> {
   const worker = await registration();
   if (!worker) return;
   try {
     const shown = await worker.getNotifications();
-    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups));
+    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups, own, agentsWhole));
     for (const notification of shown) if (stale.has(notification.tag)) notification.close();
   } catch {
     // getNotifications is missing on some engines; the next push closes them instead.

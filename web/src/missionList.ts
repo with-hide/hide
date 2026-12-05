@@ -8,8 +8,8 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { humanTurnText } from "./humanTurn";
-import { attentionReasonText, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
-import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, Workspace } from "./snapshot";
+import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
+import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, RowMark, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
 
 /** The list's groups, top down (B5); a group with no mission is not drawn. */
@@ -59,20 +59,29 @@ export function listedMissions<M extends MissionBrief>(groups: readonly { group:
   return groups.flatMap(({ group, entries }) => (group === "closed" && !closedAll ? entries.slice(0, CLOSED_SHOWN) : entries));
 }
 
-/** One mission as the list draws it: its group and, open, what waits on the operator. The phone's trimmed mission is one too (`MissionBrief`). */
-export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[] };
+/**
+ * One mission as the list draws it: its group, what waits on the operator
+ * (`turn`, a decision they answered left out), and the item its row leads with
+ * (`lead`): the first of `turn`, else a decision answered and on its way to the
+ * Conductor, which the row says in grey as `보냄 · 전달 대기` (B3). The phone's
+ * trimmed mission is one too (`MissionBrief`).
+ */
+export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[]; lead: TurnItem<M["nodes"][number]> | null };
 
 /**
  * A mission's group (B5): an open mission with anything in its `내 차례`
  * stands there, so the group's count is the sidebar row's number (B1); else a
  * plan or a running mission is 진행 중, a merge wait with nothing for the
- * operator is 머지 기다림, and a finished or cancelled one is 끝남.
+ * operator is 머지 기다림, and a finished or cancelled one is 끝남. A decision
+ * the operator answered is no longer theirs, so it puts no mission there.
  */
 export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null): MissionEntry<M> {
-  const turn = turnItems(mission, escalationOf);
-  if (!missionOpen(mission)) return { mission, group: "closed", turn };
-  if (turn.length > 0) return { mission, group: "turn", turn };
-  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn };
+  const items = turnItems(mission, escalationOf);
+  const turn = items.filter(awaitsOperator);
+  const lead = turn[0] ?? items[0] ?? null;
+  if (!missionOpen(mission)) return { mission, group: "closed", turn, lead };
+  if (turn.length > 0) return { mission, group: "turn", turn, lead };
+  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn, lead };
 }
 
 /**
@@ -98,9 +107,35 @@ export function turnCount(entries: readonly Pick<MissionEntry<MissionBrief>, "gr
  * The state pill's word (B6): what the operator does on a turn (`답하기`, `머지하기`), else the mission's own state.
  * A takeover turn says `이어받기`; the table's row draws that as a button beside its line and leaves the pill out, the phone, which has no button, draws it as the pill.
  */
-export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean } | null): MessageKey {
+export function missionPillKey(mission: Pick<Mission, "status">, turn: Pick<TurnItem<MissionNodeBrief>, "kind"> & { git?: boolean; letters?: MissionHeldLetters; answered?: boolean } | null): MessageKey {
   if (!turn) return STATE_PILL[mission.status];
+  if (turn.kind === "letters" && turn.letters?.count === 0) return "missionScreen.pill.notices";
   return turn.kind === "landing" && turn.git ? "missionScreen.pill.join" : TURN_PILL[turn.kind];
+}
+
+/**
+ * A row's status mark (operator decision 2026-12-04, list-tidy option 가), the
+ * sidebar's marks reused: the operator's turn, a working mission's breathing
+ * grey dot, and a still grey dot for one that waits on someone else (an answer
+ * on its way, a merge wait, no node at work); none for a closed one, which
+ * draws its ✓ or ✕.
+ */
+export function rowMark<M extends MissionBrief>(entry: Pick<MissionEntry<M>, "mission" | "group">): Extract<RowMark, "turn" | "going" | "waiting"> | null {
+  switch (entry.group) {
+    case "turn":
+      return "turn";
+    case "closed":
+      return null;
+    case "merge_wait":
+      return "waiting";
+    case "running":
+      return entry.mission.status === "planning" || liveNodes(entry.mission).length > 0 ? "going" : "waiting";
+  }
+}
+
+/** The action a row offers at the end of its line, worded as the pill was: only for an item that waits on the operator. */
+export function rowActionKey(mission: Pick<Mission, "status">, lead: TurnItem<MissionNodeBrief> | null): MessageKey | null {
+  return lead && awaitsOperator(lead) ? missionPillKey(mission, lead) : null;
 }
 
 const TURN_PILL: Record<TurnItem["kind"], MessageKey> = {
@@ -124,13 +159,15 @@ export const STATE_PILL: Record<MissionStatus, MessageKey> = {
 };
 
 /**
- * The row's one line (B6): what waits on the operator, else the node at work,
- * else the plan being made. The desktop's mission screen and the phone's list
- * word and draw the same decision, so a mission never reads one way on one
- * screen and another on the other.
+ * The row's one line (B6): what waits on the operator, else a decision they
+ * answered on its way to the Conductor (`답 보냄 · 전달 대기`), else the node
+ * at work, else the plan being made. The desktop's mission screen and the
+ * phone's list word and draw the same decision, so a mission never reads one
+ * way on one screen and another on the other.
  */
 export type RowLine<N extends MissionNodeBrief = MissionNodeBrief> =
   | { kind: "decision"; text: string }
+  | { kind: "sent" }
   | { kind: "takeover"; left: number }
   | { kind: "safety_net"; net: MissionSafetyNet }
   | { kind: "letters"; letters: MissionHeldLetters }
@@ -145,7 +182,7 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
   if (turn) {
     switch (turn.kind) {
       case "decision":
-        return { kind: "decision", text: mission.decision ?? "" };
+        return turn.answered ? { kind: "sent" } : { kind: "decision", text: mission.decision ?? "" };
       case "takeover": {
         // With raises held, the line names them; else what is left for the one who takes it.
         if (turn.net) return { kind: "safety_net", net: turn.net };
@@ -173,17 +210,19 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
 }
 
 /**
- * The row's one line in words (B6; PRD mobile-companion-ui B31), the same on
- * both lists: the desktop draws marks around some of it (the worker's mark
- * before `지금:`, each change's PR mark in `머지 순서`), the phone the words.
+ * The row's one line in words (B6; PRD mobile-companion-ui B31), the same
+ * plain words on both lists, with no mark inside it (operator decision
+ * 2026-12-04, list-tidy option 가).
  */
 export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFunction<"translation">): string {
   switch (line.kind) {
     case "decision":
       return line.text;
-    // The pill already says no Conductor holds it; the line says what is left for the one who takes it.
+    case "sent":
+      return t("missionScreen.sent");
+    // The row has no pill, so the line says no Conductor holds it, then what is left for the one who takes it.
     case "takeover":
-      return line.left > 0 ? t("missionScreen.takeoverLeft", { count: line.left }) : t("missionScreen.takeoverReport");
+      return `${t("mission.noConductor")} · ${line.left > 0 ? t("missionScreen.takeoverLeft", { count: line.left }) : t("missionScreen.takeoverReport")}`;
     case "safety_net":
       return safetyNetLine(line.net, t);
     case "letters":
@@ -192,13 +231,39 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
       return `${line.node.title} · ${line.line ?? t(`mission.turn.cause.${line.cause}`)}`;
     case "human_turn":
       return `${line.node.title} · ${humanTurnText(t, line.human)}`;
-    case "attention":
-      return `${line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
+    case "attention": {
+      // A reached gate names what to look at after its node (PRD mission-human-gate D-23).
+      const look = line.attention.reason === "human_gate" ? line.node.gate?.look : undefined;
+      return `${look ? `${line.node.title} · ${look}` : line.node.title} · ${attentionReasonText(line.attention.reason, line.attention.pr, t, line.attention.unmet_nodes, pullsByNumber([line.node]))}`;
+    }
     case "landing":
-      return `${t(line.join ? "mission.turn.join" : "mission.turn.merge")} ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
+      return `${t(line.join ? "mission.turn.join" : "mission.turn.mergeDue")} · ${line.nodes.map((node) => { const pr = line.join ? { number: node.pr, reference: node.pr_reference ?? null, more: 0 } : mergePull(node); return pr.number != null ? `${pullLabel({ number: pr.number, reference: pr.reference })}${pr.more > 0 ? ` +${pr.more}` : ""}` : node.title; }).join(" → ")}`;
     case "planning":
       return t("mission.planning");
     case "now":
       return t("missionScreen.now", { title: line.others > 0 ? t("mission.line.others", { title: line.first.title, count: line.others }) : line.first.title });
   }
+}
+
+/** A mission's 내 차례 row in words (mission-126 A1): what it asks first, as the Missions list's row says it. */
+export function missionAskText<M extends MissionBrief>(ask: { mission: M; lead: TurnItem<M["nodes"][number]> }, t: TFunction<"translation">): string {
+  const line = rowLine(ask.mission, ask.lead);
+  return line ? rowLineText(line, t) : "";
+}
+
+/** What follows it on the row: `외 N건 (<the next ask>)`, the rest counted with the next named; null when it asks one thing. */
+export function missionAskMore<M extends MissionBrief>(ask: { mission: M; more: number; next: TurnItem<M["nodes"][number]> | null }, t: TFunction<"translation">): string | null {
+  if (ask.more <= 0 || !ask.next) return null;
+  return t("mission.askMore", { count: ask.more, next: missionAskText({ mission: ask.mission, lead: ask.next }, t) });
+}
+
+/**
+ * A Missions list row's one line in 내 차례: its lead in the list's words, then the rest it asks counted with the next named, as the
+ * sidebar's row says it (mission-126 A1); any other row says its lead alone. Null when the lead has no line.
+ */
+export function entryLineText<M extends MissionBrief>(entry: MissionEntry<M>, t: TFunction<"translation">): string | null {
+  const line = rowLine(entry.mission, entry.lead);
+  if (!line) return null;
+  const more = entry.group === "turn" ? missionAskMore({ mission: entry.mission, more: entry.turn.length - 1, next: entry.turn[1] ?? null }, t) : null;
+  return [rowLineText(line, t), more].filter(Boolean).join(" · ");
 }

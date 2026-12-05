@@ -434,6 +434,30 @@ impl Thread {
         ));
     }
 
+    /// Where the agent compacted its conversation: one `tool_call_update` of
+    /// its own, `compaction:<at_ms>` (`compaction` for a record with no
+    /// time), marked `_meta.hide.compaction` with when the record wrote it,
+    /// at the record that says it compacted; the id stays the same however
+    /// often the record is read, so one who keeps the mark keeps it once. It carries no
+    /// summary and changes nothing before it. A screen draws it as a divider
+    /// between messages; one that does not know the mark draws nothing for an
+    /// update of a call it never saw. Only the converters of a format whose
+    /// record marks its compaction send it.
+    pub fn compacted(&mut self) {
+        let id = match self.at_ms {
+            Some(at) => format!("compaction:{at}"),
+            None => "compaction".to_owned(),
+        };
+        let marks = self
+            .at_ms
+            .map(|at| ("at_ms", json!(at)))
+            .into_iter()
+            .chain([("compaction", json!(true))]);
+        self.updates.push(SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(id, ToolCallUpdateFields::new()).meta(hide_meta(marks)),
+        ));
+    }
+
     /// How many questions call `id` asked, when this page saw it ask.
     pub fn questions_asked(&self, id: &str) -> Option<usize> {
         self.asked.get(id).map(Vec::len)
@@ -535,6 +559,25 @@ impl Thread {
                                 .into_iter()
                                 .chain(bell.kind.map(|kind| ("kind", json!(kind))))
                                 .chain(bell.summary.map(|summary| ("summary", json!(summary))))
+                                // Hide's own ring for a delegated session's
+                                // end is that end's line (`_meta.hide.notice`).
+                                .chain(
+                                    bell.summary
+                                        .filter(|_| {
+                                            bell.sender == crate::bell_line::BELL_HIDE_SENDER
+                                        })
+                                        .and_then(crate::bell_line::end_notice_of)
+                                        .map(|end| {
+                                            (
+                                                "notice",
+                                                json!({
+                                                    "name": end.name,
+                                                    "stopped": end.stopped,
+                                                    "reason": end.reason,
+                                                }),
+                                            )
+                                        }),
+                                )
                                 .collect(),
                         ),
                         (None, None) => None,
@@ -1173,6 +1216,35 @@ mod tests {
         assert_eq!(updates[1]["_meta"]["hide"]["origin"], json!("letter"));
         assert_eq!(updates[1]["_meta"]["hide"]["kind"], json!("reply"));
         assert_eq!(updates[1]["_meta"]["hide"]["summary"], json!("1) 지웠어요"));
+    }
+
+    /// Hide's ring for a delegated session's end carries that end
+    /// (`_meta.hide.notice`), which the conversation draws as the end's line;
+    /// another sender's line of the same shape, and Hide's other rings, carry
+    /// none.
+    #[test]
+    fn hides_ring_for_a_sessions_end_carries_the_end() {
+        let mut thread = Thread::default();
+        for line in [
+            "🦉 Hide 진행: ✓ fix login",
+            "🦉 Hide progress: ■ deploy (error) · and 1 more · hide inbox",
+            "🦉 ci-lead 보고: ✓ fix login",
+            "🦉 Hide 진행: Child worker stopped on an API error",
+        ] {
+            thread.user(None, Origin::Operator, [Part::Text(line)]);
+        }
+        let updates = values(thread);
+        let notice = |at: usize| updates[at]["_meta"]["hide"]["notice"].clone();
+        assert_eq!(
+            notice(0),
+            json!({"name": "fix login", "stopped": false, "reason": null})
+        );
+        assert_eq!(
+            notice(1),
+            json!({"name": "deploy", "stopped": true, "reason": "error"})
+        );
+        assert_eq!(notice(2), Value::Null);
+        assert_eq!(notice(3), Value::Null);
     }
 
     /// An answer comes back by the question's words, its id or its place,

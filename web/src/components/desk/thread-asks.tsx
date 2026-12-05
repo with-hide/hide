@@ -50,7 +50,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
   const { t } = useInterfaceTranslation();
   const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
   const [listOpen, setListOpen] = useState(false);
-  // While the list is unfolded, Esc folds it first, before it closes the panel the thread stands in.
+  // While the list is unfolded, Esc folds it first, before it reaches what is under it (■'s stop beside Hide Bot).
   useEscapeLayer(listOpen && lines.length > 1, () => setListOpen(false));
   const first = lines[0];
   if (!first) return null;

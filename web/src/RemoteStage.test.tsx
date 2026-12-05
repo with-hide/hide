@@ -48,12 +48,12 @@ it("says which computer must update on a paired machine's screen and offers the 
 
     // The other computer must update: the screen says that, and a press asks it to.
     await show(peer({ update: "there" }));
-    expect(said()).toContain("Update needed on that computer");
+    expect(said()).toContain("That computer's Hide is too old");
     await act(async () => document.querySelector<HTMLButtonElement>("[data-remote-stage] [data-peer-update-ask]")!.click());
     expect(sent).toEqual([expect.objectContaining({ kind: "pairing_update", payload: { device: "ab".repeat(32) } })]);
     // Once asked, nothing is left to press.
     await show(peer({ update: "there_asked" }));
-    expect(said()).toContain("Update needed on that computer");
+    expect(said()).toContain("That computer's Hide is too old");
     expect(pressable()).toBeNull();
 
     // This computer updates the Hide there as a step of the connection: nothing is asked of the operator (with-hide/hide issue 3181).

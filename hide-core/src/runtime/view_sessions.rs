@@ -660,6 +660,7 @@ mod tests {
             provider: "claude".into(),
             name: terminal.into(),
             profile: None,
+            thread: None,
         }
     }
 

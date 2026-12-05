@@ -25,10 +25,12 @@
 import { requestFileBytesWithTotal } from "./fileBytes";
 import { hostBridge } from "./host";
 import { windowDeviceId } from "./screenMachine";
-import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
+import type { DeskOutput } from "./desk";
+import { projectPlace } from "./projects";
+import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type CheckoutPlace, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
-import { absolutePathRoot, longestRoot, normalize, parseToken } from "./terminalLinks";
+import { absolutePathRoot, longestRoot, normalize, parseToken, pathBelow, underFolder } from "./terminalLinks";
 
 /** Paths one answer looks up; the rest stay words. */
 export const MAX_PATHS = 32;
@@ -44,13 +46,24 @@ export const CHECK_WAIT_MS = 10_000;
 /** A path as an answer wrote it: where it stands (`from` to `to`, a code span's backticks included) and its spelling. */
 export type WrittenPath = { from: number; to: number; written: string };
 
-/** What a written path names: a project's file, read and opened under its checkout; or a file or folder of this computer outside every project. */
+/** What a written path names: a project's file, read and opened under its checkout; or a file or folder (`folder`) of this computer outside every project, by its physical path. */
 export type FoundAnswerPath =
   | { kind: "project"; path: string; device: string; root: string }
-  | { kind: "outside"; path: string };
+  | { kind: "outside"; path: string; folder: boolean };
 
-/** Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project). */
-export type AnswerPlace = { device: string; cwd: string | null };
+/** A project a Hide Bot thread worked in, by the catalog's id and its name (`DeskThreadRow.projects`). */
+export type ThreadProject = { id: string; label: string };
+
+/** A project's folder on its machine, under which a relative path of a Hide Bot thread's own words is read. */
+export type AnswerFolder = { device: string; cwd: string };
+
+/**
+ * Where a session's words were written: its machine and its own folder (null for Desk, whose folder is no project).
+ * `folders`, a Hide Bot thread's projects at their home checkouts (`DeskThreadRow.projects`, operator 2026-12-04): a
+ * relative path is read under each after `cwd`, in their order, the first that holds the file winning; an absolute or
+ * `~/` path is read on `device` alone, as before.
+ */
+export type AnswerPlace = { device: string; cwd: string | null; folders?: readonly AnswerFolder[] };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
@@ -124,6 +137,79 @@ function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): 
   return longestRoot(path, roots)?.owner ?? null;
 }
 
+/** Folders a Hide Bot thread's own words read a relative path under; past it the rest are not read. */
+export const MAX_THREAD_FOLDERS = 8;
+
+/**
+ * The registered checkout a file a thread opened lies in, null for a web address, a relative path, or a file outside
+ * every listed checkout. A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on
+ * Hide Bot's desk, the desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then
+ * read from its path.
+ */
+export function fileCheckout(rest: SnapshotRest | null, file: Pick<DeskOutput, "path" | "device_id" | "checkout">): CheckoutPlace | null {
+  if (file.path === null || !absolutePathRoot(file.path)) return null;
+  const device = file.device_id ?? localDeviceId(rest);
+  const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
+  if (listedRoot) return listedRoot;
+  const owner = lexicalOwner(rest, device, normalize(file.path));
+  return owner ? checkoutAtRoot(rest, device, owner) : null;
+}
+
+/**
+ * The folders a Hide Bot thread's own words read a relative path under (operator 2026-12-04): first each file the bot
+ * itself opened in the thread (`opened`, the thread's own Views), its own folder and each above it up to the checkout
+ * that holds it, nearest first, since the bot's relative path is relative to where it worked; then the projects the
+ * thread worked in (`DeskThreadRow.projects`, the core's record, which holds those files' projects too), at their home
+ * checkouts. Every checkout root is kept before any folder between a file and its root (`MAX_THREAD_FOLDERS` counts
+ * both), so a file opened deep inside a checkout never pushes a root out; a file no listed checkout holds, or one not
+ * written as an absolute path, adds nothing, and a project Hide no longer lists has no home to read under.
+ */
+export function threadFolders(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): AnswerFolder[] {
+  const chains: { device: string; between: string[]; root: string }[] = [];
+  for (const file of opened) {
+    const place = fileCheckout(rest, file);
+    if (!place || file.path === null) continue;
+    const device = place.device;
+    const path = normalize(file.path);
+    const top = place.checkout.path.replace(/\/+$/u, "");
+    // The folders between the file and its root, by the rule that found the root (`pathBelow`), so a Windows path
+    // written in another case than its checkout still gives them; each is spelled from the root as registered.
+    const below = pathBelow(path, top);
+    if (below === null) continue;
+    const steps = below.split("/").slice(0, -1);
+    const between = steps.map((_, at) => `${top}/${steps.slice(0, steps.length - at).join("/")}`);
+    chains.push({ device, between, root: top });
+  }
+  const homes = projects.flatMap((project) => {
+    const place = projectPlace(rest, project.id);
+    return place ? [{ device: place.device, cwd: place.checkout.path }] : [];
+  });
+  const same = (a: AnswerFolder, b: AnswerFolder) => a.device === b.device && a.cwd === b.cwd;
+  const roots: AnswerFolder[] = [];
+  for (const root of [...chains.map((chain) => ({ device: chain.device, cwd: chain.root })), ...homes]) if (!roots.some((one) => same(one, root))) roots.push(root);
+  let room = Math.max(0, MAX_THREAD_FOLDERS - roots.length);
+  const folders: AnswerFolder[] = [];
+  const add = (folder: AnswerFolder) => {
+    if (!folders.some((one) => same(one, folder))) folders.push(folder);
+  };
+  for (const chain of chains) {
+    for (const cwd of chain.between) {
+      if (room === 0) break;
+      if (folders.some((one) => same(one, { device: chain.device, cwd }))) continue;
+      add({ device: chain.device, cwd });
+      room -= 1;
+    }
+    add({ device: chain.device, cwd: chain.root });
+  }
+  for (const home of homes) add(home);
+  return folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0));
+}
+
+/** The folders' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
+export function threadFoldersKey(folders: readonly AnswerFolder[]): string {
+  return folders.map((folder) => `${folder.device}\t${folder.cwd}`).join("\n");
+}
+
 type Check = { exists: boolean; at: number };
 const checks = new Map<string, Check>();
 /** Checks being read now, so a second answer naming the same file waits on the same read. */
@@ -193,11 +279,16 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
   await Promise.all(spellings.map(async (spelling) => {
     // A `~/` path names the home of the machine that reads it; only this computer's host can say which file that is.
     const lookups = spelling.startsWith("~/") ? [spelling] : pathLookups(spelling, place.cwd, null);
-    for (const path of lookups) {
+    const relative = !spelling.startsWith("~/") && !absolutePathRoot(spelling);
+    const tries = [
+      ...lookups.map((path) => ({ device: place.device, path })),
+      ...(relative ? (place.folders ?? []).map((folder) => ({ device: folder.device, path: underFolder(folder.cwd, spelling) })) : []),
+    ];
+    for (const { device, path } of tries) {
       if (!absolutePathRoot(path)) continue;
-      const root = lexicalOwner(rest, place.device, normalize(path));
-      if (root && await projectFileExists(path, place.device, root, here, now)) {
-        found.set(spelling, { kind: "project", path, device: place.device, root });
+      const root = lexicalOwner(rest, device, normalize(path));
+      if (root && await projectFileExists(path, device, root, here, now)) {
+        found.set(spelling, { kind: "project", path, device, root });
         return;
       }
     }
@@ -211,7 +302,7 @@ export async function findAnswerPaths(written: readonly string[], place: AnswerP
     // The host reads the physical path: one a symlink leads into a project is that project's file.
     const owner = await terminalPathOwner(hit);
     if (owner === undefined) continue;
-    if (owner === null) found.set(one.written, { kind: "outside", path: hit.real });
+    if (owner === null) found.set(one.written, { kind: "outside", path: hit.real, folder: hit.kind === "directory" });
     else if (hit.kind === "file") found.set(one.written, { kind: "project", path: owner.path, device: owner.deviceId, root: owner.checkout.path });
   }
   return found;

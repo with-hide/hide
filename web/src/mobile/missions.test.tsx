@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
+import { pairOn, pairingPage } from "./pairingPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -65,6 +66,7 @@ async function connect(items: PhoneMission[]) {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.instances = [];
+  pairingPage();
   vi.resetModules();
   const { App } = await import("./App");
   const connection = await import("./connection");
@@ -72,8 +74,7 @@ async function connect(items: PhoneMission[]) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  store.patch({ screen: "pair", pair: { v: 1, endpoint: "https://mac.example.ts.net", code: "code" } });
-  connection.pairNow();
+  await pairOn(connection);
   // This page's own socket, the only one: another would be a connection an earlier test left running.
   expect(FakeSocket.instances).toHaveLength(1);
   const socket = FakeSocket.instances[0]!;
@@ -141,7 +142,7 @@ it("lists missions in the desktop's four groups, badges the tab with the mission
   }
 });
 
-it("words each turn as the operator's action with no `!`, draws 지휘 다시 열기 as the pill of a mission no Conductor holds, and still opens a row on a press", async () => {
+it("draws a 내 차례 row as the desktop's, the turn mark and the line in the operator's colour with no pill and no `!`, says no Conductor holds a mission, and still opens a row on a press (list-tidy option 가)", async () => {
   const items = [
     deciding(),
     mission("m-gone", { conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [node("a", "done"), node("b", "planned")] }),
@@ -149,9 +150,13 @@ it("words each turn as the operator's action with no `!`, draws 지휘 다시 �
   const { container, click, unmount } = await connect(items);
   try {
     await click('[data-phone-tab="missions"]');
-    const pill = (id: string) => container.querySelector(`[data-phone-mission="${id}"] [data-phone-mission-pill]`)!;
-    expect([pill("m-turn").getAttribute("data-phone-mission-pill"), pill("m-turn").textContent]).toEqual(["decision", "Answer"]);
-    expect([pill("m-gone").getAttribute("data-phone-mission-pill"), pill("m-gone").textContent]).toEqual(["takeover", "Resume command"]);
+    const row = (id: string) => container.querySelector(`[data-phone-mission="${id}"]`)!;
+    for (const id of ["m-turn", "m-gone"]) {
+      expect(row(id).querySelector("[data-phone-mission-pill]"), id).toBeNull();
+      expect(row(id).querySelector("[data-phone-mission-mark]")?.getAttribute("data-mark"), id).toBe("turn");
+      expect(row(id).querySelector("[data-phone-mission-line]")?.className, id).toContain("text-mission-hold");
+    }
+    expect(row("m-gone").querySelector("[data-phone-mission-line]")?.textContent).toBe("No Conductor · Left: 1 nodes");
     for (const id of ["m-turn", "m-gone"]) expect(container.querySelector(`[data-phone-mission="${id}"]`)!.textContent).not.toContain("!");
     await click('[data-phone-mission="m-gone"]');
     expect(container.querySelector('[data-phone-mission-page="m-gone"]')).not.toBeNull();
@@ -259,7 +264,7 @@ it("lists the steps by default, says how long a worked step has worked from the 
 // condition, its failed head and its foot.
 it("says how a waiting step's wait failed on a pull request that closed without a merge, and whose turn that is", async () => {
   const page = mission("m-wait", { nodes: [
-    node("vendor", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, pr: 2528, external_pr: 2528, external_base: "main", external_state: "closed", wait_target: { pr: 2528 }, wait_outcome: "closed_unmerged", attention: { reason: "pr_closed", pr: 2528, to: "conductor", since_unix_ms: Date.now(), on_row: false, item: false } }),
+    node("vendor", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, pr: 2528, external_pr: 2528, external_base: "main", external_state: "closed", wait_target: { pr: 2528 }, wait_outcome: "closed_unmerged", attention: { reason: "pr_closed", pr: 2528, to: "conductor", since_unix_ms: Date.now() } }),
   ] });
   const { container, click, unmount } = await connect([page]);
   try {
@@ -281,7 +286,7 @@ it("says how a waiting step's wait failed on a pull request that closed without 
 // Opus review O1: the phone's frame carries a failed CI wait's checks and a read that could not say, so its card says them as the desktop's does.
 it("draws a waiting step's failed CI checks and a read that could not say, as the desktop's card does", async () => {
   const page = mission("m-ci", { nodes: [
-    node("ci", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { ci: 12 }, wait_outcome: "ci_failed", wait_checks: ["rust workspace", "web e2e"], attention: { reason: "ci_failed", pr: 12, to: "conductor", since_unix_ms: Date.now(), on_row: false, item: false } }),
+    node("ci", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { ci: 12 }, wait_outcome: "ci_failed", wait_checks: ["rust workspace", "web e2e"], attention: { reason: "ci_failed", pr: 12, to: "conductor", since_unix_ms: Date.now() } }),
     node("read", "working", { kind: "wait", delivery: null, agent_runtime: null, worker_agent: null, wait_target: { pr: 13 }, unread: true }),
   ] });
   const { container, click, unmount } = await connect([page]);
@@ -304,7 +309,7 @@ it("counts a step's time only while its worker works: a stopped or sleeping step
   const page = mission("m-pace", { nodes: [
     node("stopped", "working", { worked_at_unix_ms: forty, work: { state: "stopped" } }),
     node("asleep", "working", { worked_at_unix_ms: forty, work: { state: "asleep" } }),
-    node("owed", "working", { worked_at_unix_ms: forty, attention: { reason: "worker_ended", pr: null, to: "operator", since_unix_ms: now, on_row: false, item: false } }),
+    node("owed", "working", { worked_at_unix_ms: forty, attention: { reason: "worker_ended", pr: null, to: "operator", since_unix_ms: now } }),
     node("merge", "done", { pr: 37, pr_state: "mergeable", merge: { by: "operator", state: "due", why: "DB review", prs: [37] }, landing: { state: "left", action: "merge" } }),
   ] });
   const { container, click, unmount } = await connect([page]);
@@ -349,17 +354,38 @@ it("draws a step its Conductor set waiting as the desktop's card does, why and h
   }
 });
 
+// B2 review, finding 4: the phone counts the Conductor's held notices and says, on its safety net, that the Conductor has not got the news and why, as the desktop does.
+it("counts the Conductor's held notices and says on the safety net that it has not got the news", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
+  const nodes = [node("a", "working")];
+  const notices = mission("m-notice", { nodes, conductor_letters: { count: 0, notices: 1, reason: "draft", since_unix_ms: now - 3 * 60_000 } });
+  const untold = mission("m-untold", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held, notice_held: "draft" } });
+  const { container, click, unmount } = await connect([notices, untold]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    expect(container.querySelector('[data-phone-mission="m-notice"] [data-phone-mission-line]')?.textContent).toBe("Notices waiting for the Conductor: 1 · unsent text in the Conductor's input: send or clear it");
+    await click('[data-phone-mission="m-untold"]');
+    await click("[data-phone-mission-map-toggle]");
+    const line = container.querySelector("[data-phone-safety-net-untold]")!;
+    expect(line.getAttribute("data-phone-safety-net-untold")).toBe("draft");
+    expect(line.textContent).toBe("The Conductor has not got this news yet · unsent text in its input");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws the raises its Conductor has not settled as one safety net card with a line per held step, and folds the lines the Conductor skipped on its own", async () => {
   const now = Date.now();
   const held = ["a", "b", "c", "d", "e"].map((key) => ({ key, title: `Step ${key}`, reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }));
-  const nodes = held.map((one) => node(one.key, "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: one.since_unix_ms, on_row: false, item: false } }));
+  const nodes = held.map((one) => node(one.key, "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: one.since_unix_ms } }));
   const skip = { node: "a", title: "Step a", line: "check", kind: "check" as const, reason: "no check command in this repo", by: "conductor", at_unix_ms: now - 5 * 60_000 };
   const silent = mission("m-net", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held }, skipped_alone: [skip] });
   const gone = mission("m-gone", { nodes, conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held } });
   const { container, click, serve, unmount } = await connect([silent, gone]);
   try {
     await click('[data-phone-tab="missions"]');
-    expect(container.querySelector('[data-phone-mission="m-net"] [data-phone-mission-line]')?.textContent).toBe("5 stuck · the Conductor has not settled them yet");
+    expect(container.querySelector('[data-phone-mission="m-net"] [data-phone-mission-line]')?.textContent).toBe("5 stuck · The Conductor has not settled them yet");
     await click('[data-phone-mission="m-net"]');
     await click("[data-phone-mission-map-toggle]");
     const net = container.querySelector('[data-phone-safety-net="present"]')!;
@@ -367,7 +393,7 @@ it("draws the raises its Conductor has not settled as one safety net card with a
     expect([...net.querySelectorAll("[data-phone-held-step]")].map((row) => row.textContent)).toEqual(held.map((one) => `${one.title}Worker ended with work left · for 25m`));
     // Each held card waits on its Conductor, never the operator's turn.
     expect(container.querySelector('[data-mission-node="a"] [data-node-reason]')?.textContent).toBe("Conductor's turn · Worker ended with work left");
-    expect(container.querySelector('[data-mission-node="a"] [data-node-turn]')).toBeNull();
+    expect(container.querySelector('[data-mission-node="a"][data-node-yours]')).toBeNull();
     expect(container.querySelector('[data-phone-mission-decided="folded"]')?.textContent).toContain("Decided by the Conductor 1");
     await click('[data-phone-fold="decided:m-net"]');
     expect(container.querySelector('[data-phone-skip="a:check"]')?.textContent).toBe("Step acheck skipped · no check command in this repoconductor · 5m");
@@ -394,7 +420,10 @@ it("answers a decision with one request once a marked choice is sent with 답하
     // The question, its reason and the recommended choice come first; the stopped step is held.
     expect(page.querySelector("[data-phone-question]")!.textContent).toBe("Merge now?");
     expect(page.querySelector('[data-phone-option="1"]')!.hasAttribute("data-phone-recommended")).toBe(true);
-    expect(page.querySelector('[data-mission-node="b"] [data-node-turn]')).not.toBeNull();
+    expect(page.querySelector('[data-mission-node="b"][data-node-yours]')).not.toBeNull();
+    expect(page.querySelector('[data-mission-node="b"]')!.querySelector('[class~="bg-mission-hold"], [class~="-top-xs"]')).toBeNull();
+    // The phone's cards are the desktop's: their border says the state and 내 차례, with no dot before the title or on the corner (operator decision 2026-12-04).
+    expect(page.querySelectorAll("[data-mission-node] [data-node-mark], [data-mission-report] [data-node-mark]")).toHaveLength(0);
     expect(container.querySelector("[data-phone-tabs]")).toBeNull();
 
     // A press only marks the row; 답하기 sends it, and cannot before one is marked.
@@ -443,6 +472,22 @@ it("sends another mission's answer while the first one's accepted answer is stil
   } finally {
     await unmount();
   }
+});
+
+it("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3)", async () => {
+  const tone = async (answer: NonNullable<PhoneMission["answer"]>) => {
+    const { container, click, unmount } = await connect([deciding({ answer })]);
+    try {
+      await click('[data-phone-tab="missions"]');
+      await click('[data-phone-mission="m-turn"]');
+      const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
+      return [card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")];
+    } finally {
+      await unmount();
+    }
+  };
+  expect(await tone({ key: 4, text: "Merge", option: 1, state: "waiting", hold: "working" })).toEqual(["sent", "waiting", false]);
+  expect(await tone({ key: 4, text: "Merge", option: 1, state: "unconfirmed", hold: "working" })).toEqual(["turn", "turn", true]);
 });
 
 it("keeps the written answer when it is refused, shows why in words, and sends it again as a new request", async () => {
@@ -635,6 +680,7 @@ it("shows the desktop graph with finished and parallel nodes, dependencies and i
     expect(layers[1]?.querySelectorAll("[data-mission-node]")).toHaveLength(2);
     expect(map.querySelector("[data-dependency-graph]")?.getAttribute("data-dependency-edges")).toBe("5");
     expect(map.querySelector("[data-mission-report]")?.textContent).toContain("Report");
+    expect(map.querySelector("[data-mission-report] [data-node-mark]")).toBeNull();
     expect(map.querySelector('[data-mission-node="a"]')?.getAttribute("data-node-look")).toBe("done");
     expect(map.querySelector('[data-mission-node="b"]')?.textContent).toContain("#7");
     // A planned step says how it will go, a faint `PR` with no time (PRD mission-destination D-55, B59).
@@ -669,8 +715,8 @@ it("names only open PRs in the phone merge turn, newest first with the additiona
   const { container, click, unmount } = await connect(items);
   try {
     await click('[data-phone-tab="missions"]');
-    expect(container.querySelector('[data-phone-mission="merge-0"] [data-phone-mission-line]')?.textContent).toBe("Merge order #33 +1");
-    expect(container.querySelector('[data-phone-mission="merge-1"] [data-phone-mission-line]')?.textContent).toBe("Merge order #31");
+    expect(container.querySelector('[data-phone-mission="merge-0"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · #33 +1");
+    expect(container.querySelector('[data-phone-mission="merge-1"] [data-phone-mission-line]')?.textContent).toBe("Yours to merge · #31");
     for (const index of [0, 1]) {
       await click(`[data-phone-mission="merge-${index}"]`);
       await click("[data-phone-mission-map-toggle]");
@@ -697,7 +743,7 @@ const cardOf = (container: HTMLElement, key: string) => {
     toMark: foot?.querySelector("[data-line-to-mark]")?.getAttribute("data-line-to-mark") ?? null,
     bold: foot?.querySelector("[data-line-elsewhere]") != null,
     person: line?.getAttribute("data-line-person") ?? null,
-    yours: card.querySelector("[data-node-turn]") != null,
+    yours: card.hasAttribute("data-node-yours"),
     tag: foot?.querySelector("[data-node-gate-tag]")?.textContent ?? null,
     hairline: foot?.classList.contains("border-t") ?? false,
     name: card.getAttribute("aria-label") ?? "",
@@ -928,10 +974,42 @@ it("reads a step a Hide sends by its old kind as the general step of that preset
   }
 });
 
+it("draws a mission's asks on its one 내 차례 row, the first the core says was asked leading and the rest counted with the next named (mission-126 A1)", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
+  const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } }), node("bots", "working")];
+  const asks = [{ kind: "safety_net" as const, since_unix_ms: now - 25 * 60_000 }, { kind: "worker_blocked" as const, node: "bots", cause: "child_blocked" as const, since_unix_ms: now - 60_000 }];
+  const both = mission("m-both", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held }, asks });
+  const { container, serve, unmount } = await connect([both]);
+  try {
+    await serve({ type: "missions", items: [both], failed: false, asks: ["m-both"] });
+    const group = container.querySelector('[data-phone-group="needs_you"]')!;
+    expect(group.querySelectorAll("[data-phone-mission]")).toHaveLength(1);
+    expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet · +1 more (Step bots · waiting for approval)");
+  } finally {
+    await unmount();
+  }
+});
+
+it("stands a merge wait whose core asks nothing in 머지 기다림 with no count, and one whose merge it asks in 내 차례 (mission-126 A1)", async () => {
+  const left = [node("x", "done", { pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })];
+  const quiet = mission("m-wait", { status: "merge_wait", nodes: left, landing_order: ["x"], asks: [] });
+  const asked = mission("m-merge", { status: "merge_wait", nodes: left, landing_order: ["x"], asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] });
+  const { container, click, unmount } = await connect([quiet, asked]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    const grouped = (name: string) => [...container.querySelectorAll(`[data-phone-mission-group="${name}"] [data-phone-mission]`)].map((row) => row.getAttribute("data-phone-mission"));
+    expect([grouped("turn"), grouped("merge_wait")]).toEqual([["m-merge"], ["m-wait"]]);
+    expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+  } finally {
+    await unmount();
+  }
+});
+
 it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the agents tab, as the desktop counts it", async () => {
   const now = Date.now();
   const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
-  const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000, on_row: false, item: false } })];
+  const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } })];
   const net = mission("m-net", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held } });
   const { container, click, serve, unmount } = await connect([net, mission("m-run")]);
   try {
@@ -942,7 +1020,7 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
     expect([...group.querySelectorAll("[data-phone-mission]")].map((row) => row.getAttribute("data-phone-mission"))).toEqual(["m-net"]);
-    expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · the Conductor has not settled them yet");
+    expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet");
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
     // The row opens the mission's page.
     await click('[data-phone-group="needs_you"] [data-phone-mission="m-net"]');

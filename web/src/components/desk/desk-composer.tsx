@@ -16,10 +16,12 @@ import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { Hint } from "../ui/tooltip";
-import { useEscapeLayer } from "../ui/layer";
+import { useUiStore } from "../../ui";
+import { useEscapeLayer, useEscapeStop } from "../ui/layer";
 import { composingKey } from "../../keys";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../ui";
@@ -43,6 +45,8 @@ function useByteSize(): (bytes: number) => string {
   return (bytes) => formatBytes(language, bytes);
 }
 
+const keep = (face: ReactNode) => face;
+
 /**
  * One attached file (D-27, B41, B42), in a composer's tray or over a sent
  * message: an image with a thumbnail is its picture, any other file its mark,
@@ -50,7 +54,7 @@ function useByteSize(): (bytes: number) => string {
  * while it reads, and, past the cap, a red line and `20MB를 넘어요`. Over a
  * sent message, a picture with `onOpen` is a press that opens it large.
  */
-export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove, onOpen }: {
+export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove, onOpen, wrap }: {
   name: string;
   size: number | null;
   preview: string | null;
@@ -59,6 +63,8 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   sent?: boolean;
   onRemove?: () => void;
   onOpen?: () => void;
+  /** Wraps the tile's face, as a sent file's right-click does (PRD Hide Bot 2 B12). */
+  wrap?: (face: ReactNode) => ReactNode;
 }) {
   const { t } = useInterfaceTranslation();
   const bytes = useByteSize();
@@ -91,9 +97,9 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
   return (
     <li className="relative shrink-0" data-desk-attachment={state} data-desk-attachment-kind={preview ? "image" : "file"}>
-      {preview && onOpen ? (
+      {(wrap ?? keep)(preview && onOpen ? (
         <Button variant="text" size="inline" className="cursor-zoom-in rounded-md" aria-label={t("desk.thread.imageOpen", { name })} onClick={onOpen} data-desk-attachment-open={name}>{face}</Button>
-      ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>}
+      ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>)}
       {onRemove ? (
         <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border" aria-label={t("desk.composer.removeAttachment", { name })} onClick={onRemove} data-desk-attachment-remove={name}><XIcon /></Button>
       ) : null}
@@ -107,12 +113,12 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
  * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
  * past those drawn as `+n`.
  */
-export function SentAttachments({ files, small = false, more = 0, onOpen }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void }) {
+export function SentAttachments({ files, small = false, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   if (files.length === 0 && more === 0) return null;
   return (
     <ul className={cn("flex flex-wrap gap-xs", small ? "justify-start self-start" : "max-w-(--size-pr-popover) justify-end self-end")} data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} wrap={menu ? (face) => menu(index, face) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
   );
@@ -132,7 +138,7 @@ export function SentAttachments({ files, small = false, more = 0, onOpen }: { fi
  */
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -149,8 +155,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
   stopHint?: string;
-  /** Esc in the box stops as stop does, while stop stands: a session's conversation, where Esc stops the turn as it does
-   * in the agent's terminal. Desk's own chat keeps Esc for the room (hiding Desk's desk, closing the session beside it). */
+  /** Escape does what stop does while stop stands; false while the agent asks, where Escape does nothing. */
   escapeStops?: boolean;
   /** Drawn as the keyboard's place, as `답하기` leaves it (B29). */
   focused?: boolean;
@@ -160,6 +165,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   notice?: string | null;
   menu?: ReactNode;
   menuOpen?: boolean;
+  /** The open menu's list and highlighted row, which the box points at while the keyboard stays in it (`DeskMenuList`). */
+  menuIds?: DeskMenuIds | null;
   /** The open menu holds nothing to choose, so ↵ is not its own and sends. */
   menuEmpty?: boolean;
   /** The words changed, and where the caret stands in them. */
@@ -188,11 +195,14 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (!blocked) onSend();
     else if (!empty && held) onHeld?.();
   };
-  // Esc in the box stops what stop stops, while stop stands: an inline Escape layer, so a menu opened over the box and an
-  // input method's composition keep their own Esc, and at rest Escape goes on to what it did before (closing the session
-  // beside Desk).
+  // Escape is ■'s press while ■ stands, and nothing otherwise; a menu over the box and an input method's composition keep
+  // their own Escape. On Hide Bot's screen it reaches ■ from anywhere (`useEscapeStop`); the conversation over a pane
+  // shares its screen with other agents' terminals, so there only the box's own Escape stops, as an inline layer.
+  const onDesk = useUiStore((s) => s.screen?.kind === "desk");
+  const stop = answering && escapeStops ? onStop : undefined;
   const [inside, setInside] = useState(false);
-  useEscapeLayer(escapeStops && inside && onStop !== undefined, () => onStop?.(), false, true);
+  useEscapeStop(onDesk ? stop : undefined);
+  useEscapeLayer(!onDesk && inside && stop !== undefined, () => stop?.(), false, true);
   const over = useFileDropOver();
   // A paste that carries files attaches them; words paste as words.
   const paste = (event: ClipboardEvent<HTMLElement>) => {
@@ -227,9 +237,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
               </ul>
             ) : null}
             {draft ? (
-              <MentionInput ref={inputRef} draft={draft} label={label} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
+              <MentionInput ref={inputRef} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
             )}
             <div className="flex min-w-0 items-center gap-xs">
               {tray ? (

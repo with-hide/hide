@@ -155,7 +155,7 @@ function Picture({ image }: { image: PreviewImage }) {
   return (
     <div {...view.scroller} {...blank} data-image-preview-picture="true">
       <div {...view.sizer} {...blank}>
-        <img src={image.src} alt={image.name} {...view.image} className={cn(view.image.className, "rounded-sm shadow-modal")} />
+        <img src={image.src} alt={image.name} {...view.image} className={cn(view.image.className, "rounded-sm shadow-modal dark:shadow-overlay")} />
       </div>
     </div>
   );

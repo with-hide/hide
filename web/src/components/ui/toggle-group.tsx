@@ -7,6 +7,8 @@ import { cn } from "../../lib/utils";
 // region, Provider, Theme). Radix gives it roving focus and arrow keys.
 // `variant="pill"` draws the same choice as loose rounded chips that wrap, for
 // a filter over a list whose options vary in number (Add a project's sources).
+// `variant="swatch"` with `size="swatch"` draws a choice that is a picture or a
+// colour (a bot's face and tile colour), the picked one ringed in the focus lime.
 const toggleVariants = cva(
   "inline-flex items-center justify-center gap-xs whitespace-nowrap text-body font-medium text-subtle-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-(--opacity-disabled) [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--size-icon)",
   {
@@ -14,22 +16,24 @@ const toggleVariants = cva(
       variant: {
         segmented: "rounded-xs data-[state=on]:segment-on",
         pill: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background",
+        swatch: "rounded-md ring-offset-2 ring-offset-dialog hover:opacity-(--opacity-dimmed) data-[state=on]:ring-2 data-[state=on]:ring-primary data-[state=on]:hover:opacity-100",
       },
       size: {
         default: "h-(--size-control-sm) px-sm",
         sm: "h-(--size-badge-height) px-xs text-caption",
         xs: "h-auto px-xs py-px text-micro",
+        swatch: "h-auto p-0",
       },
     },
     defaultVariants: { variant: "segmented", size: "default" },
   },
 );
 
-function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" }) {
+function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "swatch" }) {
   return (
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
-      className={cn("flex w-fit items-center", variant === "pill" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
+      className={cn("flex w-fit items-center", variant === "pill" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
       {...props}
     />
   );

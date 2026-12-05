@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, FilesIcon, PanelRightIcon } from "lucide-react";
+import { PanelRightIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -9,7 +9,8 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 import type { ComposerTray } from "../../deskComposer";
-import { HideBotFace } from "../../AgentMark";
+import { BotFace, HideBotFace } from "../bot-mark";
+import type { DeskBot } from "../../snapshot";
 import { StatusMark } from "../status-mark";
 import { FileDropZone } from "./file-drop";
 
@@ -17,40 +18,58 @@ import { FileDropZone } from "./file-drop";
 const EDGE_STEP = 32;
 
 /**
- * The room's head (PRD hide-bot-threads B4, B9; Doop BotHead): Hide Bot's face and name, the agent a new post goes to,
- * and at the right the threads at work and the threads that ask, each a press that opens the next of them oldest
- * first; a count of zero is not drawn. 한눈에's unfold stands at the end while it is folded and nothing is open at the
- * right. Leaving is the sidebar's Hide Bot row and the recent-tab chord (operator decision 2026-11-27).
+ * The room's head (PRD hide-bot-threads B4, B9; Hide Bot 2 B7, B11; drawing ⑪ ①): the bot's face and name, the project
+ * the room is filtered to as a chip whose `✕` shows every thread again, and at the right the threads at work and the
+ * threads that ask, each a press that opens the next of them oldest first (a count of zero is not drawn), then `⚙`,
+ * the bot's settings in the room's right side. The agent a new post goes to is the box's agent bar's, and the
+ * projects are 개요's. 개요's unfold stands at the end while it is folded and nothing is open at the right. Leaving is
+ * the bot's tile in the sidebar and the recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ agent = null, counts = { asking: 0, active: 0 }, onActive, onAsking, onGlance = null }: {
-  /** The agent a new post goes to; null while none is chosen. */
-  agent?: string | null;
+export function DeskChatHead({ bot = null, counts = { asking: 0, active: 0 }, picked = null, settings = null, onActive, onAsking, onGlance = null }: {
+  /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
+  bot?: DeskBot | null;
   counts?: { asking: number; active: number };
+  /** The room's project filter (B11): the name it shows, and the press that lifts it; null while every thread shows. */
+  picked?: { label: string; gone: boolean; onClear: () => void } | null;
+  /** `⚙`: whether the bot's settings stand at the right, and the press that opens them; null on a core before many bots. */
+  settings?: { open: boolean; onOpen: () => void } | null;
   onActive?: () => void;
   onAsking?: () => void;
-  /** 한눈에 is folded with nothing at the right: this unfolds it. */
+  /** 개요 is folded with nothing at the right: this unfolds it. */
   onGlance?: (() => void) | null;
 }) {
   const { t } = useInterfaceTranslation();
   return (
     <>
-      <span className="flex min-w-0 flex-1 items-center gap-sm">
-        <HideBotFace className="size-(--size-agent-badge-compact)" />
-        <span className="shrink-0 text-title font-semibold text-foreground">{t("desk.name")}</span>
-        <span className="min-w-0 truncate text-body text-subtle-foreground" data-desk-head-agent={agent ?? "none"}>{t("desk.head.newPosts", { agent: agent ?? t("desk.head.noAgent") })}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-sm" data-desk-head-bot={bot?.id}>
+        {bot ? <BotFace bot={bot} size="row" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
+        <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
+        {picked ? (
+          <span className="flex h-(--size-control-compact) min-w-0 items-center gap-xxs rounded-full bg-secondary pl-sm text-caption text-foreground" data-desk-head-filter="true">
+            <span className={cn("min-w-0 truncate", picked.gone && "opacity-(--opacity-dimmed)")}>{picked.label}</span>
+            <Hint label={t("deskBots.filter.clear")}>
+              <Button variant="ghost" size="icon-xs" className="shrink-0 rounded-full text-muted-foreground" aria-label={t("deskBots.filter.clear")} data-desk-head-filter-clear="true" onClick={picked.onClear}><XIcon /></Button>
+            </Hint>
+          </span>
+        ) : null}
       </span>
       {counts.active > 0 ? (
-        <Hint label={t("desk.head.activeHint")}>
-          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-status-working/10 px-sm text-caption text-status-working hover:bg-status-working/15" data-desk-head-active={counts.active} onClick={onActive}>
-            <StatusMark mark="going" />{t("desk.head.active", { count: counts.active })}
+        <Hint label={`${t("desk.head.active", { count: counts.active })} · ${t("desk.head.activeHint")}`}>
+          <Button variant="ghost" size="sm" aria-label={t("desk.head.active", { count: counts.active })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-active={counts.active} onClick={onActive}>
+            <StatusMark mark="going" />{counts.active}
           </Button>
         </Hint>
       ) : null}
       {counts.asking > 0 ? (
-        <Hint label={t("desk.head.askingHint")}>
-          <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xs rounded-full bg-warning/10 px-sm text-caption text-warning hover:bg-warning/15" data-desk-head-asking={counts.asking} onClick={onAsking}>
-            <StatusMark mark="turn" />{t("desk.head.asking", { count: counts.asking })}
+        <Hint label={`${t("desk.head.asking", { count: counts.asking })} · ${t("desk.head.askingHint")}`}>
+          <Button variant="ghost" size="sm" aria-label={t("desk.head.asking", { count: counts.asking })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-asking={counts.asking} onClick={onAsking}>
+            <StatusMark mark="turn" />{counts.asking}
           </Button>
+        </Hint>
+      ) : null}
+      {settings ? (
+        <Hint label={t("deskBots.menu.settings")}>
+          <Button variant="outline" size="icon-sm" className={cn("text-muted-foreground", settings.open && "bg-secondary text-foreground")} aria-label={t("deskBots.menu.settings")} aria-pressed={settings.open} data-desk-head-settings="true" onClick={settings.onOpen}><SettingsIcon /></Button>
         </Hint>
       ) : null}
       {onGlance ? (
@@ -187,7 +206,7 @@ function useRoomWidth() {
  * chat and the sidebar dim and a press there hides it. The two edges drag
  * the desk's and the session's widths.
  */
-export function DeskRoom({ chat, session = null, glance = false, panel = null, expanded = false, widths, opener = null, openerChord = null, onOpener, onDim, onWidth }: {
+export function DeskRoom({ chat, session = null, glance = false, panel = null, expanded = false, widths, onDim, onWidth }: {
   chat: ReactNode;
   /** What stands at the right: the session beside Desk, or 한눈에 while none is open (`glance`), at the session's width. */
   session?: ReactNode;
@@ -197,10 +216,6 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
   expanded?: boolean;
   /** The widths the core keeps; null until the operator drags one. */
   widths: { view_width: number | null; session_width: number | null };
-  /** Desk's desk is folded and holds this many tabs: `‹ 뷰 n` stands where it opens (`deskOpener`). */
-  opener?: number | null;
-  openerChord?: string | null;
-  onOpener?: () => void;
   onDim: () => void;
   onWidth: (panel: "view_width" | "session_width", width: number) => void;
 }) {
@@ -243,19 +258,6 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
           </section>
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
-      ) : null}
-      {opener !== null && panel === null ? (
-        // On the right side's left edge, where Desk's desk opens: the window's right edge with that side folded.
-        <div className="pointer-events-none absolute inset-y-0 z-30 flex items-center" style={{ right: placed.session }} data-desk-opener={opener}>
-          <Hint label={t("desk.glance.openerHint")} shortcut={openerChord ?? undefined} side="left">
-            <Button variant="outline" size="sm" className="pointer-events-auto h-auto gap-xxs rounded-r-none border-r-0 bg-popover px-xxs py-sm text-caption font-normal text-subtle-foreground shadow-raised [text-orientation:upright] [writing-mode:vertical-rl]" aria-label={t("desk.glance.opener", { count: opener })} data-desk-opener-button="true" onClick={onOpener}>
-              <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-              <FilesIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-              {/* Each word stands on its own line of the upright column, so a space takes no line of its own. */}
-              {t("desk.glance.opener", { count: opener }).split(" ").map((word, at) => <span key={at}>{word}</span>)}
-            </Button>
-          </Hint>
-        </div>
       ) : null}
       {session !== null ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
       {guide !== null ? (

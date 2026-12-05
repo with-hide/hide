@@ -280,10 +280,10 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
     drop(own);
 
     // D-67: the view takes none of this machine's eight places. With it
-    // open, seven windows and a phone are this machine's own: the phone is
-    // answered as a phone (refused for its credential, not for room), an
-    // eighth window draws, and only a ninth is refused `client_limit`, while
-    // the view still answers.
+    // open, seven windows are this machine's own, a command from its
+    // terminal is answered, an eighth window draws, and only a ninth is
+    // refused `client_limit`, while the view still answers. A phone takes
+    // none of them: it comes by the relay or the direct door (mission-127).
     let mut windows = Vec::new();
     for _ in 0..7 {
         let mut window = Window::open(&running, "web").await;
@@ -292,13 +292,7 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
             .await;
         windows.push(window);
     }
-    let mut phone = Window::open(&running, "phone").await;
-    let answer = phone
-        .frame("the phone's answer", |frame| frame["type"] == "refused")
-        .await;
-    assert_ne!(answer["reason"], "client_limit", "{answer}");
-    drop(phone);
-    // ... and so is a `hide <path>` from this machine's terminal.
+    // A `hide <path>` from this machine's terminal is answered.
     let mut cli = Window::open(&running, "cli").await;
     cli.0
         .send(Message::Text(
@@ -374,6 +368,7 @@ async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() 
     let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let running = hided::start_daemon(hided::env::Env {
         relay_url: format!("ws://127.0.0.1:{}/ws", relay.local_addr().unwrap().port()),
+        direct_check_loopback: false,
         ..host_env(root.path())
     })
     .await
@@ -403,20 +398,17 @@ async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() 
         move |frame: &Value| frame["type"] == "mobile" && wanted(&frame["payload"])
     };
 
-    // The view turns phones on and asks for a code, as the host's own window
-    // does; the host's window watching too sees the same QR.
+    // The view asks for a code, as the host's own window does, which brings
+    // the relay up for it; the host's window watching too sees the same QR.
     send(&mut view, "mobile_observe", json!({"observing": true})).await;
-    send(&mut view, "mobile_method", json!({"method": "relay"})).await;
-    send(&mut view, "mobile_enable", json!({"enabled": true})).await;
+    send(&mut view, "mobile_show_code", json!({})).await;
     let _device = crate::mobile_relay::accept(&relay).await;
-    until(
+    let shown = until(
         &mut view,
-        "phones on",
-        mobile(|p| p["relay"]["state"] == "connected"),
+        "the QR once the relay is up",
+        mobile(|p| p["relay"]["state"] == "connected" && p["qr"].is_string()),
     )
     .await;
-    send(&mut view, "mobile_show_code", json!({})).await;
-    let shown = until(&mut view, "the QR", mobile(|p| p["qr"].is_string())).await;
     let shown = &shown.last().unwrap()["payload"];
     assert!(shown["code_expires_at_ms"].is_u64(), "{shown}");
     let with_view = host_clients(&running).await;
@@ -1225,6 +1217,34 @@ async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
         .await;
     let told = ends_with(&state, screens_told, &"own".to_owned()).await;
     assert_eq!(told, ["computer", "own", "computer", "own"]);
+}
+
+/// The thread a window shows reaches the core on the wire, and goes with the
+/// window's connection, so a reply that lands after the window closed is news.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn this_machine_s_core_hears_the_thread_a_window_shows_until_it_goes() {
+    let root = crate::fixtures::fixture_root("wt");
+    let running = hided::start_daemon(host_env(root.path())).await.unwrap();
+    let state = root.path().join("host-state");
+    let told = |state: &std::path::Path| -> Vec<Value> {
+        logged(state, "look.window_thread")
+            .iter()
+            .map(|record| record["threads"].clone())
+            .collect()
+    };
+
+    let mut desktop = Window::open(&running, "desktop").await;
+    desktop
+        .frame("the desktop's snapshot", |frame| {
+            frame["type"] == "snapshot"
+        })
+        .await;
+    desktop.send("window_thread", json!({"thread": 3})).await;
+    ends_with(&state, told, &json!([3])).await;
+
+    drop(desktop);
+    let heard = ends_with(&state, told, &json!([])).await;
+    assert_eq!(heard, [json!([3]), json!([])]);
 }
 
 /// What the host's core was told of each view's keyboard with the views, in

@@ -211,6 +211,39 @@ it("saves this bundle's protocol for a computer saved at an older one once its h
   await vi.waitFor(() => expect(saved()?.protocol).toBe(PHONE_PROTOCOL));
 });
 
+it("shows a computer by the name its hello gives, so a phone paired before shows the new name on its next connect", async () => {
+  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
+    { room: A, name: "mac-a.local", protocol: 5, lastSeen: null },
+    { room: B, name: "mac-b.local", protocol: 5, lastSeen: null },
+  ]));
+  vi.resetModules();
+  const connection = await import("./connection");
+  page = connection;
+  const { App } = await import("./App");
+  connection.start();
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+  const a = FakeSocket.all[0]!;
+  const serve = (socket: FakeSocket, frame: object) => act(async () => socket.receive(frame));
+  // The page draws before the open computer greets, with the names it saved.
+  await act(async () => root.render(<App />));
+  await act(async () => a.open());
+  await serve(a, { ...hello("Mac A"), device_connect: true });
+  await serve(a, AGENTS);
+  const choice = (room: string) => container.querySelector(`[data-phone-computer-choice="${room}"]`)?.textContent;
+  await vi.waitFor(() => expect(choice(A)).toBe("Mac A"));
+  // The other computer, watched under 모두, greets by its new name too: its row and its chip say it.
+  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
+  const b = FakeSocket.all[1]!;
+  await act(async () => b.open());
+  await serve(b, hello("Mac B"));
+  await serve(b, { ...AGENTS, groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed, pane_id: "w2:p1", root_pane_id: "w2:p1" }] }] });
+  await vi.waitFor(() => expect(choice(B)).toBe("Mac B"));
+  const chips = () => [...container.querySelectorAll("[data-phone-computer]")].map((tag) => tag.getAttribute("data-phone-computer")).sort();
+  await vi.waitFor(() => expect(chips()).toEqual(["Mac A", "Mac B"]));
+  const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; name: string }[]).map((host) => host.name);
+  expect(saved()).toEqual(["Mac A", "Mac B"]);
+});
+
 it("loads the start page at the switched address only when the computer's join names another phone protocol", async () => {
   const { connection, hosts } = await pageOnA();
   await act(async () => connection.openAddress(hosts.missionLink({ room: B }, "m1")));
@@ -437,9 +470,9 @@ it("opens what a pressed address of the open computer asks in front of its detai
 
 // docs/adr/0059-mobile-companion/transport-and-app.md: a hello field may hold a screen's place before its frame.
 it.each([
-  ["a computer that says it sends automations keeps the bar's five places through the switch", true, true, 5, 5],
-  ["an older computer that says nothing of automations stays at four", undefined, undefined, 4, 4],
-  ["a saved answer the hello no longer gives drops the tab", true, undefined, 5, 4],
+  ["a computer that says it sends automations keeps the bar's four places through the switch", true, true, 4, 4],
+  ["an older computer that says nothing of automations stays at three", undefined, undefined, 3, 3],
+  ["a saved answer the hello no longer gives drops the tab", true, undefined, 4, 3],
 ] as const)("%s", async (_name, saved, said, before, after) => {
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
     { room: A, name: "Mac A", protocol: 5, lastSeen: null },

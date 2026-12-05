@@ -24,6 +24,23 @@ pub use answer::Answer;
 /// D-92).
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 
+/// What names the [`INSTRUCTIONS`] a session was told: a thread keeps it
+/// with its session, and a session loaded again under another one is told
+/// the current instructions once ([`Guide::replacing`]). FNV-1a over the
+/// text, so any change of the words is a new name.
+pub fn instructions_digest() -> String {
+    let hash = INSTRUCTIONS
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
+/// What heads the instructions a session loaded again is told when it was
+/// told older ones.
+pub const INSTRUCTIONS_REPLACED: &str = "Hide Bot's instructions changed since this conversation began. These replace every instruction of Hide Bot's you were given before:";
+
 /// Where the operator's Settings › Labs › Desk put each task's work (PRD Desk
 /// B19).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,14 +77,31 @@ impl Placement {
 /// setting since the session was told. A message that runs one of the
 /// agent's commands ([`commands::Kind::Command`]) goes as written, with
 /// nothing before it, so the agent reads it as its command: what it would
-/// have carried goes with the next ordinary message.
+/// have carried goes with the next ordinary message. What a message
+/// carries counts as told only once its turn ends done ([`Guide::told`]):
+/// a turn that failed, was refused or was stopped leaves it owed, and the
+/// next ordinary message on the same session carries it again.
 #[derive(Debug, Default)]
 pub struct Guide {
-    /// The guide is still to be told, with the conversation carried and
-    /// the other threads.
-    pending: Option<(Option<String>, Recent)>,
+    /// The guide is still to be told, with the conversation carried, the
+    /// other threads and what the thread's bot adds.
+    pending: Option<(Option<String>, Recent, BotBrief)>,
     /// The setting the session was last told.
     placement: Option<Placement>,
+    /// The guide still to be told replaces older instructions the session
+    /// was told ([`Guide::replacing`]).
+    replaces: bool,
+    /// What the ordinary message whose turn is under way carries, told once
+    /// that turn ends done.
+    offered: Option<Offer>,
+}
+
+/// What one ordinary message carried: the setting it was written for, and
+/// whether the guide went with it.
+#[derive(Clone, Copy, Debug)]
+struct Offer {
+    placement: Placement,
+    guide: bool,
 }
 
 impl Guide {
@@ -75,9 +109,20 @@ impl Guide {
     /// the threads it is told of.
     pub fn new_session(carried: Option<String>, recent: Recent) -> Self {
         Self {
-            pending: Some((carried, recent)),
+            pending: Some((carried, recent, BotBrief::default())),
             placement: None,
+            replaces: false,
+            offered: None,
         }
+    }
+
+    /// The same session, told what its thread's bot adds (PRD Hide Bot 2
+    /// D-09, D-17): the same for every agent.
+    pub fn with_bot(mut self, brief: BotBrief) -> Self {
+        if let Some((_, _, pending)) = &mut self.pending {
+            *pending = brief;
+        }
+        self
     }
 
     /// A session loaded again, which was told the guide when it was new.
@@ -85,22 +130,114 @@ impl Guide {
         Self::default()
     }
 
-    /// The text the session gets for the operator's `message`.
+    /// A session loaded again that was told older instructions: its next
+    /// ordinary message carries the current ones, headed
+    /// [`INSTRUCTIONS_REPLACED`], with the threads it is told of, and no
+    /// conversation, which the session has.
+    pub fn replacing(recent: Recent) -> Self {
+        Self {
+            pending: Some((None, recent, BotBrief::default())),
+            placement: None,
+            replaces: true,
+            offered: None,
+        }
+    }
+
+    /// The text the session gets for the operator's `message`; what it
+    /// carries stays owed until [`Guide::told`].
     pub fn message(&mut self, placement: Placement, kind: commands::Kind, message: &str) -> String {
         if kind == commands::Kind::Command {
+            self.offered = None;
             return message.to_owned();
         }
-        let told = self.placement.replace(placement);
-        match self.pending.take() {
-            Some((carried, recent)) => {
-                first_message(placement, carried.as_deref(), &recent, message)
+        self.offered = Some(Offer {
+            placement,
+            guide: self.pending.is_some(),
+        });
+        match &self.pending {
+            Some((carried, recent, brief)) => {
+                let text = first_message(placement, carried.as_deref(), recent, brief, message);
+                if self.replaces {
+                    format!("{INSTRUCTIONS_REPLACED}\n\n{text}")
+                } else {
+                    text
+                }
             }
-            None if told != Some(placement) => {
+            None if self.placement != Some(placement) => {
                 format!("{}\n\nThe operator's message:\n{message}", placement.line())
             }
             None => message.to_owned(),
         }
     }
+
+    /// The turn of the last message ended done: what an ordinary message
+    /// carried is told, and goes no more.
+    pub fn told(&mut self) {
+        let Some(offer) = self.offered.take() else {
+            return;
+        };
+        self.placement = Some(offer.placement);
+        if offer.guide {
+            self.pending = None;
+            self.replaces = false;
+        }
+    }
+}
+
+/// What a thread's bot adds to the first message of its new sessions (PRD
+/// Hide Bot 2 D-09, D-15, D-17, B9, B25, B26). The default bot with
+/// nothing set adds nothing, so its sessions start as Hide Bot's always did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BotBrief {
+    /// A bot the operator made: its name. None for the default bot, which
+    /// the instructions already are.
+    pub name: Option<String>,
+    /// What the operator asked the bot to always keep in mind.
+    pub words: String,
+    /// Where a session the bot starts goes when a message names no project.
+    pub project: Option<BriefProject>,
+    /// What the bot's Memory gives a new session, already in Memory's own
+    /// envelope; none while its Memory is off or holds nothing.
+    pub memory: Option<String>,
+}
+
+/// A bot's default project as its brief names it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BriefProject {
+    pub name: String,
+    pub path: String,
+}
+
+/// The bot's block of the guide, none when it adds nothing.
+fn bot_block(brief: &BotBrief) -> Option<String> {
+    let mut block = String::new();
+    if let Some(name) = &brief.name {
+        block.push_str(&format!(
+            "\nYou are \"{}\", one of the operator's bots in Hide Bot. This thread is yours, and the threads listed below are this bot's.\n",
+            recent_line(name)
+        ));
+    }
+    if let Some(project) = &brief.project {
+        block.push_str(&format!(
+            "\nThis bot's default project: {} at `{}`. Work there, yourself or through a session, unless the operator names another project; a `hide agent spawn` without `--repo` starts in the project the operator's message names with @, else here; give `--branch <name>` when the project is a Git repository.\n",
+            recent_line(&project.name),
+            recent_line(&project.path)
+        ));
+    }
+    let words = brief.words.trim();
+    if !words.is_empty() {
+        block.push_str(
+            "\nWhat the operator asked this bot to keep in mind in every thread:\n<bot-words>\n",
+        );
+        block.push_str(words);
+        block.push_str("\n</bot-words>\n");
+    }
+    if let Some(memory) = brief.memory.as_deref().filter(|memory| !memory.is_empty()) {
+        block.push_str("\nWhat this bot learned in its earlier conversations (its Memory):\n");
+        block.push_str(memory);
+        block.push('\n');
+    }
+    (!block.is_empty()).then_some(block)
 }
 
 /// Another Hide Bot thread as a new session's guide lists it (PRD
@@ -176,19 +313,23 @@ fn recent_block(recent: &Recent) -> Option<String> {
 }
 
 /// The first message a session gets: Hide Bot's instructions, where work
-/// goes, the operator's other threads, the conversation carried from the
-/// agent before (when the operator switched agents), then the operator's
-/// message.
+/// goes, what the thread's bot adds, the bot's other threads, the
+/// conversation carried from the agent before (when the operator switched
+/// agents), then the operator's message.
 fn first_message(
     placement: Placement,
     carried: Option<&str>,
     recent: &Recent,
+    brief: &BotBrief,
     message: &str,
 ) -> String {
     let mut text = String::from(INSTRUCTIONS);
     text.push('\n');
     text.push_str(placement.line());
     text.push('\n');
+    if let Some(block) = bot_block(brief) {
+        text.push_str(&block);
+    }
     if let Some(block) = recent_block(recent) {
         text.push_str(&block);
     }
@@ -268,6 +409,7 @@ mod tests {
         assert!(next.contains(Placement::Worktree.line()));
         assert!(next.contains("<conversation>\noperator: hi\n</conversation>"));
         assert!(next.ends_with("The operator's message:\nfix the login"));
+        guide.told();
         // Told once: the guide goes no more.
         assert_eq!(
             guide.message(Placement::Worktree, Kind::Message, "and the docs"),
@@ -282,6 +424,7 @@ mod tests {
         assert!(first.starts_with(INSTRUCTIONS));
         assert!(!first.contains("<conversation>"));
         assert!(!first.contains("<threads>"));
+        guide.told();
         assert_eq!(
             guide.message(Placement::PerTask, Kind::Message, "again"),
             "again"
@@ -321,6 +464,79 @@ mod tests {
         assert!(first.ends_with("The operator's message:\n아까 그거 이어서"));
     }
 
+    /// PRD Hide Bot 2 B9, B25, B26: a made bot's new session is told its
+    /// name, default project, words and Memory before the threads, and the
+    /// default bot with nothing set is told nothing more than before.
+    #[test]
+    fn a_made_bot_s_new_session_is_told_its_brief_and_the_default_bot_nothing_more() {
+        let brief = BotBrief {
+            name: Some("Reviewer".into()),
+            words: "Answer in English.".into(),
+            project: Some(BriefProject {
+                name: "app".into(),
+                path: "/work/app".into(),
+            }),
+            memory: Some("<memory>runs nextest</memory>".into()),
+        };
+        let mut guide = Guide::new_session(None, Recent::default()).with_bot(brief);
+        let first = guide.message(Placement::PerTask, Kind::Message, "review it");
+        for told in [
+            "You are \"Reviewer\", one of the operator's bots",
+            "default project: app at `/work/app`",
+            "<bot-words>\nAnswer in English.\n</bot-words>",
+            "(its Memory):\n<memory>runs nextest</memory>",
+        ] {
+            assert!(first.contains(told), "{told} in {first}");
+        }
+        assert!(first.ends_with("The operator's message:\nreview it"));
+        guide.told();
+        // Told once, with the session's first message.
+        assert_eq!(
+            guide.message(Placement::PerTask, Kind::Message, "next"),
+            "next"
+        );
+
+        let plain = Guide::new_session(None, Recent::default()).message(
+            Placement::PerTask,
+            Kind::Message,
+            "hi",
+        );
+        let default = Guide::new_session(None, Recent::default())
+            .with_bot(BotBrief::default())
+            .message(Placement::PerTask, Kind::Message, "hi");
+        assert_eq!(plain, default);
+        assert!(!plain.contains("<bot-words>"));
+    }
+
+    /// A session loaded again that was told older instructions gets the
+    /// current ones once, headed as replacing them, with its bot's block and
+    /// no conversation, and then the operator's words alone.
+    #[test]
+    fn a_resumed_session_told_older_instructions_is_told_the_current_ones_once() {
+        let brief = BotBrief {
+            name: Some("Ops".into()),
+            ..BotBrief::default()
+        };
+        let mut guide = Guide::replacing(Recent::default()).with_bot(brief.clone());
+        let first = guide.message(Placement::PerTask, Kind::Message, "go");
+        assert!(
+            first.starts_with(&format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}")),
+            "{first}"
+        );
+        assert!(first.contains("Ops"), "{first}");
+        assert!(!first.contains("<conversation>"), "{first}");
+        assert!(first.ends_with("The operator's message:\ngo"), "{first}");
+        guide.told();
+        assert_eq!(guide.message(Placement::PerTask, Kind::Message, "on"), "on");
+        // A new session is told the instructions without the heading.
+        let mut new = Guide::new_session(None, Recent::default());
+        let told = new.message(Placement::PerTask, Kind::Message, "go");
+        assert!(told.starts_with(INSTRUCTIONS), "{told}");
+        // The digest names the text: the same text, the same name.
+        assert_eq!(instructions_digest(), instructions_digest());
+        assert_eq!(instructions_digest().len(), 16);
+    }
+
     #[test]
     fn a_changed_setting_s_line_waits_past_a_command_for_the_next_message() {
         let mut guide = Guide::resumed();
@@ -333,6 +549,7 @@ mod tests {
                 Placement::Checkout.line()
             )
         );
+        guide.told();
         assert_eq!(
             guide.message(Placement::Checkout, Kind::Message, "on"),
             "on"
@@ -347,6 +564,51 @@ mod tests {
                 "{}\n\nThe operator's message:\nnext",
                 Placement::Worktree.line()
             )
+        );
+    }
+
+    /// Review F4-R2: what a message carries is told only once its turn ends
+    /// done, so a turn that failed leaves it owed for the next ordinary
+    /// message, a command between tells nothing, and the setting's line
+    /// waits the same way.
+    #[test]
+    fn what_a_message_carried_is_told_only_once_its_turn_ends_done() {
+        let mut guide = Guide::replacing(Recent::default());
+        let heading = format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}");
+        // The first message's turn failed.
+        let first = guide.message(Placement::Checkout, Kind::Message, "go");
+        assert!(first.starts_with(&heading), "{first}");
+        // A command's turn ended done: it carried nothing.
+        assert_eq!(
+            guide.message(Placement::Checkout, Kind::Command, "/compact"),
+            "/compact"
+        );
+        guide.told();
+        let again = guide.message(Placement::Checkout, Kind::Message, "go again");
+        assert!(again.starts_with(&heading), "{again}");
+        guide.told();
+        assert_eq!(
+            guide.message(Placement::Checkout, Kind::Message, "on"),
+            "on"
+        );
+        guide.told();
+
+        let line = format!(
+            "{}\n\nThe operator's message:\nnext",
+            Placement::Worktree.line()
+        );
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "next"),
+            line
+        );
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "next"),
+            line
+        );
+        guide.told();
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "last"),
+            "last"
         );
     }
 }

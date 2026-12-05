@@ -143,8 +143,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   /** A child on another device than its parent: that device's name and whether it can be reached (B14). */
   remote?: { label: string; reachable: boolean } | null;
   selected: boolean;
-  /** `how.tab` is a ⌘-click (Ctrl-click on Windows and Linux): the session's tab even while Desk is in front (PRD desk-2-ui B5). */
-  onOpen: (paneId: string, how?: { tab: boolean }) => void;
+  /** The row pressed: its session's own tab, from Hide Bot's room too (PRD Hide Bot 2 B22). */
+  onOpen: (paneId: string) => void;
   /** Opens a PR of the row's mark from its card or list; `external` asks for the default browser. */
   onOpenPullRequest: (pull: SessionPull, external: boolean) => void;
   /** Where a root's first column starts. */
@@ -288,7 +288,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
           aria-expanded={tree && tree.open !== null && !tree.popover ? tree.open : undefined}
           data-agent-open={agent.pane_id}
           className="absolute inset-0 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          onClick={(event) => onOpen(agent.pane_id, { tab: event.metaKey || event.ctrlKey })}
+          onClick={() => onOpen(agent.pane_id)}
           onKeyDown={onKeyDown}
           draggable={!unreachable}
           onDragStart={(event) => beginAgentDrag(agent, event)}
@@ -329,9 +329,8 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
           ) : null}
           {placeInHead && place ? <span aria-hidden="true" data-agent-place-head={place} className="pointer-events-none min-w-0 max-w-2/5 shrink truncate text-caption text-muted-foreground">{place.split(" › ")[0]}</span> : null}
           {ask ? null : <AgentPrHover agent={agent} pulls={pulls} card={(icon) => <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} onOpenPullRequest={openPull}>{icon}</PrHoverCard>} />}
-          {agent.letters_waiting ? <RowLetterMark /> : null}
-          {/* The row whose question is its mission's decision keeps the chip that says which mission (needs-you-cleanup D-12). */}
-          {onOpenMission && (!ask || agent.state.ask?.subject?.cause === "mission_decision") ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null}
+          {agent.letters_waiting || agent.notices_waiting ? <RowLetterMark /> : null}
+          {onOpenMission && !ask ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null}
           {/* A time the core never measured draws nothing, and nothing stands in for it. */}
           <Elapsed since={agent.last_prompt_at_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-agent-elapsed="true" />
           {/* Every row ends in the fold slot, so every time ends on one column (sidebar-readability D-3). */}

@@ -890,6 +890,10 @@ pub enum Need {
     Agent,
     /// A spawn under a parent: a bot is never one (B23).
     Parent,
+    /// Reads the caller's project's Memory: an agent's checkout, or a Hide
+    /// Bot seat's bot's default project, the one its hooks are answered for
+    /// (ADR 0068). Any other bot has no project and starts an agent there.
+    Project,
 }
 
 /// An own-mode bot reached past its own work.
@@ -927,7 +931,7 @@ pub fn admit(mode: Mode, need: Need) -> Result<(), &'static str> {
         (_, Need::Work) | (Mode::All, Need::All) => Ok(()),
         (Mode::Own, Need::All) => Err(NOT_OWN_WORK),
         (_, Need::Operator) => Err(OPERATOR_ONLY),
-        (_, Need::Agent) => Err(NEEDS_AGENT),
+        (_, Need::Agent | Need::Project) => Err(NEEDS_AGENT),
         (_, Need::Parent) => Err(SPAWN_PARENT),
     }
 }
@@ -937,9 +941,11 @@ pub fn admit(mode: Mode, need: Need) -> Result<(), &'static str> {
 /// since the parent is the thread that asks, the seat the ledger, the
 /// letters and the asks of its sessions read (PRD Hide Bot 2 D-33). A
 /// parent the thread is not is refused by the ledger, as for any caller.
+/// It also reads its bot's default project's Memory, which the core
+/// resolves for the seat (ADR 0068).
 pub fn admit_seat(need: Need) -> Result<(), &'static str> {
     match need {
-        Need::Parent => Ok(()),
+        Need::Parent | Need::Project => Ok(()),
         need => admit(Mode::All, need),
     }
 }
@@ -1006,6 +1012,16 @@ pub fn mission_need(command: &crate::missions::MissionCommand) -> Need {
     use crate::missions::MissionCommand;
     match command {
         MissionCommand::List | MissionCommand::Show { .. } => Need::Work,
+        _ => Need::Agent,
+    }
+}
+
+/// What a Memory command needs: reading a card or searching the cards reads
+/// the caller's project; changing one is an agent's in that project.
+pub fn memory_need(command: &crate::memory_command::MemoryCommand) -> Need {
+    use crate::memory_command::MemoryCommand;
+    match command {
+        MemoryCommand::Show { .. } | MemoryCommand::Search { .. } => Need::Project,
         _ => Need::Agent,
     }
 }
@@ -1084,6 +1100,16 @@ pub fn core_standing_there(machine: &crate::peer_machines::PeerMachine) -> Optio
 pub fn settings_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
     match machine.opens {
         Some(crate::peer_machines::PeerOpens::Active) => Ok(()),
+        _ => Err(MACHINE_NOT_PERMITTED),
+    }
+}
+
+/// Whether this machine hands its usage days to `machine`: only while
+/// `machine` holds an active grant to open this one, which already shows it
+/// everything here, so the days tell it nothing new.
+pub fn usage_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    match machine.opened_by {
+        Some(crate::peer_machines::PeerOpenedBy::Active) => Ok(()),
         _ => Err(MACHINE_NOT_PERMITTED),
     }
 }
@@ -1524,8 +1550,11 @@ mod tests {
         for mode in [Mode::All, Mode::Own] {
             assert_eq!(admit(mode, Need::Operator), Err(OPERATOR_ONLY));
             assert_eq!(admit(mode, Need::Agent), Err(NEEDS_AGENT));
+            assert_eq!(admit(mode, Need::Project), Err(NEEDS_AGENT));
             assert_eq!(admit(mode, Need::Parent), Err(SPAWN_PARENT));
         }
+        assert_eq!(admit_seat(Need::Project), Ok(()));
+        assert_eq!(admit_seat(Need::Agent), Err(NEEDS_AGENT));
     }
 
     #[test]
@@ -1576,10 +1605,12 @@ mod tests {
             device_id: "mini".into(),
             name: "Mac mini".into(),
             named: false,
+            system: None,
             opens,
             opened_by,
             connected: true,
             settings_copy: false,
+            usage_days: false,
             path: None,
             reason: None,
             update: None,
@@ -1611,6 +1642,22 @@ mod tests {
             assert_eq!(
                 core_standing(&machine(opens, opened_by)),
                 standing,
+                "{opens:?} {opened_by:?}"
+            );
+        }
+        // Usage days go only to a machine that may open this one, which
+        // already sees everything here; one this machine opens asks, and is
+        // not handed this machine's days.
+        for (opens, opened_by, admitted) in [
+            (None, Some(PeerOpenedBy::Active), true),
+            (Some(PeerOpens::Active), Some(PeerOpenedBy::Active), true),
+            (Some(PeerOpens::Active), None, false),
+            (None, Some(PeerOpenedBy::Paused), false),
+            (None, None, false),
+        ] {
+            assert_eq!(
+                usage_admit(&machine(opens, opened_by)).is_ok(),
+                admitted,
                 "{opens:?} {opened_by:?}"
             );
         }

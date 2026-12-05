@@ -1,10 +1,12 @@
 //! Mobile: this daemon on the operator's phone (PRD mobile-companion).
 //!
-//! The daemon keeps listening on loopback only; the transport module
-//! (`tailscale.rs`) publishes that port inside the operator's tailnet while
-//! 폰에서 Hide 열기 (Settings › Devices) is on. A phone pairs with a five-minute code from the QR,
-//! holds a credential of its own, and talks only over `/ws` (`phone.rs`): it
-//! sees the agent list (`projection.rs`), reads and answers one pane
+//! The daemon keeps listening on loopback only. A phone pairs with a
+//! five-minute code from the relay's QR, holds a credential of its own, and
+//! talks only inside an end-to-end Noise session that reaches this daemon by
+//! one of two roads: Hide's relay (`relay.rs`), or the direct door on the
+//! operator's tailnet (`direct.rs`) when the two share one. Both run only
+//! while a phone is paired or the QR window wants a code. In the session
+//! (`phone.rs`) a phone sees the agent list (`projection.rs`), reads and answers one pane
 //! (`pane.rs`), reads its agent's conversation (`conversation.rs`), and
 //! receives Web Push (`push.rs`). The core knows nothing of
 //! phones; this module reads its snapshot like any other client.
@@ -17,9 +19,11 @@
 //! change; what it asks is one of the `mobile_*` events.
 
 pub mod ask;
+mod bots;
 pub mod calls;
 pub mod command;
 pub mod conversation;
+pub mod direct;
 pub mod html_look;
 pub mod looks;
 pub mod page_shot;
@@ -36,9 +40,9 @@ pub mod store;
 pub mod tailscale;
 pub mod uploads;
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -47,16 +51,16 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, watch};
 
 use crate::core::CoreHandle;
-use hide_core::delivery::worker::{HumanNotice, HumanNoticeKind};
+use crate::notifier::Recipient;
 use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
-use projection::{AgentKey, PhoneAutomations, PhoneMissions, PhonePrs, Projection};
+use projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection};
 use store::{
-    ApnsRegistration, FcmRegistration, Method, MobileSettings, Notifications, PhoneOrigin,
-    PhoneRecord, PushMode, PushSubscription, ServeRecord,
+    ApnsRegistration, FcmRegistration, MobileSettings, Notifications, Opens, PhoneRecord, PushMode,
+    PushSubscription,
 };
-use tailscale::{Checklist, CliSource, CommandFailure, Ownership, StepState};
+use tailscale::CliSource;
 
 fn projection_failed(stage: &str, message: &str) {
     hide_core::diagnostic!(
@@ -84,13 +88,13 @@ fn automation_asks(rest: &Value) -> (Vec<String>, Vec<String>) {
     (ids("automation_asks"), ids("automation_looks"))
 }
 
-/// How often the checklist is read again while Settings › Devices is open.
+/// How often the resident loop wakes for its owed notices.
 const OBSERVE_INTERVAL: Duration = Duration::from_secs(3);
 /// How often the seven-day sweep runs.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// How often Mobile is reconciled with no one watching Settings › Devices:
-/// while on, to expose once Tailscale is ready and to notice what changed
-/// under an exposed entry (a Funnel); while off, to finish a failed removal.
+/// How often the direct door is reconciled: while it is wanted, to open it
+/// once Tailscale is ready and to notice what changed under it; otherwise to
+/// finish a removal that failed.
 const BACKGROUND_INTERVAL: Duration = Duration::from_secs(60);
 /// How many input request ids per phone are remembered to refuse a repeat.
 const REMEMBERED_INPUTS: usize = 64;
@@ -104,26 +108,40 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Where the Mac stands with the phone.
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum Exposure {
-    Off,
-    Checking,
+/// The road a phone's session came by: Hide's relay, or the direct door on
+/// the tailnet both machines share (`direct.rs`). The session is the same
+/// Noise session on both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Road {
     Relay,
-    /// A checklist step fails; the checklist says which.
-    Blocked,
-    /// Someone else serves port 443; hide leaves it alone.
-    Foreign {
-        target: String,
-    },
-    /// A serve command failed.
-    Failed {
-        step: &'static str,
-        message: String,
-    },
-    Exposed {
-        dns_name: String,
-    },
+    Direct,
+}
+
+impl Road {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Relay => "relay",
+            Self::Direct => "direct",
+        }
+    }
+
+    /// The live connection id a session of this road takes: the carrier's
+    /// number, with a bit of the road's own, so the two roads' ids never meet
+    /// each other or the loopback server's counter.
+    pub(super) fn connection_id(self, connection: u32) -> u64 {
+        u64::from(connection)
+            | match self {
+                Self::Relay => 1 << 63,
+                Self::Direct => 1 << 62,
+            }
+    }
+
+    fn analytics(self) -> hide_core::product_analytics::PhoneRoad {
+        match self {
+            Self::Relay => hide_core::product_analytics::PhoneRoad::Relay,
+            Self::Direct => hide_core::product_analytics::PhoneRoad::Direct,
+        }
+    }
 }
 
 /// Where a phone's notices go: its Web Push subscription, or the relay for an
@@ -173,6 +191,8 @@ struct Outgoing {
     payload: Value,
     /// A waiting root's notice's serial (`LiveNotices`); `None` for a human delivery notice.
     generation: Option<u64>,
+    /// The canonical notice, even on a legacy phone that sees a batch's lead.
+    notice_key: Option<AgentKey>,
     /// The place rule gave this notice to the phones because no computer takes it (`Judged::placed`): no computer
     /// shows it later, so it goes whatever the phones' rest says, at its first send and after a hold alike.
     placed: bool,
@@ -211,11 +231,11 @@ impl LiveNotices {
         self.current.remove(tag);
     }
 
-    fn is_current(&self, payload: &Value, generation: Option<u64>) -> bool {
-        generation.is_none_or(|generation| {
-            payload
-                .get("tag")
-                .and_then(Value::as_str)
+    fn is_current(&self, notice: &Outgoing) -> bool {
+        notice.generation.is_none_or(|generation| {
+            let tag = notice.notice_key.as_ref().map(AgentKey::tag);
+            tag.as_deref()
+                .or_else(|| notice.payload.get("tag").and_then(Value::as_str))
                 .and_then(|tag| self.current.get(tag))
                 == Some(&generation)
         })
@@ -240,18 +260,30 @@ struct Job {
     notice: Outgoing,
 }
 
-/// What one follower pass gives the phones ([`judge_pass`]).
-#[derive(Debug, PartialEq)]
+/// What one notifier pass gives the phones ([`notice_pass`]).
+#[derive(Debug, Default, PartialEq)]
 struct Judged {
-    notices: Vec<push::Notice>,
-    /// The roots among `notices` that are the phones' by the place rule
-    /// though a computer is in use: one a computer was handed and did not
-    /// take, or one no computer could be handed (PRD device-connect-iroh
-    /// B71). No computer shows such a notice later, so the phones' rest
-    /// does not hold it back.
-    placed: BTreeSet<AgentKey>,
-    /// The roots whose notices close.
+    rings: Vec<PhoneRing>,
+    /// The notices that close, by key.
     seen: BTreeSet<AgentKey>,
+    /// Pass-local legacy clears, sent only with a push from this pass.
+    legacy: BTreeMap<Recipient, BTreeSet<String>>,
+    /// How many lines 내 차례 has as this pass read it, which each notice
+    /// carries for the phone's app icon number (`push::with_lines`).
+    lines: usize,
+}
+
+/// One ring for the phones.
+#[derive(Clone, Debug, PartialEq)]
+struct PhoneRing {
+    notice: push::Notice,
+    /// What a phone whose app reads no batch is sent instead.
+    lead: push::Notice,
+    /// The place rule gave it to the phones though a computer may be in
+    /// use: one a computer was handed and did not take, or one no computer
+    /// could be handed (PRD device-connect-iroh B71). No computer shows it
+    /// later, so the phones' rest does not hold it back.
+    placed: bool,
 }
 
 /// Withdraws the waiting notices a follower handed out when it ends, on every path (`Mobile::withdraw_waiting`).
@@ -263,6 +295,16 @@ impl Drop for WithdrawOnExit {
     }
 }
 
+/// Whether a phone whose app opens `opens` opens the notice `payload` that
+/// is a line's no agent row carries, or a batch's.
+fn opens_payload(opens: store::Opens, payload: &Value) -> bool {
+    if payload.get("kind").and_then(Value::as_str) == Some(push::LineKind::List.as_str()) {
+        opens.list
+    } else {
+        opens.own
+    }
+}
+
 /// A held notice waits at most `HELD_MAX_AGE`: a flush after that drops it instead of sending a stale question.
 fn held_expired(at: std::time::Instant, now: std::time::Instant) -> bool {
     now.saturating_duration_since(at) > HELD_MAX_AGE
@@ -271,28 +313,36 @@ fn held_expired(at: std::time::Instant, now: std::time::Instant) -> bool {
 struct Inner {
     settings: MobileSettings,
     phones: Phones,
-    exposure: Exposure,
-    checklist: Option<Checklist>,
+    /// Until when the QR window (or `hide phone pair`) wants a code: the
+    /// relay comes up for it with no phone paired, and a code is made once it
+    /// connects. It ends with the code's life, so an asker that left without
+    /// saying so keeps nothing running.
+    pairing: Option<u64>,
+    /// The tailnet name the phones' `hello` names as the direct door, once
+    /// this daemon's own check through it answered (`direct.rs`).
+    direct: Option<String>,
+    /// The name and daemon port whose door this daemon last opened itself.
+    door_checked: Option<(String, u16)>,
+    /// The last reason the door gave for not opening, recorded once
+    /// (`Mobile::say`), and how many passes in a row it has not opened,
+    /// which slow the background clock (`direct::door_interval`).
+    door_said: Option<Value>,
+    door_failures: u32,
     relay_state: relay::State,
     relay_keys: Option<Arc<relay::Keys>>,
     /// The running relay socket's push path, while it runs; the only way an
     /// iOS app phone's notice reaches Apple (`docs/RELAY_PROTOCOL.md`).
     relay_link: Option<relay::Link>,
-    relay_cleanup_failure: Option<String>,
     /// Renderer connections with Settings › Devices open.
     observers: HashSet<u64>,
-    /// Closes owned by each phone until transport preparation succeeds (PRD D-21).
-    pending_clear: HashMap<String, BTreeSet<AgentKey>>,
     /// Notices for an iOS app phone that found no relay link, kept until one is up (`Held`).
     held: HashMap<String, VecDeque<Held>>,
     /// Which waiting root's notice is current (`LiveNotices`).
     live: LiveNotices,
-    phone_notices: push::PhoneNotices,
+    /// The one notifier's state (`crate::notifier`).
+    notices: crate::notifier::Notifier,
     /// Input request ids each phone sent, and how each ended (PRD B27).
     inputs: HashMap<String, VecDeque<(String, InputState)>>,
-    /// An exposed Mobile's last pass could not read Tailscale; one such miss
-    /// keeps the exposure, the next one in a row drops it.
-    missed_check: bool,
     /// Whether a pass is owed for a change no pass has read yet.
     reconcile_owed: PassOwed,
     /// The last code a phone paired with, by its `command::code_id`, and
@@ -323,9 +373,13 @@ impl PassOwed {
     }
 
     /// Whether a pass that reads the settings now should run, and the debt it
-    /// settles by running. A forced pass (the observation clock, Settings
-    /// opening) runs whatever is owed, because it asks Tailscale again rather
-    /// than act on a change of ours.
+    /// settles by running. A forced pass (the background clock) runs whatever
+    /// is owed, because it asks Tailscale again rather than act on a change
+    /// of ours.
+    fn owed(&self) -> bool {
+        self.0
+    }
+
     fn take(&mut self, forced: bool) -> bool {
         let run = forced || self.0;
         if run {
@@ -336,11 +390,44 @@ impl PassOwed {
 }
 
 impl Inner {
-    fn relay_desired(&self, network: bool) -> bool {
-        self.settings.enabled
-            && self.settings.method() == Method::Relay
-            && self.settings.serve.is_none()
-            && network
+    /// The QR window closed: its code goes, and with it the roads' reason to
+    /// run for a pairing. True when a pairing was wanted.
+    fn end_pairing(&mut self) -> bool {
+        self.phones.clear_code();
+        self.pairing.take().is_some()
+    }
+
+    /// Whether the phones' roads are needed: a phone that can connect is
+    /// paired, or the QR window wants a code. With neither, nothing runs
+    /// (mission-127).
+    fn needed(&self) -> bool {
+        self.pairing.is_some() || !self.phones.none_current()
+    }
+
+    /// Whether the roads run: they are needed and this host reaches out.
+    fn wanted(&self, network: bool) -> bool {
+        network && self.needed()
+    }
+
+    /// The relay link is now `state`, which only the link and its
+    /// supervisor say, whether or not anything still wants it. A link that
+    /// connects makes the code a QR window waits for; any other state voids
+    /// the code, which only a connected link carries. True when it changed.
+    fn relay_moved(&mut self, state: relay::State) -> bool {
+        if self.relay_state == state {
+            return false;
+        }
+        if state == relay::State::Connected {
+            // The QR window asked before the relay was up: its code is made now.
+            if self.pairing.is_some() && self.phones.code().is_none() {
+                let (_, expires) = self.phones.new_code(now_ms());
+                self.pairing = Some(expires);
+            }
+        } else {
+            self.phones.clear_code();
+        }
+        self.relay_state = state;
+        true
     }
 }
 
@@ -368,7 +455,11 @@ pub enum Reservation {
 /// A phone on a live connection.
 struct LivePhone {
     phone_id: String,
+    /// The road its session came by, which Settings › Devices shows.
+    road: Road,
     viewing: Option<AgentKey>,
+    /// The Hide Bot thread this connection has open (`bot_viewing`).
+    thread: Option<u64>,
     close: Arc<Notify>,
     /// When it registered, so a phone's newest connection wins.
     since: u64,
@@ -440,7 +531,11 @@ pub struct Config {
     pub home: PathBuf,
     pub port: u16,
     pub relay_url: String,
+    /// Checks the direct door on loopback, for a test or a development run
+    /// whose tailnet name does not resolve (`HIDE_DIRECT_CHECK_LOOPBACK`).
+    pub direct_check_loopback: bool,
     pub cli: CliSource,
+    /// The machine's name on the phone (`mac_name`), as other Hides name it.
     pub host_name: Option<String>,
     pub core: Arc<CoreHandle>,
     /// Asked at every write to a pane, so a reply never lands in the shell
@@ -470,12 +565,13 @@ pub struct Config {
 pub struct Mobile {
     config: Config,
     inner: Mutex<Inner>,
-    /// One reconcile at a time, so a double toggle or two startup passes
-    /// converge on one serve entry (`Inner::reconcile_owed` keeps the second
-    /// from running at all when the first has read the settings it was asked
+    /// One pass of the direct door at a time, so two changes or two startup
+    /// passes converge on one serve entry (`Inner::reconcile_owed` keeps the
+    /// second from running at all when the first has read what it was asked
     /// about).
     reconcile_lock: tokio::sync::Mutex<()>,
-    origin: RwLock<Option<String>>,
+    /// The direct door's sockets and their numbers (`direct.rs`).
+    door: direct::Door,
     frame: watch::Sender<Arc<Value>>,
     projection: watch::Sender<Arc<Projection>>,
     /// The missions a phone lists, built from the same inputs as `projection`.
@@ -484,17 +580,24 @@ pub struct Mobile {
     prs: watch::Sender<Arc<PhonePrs>>,
     /// The automations a phone lists, built from the core's own section.
     automations: watch::Sender<Arc<PhoneAutomations>>,
+    /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
+    /// built from the core's own `desk` and `desk_threads` sections.
+    bots: watch::Sender<Arc<PhoneBots>>,
+    /// This machine's missions and automations in 내 차례, read in full for
+    /// the notifier, past the caps of the phone's frames.
+    own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
     /// What the start sheet lists, republished when it changes.
     catalog: watch::Sender<Arc<start::Catalog>>,
     /// The core's answers to start requests, for the requests waiting on them.
     answers: watch::Sender<start::Answers>,
     starts: start::Desk,
     meta: watch::Sender<PhoneMeta>,
+    notice_moves: watch::Sender<()>,
     live: Mutex<HashMap<u64, LivePhone>>,
     /// The agents the core was last told the phones have open
     /// (`announce_viewing`); held while the core is told, so two changes
     /// reach it in the order they happened.
-    viewing_announced: Mutex<BTreeSet<String>>,
+    viewing_announced: Mutex<(BTreeSet<String>, BTreeSet<u64>)>,
     vapid: Option<push::Vapid>,
     wake: Notify,
     stopping: watch::Sender<bool>,
@@ -505,17 +608,6 @@ pub struct Mobile {
     /// `shutdown` joins it, and with it the notice batch and delivery pass
     /// the observe loop has in flight.
     resident_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-}
-
-fn record_transport_failure(failure: &CommandFailure, step: &str) {
-    hide_core::diagnostic!(json!({
-        "component": "mobile_transport",
-        "kind": "serve.failed",
-        "step": step,
-        "command": failure.command,
-        "exit_code": failure.exit_code,
-        "stderr": failure.stderr.chars().take(2000).collect::<String>(),
-    }));
 }
 
 /// What a reply the write refused tells the core of the terminal's input, for
@@ -539,10 +631,6 @@ impl Mobile {
 
     pub fn start(config: Config) -> Arc<Self> {
         let mut settings: MobileSettings = store::read(&store::settings_path(&config.state_dir));
-        settings.method = Some(settings.method());
-        if settings.last_tailnet.is_none() {
-            settings.last_tailnet = settings.serve.as_ref().map(|serve| serve.dns_name.clone());
-        }
         let vapid = match settings
             .vapid_pkcs8
             .as_deref()
@@ -564,18 +652,34 @@ impl Mobile {
                 }
             },
         };
-        let mut phones = Phones::load(
-            store::phones_path(&config.state_dir),
-            settings.last_tailnet.as_deref(),
-        );
-        if settings.method() == Method::Relay {
-            phones.set_scope(Some(PhoneOrigin::Relay));
+        let mut phones = Phones::load(store::phones_path(&config.state_dir));
+        // The switch is gone (mission-127): phones an operator had switched
+        // off would otherwise connect again with nothing asked. They end
+        // here, before anything can let them in, and the old "off" is cleared
+        // only once the list without them is on disk. Until then every write
+        // of the settings keeps it (`MobileSettings::enabled`), so a list that
+        // could not be written ends them again on the next start. A phone
+        // paired before the off is cleared ends then too: it fails closed,
+        // and the log says why.
+        if settings.enabled == Some(false) {
+            let (ended, saved) = phones.revoke_all();
+            for phone in ended {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "phone.revoked", "phone_id": phone.id,
+                    "reason": "phones_were_off", "had_subscription": phone.reachable(),
+                }));
+            }
+            if saved {
+                settings.enabled = None;
+            }
+            if !saved || !store::write_logged(&store::settings_path(&config.state_dir), &settings) {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "phones_off.kept",
+                    "list_saved": saved,
+                    "message": "the old switch stays off on disk: the phones on file end again at the next start",
+                }));
+            }
         }
-        let exposure = if settings.enabled {
-            Exposure::Checking
-        } else {
-            Exposure::Off
-        };
         let push_mode = settings.push_mode;
         let starts = start::Desk::new({
             let desktop = Arc::clone(&config.desktop);
@@ -585,19 +689,21 @@ impl Mobile {
             inner: Mutex::new(Inner {
                 settings,
                 phones,
-                exposure,
-                checklist: None,
+                pairing: None,
+                direct: None,
+                door_checked: None,
+                door_said: None,
+                door_failures: 0,
                 relay_state: relay::State::Off,
                 relay_keys: None,
                 relay_link: None,
-                relay_cleanup_failure: None,
                 observers: HashSet::new(),
-                pending_clear: HashMap::new(),
                 held: HashMap::new(),
                 live: LiveNotices::default(),
-                phone_notices: push::PhoneNotices::default(),
+                notices: crate::notifier::Notifier::new(crate::notifier::Rung::load(
+                    &config.state_dir,
+                )),
                 inputs: HashMap::new(),
-                missed_check: false,
                 reconcile_owed: PassOwed(true),
                 paired_code: None,
                 paired_notices: VecDeque::new(),
@@ -605,12 +711,14 @@ impl Mobile {
             }),
             config,
             reconcile_lock: tokio::sync::Mutex::new(()),
-            origin: RwLock::new(None),
+            door: direct::Door::default(),
             frame: watch::channel(Arc::new(Value::Null)).0,
             projection: watch::channel(Arc::new(Projection::default())).0,
             missions: watch::channel(Arc::new(PhoneMissions::default())).0,
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
+            bots: watch::channel(Arc::new(PhoneBots::default())).0,
+            own_asks: watch::channel(Arc::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
             starts,
@@ -619,8 +727,9 @@ impl Mobile {
                 ..PhoneMeta::default()
             })
             .0,
+            notice_moves: watch::channel(()).0,
             live: Mutex::new(HashMap::new()),
-            viewing_announced: Mutex::new(BTreeSet::new()),
+            viewing_announced: Mutex::default(),
             vapid,
             wake: Notify::new(),
             stopping: watch::channel(false).0,
@@ -628,6 +737,11 @@ impl Mobile {
             relay_task: Mutex::new(None),
             resident_task: Mutex::new(None),
         });
+        let restored = mobile.lock().notices.standing_tags();
+        crate::desktop_notices::DesktopNotices::publish_peers(
+            &mobile.config.desktop.peer_notices(),
+            &restored,
+        );
         // A notice for an app phone carries the relay room, which comes from these keys. The
         // supervisor's first pass makes them too, but a notice can be delivered before that pass
         // runs (`push_payload`), and one that finds no keys is dropped with its closes; making
@@ -683,15 +797,13 @@ impl Mobile {
         );
     }
 
-    /// Makes the relay keys before anything needs them, while the relay is on: a notice's room, a
-    /// pairing QR and the relay link all read the one pair. Called wherever Mobile starts using the
-    /// relay (a start, the switch, the method), so no delivery is the first caller to make the pair.
+    /// Makes the relay keys before anything needs them, while a road is wanted: a notice's room, a
+    /// pairing QR, the relay link and the direct door all read the one pair. Called wherever the roads
+    /// come to be wanted (a start, the QR window), so no delivery is the first caller to make the pair.
     fn prepare_relay_keys(&self) {
-        let inner = self.lock();
-        if !inner.settings.enabled || inner.settings.method() != Method::Relay {
+        if !self.lock().needed() {
             return;
         }
-        drop(inner);
         // A pair that cannot be made leaves no room for a notice, so the relay line says so
         // (`key_unavailable`, with its retry) instead of a notice failing later on its own.
         if self.relay_keys().is_err() {
@@ -702,7 +814,7 @@ impl Mobile {
         }
     }
 
-    fn relay_keys(&self) -> Result<Arc<relay::Keys>, ()> {
+    pub(super) fn relay_keys(&self) -> Result<Arc<relay::Keys>, ()> {
         let mut inner = self.lock();
         if let Some(keys) = &inner.relay_keys {
             return Ok(Arc::clone(keys));
@@ -725,26 +837,35 @@ impl Mobile {
         Ok(keys)
     }
 
-    fn relay_desired(&self) -> bool {
-        self.lock().relay_desired(self.config.network)
+    /// Whether the phones' roads run (`Inner::wanted`): the relay link and
+    /// the direct door are up only then.
+    fn wanted(&self) -> bool {
+        self.lock().wanted(self.config.network)
     }
 
     fn relay_state(&self, state: relay::State) {
-        let mut inner = self.lock();
-        if !inner.relay_desired(self.config.network) || inner.relay_state == state {
-            return;
+        if self.lock().relay_moved(state) {
+            self.publish();
         }
-        inner.exposure = if state == relay::State::Connected {
-            Exposure::Relay
-        } else {
-            Exposure::Checking
+    }
+
+    /// Whether the relay link may end now that it carries no phone: true
+    /// when nothing wants it, and then it is already off. The answer and the
+    /// state change under one lock, so a QR window asking at the same moment
+    /// either finds the link connected and gets its code on it, or finds it
+    /// off and gets its code from the next link (`show_code`).
+    fn release_relay(&self) -> bool {
+        let moved = {
+            let mut inner = self.lock();
+            if inner.wanted(self.config.network) {
+                return false;
+            }
+            inner.relay_moved(relay::State::Off)
         };
-        if state != relay::State::Connected {
-            inner.phones.clear_code();
+        if moved {
+            self.publish();
         }
-        inner.relay_state = state;
-        drop(inner);
-        self.publish();
+        true
     }
 
     fn relay_changed(&self) {
@@ -752,33 +873,44 @@ impl Mobile {
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
-    /// The mac's name on the phone: its tailnet name, else the system's.
+    /// Whether the roads are wanted may have changed (a phone paired or left,
+    /// the QR window opened or closed): the relay supervisor reads it again
+    /// and the direct door owes a pass, which the resident loop runs.
+    /// The relay link's state stays what the link is: one still up while
+    /// nothing wants it is left to the link, which ends itself
+    /// (`release_relay`), so a QR window opened again before then reads it
+    /// connected.
+    fn roads_changed(&self) {
+        if self.wanted() {
+            self.prepare_relay_keys();
+        }
+        self.relay_changed();
+        self.owe_pass();
+    }
+
+    /// The machine's name on the phone.
     pub fn mac_name(&self) -> Option<String> {
-        let inner = self.lock();
-        inner
-            .checklist
-            .as_ref()
-            .and_then(|checklist| checklist.host_name.clone())
-            .or_else(|| self.config.host_name.clone())
+        self.config.host_name.clone()
     }
 
-    /// Whether a WebSocket Origin is this Mac's tailnet address while it is
-    /// exposed. Only phone handshakes are accepted from it.
-    pub fn origin_allowed(&self, origin: Option<&str>) -> bool {
-        let Some(origin) = origin else {
-            return false;
-        };
-        self.origin
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_deref()
-            == Some(origin)
+    /// The tailnet name the direct door answers at, while it does: the
+    /// `direct` of every `hello` (`direct.rs`).
+    pub fn direct_host(&self) -> Option<String> {
+        self.lock().direct.clone()
     }
 
-    /// Mobile on with a phone paired keeps the daemon from its idle exit (D-10).
+    /// The operator acted on the phone of live `connection`: the core counts
+    /// the phone's day with the road its session came by.
+    pub fn note_phone_active(&self, connection: u64) {
+        let road = self.live().get(&connection).map(|phone| phone.road);
+        if let Some(road) = road {
+            self.config.core.note_phone_active(road.analytics());
+        }
+    }
+
+    /// A phone that can connect keeps the daemon from its idle exit (D-10).
     pub fn keep_alive(&self) -> bool {
-        let inner = self.lock();
-        inner.settings.enabled && !inner.phones.is_empty()
+        !self.lock().phones.none_current()
     }
 
     /// The follower reads the core for the phones while Mobile is on with a
@@ -786,7 +918,10 @@ impl Mobile {
     /// desktop window has notifications on, or a computer that may open
     /// this machine is connected), so they share one snapshot read per burst.
     fn follower_active(&self) -> bool {
-        self.keep_alive() || self.config.desktop.judging()
+        self.config.desktop.judging() || {
+            let inner = self.lock();
+            !inner.phones.none_current() || inner.notices.has_recipients()
+        }
     }
 
     /// Republishes the phone's automations when they changed, and records
@@ -806,6 +941,26 @@ impl Mobile {
                 }));
             }
             *current = Arc::new(automations);
+            true
+        });
+    }
+
+    /// Republishes Hide Bot's bots when they changed, and records when the
+    /// rows first go over the frame's budget, not on every change while they
+    /// stay over (the count is in the frame).
+    fn publish_bots(&self, bots: PhoneBots) {
+        self.bots.send_if_modified(|current| {
+            if **current == bots {
+                return false;
+            }
+            if bots.omitted > 0 && current.omitted == 0 {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "bots.capped",
+                    "omitted": bots.omitted,
+                    "budget": hide_core::agent_state::phone::LIST_BUDGET,
+                }));
+            }
+            *current = Arc::new(bots);
             true
         });
     }
@@ -856,8 +1011,38 @@ impl Mobile {
         Arc::clone(&self.automations.borrow())
     }
 
+    pub fn subscribe_bots(&self) -> watch::Receiver<Arc<PhoneBots>> {
+        self.bots.subscribe()
+    }
+
+    /// The bots and threads a phone may name in a request now.
+    pub fn bots(&self) -> Arc<PhoneBots> {
+        Arc::clone(&self.bots.borrow())
+    }
+
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
         self.catalog.subscribe()
+    }
+
+    pub(super) fn subscribe_notice_moves(&self) -> watch::Receiver<()> {
+        self.notice_moves.subscribe()
+    }
+
+    pub(super) fn phone_notice_state(&self, phone_id: &str) -> Option<Value> {
+        let inner = self.lock();
+        if !inner
+            .phones
+            .get(phone_id)
+            .is_some_and(|phone| phone.opens().notice_state)
+        {
+            return None;
+        }
+        let tags = inner
+            .notices
+            .tags_for(&Recipient::Phone(phone_id.to_owned()));
+        let state =
+            crate::notifier::notice_state(tags, hide_core::agent_state::phone::FRAME_LIMIT - 32);
+        Some(json!({"type": "notice_state", "tags": state.tags, "complete": state.complete}))
     }
 
     pub fn subscribe_meta(&self) -> watch::Receiver<PhoneMeta> {
@@ -898,93 +1083,60 @@ impl Mobile {
     }
 
     fn frame_value(&self, inner: &Inner) -> Value {
-        let step = |state: StepState| match state {
-            StepState::Ok => "ok",
-            StepState::Failed => "failed",
-            StepState::Waiting => "waiting",
-        };
-        let checklist = inner.checklist.as_ref().map(|checklist| {
-            json!({
-                "installed": step(checklist.installed),
-                "logged_in": step(checklist.logged_in),
-                "https": step(checklist.https),
-                "host_name": checklist.host_name,
-            })
-        });
-        let (exposure, foreign, failure, dns) = match &inner.exposure {
-            Exposure::Off => ("off", None, None, None),
-            Exposure::Checking => ("checking", None, None, None),
-            Exposure::Relay => ("exposed", None, None, None),
-            Exposure::Blocked => ("blocked", None, None, None),
-            Exposure::Foreign { target } => ("foreign", Some(target.clone()), None, None),
-            Exposure::Failed { step, message } => (
-                "failed",
-                None,
-                Some(json!({"step": step, "message": message})),
-                None,
-            ),
-            Exposure::Exposed { dns_name } => ("exposed", None, None, Some(dns_name.clone())),
-        };
-        let code = matches!(inner.exposure, Exposure::Exposed { .. } | Exposure::Relay)
+        let code = (inner.relay_state == relay::State::Connected)
             .then(|| inner.phones.code())
             .flatten()
             .filter(|(_, expiry)| now_ms() < *expiry);
-        let qr = if inner.settings.method() == Method::Relay {
-            code.and_then(|(code, _)| {
-                inner.relay_keys.as_ref().and_then(|keys| {
-                    keys.qr(code, self.config.host_name.as_deref().unwrap_or("Hide"))
-                        .ok()
-                })
+        let qr = code.and_then(|(code, _)| {
+            inner.relay_keys.as_ref().and_then(|keys| {
+                keys.qr(code, self.config.host_name.as_deref().unwrap_or("Hide"))
+                    .ok()
             })
-        } else {
-            match (&dns, code) {
-                (Some(dns), Some((code, _))) => {
-                    let endpoint = format!("https://{dns}");
-                    let pair = URL_SAFE_NO_PAD
-                        .encode(json!({"v": 1, "endpoint": endpoint, "code": code}).to_string());
-                    Some(format!("{endpoint}/m/#pair={pair}"))
-                }
-                _ => None,
+        });
+        // A phone with two live sockets (one replacing the other) shows the
+        // road of its newest.
+        let mut live: HashMap<String, (u64, Road)> = HashMap::new();
+        for phone in self.live().values() {
+            let newest = live
+                .get(&phone.phone_id)
+                .is_none_or(|(since, _)| *since <= phone.since);
+            if newest {
+                live.insert(phone.phone_id.clone(), (phone.since, phone.road));
             }
+        }
+        let row = |phone: &PhoneRecord, rescan: bool| {
+            let road = live.get(&phone.id).map(|(_, road)| road.as_str());
+            json!({
+                "id": phone.id,
+                "name": phone.shown_name(),
+                // The name it was paired under, once the operator chose
+                // another, which a rename's empty field takes it back to.
+                "own_name": phone.chosen_name.as_ref().map(|_| phone.name.as_str()),
+                "last_seen_ms": phone.last_seen_ms,
+                "connected": road.is_some(),
+                // The road its session came by while it is connected
+                // (mission-127): `direct` or `relay`, none while it is not.
+                "road": road,
+                // Paired the old Tailscale way: it connects no more until it
+                // scans the QR again (`Phones::rescan`).
+                "rescan": rescan,
+                "notifications": match (phone.notifications, phone.reachable()) {
+                    (_, true) => "on",
+                    (Notifications::Off, false) => "off",
+                    _ => "unasked",
+                },
+                "revoke_at_ms": phone.last_seen_ms + phones::INACTIVE_REVOKE_MS,
+            })
         };
-        let live: HashSet<String> = self
-            .live()
-            .values()
-            .map(|phone| phone.phone_id.clone())
-            .collect();
         let phones: Vec<Value> = inner
             .phones
             .current()
-            .map(|phone| {
-                json!({
-                    "id": phone.id,
-                    "name": phone.shown_name(),
-                    // The name it was paired under, once the operator chose
-                    // another, which a rename's empty field takes it back to.
-                    "own_name": phone.chosen_name.as_ref().map(|_| phone.name.as_str()),
-                    "last_seen_ms": phone.last_seen_ms,
-                    "connected": live.contains(&phone.id),
-                    "notifications": match (phone.notifications, phone.reachable()) {
-                        (_, true) => "on",
-                        (Notifications::Off, false) => "off",
-                        _ => "unasked",
-                    },
-                    "revoke_at_ms": phone.last_seen_ms + phones::INACTIVE_REVOKE_MS,
-                })
-            })
+            .map(|phone| row(phone, false))
+            .chain(inner.phones.rescan().map(|phone| row(phone, true)))
             .collect();
         json!({
-            "enabled": inner.settings.enabled,
-            "method": inner.settings.method(),
             "relay": inner.relay_state.value(),
-            "exposure": exposure,
-            "checklist": checklist,
-            "download_url": tailscale::DOWNLOAD_URL,
-            "admin_url": tailscale::ADMIN_DNS_URL,
-            "foreign_target": foreign,
-            "failure": failure.or_else(|| inner.relay_cleanup_failure.as_ref().map(|message| json!({"step":"remove", "message":message}))),
-            "url": if inner.settings.method() == Method::Relay { Some(hide_relay_protocol::qr::APP_URL.to_owned()) }
-                else { dns.as_ref().map(|dns| format!("https://{dns}")) },
+            "url": hide_relay_protocol::qr::APP_URL,
             "qr": qr,
             "code_expires_at_ms": code.map(|(_, expires)| expires),
             "phones": phones,
@@ -994,399 +1146,28 @@ impl Mobile {
         })
     }
 
-    fn set_origin(&self, dns_name: Option<&str>) {
-        if let Some(dns_name) = dns_name {
-            let mut inner = self.lock();
-            if inner.settings.method() != Method::Tailscale {
-                return;
-            }
-            inner.phones.set_origin(dns_name);
-            if inner.settings.last_tailnet.as_deref() != Some(dns_name) {
-                inner.settings.last_tailnet = Some(dns_name.to_owned());
-                self.save_settings(&inner);
-            }
-        }
-        *self
-            .origin
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            dns_name.map(|dns| format!("https://{dns}"));
-    }
-
-    /// Brings the serve entry in line with the switch (PRD D-06, D-07):
-    /// on, the Mac's three checks pass and port 443 holds hide's own entry
-    /// for this port; off, hide's recorded entry is gone. Runs one at a time.
+    /// Reads the direct door again now (`direct.rs`), one pass at a time.
     pub async fn reconcile(&self) {
         self.pass(true).await;
     }
 
-    /// A change of this daemon's own settings asks for a pass: it runs one
-    /// unless a pass that read those settings already ran.
-    fn owe_pass(self: &Arc<Self>) {
+    /// A change of what the roads need asks for a pass: the resident loop
+    /// runs one on its next tick unless a pass that read that change already
+    /// ran.
+    fn owe_pass(&self) {
         self.lock().reconcile_owed.owe();
-        let mobile = Arc::clone(self);
-        tokio::spawn(async move { mobile.reconcile_if_owed().await });
     }
 
     async fn reconcile_if_owed(&self) {
         self.pass(false).await;
     }
 
-    async fn pass(&self, forced: bool) {
-        let _running = self.reconcile_lock.lock().await;
-        // Once the daemon is stopping, shutdown owns the serve entry.
-        if *self.stopping.borrow() || !self.config.network {
-            return;
-        }
-        let (enabled, method, record) = {
-            let mut inner = self.lock();
-            if !inner.reconcile_owed.take(forced) {
-                return;
-            }
-            (
-                inner.settings.enabled,
-                inner.settings.method(),
-                inner.settings.serve.clone(),
-            )
-        };
-        let record_was_present = record.is_some();
-        let program = self.config.cli.resolve();
-        if !enabled || method == Method::Relay {
-            self.set_origin(None);
-            if !enabled {
-                self.close_phones("mobile_off");
-            }
-            let removal = match (record, program.as_deref()) {
-                (Some(record), Some(program)) => self.remove_recorded(program, &record).await,
-                (Some(_), None) => {
-                    let message =
-                        "the tailscale CLI is gone; hide's serve entry may remain".to_owned();
-                    self.set_record(None);
-                    self.lock().relay_cleanup_failure = Some(message.clone());
-                    Err(("remove", message))
-                }
-                (None, _) => Ok(()),
-            };
-            let mut inner = self.lock();
-            if !inner.settings.enabled || inner.settings.method() == Method::Relay {
-                // A removal that failed stays on screen while the switch is
-                // off, and the background pass tries it again (PRD B6).
-                inner.exposure = match removal {
-                    Ok(()) if inner.settings.enabled => {
-                        if inner.relay_state == relay::State::Connected {
-                            Exposure::Relay
-                        } else {
-                            Exposure::Checking
-                        }
-                    }
-                    Ok(()) => Exposure::Off,
-                    Err((step, message)) => Exposure::Failed { step, message },
-                };
-                if !matches!(inner.exposure, Exposure::Relay) {
-                    inner.phones.clear_code();
-                }
-            }
-            drop(inner);
-            self.publish();
-            // Wake only when removing an old Serve entry made relay eligible.
-            if method == Method::Relay && record_was_present {
-                self.relay_changed();
-            }
-            return;
-        }
-        let Some(program) = program else {
-            self.settle(Exposure::Blocked, Some(Checklist::not_installed()));
-            return;
-        };
-        let status = match tailscale::status(&program).await {
-            Ok(status) => status,
-            Err(failure) => {
-                record_transport_failure(&failure, "status");
-                if self.tolerate_missed_check() {
-                    return;
-                }
-                self.set_origin(None);
-                // A CLI that cannot answer reads as not logged in: the
-                // Tailscale app is not running or not signed in.
-                self.settle(
-                    Exposure::Blocked,
-                    Some(Checklist::from_status(&tailscale::Status::default())),
-                );
-                return;
-            }
-        };
-        let checklist = Checklist::from_status(&status);
-        let Some(dns_name) = checklist.dns_name.clone().filter(|_| checklist.passed()) else {
-            self.set_origin(None);
-            self.settle(Exposure::Blocked, Some(checklist));
-            return;
-        };
-        let port = self.config.port;
-        let exposure = match self
-            .expose(&program, &dns_name, record.as_ref(), port)
-            .await
-        {
-            Ok(()) => Exposure::Exposed {
-                dns_name: dns_name.clone(),
-            },
-            Err(exposure) => exposure,
-        };
-        if matches!(exposure, Exposure::Failed { step: "check", .. })
-            && self.tolerate_missed_check()
-        {
-            return;
-        }
-        let exposed = matches!(exposure, Exposure::Exposed { .. });
-        self.set_origin(exposed.then_some(dns_name.as_str()));
-        if matches!(exposure, Exposure::Failed { step: "funnel", .. }) {
-            // Funnel publishes whatever serves this name to the internet:
-            // hide's own entry comes down and every phone is closed until
-            // the operator turns Funnel off (PRD D-16).
-            self.close_phones("mobile_off");
-            let record = self.lock().settings.serve.clone();
-            if let Some(record) = record
-                && let Err((step, message)) = self.remove_recorded(&program, &record).await
-            {
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.funnel_withdraw_failed",
-                    "step": step, "message": message,
-                }));
-            }
-        }
-        {
-            let mut inner = self.lock();
-            // A code is minted only by `mobile_show_code`; a pass here only
-            // lets an expired one go, so the frame never offers a QR no
-            // phone can pair with.
-            if inner
-                .phones
-                .code()
-                .is_some_and(|(_, expires)| expires <= now_ms())
-            {
-                inner.phones.clear_code();
-            }
-        }
-        self.settle(exposure, Some(checklist));
-    }
-
-    /// A read of Tailscale failed: an exposed Mobile stays exposed through
-    /// one such miss, so a single slow `tailscale` call does not refuse
-    /// phones until the next pass. True when this miss is tolerated.
-    fn tolerate_missed_check(&self) -> bool {
-        let mut inner = self.lock();
-        let exposed = matches!(inner.exposure, Exposure::Exposed { .. } | Exposure::Relay);
-        let tolerated = exposed && !inner.missed_check;
-        inner.missed_check = tolerated;
-        tolerated
-    }
-
-    fn settle(&self, exposure: Exposure, checklist: Option<Checklist>) {
-        {
-            let mut inner = self.lock();
-            if !inner.settings.enabled || inner.settings.method() != Method::Tailscale {
-                return;
-            }
-            if !matches!(exposure, Exposure::Exposed { .. }) {
-                inner.phones.clear_code();
-            }
-            // A pass that reached an answer ends any run of missed checks.
-            inner.missed_check = false;
-            inner.exposure = exposure;
-            inner.checklist = checklist;
-        }
-        self.publish();
-        self.wake.notify_one();
-    }
-
-    fn set_record(&self, record: Option<ServeRecord>) {
-        let mut inner = self.lock();
-        inner.settings.serve = record;
-        self.save_settings(&inner);
-    }
-
-    /// Removes hide's recorded entry; the error names the step and why.
-    async fn remove_recorded(
-        &self,
-        program: &std::path::Path,
-        record: &ServeRecord,
-    ) -> Result<(), (&'static str, String)> {
-        let serve = match tailscale::serve_status(program).await {
-            Ok(serve) => serve,
-            Err(failure) => {
-                record_transport_failure(&failure, "check");
-                return Err(("check", failure.message()));
-            }
-        };
-        match tailscale::ownership(&serve, &record.dns_name, Some(record)) {
-            Ok(Ownership::Ours { .. }) | Ok(Ownership::Foreign { ours_too: true, .. }) => {
-                match tailscale::serve_remove(program).await {
-                    Ok(()) => {
-                        hide_core::diagnostic!(json!({
-                            "component": "mobile_transport", "kind": "serve.removed",
-                            "dns_name": record.dns_name, "port": record.port,
-                        }));
-                        self.set_record(None);
-                        Ok(())
-                    }
-                    Err(failure) => {
-                        record_transport_failure(&failure, "remove");
-                        Err(("remove", failure.message()))
-                    }
-                }
-            }
-            // Gone already, or someone else's now: nothing of hide's is left.
-            Ok(_) => {
-                self.set_record(None);
-                Ok(())
-            }
-            Err(message) => {
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.unreadable", "message": message,
-                }));
-                Err(("check", message))
-            }
-        }
-    }
-
-    /// Adds, keeps or replaces hide's entry, then confirms it with a fresh
-    /// `serve status` read before the QR may show.
-    async fn expose(
-        &self,
-        program: &std::path::Path,
-        dns_name: &str,
-        record: Option<&ServeRecord>,
-        port: u16,
-    ) -> Result<(), Exposure> {
-        let failed = |step: &'static str, failure: &CommandFailure| {
-            record_transport_failure(failure, step);
-            Exposure::Failed {
-                step,
-                message: failure.message(),
-            }
-        };
-        let funnel = |serve: &Value| {
-            let on = tailscale::funnel_on(serve, dns_name);
-            if on {
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.funnel_on", "dns_name": dns_name,
-                }));
-            }
-            on
-        };
-        let serve = tailscale::serve_status(program)
-            .await
-            .map_err(|failure| failed("check", &failure))?;
-        if funnel(&serve) {
-            return Err(Exposure::Failed {
-                step: "funnel",
-                message: tailscale::FUNNEL_MESSAGE.to_owned(),
-            });
-        }
-        let owned =
-            tailscale::ownership(&serve, dns_name, record).map_err(|message| Exposure::Failed {
-                step: "check",
-                message,
-            })?;
-        match owned {
-            Ownership::Foreign { target, ours_too } => {
-                if ours_too {
-                    match tailscale::serve_remove(program).await {
-                        Ok(()) => self.set_record(None),
-                        Err(failure) => record_transport_failure(&failure, "remove"),
-                    }
-                }
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "serve.foreign", "target": target,
-                }));
-                return Err(Exposure::Foreign { target });
-            }
-            Ownership::Ours { port: current } if current == port => {}
-            Ownership::Ours { .. } => {
-                tailscale::serve_remove(program)
-                    .await
-                    .map_err(|failure| failed("remove", &failure))?;
-                self.set_record(None);
-                self.add(program, dns_name, port)
-                    .await
-                    .map_err(|failure| failed("add", &failure))?;
-            }
-            Ownership::Free => {
-                self.add(program, dns_name, port)
-                    .await
-                    .map_err(|failure| failed("add", &failure))?;
-            }
-        }
-        let record = ServeRecord {
-            dns_name: dns_name.to_owned(),
-            port,
-            added_at: now_ms() / 1000,
-        };
-        let confirmed = tailscale::serve_status(program)
-            .await
-            .map_err(|failure| failed("check", &failure))?;
-        if funnel(&confirmed) {
-            return Err(Exposure::Failed {
-                step: "funnel",
-                message: tailscale::FUNNEL_MESSAGE.to_owned(),
-            });
-        }
-        match tailscale::ownership(&confirmed, dns_name, Some(&record)) {
-            Ok(Ownership::Ours { port: current }) if current == port => Ok(()),
-            Ok(other) => {
-                let failure = CommandFailure {
-                    command: "tailscale serve status --json".to_owned(),
-                    stderr: format!("hide's entry is not there after adding it ({other:?})"),
-                    exit_code: Some(0),
-                };
-                Err(failed("check", &failure))
-            }
-            Err(message) => Err(Exposure::Failed {
-                step: "check",
-                message,
-            }),
-        }
-    }
-
-    async fn add(
-        &self,
-        program: &std::path::Path,
-        dns_name: &str,
-        port: u16,
-    ) -> Result<(), CommandFailure> {
-        // Recorded before the command runs: a `serve --bg` that applies the
-        // entry and then times out or fails must still leave hide owning it,
-        // or the next pass would read hide's own entry as someone else's.
-        let record = ServeRecord {
-            dns_name: dns_name.to_owned(),
-            port,
-            added_at: now_ms() / 1000,
-        };
-        self.set_record(Some(record.clone()));
-        if let Err(failure) = tailscale::serve_add(program, port).await {
-            // Cleared only when a fresh read shows the entry absent; a record
-            // with no entry behind it reads as Free on the next pass.
-            let absent = tailscale::serve_status(program).await.is_ok_and(|serve| {
-                !matches!(
-                    tailscale::ownership(&serve, dns_name, Some(&record)),
-                    Ok(Ownership::Ours { port: current }) if current == port
-                )
-            });
-            if absent {
-                self.set_record(None);
-            }
-            return Err(failure);
-        }
-        hide_core::diagnostic!(json!({
-            "component": "mobile_transport", "kind": "serve.added", "dns_name": dns_name, "port": port,
-        }));
-        Ok(())
-    }
-
-    /// Removes hide's serve entry as the daemon stops (a graceful exit);
-    /// a crash leaves it to the next start's reconcile.
+    /// Ends the phones' sessions and the relay link, and removes hide's
+    /// serve entry as the daemon stops (a graceful exit); a crash leaves it to
+    /// the next start's pass.
     pub async fn shutdown(&self) {
         self.stopping.send_replace(true);
-        self.close_phones("mobile_off");
+        self.close_phones("stopping");
         let resident = self
             .resident_task
             .lock()
@@ -1404,17 +1185,7 @@ impl Mobile {
             let _ = task.await;
         }
         self.touch_live();
-        // After any reconcile in flight: an add it finishes is recorded, so
-        // the record read here is the entry actually there.
-        let _running = self.reconcile_lock.lock().await;
-        if !self.config.network {
-            return;
-        }
-        let record = self.lock().settings.serve.clone();
-        let (Some(record), Some(program)) = (record, self.config.cli.resolve()) else {
-            return;
-        };
-        let _ = self.remove_recorded(&program, &record).await;
+        self.close_door().await;
     }
 
     /// A phone on a live connection is being seen now: its last-seen time
@@ -1431,15 +1202,16 @@ impl Mobile {
         }
     }
 
-    /// Rechecks every three seconds while Settings › Devices is open, and
-    /// once a minute otherwise when Mobile is on but not exposed (Tailscale
-    /// may come up after hided) or a removal is still owed after switching off.
+    /// Sends the owed notices, and reads the direct door again once a minute
+    /// while it is wanted (Tailscale may come up after hided, or its entry be
+    /// removed by hand) or a removal of hide's entry is still owed.
     async fn observe_loop(self: Arc<Self>) {
         let mut stopping = self.stopping.subscribe();
         let mut since_background = Duration::ZERO;
         let mut since_delivery = BACKGROUND_INTERVAL;
         let mut pending_delivery: Option<tokio::task::JoinHandle<()>> = None;
         let mut pending_paired: Option<tokio::task::JoinHandle<()>> = None;
+        let mut pending_pass: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             // `wait_for` reads the flag as it is now, so a stop that came
             // before this loop first ran ends it too, and `shutdown` never
@@ -1481,68 +1253,74 @@ impl Mobile {
                     // A slow Push never delays the existing settings checks.
                     // No timer/queue joins pane input or agent refresh.
                     pending_delivery = Some(tokio::task::spawn_blocking(move || {
-                        mobile.deliver_delivery()
+                        mobile.claim_observer_warnings()
                     }));
                 }
             }
-            let (observed, owed) = {
-                let inner = self.lock();
-                let observed = inner.settings.enabled
-                    && inner.settings.method() == Method::Tailscale
-                    && !inner.observers.is_empty();
-                // While on, the minute pass also catches what changed under an
-                // exposed entry (a Funnel turned on, the entry removed by hand).
-                let owed = (inner.settings.enabled && inner.settings.method() == Method::Tailscale)
-                    || inner.settings.serve.is_some();
-                (observed, owed)
-            };
-            if observed || (owed && since_background >= BACKGROUND_INTERVAL) {
-                since_background = Duration::ZERO;
-                self.reconcile().await;
+            self.expire_pairing();
+            if pending_pass
+                .as_ref()
+                .is_some_and(tokio::task::JoinHandle::is_finished)
+                && let Some(pending) = pending_pass.take()
+            {
+                let _ = pending.await;
+            }
+            if pending_pass.is_none() {
+                let (background, owed, interval) = {
+                    let inner = self.lock();
+                    (
+                        inner.wanted(self.config.network) || inner.settings.serve.is_some(),
+                        inner.reconcile_owed.owed(),
+                        direct::door_interval(inner.door_failures),
+                    )
+                };
+                // The clock that asks Tailscale again, slower after passes
+                // that could not open the door; a change of what the roads
+                // need is read within a tick.
+                let forced = background && since_background >= interval;
+                if forced {
+                    since_background = Duration::ZERO;
+                }
+                if forced || owed {
+                    let mobile = Arc::clone(&self);
+                    // One pass at a time, off this loop: a pass that waits on
+                    // Tailscale (its own check of the door takes up to 30 s)
+                    // never holds the notices and the delivery pass behind it.
+                    // Joined below before this owner ends.
+                    pending_pass = Some(tokio::spawn(async move { mobile.pass(forced).await }));
+                }
             }
         }
-        for pending in [pending_delivery, pending_paired].into_iter().flatten() {
+        for pending in [pending_delivery, pending_paired, pending_pass]
+            .into_iter()
+            .flatten()
+        {
             // The stop flag prevents another channel call, and this owner
             // joins the one already started before releasing its resources.
             let _ = pending.await;
         }
     }
 
-    fn deliver_delivery(&self) {
+    /// Claims the observer warnings nobody read within the hour: the claim
+    /// puts each watched row in the operator's turn
+    /// (`agent_state::escalation`), and that line is its only notice.
+    fn claim_observer_warnings(&self) {
         if *self.stopping.borrow() {
             return;
         }
-        let notices = match self
+        match self
             .config
             .core
             .prepare_delivery_human()
             .and_then(|prepared| prepared.run(Duration::from_secs(5)))
         {
-            Ok(notices) => notices,
-            Err(code) => {
-                hide_core::diagnostic!(
-                    json!({"component":"delivery","kind":"human.claim_failed","code":code})
-                );
-                return;
-            }
-        };
-        for notice in notices {
-            if *self.stopping.borrow() {
-                return;
-            }
-            let Err(push) = self.push_delivery(&notice) else {
-                continue;
-            };
-            if *self.stopping.borrow() {
-                return;
-            }
-            // Its ledger claim remains consumed when the phone could not be
-            // reached. A restart never becomes an external resend. The record
-            // names the notice and the reason, never its text.
-            hide_core::diagnostic!(json!({
-                "component": "delivery", "kind": "human.channels_failed",
-                "notice": notice.kind.code(), "letter_id": notice.id, "push": push,
-            }));
+            Ok(claimed) if !claimed.is_empty() => hide_core::diagnostic!(json!({
+                "component": "delivery", "kind": "human.claimed", "watches": claimed.len(),
+            })),
+            Ok(_) => {}
+            Err(code) => hide_core::diagnostic!(
+                json!({"component":"delivery","kind":"human.claim_failed","code":code})
+            ),
         }
     }
 
@@ -1555,23 +1333,15 @@ impl Mobile {
         clear: &BTreeSet<AgentKey>,
     ) -> Result<Value, &'static str> {
         let mut payload = push::payload(notice, clear);
-        // One lock and one clone on the path every notice takes: the pair is made when the relay
-        // is turned on (`prepare_relay_keys`), and this reads what that left. A delivery that still
-        // finds none makes it rather than dropping the notice over its room, because the notice
-        // carries the closes: a start whose key write failed, or a method change racing a delivery,
-        // would otherwise lose both. That one write is the price of not losing the notice, and
-        // only a daemon that never made its pair pays it.
-        let prepared = {
-            let inner = self.lock();
-            (inner.settings.method() == Method::Relay).then(|| inner.relay_keys.clone())
+        // One lock and one clone on the path every notice takes: the pair is made when the roads
+        // come to be wanted (`prepare_relay_keys`), and this reads what that left. A delivery that
+        // still finds none makes it before the first notice needs its room.
+        let prepared = self.lock().relay_keys.clone();
+        let keys = match prepared {
+            Some(keys) => keys,
+            None => self.relay_keys().map_err(|()| "relay_key_unavailable")?,
         };
-        if let Some(prepared) = prepared {
-            let keys = match prepared {
-                Some(keys) => keys,
-                None => self.relay_keys().map_err(|()| "relay_key_unavailable")?,
-            };
-            payload["room"] = json!(keys.room());
-        }
+        payload["room"] = json!(keys.room());
         Ok(payload)
     }
 
@@ -1596,47 +1366,6 @@ impl Mobile {
             .unwrap_or_else(|| "mailto:hide@localhost".into())
     }
 
-    fn push_delivery(&self, notice: &HumanNotice) -> Result<(), &'static str> {
-        let (targets, subject) = {
-            let inner = self.lock();
-            let targets = Self::routes(&inner, None);
-            push::notice_route(
-                inner.settings.push_mode,
-                inner.settings.enabled,
-                self.config.desktop.rests_phone(),
-                targets.len(),
-            )?;
-            (targets, Self::push_subject(&inner))
-        };
-        let payload = self.push_payload(
-            &push::Notice {
-                key: AgentKey {
-                    device_id: notice.actor.device_id.clone(),
-                    pane_id: notice.actor.pane_id.clone(),
-                },
-                // A delivery notice names the agent that has not answered,
-                // and the phone words the cause from its state key. A
-                // mission notice is the mission's turn for the operator: its
-                // title, then the node that waits.
-                title: notice.recipient.clone(),
-                status_code: None,
-                detail: (notice.kind == HumanNoticeKind::MissionAttention)
-                    .then(|| notice.about.clone()),
-                subject: None,
-                state: match notice.kind {
-                    HumanNoticeKind::ObserverUnconfirmed => push::NoticeState::ObserverUnconfirmed,
-                    HumanNoticeKind::MissionAttention => push::NoticeState::NeedsYou,
-                },
-                place: match notice.kind {
-                    HumanNoticeKind::ObserverUnconfirmed => notice.about.clone(),
-                    HumanNoticeKind::MissionAttention => String::new(),
-                },
-            },
-            &BTreeSet::new(),
-        )?;
-        self.send_notice(targets, &subject, &payload)
-    }
-
     /// Tells each owed new phone (D-70): to the connected computers that may
     /// open this one, then to the phones already paired. Blocking: it sends
     /// the phones' pushes.
@@ -1658,9 +1387,6 @@ impl Mobile {
         let title = self.mac_name().unwrap_or_else(|| "Hide".to_owned());
         let (targets, subject) = {
             let inner = self.lock();
-            if !inner.settings.enabled {
-                return;
-            }
             (
                 Self::routes(&inner, Some(&phone.id)),
                 Self::push_subject(&inner),
@@ -1674,6 +1400,8 @@ impl Mobile {
                 device_id: String::new(),
                 pane_id: String::new(),
             },
+            kind: push::LineKind::Agent,
+            count: 1,
             title,
             status_code: None,
             detail: Some(phone.name.clone()),
@@ -1783,6 +1511,7 @@ impl Mobile {
             }));
         }
         if !revoked.is_empty() {
+            self.roads_changed();
             self.publish();
         }
     }
@@ -1792,88 +1521,6 @@ impl Mobile {
         let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
         let payload = event.get("payload").cloned().unwrap_or(Value::Null);
         match kind {
-            "mobile_enable" => {
-                let enabled = payload
-                    .get("enabled")
-                    .and_then(Value::as_bool)
-                    .ok_or("mobile_enable.enabled must be a boolean")?;
-                {
-                    let mut inner = self.lock();
-                    if !enabled {
-                        // No phone may pair from here on, before the serve
-                        // entry is even gone.
-                        inner.phones.clear_code();
-                    }
-                    if inner.settings.enabled != enabled {
-                        inner.settings.enabled = enabled;
-                        inner.exposure = if enabled {
-                            Exposure::Checking
-                        } else {
-                            Exposure::Off
-                        };
-                        inner.relay_state = if enabled {
-                            relay::State::Connecting
-                        } else {
-                            relay::State::Off
-                        };
-                        self.save_settings(&inner);
-                        self.relay_changed();
-                    }
-                }
-                if !enabled {
-                    self.close_phones("mobile_off");
-                }
-                // Switching the relay on means a notice can now need its room.
-                self.prepare_relay_keys();
-                hide_core::diagnostic!(json!({
-                    "component": "mobile_transport", "kind": "mobile.switched", "enabled": enabled,
-                }));
-                self.publish();
-                self.owe_pass();
-            }
-            "mobile_method" => {
-                let method = match payload.get("method").and_then(Value::as_str) {
-                    Some("relay") => Method::Relay,
-                    Some("tailscale") => Method::Tailscale,
-                    _ => return Err("mobile_method.method must be relay or tailscale".to_owned()),
-                };
-                {
-                    let mut inner = self.lock();
-                    if inner.settings.method() == method {
-                        return Ok(());
-                    }
-                    inner.settings.method = Some(method);
-                    let scope = match method {
-                        Method::Relay => Some(PhoneOrigin::Relay),
-                        Method::Tailscale => inner
-                            .settings
-                            .last_tailnet
-                            .as_ref()
-                            .map(|name| PhoneOrigin::Paired(name.clone())),
-                    };
-                    inner.phones.set_scope(scope);
-                    inner.checklist = None;
-                    inner.relay_cleanup_failure = None;
-                    inner.exposure = if inner.settings.enabled {
-                        Exposure::Checking
-                    } else {
-                        Exposure::Off
-                    };
-                    inner.relay_state = if method == Method::Relay && inner.settings.enabled {
-                        relay::State::Connecting
-                    } else {
-                        relay::State::Off
-                    };
-                    self.save_settings(&inner);
-                }
-                // The new method's first notice needs the room the relay keys name.
-                self.prepare_relay_keys();
-                self.set_origin(None);
-                self.close_phones("method_changed");
-                self.relay_changed();
-                self.publish();
-                self.owe_pass();
-            }
             "mobile_retry" => {
                 if self.lock().relay_state != relay::State::Connected {
                     self.relay_changed();
@@ -1884,40 +1531,31 @@ impl Mobile {
                     .get("observing")
                     .and_then(Value::as_bool)
                     .ok_or("mobile_observe.observing must be a boolean")?;
-                let reread = {
+                let ended = {
                     let mut inner = self.lock();
                     if observing {
                         // Opening Settings › Devices issues no code and voids
                         // none (B58); only `mobile_show_code` does.
                         inner.observers.insert(connection);
-                        inner.settings.enabled
+                        false
                     } else {
                         inner.observers.remove(&connection);
                         // The last Mobile page closing takes the QR with it.
-                        if inner.observers.is_empty() {
-                            inner.phones.clear_code();
-                        }
-                        false
+                        inner.observers.is_empty() && inner.end_pairing()
                     }
                 };
-                self.publish();
-                if reread {
-                    let mobile = Arc::clone(self);
-                    tokio::spawn(async move { mobile.reconcile().await });
+                if ended {
+                    self.roads_changed();
                 }
+                self.publish();
             }
             "mobile_show_code" => {
-                {
-                    let mut inner = self.lock();
-                    if !matches!(inner.exposure, Exposure::Exposed { .. } | Exposure::Relay) {
-                        return Err("a pairing code needs Mobile exposed".to_owned());
-                    }
-                    inner.phones.new_code(now_ms());
-                }
-                self.publish();
+                self.show_code();
             }
             "mobile_hide_code" => {
-                self.lock().phones.clear_code();
+                if self.lock().end_pairing() {
+                    self.roads_changed();
+                }
                 self.publish();
             }
             "mobile_revoke" => {
@@ -1957,16 +1595,53 @@ impl Mobile {
         Ok(())
     }
 
-    /// A renderer connection closed: it no longer watches Settings › Devices.
-    pub fn release(&self, connection: u64) {
-        let removed = {
+    /// The QR window (or `hide phone pair`) wants a code: the roads come up
+    /// for it, and a fresh code, which voids any earlier one, is made now
+    /// while the relay is connected, or as soon as it connects.
+    pub(super) fn show_code(&self) {
+        let started = {
             let mut inner = self.lock();
-            let removed = inner.observers.remove(&connection);
-            if removed && inner.observers.is_empty() {
+            let started = inner.pairing.is_none();
+            let now = now_ms();
+            inner.pairing = Some(now + phones::CODE_TTL_MS);
+            if inner.relay_state == relay::State::Connected {
+                let (_, expires) = inner.phones.new_code(now);
+                inner.pairing = Some(expires);
+            } else {
                 inner.phones.clear_code();
             }
-            removed
+            started
         };
+        if started {
+            self.roads_changed();
+        }
+        self.publish();
+    }
+
+    /// A pairing whose code ran out ends, with the roads it kept up.
+    fn expire_pairing(&self) {
+        let ended = {
+            let mut inner = self.lock();
+            let over = inner.pairing.is_some_and(|until| now_ms() >= until);
+            over && inner.end_pairing()
+        };
+        if ended {
+            self.roads_changed();
+            self.publish();
+        }
+    }
+
+    /// A renderer connection closed: it no longer watches Settings › Devices.
+    pub fn release(&self, connection: u64) {
+        let (removed, ended) = {
+            let mut inner = self.lock();
+            let removed = inner.observers.remove(&connection);
+            let ended = removed && inner.observers.is_empty() && inner.end_pairing();
+            (removed, ended)
+        };
+        if ended {
+            self.roads_changed();
+        }
         if removed {
             self.publish();
         }
@@ -2003,10 +1678,15 @@ impl Mobile {
     pub fn revoke(&self, phone_id: &str, reason: &str) {
         let removed = {
             let mut inner = self.lock();
-            inner.pending_clear.remove(phone_id);
             inner.inputs.remove(phone_id);
             inner.held.remove(phone_id);
-            inner.phones.revoke(phone_id)
+            let removed = inner.phones.revoke(phone_id);
+            if removed.is_some() {
+                inner
+                    .notices
+                    .forget_recipient(&Recipient::Phone(phone_id.to_owned()));
+            }
+            removed
         };
         if let Some(phone) = removed {
             hide_core::diagnostic!(json!({
@@ -2020,6 +1700,7 @@ impl Mobile {
             {
                 live.close.notify_one();
             }
+            self.roads_changed();
         }
         self.publish();
         self.wake.notify_one();
@@ -2037,42 +1718,35 @@ impl Mobile {
         }
     }
 
-    /// Pairs a phone with the live code (the phone's `pair` handshake). A
-    /// code exists only while Mobile is exposed.
+    /// Pairs a phone with the live code (the phone's `pair` handshake), on
+    /// whichever road it came by. A code exists only while the QR window
+    /// wants one and the relay is connected.
     pub fn pair(
         self: &Arc<Self>,
         code: &str,
         user_agent: &str,
     ) -> Result<(PhoneRecord, String), PairRefusal> {
-        let (result, route) = {
-            use hide_core::product_analytics::PhoneRoute;
+        let result = {
             let mut inner = self.lock();
-            let route = match inner.exposure {
-                Exposure::Exposed { .. } => Some(PhoneRoute::Tailnet),
-                Exposure::Relay => Some(PhoneRoute::Relay),
-                _ => None,
-            };
             let spent = inner.phones.code().map(|(code, _)| command::code_id(code));
-            let result = match route {
-                Some(_) if inner.settings.enabled => inner.phones.pair(code, user_agent, now_ms()),
-                _ => Err(PairRefusal::CodeExpired),
-            };
+            let result = inner.phones.pair(code, user_agent, now_ms());
             if let (Ok((phone, _)), Some(spent)) = (&result, spent) {
                 inner.paired_code = Some((spent, phone.name.clone()));
+                // The code is spent and the phone keeps the roads up; the
+                // next phone needs `mobile_show_code`.
+                inner.pairing = None;
             }
-            // The code is spent; the next phone needs `mobile_show_code`.
-            (result, route)
+            result
         };
         match &result {
             Ok((phone, _)) => {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_pairing", "kind": "phone.paired", "phone_id": phone.id, "name": phone.name,
                 }));
-                if let Some(route) = route {
-                    self.config.core.capture_product_event(
-                        hide_core::product_analytics::Event::PhonePaired { route },
-                    );
-                }
+                self.config
+                    .core
+                    .capture_product_event(hide_core::product_analytics::Event::PhonePaired);
+                self.roads_changed();
                 self.owe_paired_notice(phone.clone());
             }
             Err(refusal) => hide_core::diagnostic!(json!({
@@ -2084,29 +1758,21 @@ impl Mobile {
         result
     }
 
-    /// The phone a credential belongs to. `mobile_off` while the switch is
-    /// off (the phone stays paired); `revoked` for a credential no phone
-    /// holds, which is what a revoked phone's credential is.
+    /// The phone a credential belongs to; `revoked` for a credential no
+    /// current phone holds, which is what a revoked phone's credential is.
     pub fn authenticate(&self, credential: &str) -> Result<PhoneRecord, &'static str> {
         let mut inner = self.lock();
-        // A phone paired where the core ran before a move stays paired and
-        // reads the core as unreachable until it pairs here (B17).
-        let phone =
-            inner.phones.authenticate(credential).cloned().map_err(
-                |unadmitted| match unadmitted {
-                    phones::Unadmitted::Unknown => "revoked",
-                    phones::Unadmitted::Elsewhere => "mobile_off",
-                },
-            )?;
+        let phone = inner
+            .phones
+            .authenticate(credential)
+            .cloned()
+            .ok_or("revoked")?;
         // The seven-day rule holds at the door too, not only at the hourly
         // sweep, whose timer does not run while the Mac sleeps.
         if now_ms().saturating_sub(phone.last_seen_ms) >= phones::INACTIVE_REVOKE_MS {
             drop(inner);
             self.revoke(&phone.id, "inactive_7_days");
             return Err("revoked");
-        }
-        if !inner.settings.enabled {
-            return Err("mobile_off");
         }
         inner.phones.touch(&phone.id, now_ms());
         Ok(phone)
@@ -2122,14 +1788,10 @@ impl Mobile {
 
     pub fn still_admitted(&self, phone_id: &str) -> Result<(), &'static str> {
         let inner = self.lock();
-        if inner.phones.get(phone_id).is_none() {
-            Err("revoked")
-        } else if !inner.settings.enabled
-            || !inner.phones.current().any(|phone| phone.id == phone_id)
-        {
-            Err("mobile_off")
-        } else {
+        if inner.phones.current().any(|phone| phone.id == phone_id) {
             Ok(())
+        } else {
+            Err("revoked")
         }
     }
 
@@ -2137,7 +1799,7 @@ impl Mobile {
         self.lock().phones.get(id).cloned()
     }
 
-    pub fn register(&self, connection: u64, phone_id: &str) -> Arc<Notify> {
+    pub fn register(&self, connection: u64, phone_id: &str, road: Road) -> Arc<Notify> {
         let close = Arc::new(Notify::new());
         {
             let mut live = self.live();
@@ -2160,7 +1822,9 @@ impl Mobile {
                 connection,
                 LivePhone {
                     phone_id: phone_id.to_owned(),
+                    road,
                     viewing: None,
+                    thread: None,
                     close: Arc::clone(&close),
                     since: now_ms(),
                 },
@@ -2168,6 +1832,7 @@ impl Mobile {
         }
         hide_core::diagnostic!(json!({
             "component": "mobile_phone", "kind": "phone.connected", "phone_id": phone_id,
+            "road": road.as_str(),
         }));
         self.publish();
         self.wake.notify_one();
@@ -2182,7 +1847,7 @@ impl Mobile {
         let removed = self.live().remove(&connection);
         if removed
             .as_ref()
-            .is_some_and(|phone| phone.viewing.is_some())
+            .is_some_and(|phone| phone.viewing.is_some() || phone.thread.is_some())
         {
             self.announce_viewing();
         }
@@ -2304,8 +1969,17 @@ impl Mobile {
         self.announce_viewing();
     }
 
-    /// Tells the core every agent the phones have open now, when that
-    /// changed (`phone_viewing`). The list is read and sent under
+    /// The Hide Bot thread this connection has open, or none, read on every
+    /// surface for as long as it stays open, as an agent is.
+    pub fn set_viewing_thread(&self, connection: u64, thread: Option<u64>) {
+        if let Some(phone) = self.live().get_mut(&connection) {
+            phone.thread = thread;
+        }
+        self.announce_viewing();
+    }
+
+    /// Tells the core every agent and Hide Bot thread the phones have open
+    /// now, when that changed (`phone_viewing`). The list is read and sent under
     /// `viewing_announced`, so whichever change is told last tells the
     /// latest list; a list the core did not take is told again with the
     /// next change.
@@ -2314,18 +1988,25 @@ impl Mobile {
             .viewing_announced
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let viewing = self
-            .live()
-            .values()
-            .filter_map(|phone| phone.viewing.as_ref())
-            .map(|key| key.pane_id.clone())
-            .collect::<BTreeSet<_>>();
+        let viewing = {
+            let live = self.live();
+            let panes = live
+                .values()
+                .filter_map(|phone| phone.viewing.as_ref())
+                .map(|key| key.pane_id.clone())
+                .collect::<BTreeSet<_>>();
+            let threads = live
+                .values()
+                .filter_map(|phone| phone.thread)
+                .collect::<BTreeSet<_>>();
+            (panes, threads)
+        };
         if *announced == viewing {
             return;
         }
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION, "kind": "phone_viewing",
-            "payload": {"pane_ids": viewing},
+            "payload": {"pane_ids": viewing.0, "threads": viewing.1},
         });
         match self.config.core.dispatch(event.to_string().into_bytes()) {
             Ok(()) => *announced = viewing,
@@ -2337,8 +2018,13 @@ impl Mobile {
     }
 
     #[cfg(test)]
+    fn threads_announced(&self) -> BTreeSet<u64> {
+        self.viewing_announced.lock().unwrap().1.clone()
+    }
+
+    #[cfg(test)]
     fn viewing_announced(&self) -> BTreeSet<String> {
-        self.viewing_announced.lock().unwrap().clone()
+        self.viewing_announced.lock().unwrap().0.clone()
     }
 
     /// Whether any phone has this root agent's detail open (no push then).
@@ -2402,17 +2088,22 @@ impl Mobile {
         }
     }
 
-    pub fn set_subscription(&self, phone_id: &str, push: PushSubscription) -> bool {
+    pub fn set_subscription(&self, phone_id: &str, push: PushSubscription, opens: Opens) -> bool {
         if !push::subscription_valid(&push) {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.refused", "phone_id": phone_id,
             }));
             return false;
         }
-        let changed = self.lock().phones.set_way(phone_id, phones::Way::Web(push));
+        let changed = self
+            .lock()
+            .phones
+            .set_registration(phone_id, phones::Way::Web(push), opens);
         if changed {
+            self.notice_moves.send_replace(());
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "subscription.stored", "phone_id": phone_id,
+                "opens_own": opens.own, "opens_list": opens.list,
             }));
             self.publish();
         }
@@ -2422,19 +2113,41 @@ impl Mobile {
     /// Stores an iOS app phone's APNs registration, given inside its
     /// encrypted session; `false` when its shape is wrong. Neither the token
     /// nor the key reaches a log.
-    pub fn set_apns(&self, phone_id: &str, registration: ApnsRegistration) -> bool {
+    pub fn set_apns(&self, phone_id: &str, registration: ApnsRegistration, opens: Opens) -> bool {
         let valid = push::registration_valid(&registration);
-        self.set_app(phone_id, "apns", valid, phones::Way::Apns(registration))
+        self.set_app(
+            phone_id,
+            "apns",
+            valid,
+            phones::Way::Apns(registration),
+            opens,
+        )
     }
 
     /// Stores an Android app phone's FCM registration, as `set_apns` stores
     /// an iOS app's.
-    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration) -> bool {
+    pub fn set_fcm(&self, phone_id: &str, registration: FcmRegistration, opens: Opens) -> bool {
         let valid = push::fcm_registration_valid(&registration);
-        self.set_app(phone_id, "fcm", valid, phones::Way::Fcm(registration))
+        self.set_app(
+            phone_id,
+            "fcm",
+            valid,
+            phones::Way::Fcm(registration),
+            opens,
+        )
     }
 
-    fn set_app(&self, phone_id: &str, service: &str, valid: bool, way: phones::Way) -> bool {
+    /// `opens`: what the app opens of a notice beyond an agent's line, as the
+    /// registration said (PRD Hide Bot 2 B37, mission-126); stored with the
+    /// way.
+    fn set_app(
+        &self,
+        phone_id: &str,
+        service: &str,
+        valid: bool,
+        way: phones::Way,
+        opens: Opens,
+    ) -> bool {
         if !valid {
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.refused", "phone_id": phone_id,
@@ -2442,56 +2155,16 @@ impl Mobile {
             }));
             return false;
         }
-        let changed = self.lock().phones.set_way(phone_id, way);
+        let changed = self.lock().phones.set_registration(phone_id, way, opens);
         if changed {
+            self.notice_moves.send_replace(());
             hide_core::diagnostic!(json!({
                 "component": "mobile_push", "kind": "registration.stored", "phone_id": phone_id,
-                "service": service,
+                "service": service, "opens_own": opens.own, "opens_list": opens.list,
             }));
             self.publish();
         }
         true
-    }
-
-    /// Reserve a phone's closes only while preparing a transport request. Jobs
-    /// and holds own no closes. Crypto/signing runs outside the lock; failure
-    /// restores this subset alongside closes recorded by concurrent senders.
-    fn prepare_with_clear<T, E>(
-        &self,
-        phone_id: &str,
-        payload: &Value,
-        prepare: impl FnOnce(&Value) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let clear = self
-            .lock()
-            .pending_clear
-            .remove(phone_id)
-            .unwrap_or_default();
-        if clear.is_empty() {
-            return prepare(payload);
-        }
-        let mut outgoing = payload.clone();
-        let mut tags = payload
-            .get("clear")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        tags.extend(clear.iter().map(|key| json!(key.tag())));
-        outgoing["clear"] = json!(tags);
-        let prepared = prepare(&outgoing);
-        if prepared.is_err() {
-            let mut inner = self.lock();
-            // Revocation owns removal of the phone's state, even if it raced
-            // preparation. Do not resurrect it on a later failure.
-            if inner.phones.get(phone_id).is_some() {
-                inner
-                    .pending_clear
-                    .entry(phone_id.to_owned())
-                    .or_default()
-                    .extend(clear);
-            }
-        }
-        prepared
     }
 
     fn send_web(
@@ -2502,9 +2175,24 @@ impl Mobile {
         subscription: &PushSubscription,
         payload: &Value,
     ) -> push::SendOutcome {
-        match self.prepare_with_clear(phone_id, payload, |payload| {
-            push::prepare(vapid, subject, subscription, payload, now_ms() / 1000)
-        }) {
+        let payload = {
+            let inner = self.lock();
+            let mut payload = payload.clone();
+            if inner
+                .phones
+                .get(phone_id)
+                .is_some_and(|phone| phone.opens().notice_state)
+            {
+                push::with_notice_state(
+                    &mut payload,
+                    inner
+                        .notices
+                        .tags_for(&Recipient::Phone(phone_id.to_owned())),
+                );
+            }
+            payload
+        };
+        match push::prepare(vapid, subject, subscription, &payload, now_ms() / 1000) {
             Ok(request) => request.send(),
             Err(message) => push::SendOutcome::Failed(message),
         }
@@ -2518,9 +2206,17 @@ impl Mobile {
     /// dropped (`token_gone`); every other `Err` names why nothing was
     /// delivered, and none is retried (`docs/RELAY_PROTOCOL.md`, Push relay).
     pub fn push_to_app(&self, phone_id: &str, payload: &Value) -> Result<(), &'static str> {
-        let (registration, link) = {
+        let (registration, link, payload) = {
             let inner = self.lock();
             let phone = inner.phones.current().find(|phone| phone.id == phone_id);
+            // Judged with the registration it goes by: a phone that registered
+            // again from an older app since the notice was made is not sent a
+            // line that is no agent's.
+            if push::payload_is_own(payload)
+                && !phone.is_some_and(|phone| opens_payload(phone.opens(), payload))
+            {
+                return Err("not_opened");
+            }
             let registration = phone
                 .and_then(|phone| {
                     (phone.apns.clone().map(AppRegistration::Apns))
@@ -2528,7 +2224,16 @@ impl Mobile {
                 })
                 .ok_or("no_registration")?;
             let link = inner.relay_link.clone().ok_or("relay_unavailable")?;
-            (registration, link)
+            let mut payload = payload.clone();
+            if phone.is_some_and(|phone| phone.opens().notice_state) {
+                push::with_notice_state(
+                    &mut payload,
+                    inner
+                        .notices
+                        .tags_for(&Recipient::Phone(phone_id.to_owned())),
+                );
+            }
+            (registration, link, payload)
         };
         // The token the answer is about, the service for the diagnostic, and
         // Apple's environment, which says which build a refused token is for.
@@ -2536,15 +2241,14 @@ impl Mobile {
             AppRegistration::Apns(apns) => (apns.token.clone(), "apns", Some(apns.environment)),
             AppRegistration::Fcm(fcm) => (fcm.token.clone(), "fcm", None),
         };
-        let request =
-            self.prepare_with_clear(phone_id, payload, |payload| match &registration {
-                AppRegistration::Apns(apns) => {
-                    push::app_request(apns, payload).map(relay::AppRequest::Apns)
-                }
-                AppRegistration::Fcm(fcm) => {
-                    push::fcm_request(fcm, payload).map(relay::AppRequest::Fcm)
-                }
-            })?;
+        let request = match &registration {
+            AppRegistration::Apns(apns) => {
+                push::app_request(apns, &payload).map(relay::AppRequest::Apns)
+            }
+            AppRegistration::Fcm(fcm) => {
+                push::fcm_request(fcm, &payload).map(relay::AppRequest::Fcm)
+            }
+        }?;
         match link.push(request)? {
             PushOutcome::Delivered => Ok(()),
             PushOutcome::TokenGone => {
@@ -2585,6 +2289,7 @@ impl Mobile {
             Outgoing {
                 payload,
                 generation,
+                notice_key: None,
                 placed: false,
             },
         );
@@ -2623,10 +2328,13 @@ impl Mobile {
 
     /// Keeps a notice for `phone_id` until the relay link is up, replacing the one held for the same agent tag and
     /// dropping the oldest past `HELD_PER_PHONE`; a waiting notice whose root stopped waiting is not kept (`false`).
-    fn hold(&self, phone_id: &str, notice: Outgoing) -> bool {
+    fn hold(&self, phone_id: &str, mut notice: Outgoing) -> bool {
         let mut inner = self.lock();
-        if !inner.live.is_current(&notice.payload, notice.generation) {
+        if !inner.live.is_current(&notice) {
             return false;
+        }
+        if let Some(payload) = notice.payload.as_object_mut() {
+            payload.remove("clear");
         }
         let held = inner.held.entry(phone_id.to_owned()).or_default();
         hold_in(held, notice, std::time::Instant::now());
@@ -2636,9 +2344,7 @@ impl Mobile {
     /// Whether a notice is still worth sending: always for a human delivery notice, and for a waiting root's only
     /// while its serial is current. Asked right before each send, under the lock a close takes.
     fn is_current(&self, notice: &Outgoing) -> bool {
-        self.lock()
-            .live
-            .is_current(&notice.payload, notice.generation)
+        self.lock().live.is_current(notice)
     }
 
     /// Whether the phones' rest holds `notice` back now: a waiting root's notice while a computer is in use
@@ -2655,16 +2361,24 @@ impl Mobile {
         }
         let Inner { live, held, .. } = inner;
         for queue in held.values_mut() {
-            queue.retain(|held| live.is_current(&held.notice.payload, held.notice.generation));
+            queue.retain(|held| live.is_current(&held.notice));
         }
     }
 
-    /// The follower stopped tracking the phones' notices (Mobile off, no phone, or the follower ended): no waiting
-    /// notice it handed out is sent or held any longer. Human delivery notices stay.
+    /// The follower stopped (Mobile off with no computer to show a notice,
+    /// or the follower ended): the notifier starts over at its next pass,
+    /// which seeds, and no phone notice it handed out is sent or held any
+    /// longer. What was rung stays rung.
     fn withdraw_waiting(&self) {
+        self.withdraw_phones();
+        self.lock().notices.reset();
+    }
+
+    /// No phone takes notices now: none handed out is sent or held any
+    /// longer.
+    fn withdraw_phones(&self) {
         let mut inner = self.lock();
         inner.live.current.clear();
-        inner.phone_notices.reset();
         for queue in inner.held.values_mut() {
             queue.retain(|held| held.notice.generation.is_none());
         }
@@ -2887,6 +2601,10 @@ impl Mobile {
         // read from `rest`: the list is projected again only when either moves.
         let mut automations: Option<Arc<hide_core::automations::AutomationsSnapshot>> = None;
         let mut asks: (Vec<String>, Vec<String>) = Default::default();
+        // Hide Bot's two sections as last sent: the bots are projected again
+        // only when either moves.
+        let mut desk = None;
+        let mut desk_threads = None;
         // Whatever ends the follower, no waiting notice it handed out is sent or held after it.
         let _withdraw = WithdrawOnExit(Arc::clone(&self));
         loop {
@@ -2898,6 +2616,8 @@ impl Mobile {
                 rest = Value::Null;
                 automations = None;
                 asks = Default::default();
+                desk = None;
+                desk_threads = None;
                 self.withdraw_waiting();
                 self.catalog
                     .send_replace(Arc::new(start::Catalog::default()));
@@ -2934,13 +2654,21 @@ impl Mobile {
                         true
                     }
                 });
+                self.bots.send_if_modified(|current| {
+                    if **current == PhoneBots::default() {
+                        false
+                    } else {
+                        *current = Arc::new(PhoneBots::default());
+                        true
+                    }
+                });
+                self.own_asks.send_replace(Arc::default());
                 tokio::select! {
                     _ = self.wake.notified() => continue,
                     _ = self.config.desktop.judge_wanted() => continue,
                     _ = stopping.changed() => return,
                 }
             }
-            let mut changed = false;
             let core = Arc::clone(&self.config.core);
             let have_revision = cursor;
             let read = tokio::task::spawn_blocking(move || core.snapshot(have_revision)).await;
@@ -2973,6 +2701,27 @@ impl Mobile {
                     &asks.0,
                     &asks.1,
                 ));
+            }
+            if section_moved || matches!(rest_moved, Ok(true)) {
+                let own =
+                    hide_core::agent_state::push::OwnAsks::read(&rest, automations.as_deref());
+                self.own_asks.send_if_modified(|current| {
+                    let moved = **current != own;
+                    if moved {
+                        *current = Arc::new(own);
+                    }
+                    moved
+                });
+            }
+            let desk_moved = payload.desk.is_some() || payload.desk_threads.is_some();
+            if let Some(section) = &payload.desk {
+                desk = Some(Arc::clone(section));
+            }
+            if let Some(section) = &payload.desk_threads {
+                desk_threads = Some(Arc::clone(section));
+            }
+            if desk_moved {
+                self.publish_bots(PhoneBots::project(desk.as_deref(), desk_threads.as_deref()));
             }
             match rest_moved {
                 Err(error) => {
@@ -3053,7 +2802,7 @@ impl Mobile {
                         *current = Arc::new(prs);
                         true
                     });
-                    changed = self.projection.send_if_modified(|current| {
+                    self.projection.send_if_modified(|current| {
                         if **current == next {
                             false
                         } else {
@@ -3065,26 +2814,7 @@ impl Mobile {
                 Ok(false) => {}
             }
             let current = Arc::clone(&self.projection.borrow());
-            let phone_on = self.keep_alive();
-            if !phone_on {
-                self.withdraw_waiting();
-            }
-            let judged = {
-                let mut inner = self.lock();
-                let phone_mode = phone_on.then_some(inner.settings.push_mode);
-                judge_pass(
-                    &mut inner.phone_notices,
-                    phone_mode,
-                    &self.config.desktop,
-                    &current,
-                    changed,
-                    cursor != 0,
-                    std::time::Instant::now(),
-                )
-            };
-            if let Some(judged) = judged {
-                self.deliver(judged.notices, &judged.placed, judged.seen, &current);
-            }
+            self.notice_pass(&current, cursor != 0);
             // A phone notice waiting out its moment, or a notice another
             // computer was handed and has not answered, wakes the follower
             // when it is due. A change already there goes first, so the
@@ -3093,7 +2823,7 @@ impl Mobile {
             // the judging pass on the projection this follower already holds.
             loop {
                 let settle = [
-                    self.lock().phone_notices.next_due(),
+                    self.lock().notices.next_due(),
                     self.config.desktop.next_due(),
                 ]
                 .into_iter()
@@ -3118,95 +2848,129 @@ impl Mobile {
                             break;
                         }
                         let current = Arc::clone(&self.projection.borrow());
-                        let phone_on = self.keep_alive();
-                        let judged = {
-                            let mut inner = self.lock();
-                            let phone_mode = phone_on.then_some(inner.settings.push_mode);
-                            judge_pass(
-                                &mut inner.phone_notices,
-                                phone_mode,
-                                &self.config.desktop,
-                                &current,
-                                false,
-                                false,
-                                std::time::Instant::now(),
-                            )
-                        };
-                        if let Some(judged) = judged {
-                            self.deliver(judged.notices, &judged.placed, judged.seen, &current);
-                        }
+                        self.notice_pass(&current, false);
                     }
                 }
             }
         }
     }
 
-    /// Sends each notice to every subscribed phone the mode allows, on a
-    /// blocking thread: a push service's latency never holds the follower.
-    /// `placed` are the roots among them the place rule gave the phones
-    /// ([`Judged::placed`]). `seen` are the roots whose notices close: they
-    /// ride as tags to close on each phone's next push, and none of their
-    /// notices is sent or held from now on (`LiveNotices`).
-    fn deliver(
-        self: &Arc<Self>,
-        notices: Vec<push::Notice>,
-        placed: &BTreeSet<AgentKey>,
-        seen: BTreeSet<AgentKey>,
-        projection: &Projection,
-    ) {
+    /// One pass of the one notifier over 내 차례 as this follower holds it:
+    /// the agents' projection and this machine's own lines. What rings goes
+    /// to its place, what is withdrawn is closed wherever it went, and the
+    /// rung ledger's write runs off every lock. `read`: a list was read from
+    /// the core, so a notifier that has not seeded seeds from it.
+    fn notice_pass(self: &Arc<Self>, current: &Projection, read: bool) {
+        let list = hide_core::agent_state::push::TurnList::of(
+            current,
+            &self.bots(),
+            &self.own_asks.borrow(),
+        );
+        let phone_on = self.keep_alive();
+        if !phone_on {
+            self.withdraw_phones();
+        }
+        let judged = {
+            let mut inner = self.lock();
+            let phone_mode = phone_on.then_some(inner.settings.push_mode);
+            notice_pass(
+                &mut inner.notices,
+                phone_mode,
+                &self.config.desktop,
+                &list,
+                read,
+                std::time::Instant::now(),
+                now_ms(),
+            )
+        };
+        if let Some(judged) = judged {
+            self.deliver(judged, current);
+            self.notice_moves.send_replace(());
+        }
+        if let Some(save) = self.lock().notices.save() {
+            tokio::task::spawn_blocking(move || save.run());
+        }
+    }
+
+    /// Prepares one job for each routed phone. Record the intended
+    /// recipients before a job can go out, and recheck before sending.
+    fn deliver(self: &Arc<Self>, judged: Judged, projection: &Projection) {
+        let Judged {
+            rings,
+            seen,
+            lines,
+            legacy,
+        } = judged;
         let (targets, subject) = {
             let mut inner = self.lock();
-            let ids: Vec<String> = inner
+            Self::close_waiting(&mut inner, &seen);
+            let targets: Vec<_> = inner
                 .phones
                 .current()
-                .map(|phone| phone.id.clone())
+                .filter_map(|phone| {
+                    Route::of(phone).map(|route| (phone.id.clone(), route, phone.opens()))
+                })
                 .collect();
-            if !seen.is_empty() {
-                for id in &ids {
-                    inner
-                        .pending_clear
-                        .entry(id.clone())
-                        .or_default()
-                        .extend(seen.iter().cloned());
-                }
-                Self::close_waiting(&mut inner, &seen);
-            }
-            let targets: Vec<(String, Route)> = inner
-                .phones
-                .current()
-                .filter_map(|phone| Route::of(phone).map(|route| (phone.id.clone(), route)))
-                .collect();
-            let subject = inner
-                .settings
-                .serve
-                .as_ref()
-                .map(|serve| format!("https://{}", serve.dns_name))
-                .unwrap_or_else(|| "mailto:hide@localhost".to_owned());
-            (targets, subject)
+            (targets, Self::push_subject(&inner))
         };
         let mut jobs = Vec::new();
-        for notice in notices {
-            if self.viewed(&notice.key, projection) {
+        for ring in rings {
+            if ring.notice.kind == push::LineKind::Agent
+                && self.viewed(&ring.notice.key, projection)
+            {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_push", "kind": "push.skipped", "reason": "viewing",
                 }));
                 continue;
             }
-            let generation = self.lock().live.stamp(notice.key.tag());
-            for (phone_id, route) in &targets {
-                // A withdrawable job or held notice must never own a close.
-                match self.push_payload(&notice, &BTreeSet::new()) {
+            let generation = self.lock().live.stamp(ring.notice.key.tag());
+            for (phone_id, route, opens) in &targets {
+                let notice = if ring.notice.kind == push::LineKind::List && !opens.list {
+                    &ring.lead
+                } else {
+                    &ring.notice
+                };
+                if push::is_own(&notice.key) && !opens.own {
+                    continue;
+                }
+                match self.push_payload(notice, &BTreeSet::new()) {
                     Ok(mut payload) => {
                         if let Some(agent) = projection.find(&notice.key) {
                             push::with_ask(&mut payload, agent);
                         }
+                        push::with_lines(&mut payload, lines);
+                        let to = Recipient::Phone(phone_id.clone());
+                        let mut inner = self.lock();
+                        if !inner
+                            .phones
+                            .get(phone_id)
+                            .is_some_and(|phone| phone.opens() == *opens)
+                        {
+                            continue;
+                        }
+                        if !inner
+                            .notices
+                            .can_deliver(&ring.notice.key, &to, phones::MAX_PHONES)
+                        {
+                            hide_core::diagnostic!(json!({
+                                "component": "mobile_push", "kind": "push.failed", "reason": "notice_recipients_full",
+                            }));
+                            continue;
+                        }
+                        inner.notices.delivered(
+                            &ring.notice.key,
+                            to,
+                            notice.key.tag(),
+                            opens.notice_state,
+                        );
                         jobs.push(Job {
                             phone_id: phone_id.clone(),
                             route: route.clone(),
                             notice: Outgoing {
                                 payload,
                                 generation: Some(generation),
-                                placed: placed.contains(&notice.key),
+                                notice_key: Some(ring.notice.key.clone()),
+                                placed: ring.placed,
                             },
                         });
                     }
@@ -3222,18 +2986,28 @@ impl Mobile {
             return;
         }
         let mobile = Arc::clone(self);
-        tokio::task::spawn_blocking(move || mobile.send_jobs(jobs, &subject));
+        tokio::task::spawn_blocking(move || mobile.send_jobs_with_legacy(jobs, &subject, legacy));
     }
 
     /// Sends the jobs of one burst in order, on a blocking thread. Each is
     /// checked right before it goes: one whose root stopped waiting since
     /// `deliver` made it is withdrawn, not sent or held.
+    #[cfg(test)]
     fn send_jobs(&self, jobs: Vec<Job>, subject: &str) -> Vec<Handoff> {
+        self.send_jobs_with_legacy(jobs, subject, BTreeMap::new())
+    }
+
+    fn send_jobs_with_legacy(
+        &self,
+        jobs: Vec<Job>,
+        subject: &str,
+        mut legacy: BTreeMap<Recipient, BTreeSet<String>>,
+    ) -> Vec<Handoff> {
         let mut outcomes = Vec::new();
         for Job {
             phone_id,
             route,
-            notice,
+            mut notice,
         } in jobs
         {
             if !self.is_current(&notice) {
@@ -3246,6 +3020,22 @@ impl Mobile {
             if self.rested(&notice) {
                 continue;
             }
+            let to = Recipient::Phone(phone_id.clone());
+            if let Some(tags) = legacy.remove(&to) {
+                let inner = self.lock();
+                if inner
+                    .phones
+                    .get(&phone_id)
+                    .is_some_and(|phone| !phone.opens().notice_state)
+                {
+                    let cleared: Vec<_> = tags
+                        .into_iter()
+                        .filter(|tag| !inner.notices.legacy_stands(&to, tag))
+                        .take(hide_peer::protocol::core::MAX_CLEAR_TAGS)
+                        .collect();
+                    notice.payload["clear"] = json!(cleared);
+                }
+            }
             outcomes.push(Handoff::Tried);
             let subscription = match route {
                 Route::Web(subscription) => subscription,
@@ -3255,6 +3045,22 @@ impl Mobile {
                 }
             };
             let payload = notice.payload;
+            // As `push_to_app` judges it, by the registration it goes by: the
+            // subscription this job carries must still be the phone's, and
+            // that registration must say its app opens the notice.
+            if push::payload_is_own(&payload)
+                && !self.lock().phones.current().any(|phone| {
+                    phone.id == phone_id
+                        && opens_payload(phone.opens(), &payload)
+                        && phone.push.as_ref() == Some(&subscription)
+                })
+            {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_push", "kind": "push.failed", "phone_id": phone_id,
+                    "reason": "not_opened",
+                }));
+                continue;
+            }
             let Some(vapid) = self.vapid.as_ref() else {
                 hide_core::diagnostic!(json!({
                     "component": "mobile_push", "kind": "push.failed", "phone_id": phone_id,
@@ -3298,60 +3104,150 @@ impl Mobile {
     }
 }
 
-/// One follower pass's judgement of the projection `current` for each side
-/// that wants it: the phones' push transitions while Mobile keeps the
-/// follower (`phone_on`), the computers' while one could show a notice (B38,
-/// `DesktopNotices::judging`). A projection that `changed` is observed by
-/// each side on; once `read`, a side that is on but unseeded is seeded from
-/// what this follower last read, so a wait that began while that side was off
-/// is never announced late (B33). The phones' notices due `at`, the ones no
-/// computer took, and the agents whose notices to close are returned; a
-/// computer's go out as a frame here or on its stream.
-fn judge_pass(
-    phone: &mut push::PhoneNotices,
+/// One pass of the one notifier (`crate::notifier`) over `list`, and each
+/// ring taken to its place (D-60): this machine's windows, another computer
+/// in use, or the phones, which `phone_mode` says are on and how they rest.
+/// A notice another computer was handed and did not take goes to its next
+/// place first (B71). The phones are sent a ring that is theirs by the
+/// place rule, and every ring while they never rest (`PushMode::Always`).
+/// What is withdrawn closes wherever it went. `read`: a list was read from
+/// the core, so a notifier that has not seeded seeds from it (B33). Returns
+/// what the phones are sent and close.
+fn notice_pass(
+    notifier: &mut crate::notifier::Notifier,
     phone_mode: Option<PushMode>,
     desktop: &crate::desktop_notices::DesktopNotices,
-    current: &Projection,
-    changed: bool,
+    list: &hide_core::agent_state::push::TurnList,
     read: bool,
     at: std::time::Instant,
+    unix_ms: u64,
 ) -> Option<Judged> {
-    let phone_on = phone_mode.is_some();
-    let (mut notices, mut seen, mut placed) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
-    // What another computer was handed and did not take by now goes to its
-    // next place first (B71), so the phones' rest is read as it stands then.
-    let mut fallen = desktop.expire(at);
-    let resting = || phone_mode.is_some_and(|mode| !push::mode_allows(mode, desktop.rests_phone()));
-    if changed && phone_on {
-        (notices, seen) = phone.observe_with_rest(current, at, resting());
-    }
-    if changed && desktop.judging() {
-        fallen.extend(desktop.observe(current, at));
-    }
-    if !phone_on {
-        phone.reset();
-    } else if read && !phone.seeded() {
-        phone.seed(current, at);
-    }
-    if read && desktop.seed_pending() {
-        desktop.observe(current, at);
-    }
-    if phone_on {
-        notices.extend(phone.due(current, at));
-        if resting() {
-            notices.clear();
+    use crate::desktop_notices::{DesktopNotices, MAX_COMPUTERS, Placed};
+    use crate::notifier::record_withdrawn;
+    let mut judged = Judged {
+        lines: list.len(),
+        ..Judged::default()
+    };
+    let peer_notices = desktop.peer_notices();
+    // Withdraw before expiring handoffs, so an answered row never falls
+    // through to the next place in the same pass (B71).
+    let pass = (notifier.seeded() || read).then(|| notifier.observe(list, at, unix_ms));
+    let mut computers = Vec::new();
+    for withdrawn in pass.iter().flat_map(|pass| &pass.withdrawn) {
+        record_withdrawn(withdrawn);
+        for (to, tag) in &withdrawn.legacy {
+            judged
+                .legacy
+                .entry(to.clone())
+                .or_default()
+                .insert(tag.clone());
         }
-        // The phones are the place of a notice no computer took, or could
-        // be handed: it goes though a computer is in use.
-        let theirs = phone.fall(&fallen, current);
-        placed.extend(theirs.iter().map(|notice| notice.key.clone()));
-        notices.extend(theirs);
+        if withdrawn.went.computer {
+            computers.push(withdrawn.key.clone());
+        }
+        if withdrawn.went.phone {
+            judged.seen.insert(withdrawn.key.clone());
+        }
     }
-    (!notices.is_empty() || !seen.is_empty()).then_some(Judged {
-        notices,
-        placed,
-        seen,
-    })
+    desktop.withdraw_notices(&computers);
+    let always = phone_mode == Some(PushMode::Always);
+    // What another computer was handed and did not take by now goes to its
+    // next place (B71), if its line still stands. A phone that is sent
+    // every ring already has it.
+    let expired = desktop.expire_routed(
+        at,
+        |key| notifier.stands(key),
+        |tag, peer| notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS),
+    );
+    let replaced = !expired.is_empty();
+    for (ring, placed) in expired {
+        let phone =
+            phone_mode.is_some() && !always && matches!(placed, Placed::Phone | Placed::Fell);
+        record_ring(notifier, &mut judged, ring, &placed, phone, true);
+    }
+    let moved = pass
+        .as_ref()
+        .is_some_and(|pass| !pass.withdrawn.is_empty() || !pass.rings.is_empty());
+    for ring in pass.into_iter().flat_map(|pass| pass.rings) {
+        let placed = desktop.route(&ring, at, |tag, peer| {
+            notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
+        });
+        let phone =
+            phone_mode.is_some() && (matches!(placed, Placed::Phone | Placed::Fell) || always);
+        record_ring(
+            notifier,
+            &mut judged,
+            ring,
+            &placed,
+            phone,
+            placed == Placed::Fell,
+        );
+    }
+    if moved || replaced {
+        DesktopNotices::publish_peers(&peer_notices, &notifier.standing_tags());
+    }
+    judged.legacy.retain(|to, tags| {
+        let Recipient::Peer(peer) = to else {
+            return true;
+        };
+        let gone = tags
+            .iter()
+            .filter(|tag| !notifier.legacy_stands(to, tag))
+            .cloned()
+            .collect();
+        desktop.clear_legacy(peer, gone);
+        false
+    });
+    (!judged.rings.is_empty() || !judged.seen.is_empty()).then_some(judged)
+}
+
+/// Records where one ring went, each place on its own record (rule 5), and
+/// the recipients of the standing notice, and hands the phones theirs; `placed` on a phone ring sends it though the
+/// phones rest.
+fn record_ring(
+    notifier: &mut crate::notifier::Notifier,
+    judged: &mut Judged,
+    ring: crate::notifier::Ring,
+    placed: &crate::desktop_notices::Placed,
+    phone: bool,
+    sent_anyway: bool,
+) {
+    use crate::desktop_notices::Placed;
+    use crate::notifier::{Went, record_sent};
+    let computer = match placed {
+        Placed::Here => {
+            record_sent("desktop", &ring);
+            true
+        }
+        Placed::Computer {
+            key,
+            tag,
+            reads_state,
+        } => {
+            notifier.delivered(
+                &ring.notice.key,
+                Recipient::Peer(key.clone()),
+                tag.clone(),
+                *reads_state,
+            );
+            record_sent("computer", &ring);
+            true
+        }
+        Placed::Phone | Placed::Fell | Placed::Nowhere => false,
+    };
+    if phone {
+        record_sent("phone", &ring);
+    } else if !computer {
+        record_sent("none", &ring);
+    }
+    notifier.went(&ring.notice.key, Went { computer, phone });
+    if phone {
+        judged.rings.push(PhoneRing {
+            notice: ring.notice,
+            lead: ring.lead,
+            placed: sent_anyway,
+        });
+    }
 }
 
 /// A Mobile over a bare core in `directory`, for tests that drive it directly.
@@ -3398,11 +3294,10 @@ pub(super) fn test_mobile_from(
         state_dir: directory.join("state"),
         home: directory.to_path_buf(),
         port: 0,
-        relay_url: crate::env::RELAY_URL.to_owned(),
-        cli: tailscale::CliSource {
-            pinned: None,
-            search_path: None,
-        },
+        // A discard port that refuses: no test dials the production relay.
+        relay_url: "ws://127.0.0.1:9/ws".to_owned(),
+        direct_check_loopback: false,
+        cli: tailscale::CliSource::Off,
         host_name: None,
         core: Arc::clone(&core),
         input_gate: Arc::clone(gate),
@@ -3427,6 +3322,7 @@ pub(super) fn test_mobile_from(
 mod tests {
     use super::*;
     use crate::desktop_notices::DesktopNotices;
+    use crate::notifier::ringing;
     use hide_core::agent_state::phone::project;
 
     /// The automations and missions the core counts as the operator's turn
@@ -3499,11 +3395,12 @@ mod tests {
                 model: None,
                 effort: None,
             },
-            folder: Folder {
+            folder: Some(Folder {
                 path: "/srv/notes".into(),
                 default: true,
                 worktree: false,
-            },
+            }),
+            bot: None,
             paused: None,
             running: false,
             done: id == "once",
@@ -3616,82 +3513,358 @@ mod tests {
         )
     }
 
-    /// What one pass hands each side, the phones' after their notices'
-    /// moment is up: the phones' notice count, and whether a desktop frame
-    /// went out.
+    fn turn_list(current: &Projection) -> hide_core::agent_state::push::TurnList {
+        hide_core::agent_state::push::TurnList::of(
+            current,
+            &Default::default(),
+            &Default::default(),
+        )
+    }
+
+    /// A notifier with nothing rung and nothing saved.
+    fn notifier() -> crate::notifier::Notifier {
+        crate::notifier::Notifier::new(crate::notifier::Rung::in_memory())
+    }
+
+    /// What one pass of the notifier hands each side once its batch's
+    /// moment is up: the phones' rings, and whether a desktop frame went out.
     fn pass(
-        phone: &mut push::PhoneNotices,
-        phone_on: bool,
+        notices: &mut crate::notifier::Notifier,
+        phone_mode: Option<PushMode>,
         desktop: &DesktopNotices,
         current: &Projection,
     ) -> (usize, bool) {
         let mut frames = desktop.subscribe();
         let at = std::time::Instant::now();
-        let phones = [(true, at), (false, at + push::SETTLE)]
+        let list = turn_list(current);
+        let phones = [at, at + crate::notifier::SETTLE]
             .into_iter()
-            .filter_map(|(changed, at)| {
-                judge_pass(
-                    phone,
-                    phone_on.then_some(PushMode::AppClosed),
-                    desktop,
-                    current,
-                    changed,
-                    true,
-                    at,
-                )
-            })
-            .map(|judged| judged.notices.len())
+            .filter_map(|at| notice_pass(notices, phone_mode, desktop, &list, true, at, now_ms()))
+            .map(|judged| judged.rings.len())
             .sum();
         (phones, frames.try_recv().is_ok())
     }
 
+    /// A computer of this build that takes every notice it is handed.
+    struct Taking;
+    impl crate::desktop_notices::Computers for Taking {
+        fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
+            true
+        }
+
+        fn reads_lines(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    fn in_use() -> hide_core::notice_place::Seat {
+        hide_core::notice_place::Seat {
+            input: Some(std::time::Duration::ZERO),
+            shows: true,
+            phone: None,
+        }
+    }
+
     /// PRD device-connect-iroh B71: while another computer is the place the
-    /// phones rest, and a wait that computer did not take in time is the
+    /// phones rest, and a line that computer did not take in time is the
     /// phones' at once, on the timer alone.
     #[test]
-    fn a_wait_the_other_computer_did_not_take_reaches_the_phones() {
-        struct Taking;
-        impl crate::desktop_notices::Computers for Taking {
-            fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
-                true
-            }
-        }
-        let mut phone = push::PhoneNotices::default();
+    fn a_line_the_other_computer_did_not_take_reaches_the_phones() {
+        let mut notices = notifier();
         let desktop = DesktopNotices::new();
         desktop.set_computers(Arc::new(Taking));
-        desktop.peer_seat(
-            "macbook",
-            hide_core::notice_place::Seat {
-                input: Some(std::time::Duration::ZERO),
-                shows: true,
-                phone: None,
-            },
-        );
+        desktop.peer_seat("macbook", in_use());
         let at = std::time::Instant::now();
-        let mut judge = |current: &Projection, changed, at| {
-            judge_pass(
-                &mut phone,
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
                 Some(PushMode::AppClosed),
                 &desktop,
-                current,
-                changed,
+                &turn_list(current),
                 true,
                 at,
+                now_ms(),
             )
-            .map(|judged| judged.notices.len())
+            .map(|judged| judged.rings.len())
         };
-        assert_eq!(judge(&projected("working", "none"), true, at), None);
+        assert_eq!(judge(&projected("working", "none"), at), None);
         let waiting = projected("needs_you", "approval");
-        assert_eq!(judge(&waiting, true, at), None);
-        assert_eq!(
-            judge(&waiting, false, at + push::SETTLE),
-            None,
+        assert_eq!(judge(&waiting, at), None, "the batch waits its moment");
+        let rang = at + crate::notifier::SETTLE;
+        assert_eq!(judge(&waiting, rang), None, "the computer has the notice");
+        let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+        assert_eq!(desktop.next_due(), Some(late));
+        assert_eq!(judge(&waiting, late), Some(1));
+        assert_eq!(judge(&waiting, late), None, "sent once");
+    }
+
+    /// A line answered in the same pass as the other computer's timeout is
+    /// withdrawn there and handed to no one: not this machine, not the
+    /// phones (structure review of 2026-12-04).
+    #[test]
+    fn a_line_answered_as_the_other_computer_times_out_goes_nowhere() {
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        desktop.set_computers(Arc::new(Taking));
+        desktop.peer_seat("macbook", in_use());
+        let at = std::time::Instant::now();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                Some(PushMode::AppClosed),
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        let working = projected("working", "none");
+        assert!(judge(&working, at).is_none());
+        let waiting = projected("needs_you", "approval");
+        assert!(judge(&waiting, at).is_none());
+        let rang = at + crate::notifier::SETTLE;
+        assert!(
+            judge(&waiting, rang).is_none(),
             "the computer has the notice"
         );
-        let late = at + hide_core::notice_place::TAKEN_WITHIN;
-        assert_eq!(desktop.next_due(), Some(late));
-        assert_eq!(judge(&waiting, false, late), Some(1));
-        assert_eq!(judge(&waiting, false, late), None, "sent once");
+        let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+        let judged = judge(&working, late);
+        assert!(
+            judged.as_ref().is_none_or(|judged| judged.rings.is_empty()),
+            "an answered line is sent nowhere: {:?}",
+            judged.map(|judged| judged.rings.len())
+        );
+        assert_eq!(desktop.next_due(), None, "and is no longer waited on");
+    }
+
+    /// Rule 5 on every hand-over: a batch another computer did not take is
+    /// recorded at each place it goes next, the next computer, this machine
+    /// or the phones, with its true size and its age as of then.
+    #[test]
+    fn a_notice_not_taken_is_recorded_wherever_it_goes_next() {
+        use crate::notifier::SENT;
+        let sends = |run: &mut dyn FnMut()| {
+            SENT.with(|sent| sent.borrow_mut().clear());
+            run();
+            SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
+                .into_iter()
+                .map(|record| {
+                    (
+                        record["channel"].as_str().unwrap().to_owned(),
+                        record["batch"].as_u64().unwrap(),
+                        record["age_ms"].as_u64(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // Next goes: another computer, this machine, the phones.
+        for next in ["computer", "desktop", "phone"] {
+            let mut notices = notifier();
+            let desktop = DesktopNotices::new();
+            desktop.set_computers(Arc::new(Taking));
+            desktop.peer_seat("macbook", in_use());
+            if next == "computer" {
+                desktop.peer_seat(
+                    "windows",
+                    hide_core::notice_place::Seat {
+                        input: Some(std::time::Duration::from_secs(30)),
+                        ..in_use()
+                    },
+                );
+            }
+            let at = std::time::Instant::now();
+            let unix_ms = now_ms();
+            let mut judge = |current: &Projection, at, unix_ms| {
+                notice_pass(
+                    &mut notices,
+                    Some(PushMode::AppClosed),
+                    &desktop,
+                    &turn_list(current),
+                    true,
+                    at,
+                    unix_ms,
+                )
+            };
+            judge(&roots(2, 0), at, unix_ms);
+            judge(&roots(2, 2), at, unix_ms);
+            let rang = at + crate::notifier::SETTLE;
+            let first = sends(&mut || {
+                judge(&roots(2, 2), rang, unix_ms + 3_000);
+            });
+            assert_eq!(first.len(), 1, "{next}: {first:?}");
+            assert_eq!((first[0].0.as_str(), first[0].1), ("computer", 2));
+            let age = first[0].2.expect("the lines' age");
+            if next == "desktop" {
+                desktop.set(7, true);
+                desktop.activity(7, true);
+            }
+            let late = rang + hide_core::notice_place::TAKEN_WITHIN;
+            let retried = sends(&mut || {
+                judge(&roots(2, 2), late, unix_ms + 8_000);
+            });
+            assert_eq!(
+                retried,
+                [(
+                    next.to_owned(),
+                    2,
+                    Some(age + hide_core::notice_place::TAKEN_WITHIN.as_millis() as u64)
+                )],
+                "{next}"
+            );
+        }
+    }
+
+    /// Another computer that records what it is told, of a build that reads
+    /// no batch when `older`, and can be reached while `reachable`.
+    #[derive(Default)]
+    struct Recording {
+        told: std::sync::Mutex<Vec<(String, hide_peer::protocol::core::CoreMessage)>>,
+        unreachable: std::sync::atomic::AtomicBool,
+        older: bool,
+    }
+    impl crate::desktop_notices::Computers for Recording {
+        fn tell(&self, key: &str, message: hide_peer::protocol::core::CoreMessage) -> bool {
+            if self.unreachable.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
+            self.told.lock().unwrap().push((key.to_owned(), message));
+            true
+        }
+
+        fn reads_lines(&self, _: &str) -> bool {
+            !self.older
+        }
+    }
+    impl Recording {
+        /// The tags each computer was told to close since the last look.
+        fn clears(&self) -> Vec<(String, Vec<String>)> {
+            std::mem::take(&mut *self.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(key, message)| match message {
+                    hide_peer::protocol::core::CoreMessage::NoticeClear { tags } => {
+                        Some((key, tags))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// The ids and tags of the notices handed since the last look.
+        fn notices(&self) -> Vec<(u64, String)> {
+            std::mem::take(&mut *self.told.lock().unwrap())
+                .into_iter()
+                .filter_map(|(_, message)| match message {
+                    hide_peer::protocol::core::CoreMessage::Notice { id, notice, .. } => {
+                        Some((id, notice.tag()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// Root agents `(pane, asks since)`: a row with `Some` waits on the
+    /// operator on an ask of that moment, one with `None` is answered.
+    fn rows(of: &[(&str, Option<u64>)]) -> Projection {
+        let agents: Vec<Value> = of
+            .iter()
+            .map(|(pane, since)| {
+                json!({
+                    "pane_id": pane, "group": if since.is_some() { "needs_you" } else { "working" },
+                    "mark": "going", "identity_label": format!("Task {pane}"), "agent_kind": "claude",
+                    "changed_at_unix_ms": since.unwrap_or(1), "status_code": "idle",
+                    "demand": if since.is_some() { "approval" } else { "none" },
+                })
+            })
+            .collect();
+        let panes: Vec<Value> = of.iter().map(|(pane, _)| json!({"id": pane})).collect();
+        project(
+            &json!({"navigator": {"agents": agents,
+                "workspaces": [{"label": "my-app", "is_git": true, "checkouts": [
+                    {"label": "main", "branch": "main", "tabs": [{"panes": panes}]}]}],
+                "devices": [{"id": "node", "label": null}]}}),
+            "node",
+        )
+    }
+
+    /// An older computer uses the same display tag for a batch led by A
+    /// and for A alone. Its one clear waits until no standing notice on
+    /// that computer uses the tag.
+    #[test]
+    fn a_legacy_peer_receives_one_clear_after_the_last_notice_under_its_tag_ends() {
+        let mut notices = notifier();
+        let desktop = DesktopNotices::new();
+        let computer = Arc::new(Recording {
+            older: true,
+            ..Recording::default()
+        });
+        desktop.set_computers(Arc::clone(&computer) as Arc<dyn crate::desktop_notices::Computers>);
+        desktop.peer_seat("macbook", in_use());
+        let at = std::time::Instant::now();
+        let mut judge = |current: &Projection, at| {
+            notice_pass(
+                &mut notices,
+                None,
+                &desktop,
+                &turn_list(current),
+                true,
+                at,
+                now_ms(),
+            )
+        };
+        judge(&rows(&[]), at);
+        judge(&rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]), at);
+        judge(
+            &rows(&[("w1:p1", Some(5)), ("w1:p2", Some(5))]),
+            at + crate::notifier::SETTLE,
+        );
+        let sent = computer.notices();
+        assert_eq!(
+            sent.iter().map(|(_, tag)| tag.as_str()).collect::<Vec<_>>(),
+            ["node|w1:p1"],
+            "the batch as its first line"
+        );
+        desktop.answered("macbook", sent[0].0, true);
+        desktop.peer_seat("macbook", in_use());
+
+        let later = at + crate::notifier::SETTLE * 2;
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]), later);
+        judge(
+            &rows(&[("w1:p1", Some(8)), ("w1:p2", Some(5))]),
+            later + crate::notifier::SETTLE,
+        );
+        let sent = computer.notices();
+        assert_eq!(
+            sent.iter().map(|(_, tag)| tag.as_str()).collect::<Vec<_>>(),
+            ["node|w1:p1"],
+            "A alone"
+        );
+        desktop.answered("macbook", sent[0].0, true);
+        assert_eq!(computer.clears(), []);
+
+        let end = later + crate::notifier::SETTLE * 2;
+        judge(&rows(&[("w1:p1", Some(8)), ("w1:p2", None)]), end);
+        assert_eq!(
+            computer.clears(),
+            [],
+            "B's answer ends the batch, not A's newer notice"
+        );
+        judge(
+            &rows(&[("w1:p1", None), ("w1:p2", None)]),
+            end + crate::notifier::SETTLE,
+        );
+        assert_eq!(
+            computer.clears(),
+            [("macbook".to_owned(), vec!["node|w1:p1".to_owned()])]
+        );
+
+        judge(
+            &rows(&[("w1:p1", None), ("w1:p2", None)]),
+            end + crate::notifier::SETTLE * 2,
+        );
+        assert_eq!(computer.clears(), []);
+        assert_eq!(computer.notices(), []);
     }
 
     /// `count` root agents of one project, the first `asking` of them
@@ -3728,57 +3901,56 @@ mod tests {
 
     /// PRD device-connect-iroh B71 at the hand-over's cap: while another
     /// computer is in use and holds every notice computers may be handed,
-    /// one more wait is the phones' and is sent once though the phones
-    /// rest; a wait of the ordinary kind is still held back there.
+    /// one more line is the phones' and is sent once though the phones
+    /// rest; a notice of the ordinary kind is still held back there.
     #[tokio::test]
-    async fn a_wait_no_computer_can_be_handed_reaches_the_phones_though_one_is_in_use() {
+    async fn a_line_no_computer_can_be_handed_reaches_the_phones_though_one_is_in_use() {
         use crate::desktop_notices::MAX_HANDED;
-        struct Taking;
-        impl crate::desktop_notices::Computers for Taking {
-            fn tell(&self, _: &str, _: hide_peer::protocol::core::CoreMessage) -> bool {
-                true
-            }
-        }
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = test_mobile_with(directory.path(), &gate, Arc::new(DesktopNotices::new()));
         let desktop = &mobile.config.desktop;
         desktop.set_computers(Arc::new(Taking));
-        desktop.peer_seat(
-            "macbook",
-            hide_core::notice_place::Seat {
-                input: Some(std::time::Duration::ZERO),
-                shows: true,
-                phone: None,
-            },
-        );
+        desktop.peer_seat("macbook", in_use());
         let at = std::time::Instant::now();
-        let judge = |current: &Projection| {
+        let full = roots(MAX_HANDED, MAX_HANDED);
+        for agent in full.agents() {
+            let key = AgentKey {
+                device_id: agent.device_id.clone(),
+                pane_id: agent.pane_id.clone(),
+            };
+            let notice = hide_core::agent_state::push::agent_notice(&key, agent);
+            assert!(matches!(
+                desktop.ring(&ringing(&notice, &notice), at),
+                crate::desktop_notices::Placed::Computer { .. }
+            ));
+        }
+        let judge = |current: &Projection, at| {
             let mut inner = mobile.lock();
-            judge_pass(
-                &mut inner.phone_notices,
+            notice_pass(
+                &mut inner.notices,
                 Some(PushMode::AppClosed),
                 desktop,
-                current,
-                true,
+                &turn_list(current),
                 true,
                 at,
+                now_ms(),
             )
         };
-        assert_eq!(judge(&roots(MAX_HANDED + 1, 0)), None);
-        assert_eq!(
-            judge(&roots(MAX_HANDED + 1, MAX_HANDED)),
-            None,
-            "the computer has them all"
-        );
-        let over = roots(MAX_HANDED + 1, MAX_HANDED + 1);
-        let judged = judge(&over).expect("one more wait");
+        assert_eq!(judge(&roots(MAX_HANDED + 1, 0), at), None);
+        let over = roots(MAX_HANDED + 1, 1);
+        assert_eq!(judge(&over, at), None);
+        let judged = judge(&over, at + crate::notifier::SETTLE).expect("one more line");
         assert!(desktop.rests_phone(), "the computer is still in use");
-        assert_eq!(judged.notices.len(), 1);
-        let notice = &judged.notices[0];
-        assert_eq!(notice.key.pane_id, format!("w1:p{MAX_HANDED}"));
-        assert_eq!(judged.placed, BTreeSet::from([notice.key.clone()]));
-        assert_eq!(judge(&over), None, "sent once");
+        assert_eq!(judged.rings.len(), 1);
+        let ring = &judged.rings[0];
+        assert!(ring.placed);
+        assert_eq!(ring.notice.key.pane_id, "w1:p0");
+        assert_eq!(
+            judge(&over, at + crate::notifier::SETTLE),
+            None,
+            "sent once"
+        );
 
         // The send boundary, where the phones' rest is asked again: the
         // placed notice goes, and one of the ordinary kind does not.
@@ -3786,8 +3958,9 @@ mod tests {
             phone_id: "phone".to_owned(),
             route: Route::App,
             notice: Outgoing {
-                payload: tagged(&notice.key.tag()),
-                generation: Some(mobile.lock().live.stamp(notice.key.tag())),
+                payload: tagged(&ring.notice.key.tag()),
+                notice_key: None,
+                generation: Some(mobile.lock().live.stamp(ring.notice.key.tag())),
                 placed,
             },
         };
@@ -3801,170 +3974,99 @@ mod tests {
         );
     }
 
-    /// PRD device-connect-iroh B59, where two Hides can connect: a new wait
-    /// is announced in one place, the computer while someone uses it and its
-    /// window shows notices, and the phones otherwise.
+    /// PRD device-connect-iroh B59, mission-126: a new line rings in one
+    /// place, the computer while someone uses it and its window shows
+    /// notices, and the phones otherwise; the phones that never rest
+    /// (`PushMode::Always`) are rung beside the computer.
     #[test]
-    fn where_hides_connect_a_new_wait_is_announced_in_one_place() {
-        for (phone_on, desktop_on, in_use) in [
-            (true, true, true),
-            (true, true, false),
-            (true, false, true),
-            (false, true, true),
-            (false, true, false),
-            (false, false, false),
+    fn a_new_line_rings_in_one_place() {
+        for (phone, desktop_on, in_use) in [
+            (Some(PushMode::AppClosed), true, true),
+            (Some(PushMode::AppClosed), true, false),
+            (Some(PushMode::AppClosed), false, true),
+            (Some(PushMode::Always), true, true),
+            (None, true, true),
+            (None, true, false),
+            (None, false, false),
         ] {
-            let label = format!("phone {phone_on}, desktop {desktop_on}, in use {in_use}");
-            let mut phone = push::PhoneNotices::default();
+            let label = format!("phone {phone:?}, desktop {desktop_on}, in use {in_use}");
+            let mut notices = notifier();
             let desktop = DesktopNotices::new();
             desktop.set(1, desktop_on);
-            desktop.set_waiting(1, desktop_on);
             desktop.activity(1, in_use);
             assert_eq!(
-                pass(
-                    &mut phone,
-                    phone_on,
-                    &desktop,
-                    &projected("working", "none")
-                ),
+                pass(&mut notices, phone, &desktop, &projected("working", "none")),
                 (0, false),
                 "{label}: the first read only seeds"
             );
+            let here = desktop_on && in_use;
+            let phones = phone.is_some() && (!here || phone == Some(PushMode::Always));
             assert_eq!(
                 pass(
-                    &mut phone,
-                    phone_on,
+                    &mut notices,
+                    phone,
                     &desktop,
                     &projected("needs_you", "approval")
                 ),
-                if desktop_on && in_use {
-                    (0, true)
-                } else {
-                    (usize::from(phone_on), false)
-                },
-                "{label}: a new wait is announced in one place"
+                (usize::from(phones), here),
+                "{label}: a new line rings in one place"
             );
         }
+    }
 
-        // Only Done notices are on in the window of a computer in use: the
-        // phones do not rest for a wait the computer does not show, and the
-        // window itself leaves the frame's wait out.
-        let mut phone = push::PhoneNotices::default();
+    /// mission-126: someone steps away from the computer that showed a
+    /// line; the phones are rung only for lines that come after, never for
+    /// the one already shown, and the computer's notice closes when the
+    /// line leaves.
+    #[test]
+    fn after_stepping_away_only_new_lines_reach_the_phones() {
+        let mut notices = notifier();
         let desktop = DesktopNotices::new();
         desktop.set(1, true);
         desktop.activity(1, true);
-        pass(&mut phone, true, &desktop, &projected("working", "none"));
+        let phone = Some(PushMode::AppClosed);
         assert_eq!(
-            pass(
-                &mut phone,
-                true,
-                &desktop,
-                &projected("needs_you", "approval")
-            ),
-            (1, true)
+            pass(&mut notices, phone, &desktop, &roots(2, 0)),
+            (0, false)
         );
+        assert_eq!(
+            pass(&mut notices, phone, &desktop, &roots(2, 1)),
+            (0, true),
+            "shown on the computer in use"
+        );
+        desktop.activity(1, false);
+        assert_eq!(
+            pass(&mut notices, phone, &desktop, &roots(2, 1)),
+            (0, false),
+            "the line already shown is not sent again"
+        );
+        assert_eq!(
+            pass(&mut notices, phone, &desktop, &roots(2, 2)),
+            (1, false),
+            "a new line is the phones'"
+        );
+        let (_, closed) = pass(&mut notices, phone, &desktop, &roots(2, 0));
+        assert!(closed, "the computer's notice closes when its line leaves");
     }
 
-    /// B38, B33, with the computer in use and its window showing no waits,
-    /// so the phones do not rest: each side judges the shared projection only
-    /// while it is on, a side turned on later is seeded by what was already
-    /// waiting, and the other side's switch never changes what a side
-    /// announces.
+    /// Notices start again once the follower restarts: what stood when it
+    /// stopped is seeded, not told, on every side.
     #[test]
-    fn each_side_announces_only_while_on_and_a_late_side_is_seeded_not_told() {
-        for (phone_on, desktop_on) in [(true, true), (true, false), (false, true), (false, false)] {
-            let label = format!("phone {phone_on}, desktop {desktop_on}");
-            let mut phone = push::PhoneNotices::default();
-            let desktop = DesktopNotices::default();
-            desktop.set(1, desktop_on);
-            // The computer is in use, so a notice may reach its window.
-            desktop.activity(1, true);
-            assert_eq!(
-                pass(
-                    &mut phone,
-                    phone_on,
-                    &desktop,
-                    &projected("working", "none")
-                ),
-                (0, false),
-                "{label}: the first read only seeds"
-            );
-            assert_eq!(
-                pass(
-                    &mut phone,
-                    phone_on,
-                    &desktop,
-                    &projected("needs_you", "approval")
-                ),
-                (usize::from(phone_on), desktop_on),
-                "{label}: a new wait is announced by each side that is on"
-            );
-        }
-
-        // A side turned on while an agent already waits is seeded, not told,
-        // and the other side keeps announcing as before.
-        let mut phone = push::PhoneNotices::default();
+    fn a_reset_notifier_seeds_what_stands_and_rings_what_comes_after() {
+        let mut notices = notifier();
         let desktop = DesktopNotices::default();
+        desktop.set(1, true);
+        desktop.activity(1, true);
         let waiting = projected("needs_you", "approval");
-        assert_eq!(
-            pass(&mut phone, true, &desktop, &projected("working", "none")),
-            (0, false)
-        );
-        assert_eq!(pass(&mut phone, true, &desktop, &waiting), (1, false));
-        desktop.set(1, true);
-        // The computer is in use, so a notice may reach its window.
-        desktop.activity(1, true);
-        let mut frames = desktop.subscribe();
-        assert!(
-            judge_pass(
-                &mut phone,
-                Some(PushMode::AppClosed),
-                &desktop,
-                &waiting,
-                false,
-                true,
-                std::time::Instant::now()
-            )
-            .is_none()
-        );
-        assert!(
-            frames.try_recv().is_err(),
-            "the desktop is seeded with the wait that was there"
-        );
-        assert!(
-            pass(&mut phone, true, &desktop, &projected("seen", "none")).1,
-            "and clears it once seen"
-        );
-
-        let mut phone = push::PhoneNotices::default();
-        let desktop = DesktopNotices::default();
-        desktop.set(1, true);
-        // The computer is in use, so a notice may reach its window.
-        desktop.activity(1, true);
-        assert_eq!(
-            pass(&mut phone, false, &desktop, &projected("working", "none")),
-            (0, false)
-        );
-        assert_eq!(pass(&mut phone, false, &desktop, &waiting), (0, true));
-        assert!(
-            judge_pass(
-                &mut phone,
-                Some(PushMode::AppClosed),
-                &desktop,
-                &waiting,
-                false,
-                true,
-                std::time::Instant::now()
-            )
-            .is_none(),
-            "Mobile turned on later is seeded with the wait, not told"
-        );
-        assert_eq!(
-            pass(&mut phone, true, &desktop, &projected("working", "none")),
-            (0, false)
-        );
-        assert_eq!(pass(&mut phone, true, &desktop, &waiting), (1, true));
+        pass(&mut notices, None, &desktop, &projected("working", "none"));
+        notices.reset();
+        let phone = Some(PushMode::Always);
+        assert_eq!(pass(&mut notices, phone, &desktop, &waiting), (0, false));
+        assert_eq!(pass(&mut notices, phone, &desktop, &waiting), (0, false));
+        let (_, cleared) = pass(&mut notices, phone, &desktop, &projected("seen", "none"));
+        assert!(cleared, "a line seeded is still closed when it leaves");
     }
+
     fn tagged(tag: &str) -> Value {
         json!({"tag": tag, "state": "needs_you", "title": tag})
     }
@@ -3974,6 +4076,7 @@ mod tests {
         Outgoing {
             payload,
             generation,
+            notice_key: None,
             placed: false,
         }
     }
@@ -4007,6 +4110,165 @@ mod tests {
             mobile.send_jobs(vec![job(first), job(second)], "mailto:hide@localhost"),
             [Handoff::Withdrawn, Handoff::Tried]
         );
+    }
+
+    /// An older build's settings that say phone access was off end the
+    /// phones they kept at the first start: none of their credentials lets a
+    /// phone in, and the switch leaves the file, so a phone paired after it
+    /// stays through the next start. A file whose switch was on keeps its
+    /// phones (mission-127).
+    #[tokio::test]
+    async fn phones_an_operator_had_switched_off_end_at_the_first_start() {
+        let credential = "a".repeat(64);
+        let write_phone = |state: &std::path::Path| {
+            let record = json!({
+                "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+                "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+            });
+            std::fs::write(
+                store::phones_path(state),
+                serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
+            )
+            .unwrap();
+        };
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        for (enabled, method) in [
+            (false, "relay"),
+            (false, "tailscale"),
+            (true, "relay"),
+            (true, "tailscale"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let state = directory.path().join("state");
+            std::fs::create_dir_all(&state).unwrap();
+            // Every field main's `MobileSettings` wrote.
+            let older = json!({
+                "enabled": enabled, "method": method, "last_tailnet": "mac.tailnet.ts.net",
+                "relay_keys": null, "push_mode": "always", "serve": null, "vapid_pkcs8": null,
+            });
+            std::fs::write(
+                store::settings_path(&state),
+                serde_json::to_vec(&older).unwrap(),
+            )
+            .unwrap();
+            write_phone(&state);
+            let mobile = test_mobile(directory.path(), &gate);
+            assert_eq!(mobile.authenticate(&credential).is_ok(), enabled, "{older}");
+            assert_eq!(mobile.lock().phones.all().count(), usize::from(enabled));
+            let saved: Value =
+                serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap())
+                    .unwrap();
+            assert_eq!(saved.get("enabled"), None, "{older}");
+            assert_eq!(saved["push_mode"], "always");
+            drop(mobile);
+            if !enabled {
+                write_phone(&state);
+                let again = test_mobile(directory.path(), &gate);
+                assert!(again.authenticate(&credential).is_ok());
+            }
+        }
+    }
+
+    /// When the settings cannot be written after the switched-off phones end,
+    /// the phones still end, and the switch stays off on disk, so the next
+    /// start ends them again rather than letting one in.
+    #[tokio::test]
+    async fn switched_off_phones_end_even_when_the_settings_cannot_be_written() {
+        let credential = "a".repeat(64);
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let older = json!({ "enabled": false, "method": "relay", "push_mode": "always" });
+        std::fs::write(
+            store::settings_path(&state),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        let record = json!({
+            "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+        });
+        std::fs::write(
+            store::phones_path(&state),
+            serde_json::to_vec(&json!({ "phones": [record] })).unwrap(),
+        )
+        .unwrap();
+        let _refused =
+            RefusedWrites::of(&[store::settings_path(&state), store::phones_path(&state)]);
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = test_mobile(directory.path(), &gate);
+        assert!(mobile.authenticate(&credential).is_err());
+        assert_eq!(mobile.lock().phones.all().count(), 0);
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(store::settings_path(&state)).unwrap()).unwrap();
+        assert_eq!(saved["enabled"], false);
+    }
+
+    /// Makes store files unwritable on this test's thread until dropped.
+    struct RefusedWrites;
+
+    impl RefusedWrites {
+        fn of(paths: &[std::path::PathBuf]) -> Self {
+            store::REFUSED.with(|refused| refused.borrow_mut().extend_from_slice(paths));
+            Self
+        }
+    }
+
+    impl Drop for RefusedWrites {
+        fn drop(&mut self) {
+            store::REFUSED.with(|refused| refused.borrow_mut().clear());
+        }
+    }
+
+    /// When the list without the switched-off phones cannot be written but
+    /// the settings can, the old "off" stays on disk through every write of
+    /// the settings, so the phone is refused at this start and again at the
+    /// next one, which ends it on disk and only then lets the "off" go.
+    #[tokio::test]
+    async fn switched_off_phones_stay_refused_when_their_list_cannot_be_written() {
+        let credential = "a".repeat(64);
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let older = json!({ "enabled": false, "method": "relay", "push_mode": "always" });
+        std::fs::write(
+            store::settings_path(&state),
+            serde_json::to_vec(&older).unwrap(),
+        )
+        .unwrap();
+        let record = json!({
+            "id": "p1", "name": "iPhone", "credential_sha256": phones::credential_hash(&credential),
+            "paired_at_ms": now_ms(), "last_seen_ms": now_ms(), "origin": "relay",
+        });
+        let list = json!({ "phones": [record] });
+        let phones_path = store::phones_path(&state);
+        std::fs::write(&phones_path, serde_json::to_vec(&list).unwrap()).unwrap();
+        let saved = |path: &std::path::Path| -> Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let refused = RefusedWrites::of(std::slice::from_ref(&phones_path));
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = test_mobile(directory.path(), &gate);
+        let was_refused = mobile.authenticate(&credential).is_err();
+        let ended_in_memory = mobile.lock().phones.all().count() == 0;
+        // A later write of the settings in the same run keeps the "off".
+        let keys_written = mobile.relay_keys().is_ok();
+        let after_start = saved(&store::settings_path(&state));
+        drop(mobile);
+        drop(refused);
+        assert!(was_refused);
+        assert!(ended_in_memory);
+        assert!(keys_written);
+        assert_eq!(after_start["enabled"], false);
+        assert!(after_start["vapid_pkcs8"].is_string());
+        assert!(after_start["relay_keys"].is_object());
+        assert_eq!(saved(&phones_path)["phones"].as_array().unwrap().len(), 1);
+
+        let again = test_mobile(directory.path(), &gate);
+        assert!(again.authenticate(&credential).is_err());
+        assert_eq!(again.lock().phones.all().count(), 0);
+        assert_eq!(saved(&phones_path)["phones"], json!([]));
+        assert_eq!(saved(&store::settings_path(&state)).get("enabled"), None);
     }
 
     /// A notice held for the relay link is neither kept nor sent once its

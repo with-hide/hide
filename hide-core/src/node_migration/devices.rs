@@ -1648,6 +1648,7 @@ mod tests {
             provider: "claude".to_owned(),
             name: "worker".to_owned(),
             profile: None,
+            thread: None,
         }
     }
 

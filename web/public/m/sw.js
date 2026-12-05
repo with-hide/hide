@@ -2,7 +2,8 @@
 // B31, B32, B34). It caches only the static shell: the page, its hashed
 // assets, the manifest and the icons, so the app opens without a network and
 // shows the unreachable line rather than a blank page. Agent state, rows,
-// replies and the push subscription travel on /ws and are never cached here.
+// replies and the push subscription travel in the encrypted session and are
+// never cached here.
 //
 // A push carries the core's chosen row sentence as detail (or, for a question
 // the core asks for the agent, its subject, worded here), the status_code,
@@ -18,14 +19,16 @@
 // status_code, or a cached page that sends only the section words, says the
 // section; with no stored words, only detail and place can be drawn.
 //
-// There is no start_url in the manifest on purpose: the Home Screen app keeps
-// the address it was added from, whose fragment carries the phone's
-// credential into an installed app whose storage iOS may keep apart.
+// The manifest the app's origin serves sets start_url `/`
+// (web/scripts/build-phone.mjs): the start page opens the computers this
+// phone keeps.
 
-const HOSTED = self.location?.pathname === "/sw.js";
-const ROOT = HOSTED ? "/" : "/m/";
-const ROOM = HOSTED ? new URL(self.registration.scope).pathname.match(/^\/push\/([A-Za-z0-9_-]{43})\/$/)?.[1] : null;
-const CACHE = HOSTED ? "hide-hosted-phone-shell-v1" : "hide-phone-shell-v1";
+// One worker for the app's origin, registered at `/` for the shell and once per
+// computer at `/push/<room>/` for that computer's pushes (mission-127: the
+// Mac's own `/m/` page is gone).
+const ROOT = "/";
+const ROOM = new URL(self.registration.scope).pathname.match(/^\/push\/([A-Za-z0-9_-]{43})\/$/)?.[1] ?? null;
+const CACHE = "hide-hosted-phone-shell-v1";
 const WORDS_CACHE = "hide-phone-words";
 const WORDS_URL = ROOM ? `/push/${ROOM}/words.json` : `${ROOT}words.json`;
 const SHELL = [ROOT, `${ROOT}manifest.webmanifest`, "/m/icon-192.png", "/m/icon-512.png", "/m/apple-touch-icon.png"];
@@ -43,7 +46,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key.startsWith(HOSTED ? "hide-hosted-phone-shell-" : "hide-phone-shell-") && key !== CACHE).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("hide-hosted-phone-shell-") && key !== CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -52,13 +55,13 @@ function isShell(url) {
   // The words store is this worker's own state: neither cached as shell nor
   // answered from the network.
   if (url.pathname === WORDS_URL) return false;
-  return url.origin === self.location.origin && (url.pathname.startsWith("/m/") || url.pathname.startsWith("/assets/") || (HOSTED && (url.pathname === "/" || url.pathname === "/protocols.json" || url.pathname === "/manifest.webmanifest" || /^\/p\/[1-9][0-9]*\//.test(url.pathname))));
+  return url.origin === self.location.origin && (url.pathname.startsWith("/m/") || url.pathname.startsWith("/assets/") || url.pathname === "/" || url.pathname === "/protocols.json" || url.pathname === "/manifest.webmanifest" || /^\/p\/[1-9][0-9]*\//.test(url.pathname));
 }
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== "GET" || !isShell(url) || (url.pathname === "/m/sw.js" || url.pathname === "/sw.js")) return;
+  if (request.method !== "GET" || !isShell(url) || url.pathname === "/sw.js") return;
   // A frame's page (an HTML file drawn in look-frame.html) is no shell: a navigation is keyed by the app's page below,
   // so caching the frame would put it in the app's place.
   if (request.mode === "navigate" && request.destination !== "document") return;
@@ -80,7 +83,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   // The page and the manifest: the network first, so a new build lands at once.
-  const key = request.mode === "navigate" ? (HOSTED ? url.pathname : "/m/") : request;
+  const key = request.mode === "navigate" ? url.pathname : request;
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -103,10 +106,10 @@ function isWord(value) {
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || data.type !== "words" || !data.words || typeof data.words !== "object") return;
-  const { needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired } = data.words;
+  const { needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body } = data.words;
   if (!isWord(needs_you) || !isWord(done)) return;
   const statusWords = Object.fromEntries([...["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished", "look"].map((code) => `status_${code}`), "subject_plan_review", "subject_mission_decision", "subject_mission_attention", ...["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused"].map((reason) => `subject_mission_attention_${reason}`), "subject_input_unconfirmed_brief", "subject_input_unconfirmed_letter", "subject_input_unconfirmed_brief_held", "subject_input_unconfirmed_letter_held", "subject_human_turn", "subject_human_turn_auth", "subject_human_turn_permission", "subject_human_turn_install"].map((key) => [key, data.words[key]]).filter(([, word]) => isWord(word)));
-  const words = JSON.stringify({ needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, ...statusWords });
+  const words = JSON.stringify({ needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body, ...statusWords });
   event.waitUntil(
     caches
       .open(WORDS_CACHE)
@@ -162,6 +165,19 @@ async function closeTags(tags) {
   for (const notification of shown) if (tags.includes(notification.tag)) notification.close();
 }
 
+// Several lines of 내 차례 at once are one notice (`kind` `list`, `count`
+// lines), worded "내 차례 N건 · <first> 외 N-1건" by the words the page posted;
+// a page from before them words it as its first line.
+function batchTitle(words, payload) {
+  if (payload.kind !== "list" || !Number.isInteger(payload.count) || !isWord(words.notice_batch_title)) return null;
+  return words.notice_batch_title.replace("{{count}}", String(payload.count));
+}
+
+function batchBody(words, payload) {
+  if (payload.kind !== "list" || !Number.isInteger(payload.count) || !isWord(words.notice_batch_body)) return null;
+  return words.notice_batch_body.replace("{{first}}", payload.title).replace("{{rest}}", String(payload.count - 1));
+}
+
 self.addEventListener("push", (event) => {
   let payload = null;
   try {
@@ -172,8 +188,8 @@ self.addEventListener("push", (event) => {
   if (!payload || typeof payload.title !== "string") return;
   event.waitUntil(
     Promise.all([closeTags(payload.clear), storedWords()]).then(([, words]) =>
-      self.registration.showNotification(payload.title, {
-        body: [subjectLead(words, payload.subject) || words[`status_${payload.status_code}`] || words[payload.state], subjectWords(words, payload.subject) || payload.detail, payload.place].filter(isWord).join(" · "),
+      self.registration.showNotification(batchTitle(words, payload) || payload.title, {
+        body: batchBody(words, payload) || [subjectLead(words, payload.subject) || words[`status_${payload.status_code}`] || words[payload.state], subjectWords(words, payload.subject) || payload.detail, payload.place].filter(isWord).join(" · "),
         tag: payload.tag,
         icon: "/m/icon-192.png",
         badge: "/m/icon-192.png",
@@ -189,21 +205,13 @@ self.addEventListener("notificationclick", (event) => {
   const tag = data.device_id && data.pane_id ? `${data.device_id}|${data.pane_id}` : null;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
-      if (HOSTED) {
-        const query = new URLSearchParams();
-        if (data.room) query.set("host", data.room);
-        if (tag) query.set("open", tag);
-        const url = `/?${query}`;
-        const existing = windows.find((client) => new URL(client.url).origin === self.location.origin);
-        if (existing) return existing.navigate(url).then((client) => client?.focus());
-        return self.clients.openWindow(url);
-      }
-      const open = windows.find((client) => new URL(client.url).pathname.startsWith("/m/"));
-      if (open) {
-        if (tag) open.postMessage({ type: "open", tag });
-        return open.focus();
-      }
-      return self.clients.openWindow(tag ? `/m/#open=${encodeURIComponent(tag)}` : "/m/");
+      const query = new URLSearchParams();
+      if (data.room) query.set("host", data.room);
+      if (tag) query.set("open", tag);
+      const url = `/?${query}`;
+      const existing = windows.find((client) => new URL(client.url).origin === self.location.origin);
+      if (existing) return existing.navigate(url).then((client) => client?.focus());
+      return self.clients.openWindow(url);
     }),
   );
 });

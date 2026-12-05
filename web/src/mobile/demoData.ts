@@ -9,6 +9,7 @@ import chartTemplate from "./demoChart.svg?raw";
 import guideTemplate from "./demoGuide.html?raw";
 import { card, pr, project } from "./prFixture";
 import type {
+  OwnGroups,
   AgentGroup, ConversationMessage, GroupRow, LookRow, PhoneAgent, PhoneAutomation, PhoneAutomationRecord, PhoneDevice, PhoneMission, PhoneMissionNode, PhonePr, PhonePrFeedback, ServerFrame, StartCatalog,
 } from "./protocol";
 
@@ -194,6 +195,9 @@ export function terminalText(t: T, state: DemoState, pane: string): string {
   return `${rows.join("\n")}\n`;
 }
 
+/** The group a computer's core puts each own line in (`own_groups`, `OWN_GROUPS` in the core's scope), which its frames carry. */
+const OWN_GROUPS: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" };
+
 export function looks(state: DemoState, pane: string): LookRow[] {
   if (pane !== LOOK_PANE) return [];
   return [
@@ -275,7 +279,7 @@ export function missionsFrame(t: T, state: DemoState): ServerFrame {
     closed_at_unix_ms: state.t0 - 24 * HOUR,
     nodes: [merged("a", t("mobile.demo.a2.title"), 2000)],
   });
-  return { type: "missions", items: [release, ui, finished], failed: false };
+  return { type: "missions", items: [release, ui, finished], failed: false, own_groups: OWN_GROUPS };
 }
 
 const HEAD = "7d3c1f0e9a8b4c2d6e5f10293847a6b5c4d3e2f1";
@@ -339,7 +343,7 @@ export function automationsFrame(t: T, state: DemoState): ServerFrame {
   ];
   // The automation that stopped for a person to fix is a line of 내 차례 until it is turned on again (PRD automations D-12).
   const asks = items.filter((item) => item.paused && item.paused.reason !== "operator").map((item) => item.id);
-  return { type: "automations", items, omitted: 0, asks };
+  return { type: "automations", items, omitted: 0, asks, own_groups: OWN_GROUPS };
 }
 
 /** The `prs` frame; titles, branches and files are the repository's own text, so they are not translated. */

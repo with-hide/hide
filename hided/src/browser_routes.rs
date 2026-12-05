@@ -1096,10 +1096,12 @@ impl BrowserRoutes {
 }
 
 /// Whether `path` names a place a page of a View can stand: a checkout's
-/// absolute path, or Desk's own desk, the one View tree no checkout holds,
-/// keyed by Desk's caller name (PRD desk-own-desk D-01).
+/// absolute path, or one of Desk's own desks, the View trees no checkout
+/// holds: the room's, keyed by Desk's caller name, and each Hide Bot
+/// thread's (PRD desk-own-desk D-01; operator decision 2026-12-04).
 pub(crate) fn is_page_checkout(path: &str) -> bool {
-    hide_platform::path::is_wire_absolute(path) || path == hide_core::workspace_control::DESK_CALLER
+    hide_platform::path::is_wire_absolute(path)
+        || hide_core::desk::DeskSlot::of_path(path).is_some()
 }
 
 /// What the desktop host sends to resolve or release a View's route.
@@ -2424,6 +2426,8 @@ mod tests {
     #[test]
     fn a_page_of_desks_own_desk_is_a_route_the_host_may_ask_for() {
         assert!(is_page_checkout("hide:desk"));
+        assert!(is_page_checkout("hide:desk/thread/12"));
+        assert!(!is_page_checkout("hide:desk:12"));
         assert!(route_request("hide:desk").valid());
         assert!(route_request("/work/repo").valid());
         assert!(!route_request("hide:other").valid());

@@ -27,6 +27,24 @@ export function useEscapeLayer(open: boolean, close: () => void, base = false, i
 }
 
 /**
+ * While `stop` is given, it is what Escape does on Hide Bot's screen once no
+ * layer, confirmation or overlay is open, wherever the keyboard is but a
+ * terminal or another text field (`keyboard.ts`): ■'s own press, never a close
+ * (operator decision 2026-12-04).
+ */
+export function useEscapeStop(stop: (() => void) | undefined) {
+  const latest = useRef(stop);
+  useEffect(() => {
+    latest.current = stop;
+  });
+  const stands = stop !== undefined;
+  useEffect(() => {
+    if (!stands) return;
+    return useUiStore.getState().holdEscapeStop(() => latest.current?.());
+  }, [stands]);
+}
+
+/**
  * Marks a surface whose own press handler stops `mousedown`, such as the
  * terminal, which keeps xterm from starting a selection, as still outside every
  * open layer. A popover or dialog waits for the click before it closes and

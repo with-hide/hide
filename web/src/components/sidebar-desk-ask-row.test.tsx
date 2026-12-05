@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createActions } from "../actions";
+import { SCENE_BOTS } from "../gallery/botFixtures";
+import { clientI18n } from "../i18n/translator";
+import type { DeskAsk } from "../ownAsks";
+import type { DeskSection, DeskThreadRow, DeskThreadsSection } from "../snapshot";
+import { useShellStore } from "../store";
+import { SidebarDeskAskRow } from "./sidebar-desk-ask-row";
+import { TooltipProvider } from "./ui/tooltip";
+
+let root: Root;
+let saved: ReturnType<typeof useShellStore.getState>;
+beforeEach(async () => {
+  saved = useShellStore.getState();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => { await clientI18n.changeLanguage("ko"); });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  useShellStore.setState(saved, true);
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+const ask = (bot?: string): DeskAsk => ({ id: "a1", thread: 7, ...(bot ? { bot } : {}), title: "1.3.1 서명 확인해 줘", since_unix_ms: Date.now(), ask: { kind: "bot", line: "서명 키를 새로 만들까요?" }, device_id: "local" });
+
+async function render(one: DeskAsk, bots: DeskSection["bots"]) {
+  await act(async () => {
+    useShellStore.setState({ desk: { bots } as DeskSection });
+    root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={one} inset="0" actions={createActions(() => true)} /></ul></TooltipProvider>);
+  });
+}
+
+// PRD Hide Bot 2 B18 (drawings ③ and ⑥): a bot's ask in 내 차례 wears that bot's face and says its name before the ask.
+it("wears the asking bot's face and names it before what it asks, and stays Hide Bot's line on a core before many bots", async () => {
+  await render(ask("b2"), SCENE_BOTS);
+  expect(document.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
+  expect(document.querySelector("[data-desk-ask-line]")?.textContent).toBe("배포 점검 · 서명 키를 새로 만들까요?");
+  await render(ask(), undefined);
+  expect(document.querySelector("[data-hide-bot-face]")).not.toBeNull();
+  expect(document.querySelector("[data-desk-ask-line]")?.textContent).toBe("서명 키를 새로 만들까요?");
+});
+
+// Operator 2026-12-03: a bot's line in 내 차례 is the operator's turn to answer it, so its press opens the thread with
+// the keyboard asked for in the reply box.
+it("opens its thread asking for the reply box's keyboard", async () => {
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection });
+    root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={ask()} inset="0" actions={actions} /></ul></TooltipProvider>);
+  });
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-ask-open='7']")!.click());
+  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+});
+
+const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1 });
+const threadsWith = (row: DeskThreadRow): DeskThreadsSection => ({ rows: [row], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, active: 0 }, asking: [7], active: [], unread: row.unread, asks: [], unreadable: false });
+
+async function renderLine(one: DeskAsk, threads: DeskThreadsSection, props: { rest?: boolean; task?: boolean }, send: (event: { kind: string; payload: unknown }) => boolean) {
+  await act(async () => {
+    useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection, deskThreads: threads });
+    root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={one} inset="0" actions={createActions(send as never)} {...props} /></ul></TooltipProvider>);
+  });
+}
+
+const menuItems = () => [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => `${item.dataset.menuItem}${item.hasAttribute("data-disabled") ? " (off)" : ""}`);
+
+// Operator 2026-12-04, one interface for every 내 차례 line: the bot's line opens the thread's one menu on a
+// right-click as a session row opens its own, and its 읽음으로 표시 is the line's 무시하기, read through the last reply.
+it("opens the thread's one menu on a right-click, whose 읽음으로 표시 reads the thread through its last reply", async () => {
+  const sent: { kind: string; payload: unknown }[] = [];
+  await renderLine(ask("b2"), threadsWith(threadRowOf(true)), {}, (event) => { sent.push(event); return true; });
+  await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  expect(menuItems()).toEqual(["open", "read", "unread (off)", "mention", "copy", "stop (off)", "cancel (off)", "delete"]);
+  await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='read']")!.click());
+  expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7 }]);
+});
+
+// In the 태스크 list the time gives way to ⋯ as a session row's does, and a line read rests in 쉬는 중 with its turn
+// mark dimmed and its line in a resting row's grey, where 안 읽음으로 표시 brings it back.
+it("draws the 태스크 row's time slot, and rests read with the turn mark dimmed and 안 읽음으로 표시 to undo", async () => {
+  const sent: { kind: string; payload: unknown }[] = [];
+  await renderLine(ask("b2"), threadsWith(threadRowOf(false)), { task: true, rest: true }, (event) => { sent.push(event); return true; });
+  expect(document.querySelector("[data-desk-ask-more='7']")).not.toBeNull();
+  expect(document.querySelector("[data-desk-ask-rest='true'] [data-mark='turn']")?.getAttribute("data-mark-read")).toBe("true");
+  expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-subtle-foreground");
+  await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  expect(menuItems().slice(1, 3)).toEqual(["read (off)", "unread"]);
+  await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='unread']")!.click());
+  expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7, unread: true }]);
+});
+
+it("reads and undoes a retained ask from both menu entry points after its full row was cut", async () => {
+  const sent: { kind: string; payload: unknown }[] = [];
+  const one = { ...ask("b2"), menu: { replies: 2, unread: true, running: 1 } };
+  const section = { ...threadsWith(threadRowOf(true)), rows: [], live_more: 1, asks: [one] };
+  const send = (event: { kind: string; payload: unknown }) => { sent.push(event); return true; };
+  await renderLine(one, section, { task: true }, send);
+  await act(async () => {
+    document.querySelector("[data-desk-ask-more='7']")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  expect(menuItems()).toContain("read");
+  await act(async () => document.querySelector<HTMLElement>("[data-menu-item='read']")!.click());
+
+  // There can still be a later unread reply when the ask's reply is read.
+  await renderLine(one, { ...section, asks: [], resting: [one] }, { task: true, rest: true }, send);
+  await act(async () => {
+    document.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
+  expect(menuItems()).toContain("unread");
+  await act(async () => document.querySelector<HTMLElement>("[data-menu-item='unread']")!.click());
+  expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7 }, { thread: 7, unread: true }]);
+});

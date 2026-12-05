@@ -86,6 +86,31 @@ it("edges a chip in the warning colour and says `! Needs you` while the operator
   expect([drawn?.textContent, drawn?.className.includes("border-warning"), drawn?.dataset.missionChipTurn]).toEqual(["M1Desk1/2! Needs you", true, "decision"]);
 });
 
+it("keeps orange and `!` for the operator's work only: a node raised to the Conductor and an answered decision draw grey (B1, B3)", async () => {
+  const saved = useShellStore.getState();
+  const raise = (to: "operator" | "conductor") => node("b", { status: "working", attention: { reason: "worker_ended", pr: null, to, since_unix_ms: 1, choices: ["leave", "drop"] } });
+  const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
+  const cases = [
+    { name: "raised to the Conductor", extra: { nodes: [node("a", { status: "done" }), raise("conductor")] }, cells: "done conductor", turn: undefined },
+    { name: "raised to the operator", extra: { nodes: [node("a", { status: "done" }), raise("operator")] }, cells: "done hold", turn: "attention" },
+    { name: "an answered decision", extra: { nodes: NODES, decision: "Which?", question, answer: { key: 1, text: "A", option: 0, state: "waiting" as const } }, cells: "done working", turn: undefined },
+    { name: "an open decision", extra: { nodes: NODES, decision: "Which?", question }, cells: "done working", turn: "decision" },
+  ] satisfies { name: string; extra: Partial<Mission>; cells: string; turn: string | undefined }[];
+  try {
+    for (const { name, extra, cells, turn } of cases) {
+      useShellStore.setState({ rest: { missions: { items: [mission("mission-1", { title: "Desk", ...extra })] } } as unknown as SnapshotRest });
+      const drawn = await chip(<MissionChipOf id="mission-1" onOpen={() => {}} />);
+      expect(drawn?.querySelector("[data-progress-cells]")?.getAttribute("data-progress-cells"), name).toBe(cells);
+      expect(drawn?.dataset.missionChipTurn, name).toBe(turn);
+      expect(drawn?.className.includes("border-warning"), name).toBe(turn !== undefined);
+      expect(drawn?.textContent?.includes("!"), name).toBe(turn !== undefined);
+      if (cells.includes("conductor")) expect(drawn?.querySelector("[data-progress-cells]")?.innerHTML, name).toContain("bg-mission-waiting");
+    }
+  } finally {
+    useShellStore.setState(saved, true);
+  }
+});
+
 it("keeps the name of a mission whose id has no number and cuts only the name short", async () => {
   const carried: DeskMission = { id: "m-x", title: "A very long mission name that runs on and on", status: "running", done: 1, total: 2, turn: null, delay: null };
   const drawn = await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />);

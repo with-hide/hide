@@ -9,6 +9,7 @@ pub(crate) mod lineage;
 pub(crate) mod naming;
 pub(crate) mod room;
 pub(crate) mod started;
+pub(crate) mod turn_end;
 
 pub(crate) use room::{Held, Holds, dropped, shed_finished_briefs};
 
@@ -505,17 +506,17 @@ pub enum TaskHome {
     Suggestions,
     /// The automation screen, on the automation the task's target names
     /// (PRD automations D-11): its run list shows the work and opens its
-    /// terminal. Unlike the 제안 tab's work, a View the agent opened calls
-    /// the operator too (B15).
+    /// terminal. Unlike the 제안 tab's work, a View the agent opened is
+    /// the operator's to read too (B15).
     Automations,
 }
 
 impl TaskHome {
     /// Whether a View the agent opened and the operator has not looked at
-    /// brings its row to Needs You (PRD automations B15): the automation's
-    /// home shows no result of its own, so what its run opened is the
-    /// result.
-    pub fn calls_on_look(self) -> bool {
+    /// brings its row to the results to read once its run stopped (PRD
+    /// automations B15, operator decision 2026-12-03): the automation's home
+    /// shows no result of its own, so what its run opened is the result.
+    pub fn reads_on_look(self) -> bool {
         matches!(self, Self::Automations)
     }
 }
@@ -618,9 +619,23 @@ pub struct AgentRecord {
     /// handed its pending letters, children, watches and mission roles
     /// (`succeed`). An answer to this agent goes there (`live_successor`).
     pub successor: Option<String>,
+    /// How its last turn ended, as the store judged it once
+    /// (`turn_end::record`): what its parent is told from
+    /// (`runtime::child_ends`). None before its first end, for a registration
+    /// with no parent, and on a record an older build wrote, which reads and
+    /// drops it.
+    pub end: Option<turn_end::TurnEnd>,
+    /// When it last sent its parent a ringing letter (`Letter::rings`),
+    /// written in the same ledger change as the letter
+    /// (`turn_end::note_said`), so whether a turn spoke is read from it
+    /// however long the turn ran or the letter stays.
+    pub said_at: Option<u64>,
+    /// The delegated session's last turn, from the core's one turn reader.
+    pub child_turn: Option<crate::agent_state::agent_turn::TurnCheckpoint>,
 }
 
-/// `AgentRecord` as the ledger file spells it, with the wire name in `name`.
+/// `AgentRecord` as the ledger file spells it. The name keeps the registration
+/// as it was made, using the id for a registration with no name.
 #[derive(Serialize, Deserialize)]
 struct AgentRecordOnDisk {
     id: String,
@@ -643,12 +658,18 @@ struct AgentRecordOnDisk {
     forked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     successor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end: Option<turn_end::TurnEnd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    child_turn: Option<crate::agent_state::agent_turn::TurnCheckpoint>,
 }
 
 impl From<AgentRecord> for AgentRecordOnDisk {
     fn from(record: AgentRecord) -> Self {
         Self {
-            name: record.wire_name().to_owned(),
+            name: record.name.unwrap_or_else(|| record.id.clone()),
             id: record.id,
             machine: record.machine,
             host_scope: record.host_scope,
@@ -664,6 +685,9 @@ impl From<AgentRecord> for AgentRecordOnDisk {
             ended: record.ended,
             forked: record.forked,
             successor: record.successor,
+            end: record.end,
+            said_at: record.said_at,
+            child_turn: record.child_turn,
         }
     }
 }
@@ -690,6 +714,9 @@ impl From<AgentRecordOnDisk> for AgentRecord {
             ended: disk.ended,
             forked: disk.forked,
             successor: disk.successor,
+            end: disk.end,
+            said_at: disk.said_at,
+            child_turn: disk.child_turn,
         };
         record.forget_pane_name();
         record
@@ -1248,8 +1275,12 @@ impl AgentRecord {
     /// `hide letter send` and `--parent` already resolve. Never a pane id and
     /// never a title, so a letter's envelope names its sender the way the
     /// label worker later names that sender's work (`wire_name`).
+    /// A registration under the bare name Hide uses its id too.
     pub fn wire_name(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.id)
+        self.name
+            .as_deref()
+            .filter(|name| !crate::delivery::is_hide_name(name))
+            .unwrap_or(&self.id)
     }
 
     /// The name a person reads first for this agent: the one it registered
@@ -2200,6 +2231,9 @@ pub(crate) fn apply_with(
                 }
                 return Ok(json!(record));
             }
+            if crate::delivery::is_hide_name(name) {
+                return Err("reserved_name".into());
+            }
             // A new worker past its mission's cap, or a plan's new child past
             // its main's, waits; the same intent asked again above still
             // answers the spawn it made.
@@ -2922,8 +2956,8 @@ fn validate_registration_name(caller: &Actor, record: &AgentRecord) -> Result<()
             && (record
                 .name
                 .as_deref()
-                .is_some_and(crate::delivery::reserved_name)
-                || crate::delivery::reserved_name(&record.pane)))
+                .is_some_and(crate::delivery::reserved_actor_name)
+                || crate::delivery::reserved_actor_name(&record.pane)))
     {
         return Err("reserved_name".into());
     }
@@ -2956,6 +2990,14 @@ fn insert_record(
             &RegistrationFacts::NONE,
             crate::address::Reader::On(&existing.machine),
         ));
+    }
+    if !record.actor.code_owned()
+        && record
+            .name
+            .as_deref()
+            .is_some_and(crate::delivery::reserved_name)
+    {
+        return Err("reserved_name".into());
     }
     if ledger.agents.iter().any(|existing| {
         !existing.ended
@@ -3625,17 +3667,25 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
     // The report of a start the old agent asked another machine for is the
     // successor's to take.
     ledger.hand_core_starts(&old.id, successor);
+    let mut adopted = std::collections::BTreeSet::new();
     for record in &mut ledger.agents {
         if record.id == successor {
             continue;
         }
         if record.parent.as_deref() == Some(old.id.as_str()) {
             record.parent = Some(successor.to_owned());
+            if let Some(turn) = &mut record.child_turn {
+                turn.report_at_rest = None;
+            }
+            adopted.insert(record.id.clone());
         }
         if record.origin.as_deref() == Some(old.id.as_str()) {
             record.origin = Some(successor.to_owned());
         }
     }
+    // A child's word to its old parent was not said to this one, unless
+    // its letter was handed on above.
+    turn_end::said_from_letters(ledger, &adopted);
     for watch in &mut ledger.watches {
         let mut moved = false;
         for party in [&mut watch.parent, &mut watch.target] {
@@ -3717,6 +3767,9 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         }
     }
     fn register(ledger: &mut Ledger, record: AgentRecord, caller: &Actor) -> String {
@@ -3762,6 +3815,9 @@ mod tests {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         };
         let gone_id = register(&mut ledger, tool_record(&gone), &gone);
         let kept_id = register(&mut ledger, tool_record(&kept), &kept);
@@ -4306,6 +4362,72 @@ mod tests {
             here(&ledger, &child, None).unwrap().parent.as_deref(),
             Some(parent_id.as_str())
         );
+    }
+
+    #[test]
+    fn registering_a_new_agent_refuses_hides_name() {
+        let mut ledger = Ledger::default();
+        for name in ["Hide", " hide "] {
+            for check in [true, false] {
+                let mut agent = record("worker", "native-worker", None);
+                agent.name = Some(name.into());
+                let caller = agent.actor.clone();
+                let result = apply(
+                    &mut ledger,
+                    &caller,
+                    &Mutation::Register {
+                        record: agent,
+                        check,
+                    },
+                    1,
+                );
+                assert_eq!(
+                    result,
+                    Err("reserved_name".into()),
+                    "{name:?}, check={check}"
+                );
+                assert!(ledger.agents.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn spawning_an_agent_refuses_hides_name_before_reserving() {
+        let mut ledger = Ledger::default();
+        let parent = record("parent", "parent-native", None);
+        let caller = parent.actor.clone();
+        let parent = register(&mut ledger, parent, &caller);
+        let mut command = command("reserved-worker");
+        let Command::Spawn { name, .. } = &mut command else {
+            unreachable!("spawn fixture");
+        };
+        *name = "Hide".into();
+        let result = apply(
+            &mut ledger,
+            &caller,
+            &Mutation::Reserve { parent, command },
+            1,
+        );
+        assert_eq!(result, Err("reserved_name".into()));
+        assert!(ledger.spawns.is_empty());
+    }
+
+    #[test]
+    fn a_registration_with_hides_earlier_name_still_answers_by_id() {
+        let mut legacy = record("worker", "native-worker", None);
+        legacy.name = Some("Hide".into());
+        legacy.id = "agent-1".into();
+        let original = Ledger {
+            next_id: 2,
+            agents: vec![legacy.clone()],
+            ..Ledger::default()
+        };
+        let mut restored: Ledger = serde_json::from_slice(&original.bytes().unwrap()).unwrap();
+        restored.validate().unwrap();
+        let caller = legacy.actor.clone();
+        assert_eq!(register(&mut restored, legacy, &caller), "agent-1");
+        assert_eq!(resolve_actor(&restored, "agent-1"), Some(&caller));
+        assert_eq!(restored.agents.len(), 1);
     }
 
     #[test]
@@ -7299,6 +7421,65 @@ mod tests {
         let settled = ledger.clone();
         assert!(succeed(&mut ledger, &successions, 6, &Held::default()).is_empty());
         assert_eq!(ledger, settled);
+    }
+
+    /// Review round 3 (S1): a child's word to the parent a hand-over
+    /// replaced was not said to the successor, unless its letter was handed
+    /// on with it.
+    #[test]
+    fn a_hand_over_reads_a_childs_word_again_for_its_new_parent() {
+        for handed in [false, true] {
+            let (mut ledger, parent, child, _) = succession_fixture();
+            let report = crate::delivery::mailbox::send(
+                &mut ledger,
+                &child.actor,
+                &parent.actor,
+                "done",
+                "body",
+                "report",
+                None,
+                3,
+            )
+            .unwrap()
+            .id;
+            let said = |ledger: &Ledger| {
+                ledger
+                    .agents
+                    .iter()
+                    .find(|record| record.id == child.id)
+                    .unwrap()
+                    .said_at
+            };
+            assert_eq!(said(&ledger), Some(3));
+            let child_record = ledger.agents.iter_mut().find(|r| r.id == child.id).unwrap();
+            child_record.child_turn = Some(crate::agent_state::agent_turn::TurnCheckpoint {
+                number: 2,
+                started_at: Some(4),
+                request: None,
+                previous_request: None,
+                previous_rest: None,
+                report_at_rest: Some(3),
+                rested_at: Some(4),
+                waiting: false,
+            });
+            if !handed {
+                let letter = ledger.letters.iter_mut().find(|l| l.id == report).unwrap();
+                letter.state = crate::delivery::ledger::State::Delivered;
+                letter.hook_confirmed = Some(true);
+            }
+            let next = record("p1", "second-conversation", None);
+            let successions = std::collections::BTreeMap::from([(
+                parent.id.clone(),
+                Succession { successor: next },
+            )]);
+            assert_eq!(
+                succeed(&mut ledger, &successions, 5, &Held::default()).len(),
+                1
+            );
+            assert_eq!(said(&ledger), handed.then_some(3), "handed on: {handed}");
+            let child_record = ledger.agents.iter().find(|r| r.id == child.id).unwrap();
+            assert_eq!(child_record.child_turn.unwrap().report_at_rest, None);
+        }
     }
 
     /// PRD letters-missions-simplify D-24, B2: the next agent in a pane

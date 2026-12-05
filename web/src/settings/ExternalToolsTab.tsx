@@ -17,8 +17,7 @@ import { useEffect, useState } from "react";
 import { callAccess, type MadeBot } from "../accessCall";
 import type { Actions } from "../actions";
 import { BOT_MODES, type BotModeKind } from "../bots";
-import { BotFace } from "../components/bot-mark";
-import { HideBotFace } from "../AgentMark";
+import { BotFace, HideBotFace } from "../components/bot-mark";
 import { deskOn } from "../desk";
 import { RowButton } from "../components/ui/row-button";
 import { useMinuteClock, useRemaining } from "../components/elapsed";
@@ -153,7 +152,7 @@ function ModeChoice({ mode, onChange }: { mode: BotModeKind; onChange: (mode: Bo
 }
 
 /**
- * Making a bot: the name the AI will use in Hide, with the owl it gets, and
+ * Making a bot: the name the AI will use in Hide, with the face it gets, and
  * the mode. The core answers with the bot and its code, or why it made none,
  * which the dialog says under the name.
  */
@@ -244,7 +243,7 @@ function SentenceDialog({ bot, machine, actions, onClose }: { bot: MadeBot; mach
 }
 
 /**
- * A bot the operator made that waits for its AI: the owl dimmed, the time its
+ * A bot the operator made that waits for its AI: the face dimmed, the time its
  * code has left, Copy sentence and Cancel; once the code ran out, Code
  * expired, New code and Cancel. Copy reads the live code again from the core,
  * which only this window gets; New code opens the sentence with the new one.
@@ -292,7 +291,7 @@ function InviteRow({ invite, machine, actions, onShow }: { invite: AccessInvite;
 }
 
 /**
- * One request (B2, B3): the owl it will get, its name, machine and program,
+ * One request (B2, B3): the face it will get, its name, machine and program,
  * the two modes with its own space chosen (the narrower), and the approve
  * that names the choice beside Refuse.
  */
@@ -326,7 +325,7 @@ function PendingRow({ request, machine, now, actions }: { request: AccessPending
 }
 
 /**
- * One connected bot (B11-B13): its owl, its name with its mode, and its line,
+ * One connected bot (B11-B13): its face, its name with its mode, and its line,
  * which counts the agents and missions it started; Change mode, a menu of the
  * two modes, and Disconnect, which acts at once; and the warning when its work
  * would become the operator's.

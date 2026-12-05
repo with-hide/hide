@@ -1,31 +1,37 @@
 // A Hide Bot thread that asks the operator, its own 내 차례 line (PRD
-// hide-bot-threads D-29, B53, B54; Doop frame ⑦): the Hide face with the
-// Needs You mark, the thread's first post cut to one line, how long it has
-// waited, and a second line of what it asks. A waiting card says what it
+// hide-bot-threads D-29, B53, B54; Doop frame ⑦; Hide Bot 2 B18): its bot's
+// face with the Needs You mark, the thread's first post cut to one line, how
+// long it has waited, and a second line of the bot's name and what it asks. A waiting card says what it
 // asks leave for; a reply Hide AI read as a question says that question.
 // The core names the threads (`agent_scope.desk_asks`) and holds the words
-// (`desk_threads.asks`); a press opens the thread's replies tab from any screen.
+// (`desk_threads.asks`, and `desk_threads.resting` for the lines read); a
+// press opens the thread's replies tab from any screen.
 
 import { useMemo } from "react";
 import type { Actions } from "../actions";
 import { deviceScope } from "../agentScope";
-import { HideBotFace } from "../AgentMark";
+import { BotFace, HideBotFace } from "./bot-mark";
+import type { DeskBot } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { deskAskLine, deskAsks, everyDeviceDeskAsks, type DeskAsk } from "../ownAsks";
+import { askBotLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
 import { useShellStore } from "../store";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
+import { EntryContextMenu } from "./entry-menu";
+import { RowTimeSlot } from "./row-time-slot";
+import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/thread-row-menu";
+import { threadRow } from "../deskThreads";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
-/** Every device's Hide Bot asks, the front device's first (`everyDeviceDeskAsks`). */
-export function useEveryDeviceDeskAsks(frontId: string): DeskAsk[] {
+/** The Hide Bot asks the front device's tile counts (`frontDeskAsks`). */
+export function useFrontDeskAsks(frontId: string): DeskAsk[] {
   const rest = useShellStore((s) => s.rest);
   const section = useShellStore((s) => s.deskThreads);
-  return useMemo(() => everyDeviceDeskAsks(rest, section, frontId), [rest, section, frontId]);
+  return useMemo(() => frontDeskAsks(rest, section, frontId), [rest, section, frontId]);
 }
 
 /** One device's Hide Bot asks, as a map of that device lists them beside its automations. */
@@ -35,13 +41,41 @@ export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
   return useMemo(() => (deviceId && ids ? deskAsks(section, ids, deviceId) : []), [section, ids, deviceId]);
 }
 
-/** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
-export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string } & Record<`data-${string}`, string>) {
+/**
+ * The bot whose thread asks and the ask's line under its name (PRD Hide Bot 2 B18): `배포 점검 · 서명 키를 새로
+ * 만들까요?`; on a core before many bots, Hide Bot's line as it was, with no bot.
+ */
+export function useAskBot(ask: DeskAsk): { bot: DeskBot | null; line: string } {
   const { t } = useInterfaceTranslation();
-  const line = deskAskLine(ask, t);
-  const name = [ask.title, t("desk.name"), line].join(", ");
-  return (
-    <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
+  const bot = useShellStore((s) => (ask.bot === undefined ? null : s.desk?.bots?.find((one) => one.id === ask.bot) ?? null));
+  return { bot, line: askBotLine(ask, bot, t) };
+}
+
+/** The face an ask's line wears: its bot's, else Hide's. */
+export function AskFace({ bot }: { bot: DeskBot | null }) {
+  return bot ? <BotFace bot={bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
+}
+
+/**
+ * The line, drawn as a session's 내 차례 row is and with its moves (operator 2026-12-04, one interface for every
+ * 내 차례 line): the same row body, a press that goes where it asks (its thread's replies, keyboard in the reply box),
+ * and a right-click that opens the thread's one menu (`threadRowMenu`), whose `읽음으로 표시` is its 무시하기 and
+ * `안 읽음으로 표시` its undo. In the 태스크 list (`task`) it takes a 태스크 row's type, and the time gives way to `⋯` under the
+ * pointer, as a session row's does (`RowTimeSlot`); a line read (`rest`) stands in 쉬는 중 with its turn mark dimmed and its line in a
+ * resting row's grey. `motionKey` names the row for a list that slides its rows (`ListMotion`).
+ */
+export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, rest = false, task = false, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string; rest?: boolean; task?: boolean } & Record<`data-${string}`, string>) {
+  const { t } = useInterfaceTranslation();
+  const { bot, line } = useAskBot(ask);
+  const full = useShellStore((s) => threadRow(ask.thread, s.deskThreads));
+  const row = full ?? (ask.menu && { number: ask.thread, title: ask.title, bot: ask.bot, state: "asking" as const, mark_read: rest, ...ask.menu });
+  const menu = useThreadRowMenu(actions);
+  const name = [ask.title, bot ? null : t("desk.name"), line].filter(Boolean).join(", ");
+  const label = t("deskBots.row.menu");
+  const items = () => (row ? threadRowMenu(row, t) : []);
+  const select = (action: ThreadRowAction) => (row ? menu.select(row, action) : undefined);
+  const lineItem = (
+    <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -50,25 +84,37 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, .
           data-desk-ask-open={ask.thread}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openDeskThread(ask.thread)}
+          onClick={() => actions.openDeskThread(ask.thread, undefined, { reply: true })}
         />
       </Hint>
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark="turn" />
-          <HideBotFace className="size-(--size-agent-badge-compact)" />
+          <StatusMark mark="turn" read={rest} />
+          <AskFace bot={bot} />
         </>}
         head={<>
-          <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.title}</span>
-          <Elapsed since={ask.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-desk-ask-elapsed="true" />
-          <FoldLane />
+          <span aria-hidden="true" className={cn("pointer-events-none min-w-0 flex-1 truncate text-foreground", task && "text-caption font-medium")}>{ask.title}</span>
+          {task && row ? (
+            <RowTimeSlot since={ask.since_unix_ms} label={label} title={ask.title} items={items} onSelect={select}
+              elapsed={{ "data-desk-ask-elapsed": "true" }} menu={{ "data-desk-ask-menu": String(ask.thread) }} more={{ "data-desk-ask-more": String(ask.thread) }} />
+          ) : (
+            <Elapsed since={ask.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-desk-ask-elapsed="true" />
+          )}
+          {/* The projects tree ends every row in the fold slot; a 태스크 row ends in its time. */}
+          {task ? null : <FoldLane />}
         </>}
       >
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline leading-(--size-sidebar-line-detail)">
-          <span className="min-w-0 truncate text-caption text-warning" data-desk-ask-line="true">{line}</span>
+        <span aria-hidden="true" className={cn("pointer-events-none flex min-w-0 items-baseline", task ? "mt-xs text-micro" : "leading-(--size-sidebar-line-detail)")}>
+          <span className={cn("min-w-0 truncate", !task && "text-caption", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{line}</span>
         </span>
       </SessionRowBody>
     </li>
+  );
+  return (
+    <>
+      {row ? <EntryContextMenu asChild label={label} title={ask.title} items={items} onSelect={select} data-desk-ask-context={String(ask.thread)}>{lineItem}</EntryContextMenu> : lineItem}
+      {menu.dialog}
+    </>
   );
 }

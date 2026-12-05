@@ -1,5 +1,6 @@
 //! An agent's open the operator has not looked at (PRD unseen-agent-views):
-//! the row it puts in Needs You, what looking at it takes, and what a
+//! the row it puts in 읽을 것 once the agent stopped, never in Needs You
+//! (operator decision 2026-12-03), what looking at it takes, and what a
 //! delegated child's open does to its ancestors. Each test drives the
 //! runtime's own opens, events and reads, and reads the rows it publishes.
 
@@ -108,7 +109,10 @@ pub(super) fn open(runtime: &mut Runtime, caller: &str, path: &str) -> String {
             })
             .unwrap(),
     };
-    let action = Action::OpenFile { path: path.into() };
+    let action = Action::OpenFile {
+        path: path.into(),
+        source: false,
+    };
     runtime.stamp_control_opener(&key, caller, &action, &view);
     runtime.sync_workspace_view();
     view
@@ -156,6 +160,19 @@ fn read(runtime: &mut Runtime, caller: &str, view: &str) {
     assert!(!answer.changed);
 }
 
+/// `pane`'s agent ended its turn with nothing asked, unread.
+fn stop(runtime: &mut Runtime, pane: &str) {
+    let agent = runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter_mut()
+        .find(|agent| agent.pane_id == pane)
+        .unwrap();
+    agent.set_activity("stopped");
+    runtime.refresh_agent_lineage();
+}
+
 /// The recipient's prompt blocked on the operator, or answered.
 fn blocked(runtime: &mut Runtime, blocked: bool) {
     let recipient = runtime
@@ -183,24 +200,31 @@ fn look_at(runtime: &mut Runtime, view: &str) {
 }
 
 #[test]
-fn an_agents_open_while_the_operator_is_elsewhere_puts_its_row_in_needs_you_to_look_at() {
+fn an_agents_open_waits_on_its_working_row_and_is_to_read_once_it_stops() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
     let view = open(&mut guard, "recipient", "src/login.ts");
     let recipient = row(&guard, "recipient");
-    // B1, D-08: at once, while the agent still works.
+    // B1, D-08: at once, as a chip on the row; while the agent still works
+    // it stays in Working with its own mark (operator decision 2026-12-03).
     assert_eq!(recipient.activity, "working");
-    assert_eq!(recipient.group, "needs_you");
-    assert_eq!(recipient.mark, RowMark::Look);
+    assert_eq!(recipient.group, "working");
+    assert_eq!(recipient.mark, RowMark::Going);
     let look = recipient.look.as_ref().unwrap();
     assert_eq!((look.count, look.view_id.as_str()), (1, view.as_str()));
     assert_eq!(look.label, "login.ts");
     assert_eq!(look.group, "working", "the row without it");
-    // B12: it is counted as the operator's turn.
+    // Stopped, it is something to read, never the operator's turn: in
+    // 읽을 것, with the View's mark counted with the rows to read.
+    stop(&mut guard, "recipient");
+    let recipient = row(&guard, "recipient");
+    assert_eq!(recipient.group, "done");
+    assert_eq!(recipient.mark, RowMark::Look);
+    assert!(!recipient.state.needs_you);
     let mut counts = crate::model::MarkCountsSnapshot::default();
     recipient.mark.count_into(&mut counts);
-    assert_eq!(counts.turn, 1);
+    assert_eq!((counts.turn, counts.unread), (0, 1));
     // B4, D-20: seeing it moves the row back without reading the pane; the
     // keyboard reaching the pane brings nothing onto the desk (PRD
     // lane-desk-pair-view B1), the operator's press does.
@@ -209,8 +233,8 @@ fn an_agents_open_while_the_operator_is_elsewhere_puts_its_row_in_needs_you_to_l
     look_at(&mut guard, &view);
     assert!(!unseen(&guard, &view));
     let recipient = row(&guard, "recipient");
-    assert_eq!(recipient.group, "working");
-    assert_eq!(recipient.mark, RowMark::Going);
+    assert_eq!(recipient.group, "seen");
+    assert_eq!(recipient.mark, RowMark::Quiet);
     assert!(recipient.look.is_none());
 }
 
@@ -348,7 +372,8 @@ fn a_view_closed_before_it_is_seen_takes_its_look_with_it() {
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
     let view = open(&mut guard, "recipient", "src/login.ts");
-    assert_eq!(row(&guard, "recipient").group, "needs_you");
+    stop(&mut guard, "recipient");
+    assert_eq!(row(&guard, "recipient").group, "done");
     // B13, B32: the record lives on the View and goes with it.
     let place = guard.view_place(&key(), &view).unwrap();
     guard
@@ -359,7 +384,7 @@ fn a_view_closed_before_it_is_seen_takes_its_look_with_it() {
         .unwrap();
     guard.sync_workspace_view();
     assert!(row(&guard, "recipient").look.is_none());
-    assert_eq!(row(&guard, "recipient").group, "working");
+    assert_eq!(row(&guard, "recipient").group, "seen");
 }
 
 #[test]
@@ -374,6 +399,8 @@ fn an_open_again_of_a_seen_view_is_to_look_at_again() {
     // B14, D-11: the same path opened again by the agent, now behind.
     assert_eq!(open(&mut guard, "recipient", "src/login.ts"), view);
     assert!(unseen(&guard, &view));
+    assert!(row(&guard, "recipient").look.is_some());
+    stop(&mut guard, "recipient");
     assert_eq!(row(&guard, "recipient").mark, RowMark::Look);
 }
 
@@ -425,43 +452,44 @@ fn the_last_agent_to_open_a_view_is_the_one_whose_row_has_it() {
 }
 
 #[test]
-fn a_question_takes_the_mark_and_the_view_keeps_the_row_in_needs_you_after_it() {
+fn a_block_takes_the_mark_and_the_view_leaves_the_row_to_read_after_it() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
     open(&mut guard, "recipient", "src/login.ts");
-    // B11, D-18: a block outranks the View for the mark.
+    stop(&mut guard, "recipient");
+    // B11, D-18: a block outranks the View for the mark and the group.
     blocked(&mut guard, true);
     let recipient = row(&guard, "recipient");
+    assert_eq!(recipient.group, "needs_you");
     assert_eq!(recipient.mark, RowMark::Turn);
     assert!(recipient.look.is_some());
     assert_eq!(recipient.look.as_ref().unwrap().group, "needs_you");
+    // The core's one 내 차례 count, the app icon's, holds the block.
+    guard.refresh_agent_scopes();
+    assert_eq!(guard.snapshot.navigator.agent_scope.needs_you_lines, 1);
+    // Answered, the View is left to read, not the operator's turn, and
+    // the count lets it go (operator decision 2026-12-03).
     blocked(&mut guard, false);
     let recipient = row(&guard, "recipient");
-    assert_eq!(recipient.group, "needs_you");
+    assert_eq!(recipient.group, "done");
     assert_eq!(recipient.mark, RowMark::Look);
+    guard.refresh_agent_scopes();
+    assert_eq!(guard.snapshot.navigator.agent_scope.needs_you_lines, 0);
 }
 
 #[test]
-fn a_read_row_leaves_needs_you_with_its_view_kept_and_a_later_open_calls_again() {
-    // Operator decision 2026-11-23: a View holds the row in Needs You only
-    // while the row is unread; read, the row stands where its own axes put
-    // it, the View still unseen as its chip, and the notice is taken back.
+fn a_read_row_leaves_its_reading_with_its_view_kept_and_a_later_open_is_to_read_again() {
+    // Operator decision 2026-11-23: a View holds the row to read only while
+    // the row is unread; read, the row stands where its own axes put it,
+    // the View still unseen as its chip. Neither is the operator's turn
+    // (operator decision 2026-12-03).
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
-    let rows = |runtime: &Runtime| json!({"navigator": {"agents": serde_json::to_value(&runtime.snapshot.navigator.agents).unwrap()}});
-    let mut transitions = crate::agent_state::push::Transitions::default();
-    let mut judge = |runtime: &Runtime| {
-        transitions.observe(&crate::agent_state::phone::project(
-            &rows(runtime),
-            crate::node::TEST_NODE,
-        ))
-    };
-    judge(&guard);
     let view = open(&mut guard, "recipient", "src/login.ts");
-    assert_eq!(row(&guard, "recipient").group, "needs_you");
-    assert_eq!(judge(&guard).0.len(), 1);
+    stop(&mut guard, "recipient");
+    assert_eq!(row(&guard, "recipient").group, "done");
     // The operator goes to the pane and away again, without the View.
     keyboard(&mut guard, Some("recipient"));
     keyboard(&mut guard, Some("sender"));
@@ -469,34 +497,30 @@ fn a_read_row_leaves_needs_you_with_its_view_kept_and_a_later_open_calls_again()
     let recipient = row(&guard, "recipient");
     assert_eq!(
         (recipient.group.as_str(), recipient.mark),
-        ("working", RowMark::Going)
+        ("seen", RowMark::Quiet)
     );
     assert_eq!(recipient.look.as_ref().unwrap().view_id, view);
     let mut counts = crate::model::MarkCountsSnapshot::default();
     recipient.mark.count_into(&mut counts);
-    assert_eq!(counts.turn, 0);
-    let (notices, cleared) = judge(&guard);
-    assert!(notices.is_empty());
-    assert_eq!(cleared.len(), 1);
+    assert_eq!((counts.turn, counts.unread), (0, 0));
     // Another open is news again, the first View counted under its chip.
     let report = open(&mut guard, "recipient", "src/report.md");
     let recipient = row(&guard, "recipient");
     assert_eq!(
         (recipient.group.as_str(), recipient.mark),
-        ("needs_you", RowMark::Look)
+        ("done", RowMark::Look)
     );
     let look = recipient.look.as_ref().unwrap();
     assert_eq!((look.view_id.as_str(), look.count), (report.as_str(), 2));
-    assert_eq!(judge(&guard).0.len(), 1);
 }
 
 #[test]
-fn a_view_to_look_at_is_one_notice_until_seen_and_a_block_keeps_its_own() {
+fn a_view_to_look_at_rings_no_needs_you_notice_and_a_block_keeps_its_own() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("sender"));
     let rows = |runtime: &Runtime| json!({"navigator": {"agents": serde_json::to_value(&runtime.snapshot.navigator.agents).unwrap()}});
-    let mut transitions = crate::agent_state::push::Transitions::default();
+    let mut transitions = crate::agent_state::push::Rings::default();
     let mut judge = |runtime: &Runtime| {
         transitions.observe(&crate::agent_state::phone::project(
             &rows(runtime),
@@ -504,31 +528,18 @@ fn a_view_to_look_at_is_one_notice_until_seen_and_a_block_keeps_its_own() {
         ))
     };
     judge(&guard);
-    // Operator decision 2026-11-08: the open notifies as `볼 것` with the
-    // View's name, once.
-    let view = open(&mut guard, "recipient", "src/login.ts");
-    let (notices, _) = judge(&guard);
-    assert_eq!(
-        notices
-            .iter()
-            .map(|n| (n.status_code.as_deref(), n.detail.as_deref()))
-            .collect::<Vec<_>>(),
-        [(Some("look"), Some("login.ts"))]
-    );
-    let second = open(&mut guard, "recipient", "src/report.md");
-    assert!(judge(&guard).0.is_empty(), "a second open while unseen");
+    // Operator decision 2026-12-03: a View to look at is to read, so its
+    // open, and its agent's stop, ring nothing.
+    open(&mut guard, "recipient", "src/login.ts");
+    stop(&mut guard, "recipient");
+    assert_eq!(judge(&guard), (Vec::new(), Default::default()));
     // A block on the same row calls the operator with its own notice.
     blocked(&mut guard, true);
     let (notices, _) = judge(&guard);
     assert_eq!(notices.len(), 1);
     assert_ne!(notices[0].status_code.as_deref(), Some("look"));
+    // Answered, the notice is taken back and the View rings nothing.
     blocked(&mut guard, false);
-    assert_eq!(judge(&guard), (Vec::new(), Default::default()));
-    // Seeing both Views takes the notice back.
-    keyboard(&mut guard, Some("recipient"));
-    look_at(&mut guard, &view);
-    look_at(&mut guard, &second);
-    assert!(!unseen(&guard, &view) && !unseen(&guard, &second));
     let (notices, cleared) = judge(&guard);
     assert!(notices.is_empty());
     assert_eq!(cleared.len(), 1);
@@ -563,7 +574,10 @@ fn a_childs_unseen_view_turns_its_ancestors_unread_until_one_reads_it_or_the_ope
     // to show now (B24).
     open(&mut guard, "sender", "src/report.md");
     let parent = row(&guard, "sender");
-    assert_eq!(parent.group, "needs_you");
+    assert_eq!(
+        parent.group, "working",
+        "its work in progress keeps it there"
+    );
     assert_eq!(parent.look.as_ref().unwrap().view_id, view);
     // (2) The operator looks at it: seen, and nothing is left on either.
     keyboard(&mut guard, Some("sender"));
@@ -649,11 +663,12 @@ fn a_view_a_tools_agent_opened_is_the_eye_on_its_row_in_the_tools_cell_only() {
     keyboard(&mut guard, Some("sender"));
     keyboard(&mut guard, None);
     let view = open(&mut guard, "recipient", "src/report.md");
+    stop(&mut guard, "recipient");
     guard.sync_session_state();
     guard.publish_mission_asks();
     guard.refresh_agent_scopes();
 
-    // The row draws the eye, and the View is in its session's list.
+    // The stopped row draws the eye, and the View is in its session's list.
     let agent = row(&guard, "recipient");
     assert_eq!(agent.mark, RowMark::Look);
     assert_eq!(agent.look.as_ref().unwrap().view_id, view);
@@ -1040,6 +1055,7 @@ fn a_row_for_a_file_in_two_tabs_names_the_tab_still_to_look_at() {
         .unwrap();
     let action = Action::OpenFile {
         path: "src/a.ts".into(),
+        source: false,
     };
     guard.stamp_control_opener(&key(), "recipient", &action, &again);
     guard.sync_workspace_view();
@@ -1178,8 +1194,7 @@ fn an_agents_open_of_an_outside_file_is_tracked_as_its_open_by_grant_alone() {
     assert!(display.path.is_empty() && display.url.is_none());
     assert!(guard.snapshot.external_grants.contains(&grant));
     let recipient = row(&guard, "recipient");
-    assert_eq!(recipient.group, "needs_you");
-    assert_eq!(recipient.mark, RowMark::Look);
+    assert_eq!(recipient.group, "working");
     assert_eq!(recipient.look.as_ref().unwrap().label, "report.html");
     let listed = guard
         .workspace_control_query(
@@ -1230,13 +1245,13 @@ fn no_pane_request_decodes_an_outside_file_open() {
 }
 
 #[test]
-fn an_output_looked_at_in_desks_lane_is_seen_and_its_row_leaves_needs_you() {
+fn an_output_looked_at_in_desks_lane_is_seen_and_its_row_loses_the_view() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
     guard.start_test_desk();
     keyboard(&mut guard, Some("sender"));
     let view = open(&mut guard, "recipient", "notes.md");
-    assert_eq!(row(&guard, "recipient").mark, RowMark::Look);
+    assert!(row(&guard, "recipient").look.is_some());
     // PRD session-docs-and-assistant B31: Desk's 보기 column shows the
     // output with the file viewers, outside the checkout's View areas.
     guard.dispatch_json(&explorer_event(
@@ -1253,13 +1268,13 @@ fn an_output_looked_at_in_desks_lane_is_seen_and_its_row_leaves_needs_you() {
 /// the event Desk's lane sends, and Desk being off or not installed (the
 /// fixture runs none) does not refuse it.
 #[test]
-fn a_view_seen_on_the_phone_is_seen_with_desk_off_and_the_row_leaves_needs_you() {
+fn a_view_seen_on_the_phone_is_seen_with_desk_off_and_the_row_loses_the_view() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
     assert!(!guard.desk_installed(), "the fixture runs no Desk");
     keyboard(&mut guard, Some("sender"));
     let view = open(&mut guard, "recipient", "notes.md");
-    assert_eq!(row(&guard, "recipient").mark, RowMark::Look);
+    assert!(row(&guard, "recipient").look.is_some());
     guard.dispatch_json(&explorer_event(
         "desk_output_seen",
         json!({"device_id": crate::node::TEST_NODE, "checkout": CHECKOUT, "id": view}),
@@ -1384,6 +1399,9 @@ fn registration(id: &str, pane: &str, session: &str) -> crate::coordination::Age
         ended: true,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     }
 }
 
@@ -1658,6 +1676,7 @@ fn a_row_carries_the_stamp_its_place_in_the_list_comes_from() {
         .unwrap();
     let action = Action::OpenFile {
         path: "src/a.ts".into(),
+        source: false,
     };
     guard.stamp_control_opener(&key(), "recipient", &action, &again);
     guard

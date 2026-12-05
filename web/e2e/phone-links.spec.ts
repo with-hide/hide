@@ -5,10 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentIn, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
-import { FakeTailscale } from "./fake-tailscale";
+import { startLoopbackRelay } from "./loopback-relay";
 import { startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects } from "./pane-fixture";
-import { pairDirectPhone } from "./phone-direct-pair";
+import { pairPhone } from "./phone-pair";
 import { screenshot } from "./wire";
 
 /** A web page the agent's words link to; its tab is answered here, never from the network. */
@@ -17,13 +17,11 @@ const PAGE = "https://example.com/read/0/108577";
 test("a tap on a web link in the phone's conversation opens it in a new tab, its words kept", async ({ browser }) => {
   test.setTimeout(120_000); // wait-ok: the stand-ins, the daemon's startup and a paired phone precede the taps.
   const fixture = await startFixture();
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   let context: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "phone-links", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "phone-links", undefined, relay.env);
     const pane = fixture.panes[0]!;
     // One more finished turn of the first agent's Claude session, its answer holding the three forms of a web link.
     const answer = ["메일 세 통을 찾았습니다.", "", `- 주소만: ${PAGE}?bare`, `- 꺾쇠: <${PAGE}?angle>`, `- 글: [${PAGE}?words](${PAGE}?words)`].join("\n");
@@ -34,7 +32,7 @@ test("a tap on a web link in the phone's conversation opens it in a new tab, its
     ];
     fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", "fixture-one.jsonl"), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
     await withControl(daemon, (control) => control.until((rest) => agentIn(rest, pane)?.session_id === "fixture-one" || undefined, "the first agent's session"));
-    const paired = await pairDirectPhone(browser, daemon);
+    const paired = await pairPhone(browser, daemon, relay);
     context = paired.context;
     const phone = paired.phone;
     await phone.locator(`[data-phone-agent$="|${pane}"]`).tap();
@@ -56,6 +54,6 @@ test("a tap on a web link in the phone's conversation opens it in a new tab, its
     await context?.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });

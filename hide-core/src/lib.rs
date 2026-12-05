@@ -130,7 +130,7 @@ mod worktree_control;
 mod worktrees;
 mod zoneinfo;
 
-pub use handle::{Core, ExecAsk, PreparedChanges};
+pub use handle::{Core, DeskThreadAnswer, ExecAsk, PreparedChanges};
 pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, LookChange, LookView, LookViews, RemoteFileListSnapshot,
@@ -151,4 +151,4 @@ pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVi
 pub use runtime::look::LookScreen;
 pub use runtime::serialize_snapshot_delta;
 pub use runtime::thread_page_parts;
-pub use view_layout::{DisplayKind, ExternalFile};
+pub use view_layout::{DisplayKind, ExternalFile, page_of_file};

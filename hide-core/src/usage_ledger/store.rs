@@ -32,6 +32,8 @@ use serde::{Deserialize, Serialize};
 use super::{DAILY_DAYS, DAILY_LIMIT, DAY_MS, EVENT_DAYS, EVENT_LIMIT, local_day};
 mod ai;
 pub use ai::{AiPart, AiRecorded, AiRow, AiUnknown};
+mod peer;
+pub use peer::{Received, Updated};
 mod stream;
 #[cfg(test)]
 pub(crate) mod v3_fixture;
@@ -361,6 +363,10 @@ impl Store {
             store.budget();
         }
         store.connection.execute_batch(AI_SCHEMA).map_err(failed)?;
+        store
+            .connection
+            .execute_batch(peer::PEER_SCHEMA)
+            .map_err(failed)?;
         Ok(store)
     }
 
@@ -861,6 +867,12 @@ impl Store {
                 [&oldest],
             )
             .map_err(failed)?;
+        let peer_ai_days = tx
+            .execute(
+                "DELETE FROM peer_ai_daily WHERE rowid IN(SELECT rowid FROM peer_ai_daily WHERE day<?1 LIMIT 512)",
+                [&oldest],
+            )
+            .map_err(failed)?;
         // A call lost to the row cap on a day that is now gone no longer
         // makes the remaining days look incomplete.
         tx.execute(
@@ -869,7 +881,7 @@ impl Store {
         )
         .map_err(failed)?;
         tx.commit().map_err(failed)?;
-        Ok(expired == 512 || places == 512 || days == 512 || ai_days == 512)
+        Ok(expired == 512 || places == 512 || days == 512 || ai_days == 512 || peer_ai_days == 512)
     }
 }
 

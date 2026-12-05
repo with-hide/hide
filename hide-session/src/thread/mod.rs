@@ -45,7 +45,8 @@ mod hide_call;
 mod pi;
 
 pub use hide_call::{
-    HideCall, ViewKind, hide_call, letter_addressee, opened_view, recorded_syntax, spawned_agent,
+    HideCall, LetterAnswer, ViewKind, hide_call, letter_addressee, letter_refused, opened_view,
+    recorded_syntax, spawned_agent,
 };
 
 use crate::source::frame::{Forward, Frame};
@@ -315,6 +316,16 @@ fn read_page(
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
     let mut page = read_records(accounts, agent, path, scope, read)?;
+    if let Some(count) = page.skipped.remove("program_notice") {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "session_thread",
+            "kind": "session_thread.program_notice",
+            "agent": agent.as_str(),
+            "session_id": scope.id,
+            "from": page.start.position,
+            "count": count,
+        }));
+    }
     match read {
         // An older page's records say what the session ran with then.
         ThreadRead::Before(_) => page.choice = LaunchChoice::default(),

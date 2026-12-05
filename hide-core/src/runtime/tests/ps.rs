@@ -40,6 +40,9 @@ fn record(
         terminal_id: None,
         forked: false,
         successor: None,
+        end: None,
+        said_at: None,
+        child_turn: None,
     }
 }
 
@@ -305,6 +308,7 @@ fn mission(
     use crate::missions::{MissionScope, MissionStatus, NodeKind, NodeStatus};
     use crate::runtime::missions::{ConductorView, MissionView, NodeView};
     MissionView {
+        asks: Vec::new(),
         id: id.into(),
         title: format!("{id} title"),
         tool: None,

@@ -373,6 +373,7 @@ fn control(
 fn control_file(runtime: &mut Runtime, caller: &str, directory: &Path, name: &str, suffix: &str) {
     let action = Action::OpenFile {
         path: directory.join(name).to_string_lossy().into_owned(),
+        source: false,
     };
     let expected = runtime
         .workspace_control_query(crate::node::TEST_NODE, caller, Query::Info)
@@ -979,6 +980,7 @@ fn an_open_with_nothing_to_close_is_refused_and_changes_nothing() {
         .context;
     let action = Action::OpenFile {
         path: directory.join("c.md").to_string_lossy().into_owned(),
+        source: false,
     };
     let id = format!("{}-refused-file", unix_milliseconds());
     let crate::workspace_control::ActionPreparation::Read(source) = runtime
@@ -1257,6 +1259,7 @@ fn async_completion_is_bound_to_the_original_tab_and_failure_is_atomic() {
         .context;
     let action = Action::OpenFile {
         path: directory.join("c.md").to_string_lossy().into_owned(),
+        source: false,
     };
     let id = format!("{}-async", unix_milliseconds());
     let crate::workspace_control::ActionPreparation::Read(source) = runtime
@@ -1463,6 +1466,7 @@ fn open_file_result(
 ) -> crate::workspace_control::ActionResult {
     let action = Action::OpenFile {
         path: directory.join(name).to_string_lossy().into_owned(),
+        source: false,
     };
     let expected = runtime
         .workspace_control_query(crate::node::TEST_NODE, caller, Query::Info)
@@ -3674,6 +3678,9 @@ fn runs_in_panes(runtime: &mut Runtime, runs: &[(&str, u64)]) {
             terminal_id: None,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         });
         records.push(serde_json::json!({
             "kind": "run", "number": number, "trigger": "manual",

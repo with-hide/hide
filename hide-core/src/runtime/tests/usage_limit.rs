@@ -349,6 +349,7 @@ fn limits_and_ledger_publications_preserve_each_others_values() {
         }],
         &query::Hide {
             rows: &[],
+            peers: &[],
             limited: false,
         },
         &[],
@@ -368,6 +369,8 @@ fn limits_and_ledger_publications_preserve_each_others_values() {
             progress: Vec::new(),
             failure: None,
             price_failure: None,
+            devices: Vec::new(),
+            own: Default::default(),
         },
         now,
     ));
@@ -435,6 +438,7 @@ fn limits_and_ledger_publications_preserve_each_others_values() {
     assert!(
         !runtime.ingest_ledger(Publication {
             projects: Default::default(),
+            own: Default::default(),
             history: own.history.clone(),
             agents: own
                 .agents
@@ -451,6 +455,7 @@ fn limits_and_ledger_publications_preserve_each_others_values() {
     );
     assert!(runtime.ingest_ledger(Publication {
         projects: Default::default(),
+        own: Default::default(),
         history: None,
         agents: vec![(
             "claude".into(),

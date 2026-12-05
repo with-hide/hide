@@ -1,18 +1,27 @@
 // Desk's room in this window (PRD desk-2-ui D-01, D-05, D-12, D-13; PRD
 // desk-own-desk D-02, D-03, D-05, D-16): which session is open beside
 // Desk, and whether Desk's own desk shows, floating at that session's left
-// edge, or at the window's right edge when none is open. The desk's tabs are
-// the core's (`desk_view`, `deskDesk.ts`); the window keeps only whether it
-// shows, whether it covers Desk's chat, and its Explorer column, all of which
-// fold every time the room is left, and the session beside Desk, which stays
-// for the return (`leaveRoom`). The core keeps the two panels' widths
-// (`desk.lane`).
+// edge, or at the window's right edge when none is open. Each thread has its
+// own desk and the room one of its own (operator decision 2026-12-04,
+// `deskThread`); the desks' tabs are the core's (`desk_view`, `deskDesk.ts`);
+// the window keeps only whether the desk shows, whether it covers Desk's
+// chat, and its Explorer column, each thread's desk shown or folded as it was
+// left (`kept`), all of which fold every time the room is left, and the
+// session beside Desk, which stays for the return (`leaveRoom`). The core
+// keeps the two panels' widths and each bot room's right side (`desk.lane`,
+// `deskSides.ts`).
 
 import { livePane } from "./desk";
-import type { DeskMoved, DeskOutput } from "./snapshot";
+import type { DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 export type DeskRoomWindow = {
+  /**
+   * The bot whose room is in front (PRD Hide Bot 2 D-06, B7): its threads alone stand in the list, its box posts to
+   * it. Kept while the room is left, so coming back is the same room. `thread`, `session` and `from` are that room's
+   * right side, which the core keeps per bot (`desk.lane.bot_sides`).
+   */
+  bot: string;
   /**
    * The Hide Bot thread open at the right (PRD hide-bot-threads D-15, B11-B14): its replies tab while `session` is
    * null, else the session tab of `session`, one the thread started. Null while no thread is open.
@@ -20,12 +29,23 @@ export type DeskRoomWindow = {
   thread: number | null;
   /** The pane whose session is open beside Hide Bot, null while the right side is closed (B1, B2); inside a thread, its session tab. */
   session: string | null;
-  /** Desk's desk is shown (B9); with no tab and no Explorer column there is nothing to draw (`deskShown`). */
+  /**
+   * The thread whose replies opened `session` as a quick view (PRD Hide Bot 2 D-28, B23, B24): a session chip there that
+   * the thread did not start opens beside the room with `‹ <thread>` leading back to it. Null for any other open.
+   */
+  from: number | null;
+  /** The desk of `deskThread` is shown (B9); with no tab and no Explorer column there is nothing to draw (`deskShown`). */
   desk: boolean;
   /** The desk covers Desk's chat whole (`⤢`, B40). */
   expanded: boolean;
-  /** The Explorer's column at the desk's left, the session's checkout (B37). */
+  /** The Explorer's column at the desk's left, the session's checkout (B37), else on a thread's replies tab `folder`'s. */
   explorer: boolean;
+  /**
+   * The project (its catalog id, one of the thread's `DeskThreadRow.projects`) whose own folder the Explorer's column
+   * lists while a thread's replies tab is open and no session is (Doop 12-04 ⑨, 3). Null otherwise: every move that
+   * closes the column clears it, so it never outlives the replies tab.
+   */
+  folder: string | null;
   /**
    * The pane whose input box a `답하기` or `직접 쓰기` press asked for and has not given the keyboard yet: that
    * session's panel takes it once its box stands (`takeAnswer`), whether the session was open at the press or
@@ -34,14 +54,79 @@ export type DeskRoomWindow = {
    */
   answer: string | null;
   /**
+   * The thread whose reply box a press on its row in 내 차례 (the sidebar, the task list, a notice) asked for and has
+   * not given the keyboard yet (operator 2026-12-03): its replies take it once the box stands (`takeReply`), a waiting
+   * card staying above the box; any other open, a close or leaving Desk lets it go.
+   */
+  reply: number | null;
+  /**
    * The session panel shows the session's own terminal in place of its conversation (`터미널 ⌘J`): the pane's one
    * terminal, drawn here while Desk is in front and parked again when it is not. Every open of another session, a
    * `답하기` press, a close and leaving Desk start from the conversation again (operator decision 2026-12-01).
    */
   terminal: boolean;
+  /**
+   * The other desks this window left shown when its room moved to another thread's desk, each with whether it covered
+   * the chat (`⤢`), the one left last at the end: a move back shows it again as it was, and a desk not listed comes
+   * back folded (operator decision 2026-12-04). Leaving the room folds them all.
+   */
+  kept: readonly KeptDesk[];
+  /**
+   * The bot settings standing at the right, where 개요, a thread or a session stands (drawing ⑪, operator decision
+   * 2026-12-04): a new bot's, or one bot's, its name field taking the keyboard for `이름 바꾸기`. Null otherwise: any
+   * other open, `‹ 개요`, Escape and leaving the room close it.
+   */
+  settings: BotSettingsOpen | null;
 };
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { thread: null, session: null, desk: false, expanded: false, explorer: false, answer: null, terminal: false };
+/** What the bot settings at the right edit: a new bot, or bot `id`, its name selected for `이름 바꾸기`. */
+export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
+
+/** A desk left shown: the thread whose desk it is (null for the room's own) and whether it covered the chat. */
+export type KeptDesk = { thread: number | null; expanded: boolean };
+
+/** The shown desks a window keeps; past it the one left longest ago comes back folded. */
+const KEPT_DESKS = 32;
+
+/** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
+export const DEFAULT_BOT = "hide";
+
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, session: null, from: null, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [], settings: null };
+
+/**
+ * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, on its replies or a
+ * session tab, or the one a quick view came out of; null for the room's own desk, behind 개요 and a session opened
+ * from it. The window names its room to the core, which brings this thread's desk in front (`desk_front`,
+ * `deskSides.ts`), and an open in the room lands on it.
+ */
+export function deskThread(room: Pick<DeskRoomWindow, "thread" | "from">): number | null {
+  return room.thread ?? room.from;
+}
+
+/**
+ * `next`, a move of the room from `room`, with each desk as it was left (operator decision 2026-12-04): a move to
+ * another thread's desk keeps whether this one showed and covered the chat, and shows the other as this window left
+ * it, folded when it never showed; a move within one desk, such as between a thread's replies and its session tabs,
+ * leaves it as it is.
+ */
+function withDesk(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
+  const from = deskThread(room);
+  const to = deskThread(next);
+  if (from === to) return next;
+  const others = room.kept.filter((kept) => kept.thread !== from && kept.thread !== to);
+  const kept = room.desk ? [...others, { thread: from, expanded: room.expanded }].slice(-KEPT_DESKS) : others;
+  const back = room.kept.find((one) => one.thread === to);
+  return { ...next, desk: back !== undefined, expanded: back?.expanded ?? false, kept };
+}
+
+/**
+ * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
+ * was open, with the desk of that side as this window left it. The same bot's room stays as it is.
+ */
+export function openBot(room: DeskRoomWindow, bot: string, side?: DeskBotSide): DeskRoomWindow {
+  if (room.bot === bot) return room;
+  return withDesk(room, { ...room, bot, thread: side?.thread ?? null, session: side?.session ?? null, from: side?.from ?? null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
+}
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
 export type DeskPanelPlace = "beside_session" | "window_edge";
@@ -52,28 +137,51 @@ export function panelPlace(room: DeskRoomWindow): DeskPanelPlace {
 
 /** Whether Desk's desk is drawn: shown, and holding a tab or the Explorer's column (B6). */
 export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
-  return room.desk && (tabs > 0 || (room.explorer && room.session !== null));
+  return room.desk && (tabs > 0 || (room.explorer && (room.session !== null || room.folder !== null)));
 }
 
 /**
  * A session opened beside Hide Bot (B2, B3, B13, B36): Hide Bot's desk is no
- * session's, so it stays as it was (PRD desk-own-desk D-03, D-14); another
- * session's checkout is not the Explorer's, so that column closes. With
- * `thread` it opens as that thread's session tab (PRD hide-bot-threads B13,
- * B15); without, as a session no thread holds, and an open thread closes.
+ * session's, so the desk of its thread stays as it was (PRD desk-own-desk
+ * D-03, D-14); another session's checkout is not the Explorer's, so that
+ * column closes. With `thread` it opens as that thread's session tab (PRD
+ * hide-bot-threads B13, B15); without, as a session no thread holds, and an
+ * open thread closes; with `from`, as a quick view out of that thread (PRD
+ * Hide Bot 2 B23), whose desk it keeps.
  */
-export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; thread?: number } = {}): DeskRoomWindow {
+export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean; thread?: number; bot?: string; from?: number } = {}): DeskRoomWindow {
   const answer = options.answer ? pane : null;
   const thread = options.thread ?? null;
+  const from = thread === null ? (options.from ?? null) : null;
+  // A thread's session opens in its bot's room (PRD Hide Bot 2 B21); a session no thread holds stays in this one.
+  const bot = options.bot ?? room.bot;
   // A `답하기` press asks for the box, which only the conversation has.
-  if (room.session === pane && room.thread === thread) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
-  return { ...room, thread, session: pane, explorer: false, answer, terminal: false };
+  if (room.session === pane && room.thread === thread && room.from === from && room.bot === bot) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
+  return withDesk(room, { ...room, bot, thread, session: pane, from, explorer: false, folder: null, answer, reply: null, terminal: false, settings: null });
 }
 
-/** A thread opened at the right on its replies tab (B11, B12, B14, B54): a session open there gives way, as another session's would. */
-export function openThread(room: DeskRoomWindow, thread: number): DeskRoomWindow {
-  if (room.thread === thread && room.session === null) return room;
-  return { ...room, thread, session: null, explorer: false, answer: null, terminal: false };
+/**
+ * `⚙` in the room's head, a tile's `봇 설정` or `이름 바꾸기`, or the sidebar's `+` (drawing ⑪): the settings stand at the
+ * right in the room of the bot they edit, the room's own for a new bot, with the room's own desk behind them.
+ */
+export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskRoomWindow {
+  const bot = open.kind === "edit" ? open.id : room.bot;
+  return withDesk(room, { ...room, bot, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: open });
+}
+
+/**
+ * A thread opened at the right on its replies tab (B11, B12, B14, B54): a session open there gives way, as another
+ * session's would; given its bot, that bot's room comes forward (PRD Hide Bot 2 B7, B18).
+ */
+export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean } = {}): DeskRoomWindow {
+  const reply = options.reply ? thread : null;
+  if (room.thread === thread && room.session === null && room.bot === bot) return reply === null || room.reply === reply ? room : { ...room, reply };
+  return withDesk(room, { ...room, bot, thread, session: null, from: null, explorer: false, folder: null, answer: null, reply, terminal: false, settings: null });
+}
+
+/** The reply box of `thread` took the keyboard a press asked for: nothing takes it again. */
+export function takeReply(room: DeskRoomWindow, thread: number): DeskRoomWindow {
+  return room.reply === thread ? { ...room, reply: null } : room;
 }
 
 /**
@@ -100,24 +208,16 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
 
 /**
  * What stands at Desk's right: the session open beside Desk, else 한눈에
- * unless the operator folded it (`desk.lane.glance_folded`, `▯|`), else nothing
+ * unless the operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing
  * and Desk's chat takes the room's width.
  */
-export type RightSide = "thread" | "session" | "glance" | null;
+export type RightSide = "settings" | "thread" | "session" | "glance" | null;
 
 export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
+  if (room.settings !== null) return "settings";
   if (room.thread !== null) return "thread";
   if (room.session !== null) return "session";
   return folded ? null : "glance";
-}
-
-/**
- * The `‹ 뷰 n` tab on the right side's left edge, where Desk's desk opens
- * (operator decision 2026-11-27, C3): the desk's tab count while it is folded
- * and holds tabs, else null and no tab stands there.
- */
-export function deskOpener(room: DeskRoomWindow, tabs: number): number | null {
-  return tabs > 0 && !deskShown(room, tabs) ? tabs : null;
 }
 
 /** Something opened on Desk's desk: the desk shows with every tab it holds (B9-B11, B14). */
@@ -127,7 +227,7 @@ export function showDesk(room: DeskRoomWindow): DeskRoomWindow {
 
 /** `✕`, Escape or a press on the dimmed outside: the desk hides and its tabs stay (B18). */
 export function hideDesk(room: DeskRoomWindow): DeskRoomWindow {
-  return room.desk || room.expanded || room.explorer ? { ...room, desk: false, expanded: false, explorer: false } : room;
+  return room.desk || room.expanded || room.explorer ? { ...room, desk: false, expanded: false, explorer: false, folder: null } : room;
 }
 
 /** `⤢` at the tab strip's end (B40): the desk covers Desk's chat whole, or goes back to its width. */
@@ -143,7 +243,19 @@ export function toggleExpanded(room: DeskRoomWindow): DeskRoomWindow {
 export function toggleExplorer(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
   if (room.session === null) return room;
   if (!room.desk || !room.explorer) return { ...room, desk: true, explorer: true };
-  return tabs === 0 ? hideDesk(room) : { ...room, explorer: false };
+  return tabs === 0 ? hideDesk(room) : { ...room, explorer: false, folder: null };
+}
+
+/**
+ * A project's `파일` on a thread's replies tab (Doop 12-04 ⑨, 3) or on its row of 개요's `프로젝트` (drawing ⑪ ②): the
+ * desk in front, the thread's or the room's own, with the Explorer's column of `project`'s folder, or that column
+ * closed when it already lists that project, a desk left with no tab hiding; another project's column switches to
+ * this one. A session's checkout is its own Explorer's, so with a session open it does nothing.
+ */
+export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
+  if (room.session !== null || room.settings !== null) return room;
+  if (!room.desk || !room.explorer || room.folder !== project) return { ...room, desk: true, explorer: true, folder: project };
+  return tabs === 0 ? hideDesk(room) : { ...room, explorer: false, folder: null };
 }
 
 /**
@@ -158,22 +270,22 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
   return session === room.session && answer === room.answer ? room : { ...room, session, answer, terminal: session === room.session && room.terminal };
 }
 
-/** `‹ 한눈에`, a thread's `✕` or Escape (B6, B11): 한눈에 stands there again; Hide Bot's desk stays as it was (B13). */
+/** `‹ 개요` or a thread's `✕` (B6, B11): 개요 stands there again, with the room's own desk as it was left (B13). */
 export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
-  if (!room.session && room.thread === null) return room;
-  return { ...room, thread: null, session: null, explorer: false, answer: null, terminal: false };
+  if (!room.session && room.thread === null && room.settings === null) return room;
+  return withDesk(room, { ...room, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: null });
 }
 
 /**
  * The room left for another screen: the session beside Desk stays for the
- * operator's return, as Desk's desk keeps its tabs, and the desk, which
+ * operator's return, as the desks keep their tabs, and every desk, which
  * floats over the room, is folded (operator decision 2026-11-27); a
  * `답하기` press its box has not taken yet is let go with the room, and the
  * session's terminal goes back to its tab, so the return shows the
  * conversation.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.desk || room.expanded || room.explorer || room.answer !== null || room.terminal ? { ...room, desk: false, expanded: false, explorer: false, answer: null, terminal: false } : room;
+  return room.desk || room.expanded || room.explorer || room.answer !== null || room.reply !== null || room.terminal || room.kept.length > 0 || room.settings !== null ? { ...room, desk: false, expanded: false, explorer: false, folder: null, answer: null, reply: null, terminal: false, kept: [], settings: null } : room;
 }
 
 /**

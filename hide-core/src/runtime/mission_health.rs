@@ -33,9 +33,6 @@ pub(super) const ATTENTION_LIMIT: usize = 16;
 /// How old a project's pull request read must be before a mission's ask
 /// reads it again (D-09).
 const MISSION_READ_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
-/// Mission notices one delivery pass claims (B5); the human notices of the
-/// ledger keep their own cap.
-const MISSION_NOTICE_LIMIT: usize = 8;
 /// What the last evaluation read, so a tick with nothing moved does
 /// nothing.
 #[derive(Default)]
@@ -796,6 +793,7 @@ impl Runtime {
         let ledger = self.delivery_state().ok();
         let mut changed = false;
         let mut clock_moved = false;
+        let mut error_stops = Vec::new();
         for index in 0..self.missions.book.missions.len() {
             let mission = &self.missions.book.missions[index];
             if self.mission_stale(mission) {
@@ -807,6 +805,16 @@ impl Runtime {
             let seen =
                 self.stops_seen(mission, &mut facts.nodes, facts.pulls, &operator_waits, now);
             let acts = warn_acts(mission, facts.pulls, &facts.nodes, &operator_waits, now);
+            error_stops.extend(
+                crate::mission_health::error_stops(
+                    mission,
+                    facts.pulls,
+                    &facts.nodes,
+                    &operator_waits,
+                )
+                .into_iter()
+                .map(|stop| (mission.id.clone(), stop)),
+            );
             let untold = mission
                 .nodes()
                 .flat_map(|node| &node.state.warnings)
@@ -884,6 +892,9 @@ impl Runtime {
                 changed = true;
             }
         }
+        // A worker a provider error stopped is sent on its way again before
+        // its stop is its Conductor's.
+        self.resume_workers(error_stops, now);
         // A mission that left the book keeps no stop clock; it draws no map.
         let book = &self.missions.book.missions;
         self.missions
@@ -1231,34 +1242,36 @@ impl Runtime {
         &self,
         record: &crate::coordination::AgentRecord,
     ) -> Option<WorkerStopped> {
-        if record.ended || !self.device_answers(&record.machine) {
-            return None;
-        }
-        let row = self
-            .agent_row(&record.pane_on(self.node.as_str()))
-            .filter(|row| row.lineage_session == record.actor.session)?;
-        // The turn rests, with nothing of its own left (a wait is not a
-        // stop), and no pull request's checks hold it, which are not the
-        // turn's.
-        let rests = row.turn.phase == crate::model::TurnPhase::Resting
-            && !matches!(row.demand.as_str(), "question" | "approval")
-            && !row.blocked
-            && row.wait.is_none()
-            && row.human_turn.is_none()
-            && row.declared_human_turn.is_none()
-            && row.sleep.is_none();
-        if !rests {
-            return None;
-        }
-        let refused = row.refused.as_ref();
-        Some(WorkerStopped {
-            since_unix_ms: refused
-                .map(|refused| refused.at_unix_ms)
-                .or(row.changed_at_unix_ms)?,
-            cause: refused.map(|refused| crate::missions::StopCause::of(&refused.refusal)),
-        })
+        stopped_on(record, self.worker_row(record)?)
     }
+}
 
+/// `Runtime::worker_row_stopped` on the row its record names, which the
+/// caller looked up once (`Runtime::worker_row`).
+pub(super) fn stopped_on(
+    record: &crate::coordination::AgentRecord,
+    row: &crate::model::SidebarAgentSnapshot,
+) -> Option<WorkerStopped> {
+    if record.ended || row.lineage_session != record.actor.session {
+        return None;
+    }
+    // The turn rests, with nothing of its own left (a wait is not a
+    // stop), and no pull request's checks hold it, which are not the
+    // turn's.
+    if !crate::agent_state::turn::rests_on_nothing(row) {
+        return None;
+    }
+    let refused = row.refused.as_ref();
+    Some(WorkerStopped {
+        since_unix_ms: refused
+            .map(|refused| refused.at_unix_ms)
+            .or(row.changed_at_unix_ms)?,
+        cause: refused.map(|refused| crate::missions::StopCause::of(&refused.refusal)),
+        refused_unix_ms: refused.map(|refused| refused.at_unix_ms),
+    })
+}
+
+impl Runtime {
     /// Evaluates one mission and applies what it answers; whether the book
     /// changed.
     fn mission_health(&mut self, id: &str, now: u64) -> bool {
@@ -1901,7 +1914,7 @@ impl Runtime {
             .items
             .iter()
             .find(|mission| mission.id == id)
-            .and_then(super::missions::newest_ask_since);
+            .and_then(super::mission_asks::newest_ask_since);
         let refused = |code: &str| {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.put_away_refused",
@@ -2223,98 +2236,6 @@ impl Runtime {
         for id in ids {
             self.ask_mission_pulls(&id);
         }
-    }
-
-    /// Claims the notices for what waits on the operator outside a Needs You
-    /// row (B5): a raise only the operator settles with neither the
-    /// Conductor nor the node's worker standing to carry it, and a mission's
-    /// safety net as it comes up, once for the raises it holds (no held raise
-    /// told before). Each is told once, marked in the book before any channel
-    /// runs, so a restart never tells it again; the rest wait for the next
-    /// pass past the cap.
-    pub(crate) fn claim_mission_notices(&mut self) -> Vec<crate::delivery::worker::HumanNotice> {
-        use crate::delivery::worker::{HumanNotice, HumanNoticeKind};
-        // Whether a row carries a raise is what is laid on the rows, so the
-        // questions are laid as they stand before any is judged unshown.
-        if self.refresh_plan_reviews() {
-            self.announce_missions();
-        }
-        let now = super::memory::now_ms();
-        let ledger = self.delivery_state().ok();
-        // Per claim, the mission and the nodes it tells of, the first named.
-        let mut claims: Vec<(usize, Vec<usize>, &'static str)> = Vec::new();
-        // A standing net owns one notice. A new raise inherits that notice
-        // before an earlier raise can leave it, even if this pass is capped.
-        let mut inherited = Vec::new();
-        for (at, mission) in self.missions.book.missions.iter().enumerate() {
-            // A mission an external tool keeps tells the operator nothing;
-            // what it holds unannounced is told once the tool lets go of it
-            // (PRD hide-external-control B30, D-14).
-            if !mission.status.asks()
-                || self.mission_stale(mission)
-                || self.mission_tool(mission).is_some_and(|tool| tool.owns)
-            {
-                continue;
-            }
-            for (index, node) in mission.nodes().enumerate() {
-                if claims.len() == MISSION_NOTICE_LIMIT {
-                    break;
-                }
-                let waits = node.attention.as_ref().is_some_and(|attention| {
-                    attention.reason.operator_first() && !attention.notified
-                });
-                if waits && !self.mission_attention_has_row(ledger.as_deref(), mission, node) {
-                    claims.push((at, vec![index], "mission.attention_noticed"));
-                }
-            }
-            let Some(net) = self.mission_safety_net(mission, now) else {
-                continue;
-            };
-            let told = net
-                .nodes
-                .iter()
-                .any(|&index| crate::mission_health::held_notified(mission, index));
-            if told {
-                for index in net.nodes {
-                    if !crate::mission_health::held_notified(mission, index) {
-                        inherited.push((at, index));
-                    }
-                }
-            } else if claims.len() < MISSION_NOTICE_LIMIT {
-                claims.push((at, net.nodes, "mission.safety_net_noticed"));
-            }
-        }
-        if claims.is_empty() && inherited.is_empty() {
-            return Vec::new();
-        }
-        for (at, index) in inherited {
-            crate::mission_health::mark_held_notified(&mut self.missions.book.missions[at], index);
-        }
-        let mut notices = Vec::new();
-        for (at, nodes, kind) in claims {
-            let mission = &mut self.missions.book.missions[at];
-            let Some(&first) = nodes.first() else {
-                continue;
-            };
-            for &index in &nodes {
-                crate::mission_health::mark_held_notified(mission, index);
-            }
-            let node = mission.node_at(first);
-            crate::diagnostic!(json!({
-                "component": "missions", "kind": kind,
-                "mission": mission.id, "node": node.key, "nodes": nodes.len(),
-                "reason": node.attention.as_ref().map(|attention| attention.reason.as_str()),
-            }));
-            notices.push(HumanNotice {
-                id: mission.id.clone(),
-                actor: mission.conductor.actor.clone(),
-                kind: HumanNoticeKind::MissionAttention,
-                recipient: mission.blueprint.title.clone(),
-                about: node.plan.title.clone(),
-            });
-        }
-        self.save_missions();
-        notices
     }
 
     /// The mission's safety net now (`mission_health::safety_net`), as every

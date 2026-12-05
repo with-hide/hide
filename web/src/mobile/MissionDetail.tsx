@@ -15,7 +15,7 @@ import { cn } from "../lib/utils";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { landsInDestination } from "../missionOptions";
-import { DECISION_VIEWS_SHOWN, attentionReasonText, gatesAhead, missionCells, missionOpen, skipWords } from "../missions";
+import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, safetyNetLine, safetyNetUnsettledText, skipWords } from "../missions";
 import { answerMission, askMissionMaterial, openDetail, reopenMissionView, settleMissionAnswer } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
@@ -111,14 +111,14 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
   const count = net.nodes.length;
-  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : t("mission.net.line", { count });
+  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
   return (
     <section className="mt-lg flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/40 bg-card px-md py-md" data-phone-safety-net={net.conductor_present ? "present" : "absent"}>
       <p className="flex min-w-0 items-center gap-sm text-body font-semibold text-mission-hold">
         <StatusMark mark="turn" />
         <span className="min-w-0 break-keep wrap-anywhere" data-phone-safety-net-head="true">{head}</span>
       </p>
-      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground wrap-anywhere">{t("mission.net.unsettled")}</p> : null}
+      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground wrap-anywhere" data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
       <ul className="flex min-w-0 flex-col gap-xs">
         {net.nodes.map((held) => <HeldStep key={held.key} mission={mission} held={held} />)}
       </ul>
@@ -204,14 +204,17 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
   const resend = () => {
     if (view.sent) answerMission(mission, { resend: true }, view.sent.text);
   };
+  // Answered and on its way to the Conductor, the card is grey with a still dot, as the desktop's banner (B3); an unconfirmed or failed delivery brings the decision colour back.
+  const answered = decisionAnswered(mission);
   return (
     <section
       aria-label={mission.decision ?? undefined}
-      className="mt-lg flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/40 bg-card px-md py-md"
+      className={cn("mt-lg flex min-w-0 flex-col gap-sm rounded-lg border bg-card px-md py-md", answered ? "border-border" : "border-mission-hold/40")}
       data-phone-decision={view.sent?.state ?? (view.closed ? "closed" : "open")}
+      data-phone-decision-tone={answered ? "sent" : "turn"}
     >
-      <p className="flex min-w-0 items-center gap-sm text-body font-semibold text-mission-hold">
-        <StatusMark mark="turn" />
+      <p className={cn("flex min-w-0 items-center gap-sm text-body font-semibold", answered ? "text-muted-foreground" : "text-mission-hold")}>
+        <StatusMark mark={answered ? "waiting" : "turn"} />
         <span className="min-w-0 break-keep wrap-anywhere">{stopped ? t("mobile.mission.decisionAt", { node: stopped.title }) : t("mobile.mission.decision")}</span>
       </p>
       <p className="break-keep text-title leading-normal text-foreground wrap-anywhere" data-phone-question="true">{mission.decision}</p>

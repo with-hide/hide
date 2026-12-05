@@ -247,6 +247,8 @@ READERS = (
     # changing the hero with no web-e2e run).
     ("README.md", {"web-e2e"}, set()),
     ("design/brand/hide-icon-blinking.svg", {"web-e2e"}, set()),
+    # The web shell draws Hide's face from the still icon (`components/bot-mark.tsx`), so its build and tests read it.
+    ("design/brand/hide-icon.svg", {"checks", "web-e2e"}, set()),
     ("site/public/assets/video/kick-conductor.gif", {"web-e2e"}, set()),
     # site/tests/legal.test.mjs holds the Play data safety answers to what the privacy
     # policy says (`docs` runs the site's tests); a `.md` is documentation otherwise.
@@ -673,13 +675,16 @@ def item_end(tokens, opener, scan):
 
 class Change:
     """A pull request's change read from git: each Rust file's text on both
-    sides and the line ranges its hunks replace."""
+    sides and the line ranges its hunks replace. The prefixes are named, so a
+    clone's `diff.noprefix` or `diff.mnemonicPrefix` cannot move the names
+    the headers are read by."""
 
     def __init__(self, base, head, root=ROOT):
         self.base, self.head, self.root = base, head, root
         self.hunks, self.texts, self.modules = {}, {}, {}
         raw = subprocess.check_output(
-            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", base, head, "--", "*.rs"],
+            ["git", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+             base, head, "--", "*.rs"],
             cwd=root, stderr=subprocess.PIPE,
         ).decode("utf-8", errors="replace")
         name = None
@@ -1110,6 +1115,11 @@ NAMED_LANES = (
     # and the Rust module scanner it reads a crate's test modules with.
     ("scripts/ci-repeat.py", {"repeat"}),
     ("scripts/rust_scan.py", {"repeat"}),
+    # The lines of each test of a spec, which the repeat lane's count reads to
+    # leave out a known flaky test whose own lines did not change, and its
+    # unit test, which the web package's Vitest runs in `checks`.
+    ("web/scripts/e2e-test-lines.mjs", {"repeat", "checks"}),
+    ("web/scripts/e2e-test-lines.test.mjs", {"checks"}),
     # The vt lane's own scripts; `prepare-vt-inputs.py`, which every Rust lane
     # runs through `verify-cargo.sh`, plans every lane.
     ("scripts/check-vt-build-refusals.sh", {"vt"}),
@@ -1349,10 +1359,10 @@ def classify(path, status, crates, root):
             if status == "D" or "@platform" in spec.read_text(encoding="utf-8"):
                 lanes.add("windows-e2e")
             return lanes, f"web e2e spec: {path}", set()
-        if path.as_posix() == "web/mobile.html" or parts[1:3] == ("public", "m"):
-            # The phone page and its assets: hided serves them at `/m/`, and
-            # the app never loads them.
-            return {"checks", "web-e2e"}, f"phone page: {path}", set()
+        if parts[1:3] == ("public", "m"):
+            # The phone app's static sources: only its own build reads them
+            # (`web/scripts/build-phone.mjs`), and the desktop app never does.
+            return {"checks", "web-e2e"}, f"phone app sources: {path}", set()
         if parts[1] in ("src", "public") or path.as_posix() == "web/index.html":
             lanes = {"checks", "web-e2e"}
             # The user docs build their live parts from the shell's own components; a unit

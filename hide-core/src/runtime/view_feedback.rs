@@ -245,6 +245,7 @@ impl Runtime {
             provider: agent.agent_kind.clone(),
             name: agent.identity_label.clone(),
             profile: self.launch_profile_of(agent),
+            thread: None,
         })
     }
 
@@ -309,11 +310,17 @@ impl Runtime {
         by: impl Into<OpenedBy>,
     ) {
         let by = by.into();
+        // An agent's open keeps its time for the room's 개요 (PRD Hide Bot 2 B51).
+        let agent_at = matches!(by, OpenedBy::Agent(_)).then(unix_milliseconds);
         let stamped = self.change_view(key, view_id, |layout, stamp| {
             let display = layout
                 .display_mut(view_id)
                 .ok_or_else(|| crate::view_layout::LayoutError::UnknownDisplay(view_id.into()))?;
-            Ok(((), display.opened_as(by, stamp)))
+            let changed = display.opened_as(by, stamp);
+            if agent_at.is_some() {
+                display.agent_opened_unix_ms = agent_at;
+            }
+            Ok(((), changed))
         });
         if let Err(error) = stamped {
             crate::diagnostic!(serde_json::json!({
@@ -388,7 +395,7 @@ impl Runtime {
     /// that pane's too; the operator's own when the pane is not listed.
     pub(super) fn link_owner(&self, pane: &str) -> OpenedBy {
         if let Some(opener) = self.opener_of_pane(pane) {
-            return OpenedBy::Agent(opener);
+            return OpenedBy::Agent(Box::new(opener));
         }
         let device = crate::address::pane_device(pane).unwrap_or(self.node.as_str());
         self.catalog_workspaces()
@@ -2200,7 +2207,10 @@ mod tests {
                 Ok((id, true))
             })
             .unwrap();
-        let open = crate::workspace_control::Action::OpenFile { path: path.into() };
+        let open = crate::workspace_control::Action::OpenFile {
+            path: path.into(),
+            source: false,
+        };
         runtime.stamp_control_opener(&key, "recipient", &open, &view);
         view
     }
@@ -2271,6 +2281,7 @@ mod tests {
         let checkout = crate::workspace_control::checkout_caller_id(&"a".repeat(32), CHECKOUT);
         let open = crate::workspace_control::Action::OpenFile {
             path: "src/login.ts".into(),
+            source: false,
         };
         assert!(guard.opener_of_pane("sender").is_none());
         guard.stamp_control_opener(&key(), &checkout, &open, &view);

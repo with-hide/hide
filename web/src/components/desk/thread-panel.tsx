@@ -5,6 +5,8 @@ import type { Actions } from "../../actions";
 import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
 import { signedOutOnCore } from "../../hideAi";
 import type { DeskJob } from "../../desk";
+import { rowBotFace } from "../../deskBots";
+import { threadRow } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
@@ -29,7 +31,7 @@ import { FileDropZone } from "./file-drop";
 import { LeftoverStrip } from "./leftover-strip";
 import { QueueGroup } from "./queue-group";
 import { SessionThreadAsk } from "./session-ask";
-import { ThreadView, type ThreadPartActions } from "./thread-view";
+import { ThreadView, type SessionBots, type ThreadPartActions } from "./thread-view";
 
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
@@ -54,14 +56,15 @@ const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "u
  * shelf under it), the agent's choice card, the questions Hide found and
  * what stands in an ended session's box's place are the caller's.
  */
-export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_id ?? null, actions, startedByDesk = false, focused = false, answer = false, onAnswered, head = null, asks, onAsk, foot = null, asleep = null, onSessionWake, onTerminal, ...parts }: {
+export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_id ?? null, actions, handedBy = null, focused = false, answer = false, onAnswered, head = null, asks, onAsk, foot = null, asleep = null, onSessionWake, onTerminal, ...parts }: {
   /** The session's card; a session that is no job of Desk's opens before its card arrives, by its pane (D-87). */
   job: DeskJob | null;
   paneConversation?: boolean;
   /** The pane whose thread this is; its card's when not given. */
   paneId?: string | null;
   actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal" | "copyText">;
-  startedByDesk?: boolean;
+  /** What names the bot whose thread handed the session its task (`handingCard`): that bot writes the record's first message. */
+  handedBy?: Pick<DeskJob, "bot"> | null;
   focused?: boolean;
   /** A press asks for this session's input box and no box has taken it yet (`답하기`, B29, or opening the conversation over its pane): the box takes the keyboard. */
   answer?: boolean;
@@ -93,6 +96,19 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   // The message a find over the record shows now, once the page it is on is held (`session_thread_find`).
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const found = useMemo(() => threadFound(thread, history, screen.lines, threadFind), [thread, history, screen.lines, threadFind]);
+  // The bots its input came from: the one whose thread handed it its task, only while the window holds the record's
+  // start (its newest page or a page a find opened begins later, with the operator's words), and the one of the thread
+  // a letter came from, its card's thread or one the room lists.
+  const desk = useShellStore((s) => s.desk);
+  const deskThreads = useShellStore((s) => s.deskThreads);
+  const atStart = thread?.has_older === false;
+  const bots = useMemo<SessionBots>(() => ({
+    handed: handedBy && atStart ? rowBotFace(handedBy, desk) : null,
+    ofThread: (number) => {
+      const row = job?.thread === number ? job : threadRow(number, deskThreads);
+      return row ? rowBotFace(row, desk) : null;
+    },
+  }), [handedBy, atStart, job, desk, deskThreads]);
 
   // The words are the pane's draft, kept while another session is open or Desk is left, and cleared once sent.
   // An edit that would make the words longer past one send is not taken, and the line says so; the words stay.
@@ -169,7 +185,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   // Asleep: the conversation stays to read, dimmed, and the card in its middle wakes it; nothing is typed into it.
   const sleep = paneId ? conversationSleep(paneId, { row: row ?? null, job, session: asleep }, actions, onSessionWake) : null;
   // What the agent does is its sidebar row's, beside Desk and over its pane alike, whatever its card says of its place
-  // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Esc follow the agent's turn, the
+  // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Escape follow the agent's turn, the
   // one the core stops it by (`turn.phase`): a turn that rests waiting on a background task, its children or a reply is
   // not at work. A core that predates the turn sends none, and its row's own working value stands.
   const asking = row?.state.asking === true;
@@ -197,8 +213,10 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     const at = placed.current;
     if (at === null) return;
     placed.current = null;
-    box.current?.focus();
+    // A text box scrolls to its caret when it takes the keyboard, not when a caret is set from code, so it takes it anew.
+    box.current?.blur();
     box.current?.setSelectionRange(at, at);
+    box.current?.focus();
   }, [text]);
   const write = (next: { text: string; caret: number }) => {
     placed.current = next.caret;
@@ -365,12 +383,13 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         scrollKey={paneId ? `thread:${paneId}` : null}
         machine={thread?.machine ?? null}
         job={job}
+        agent={kind ?? job?.agent_kind ?? null}
         running={working}
         workingSince={workingSince}
         lines={screen.lines}
         reading={thread === null || screen.reading}
         failure={screen.failure}
-        startedByDesk={startedByDesk}
+        bots={bots}
         ask={ask}
         asks={asks}
         onAsk={onAsk}

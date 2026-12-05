@@ -136,8 +136,12 @@ pub fn gateway_caller_id(key: &str, canonical_path: &str) -> String {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    /// `hide file open`: an HTML file opens as its page unless `source`
+    /// asks for its text (`Action::opened`).
     OpenFile {
         path: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        source: bool,
     },
     OpenDiff {
         path: String,
@@ -189,6 +193,26 @@ pub enum Action {
     Read {
         view_id: String,
     },
+}
+
+impl Action {
+    /// The action an open is once the one page-or-document answer is read
+    /// (`view_layout::page_of_file`): an HTML file's open is its page's.
+    pub fn opened(self) -> Self {
+        match self {
+            Self::OpenFile { path, source } => {
+                match crate::view_layout::page_of_file(&path, source) {
+                    Some(url) => Self::OpenBrowser {
+                        url,
+                        area_id: None,
+                        new_target: false,
+                    },
+                    None => Self::OpenFile { path, source },
+                }
+            }
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -444,14 +468,7 @@ impl ActionSource {
             })?;
         let path = hide_platform::path::wire_join(&self.root.path, &relative);
         if matches!(self.kind, SourceKind::Browser) {
-            let extension = std::path::Path::new(&path)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("");
-            if !matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "html" | "htm" | "xhtml"
-            ) {
+            if !hide_platform::path::is_html_file(&path) {
                 return Err(Refusal {
                     reason: "not_html",
                     next_action: "Choose a readable HTML file inside this checkout",

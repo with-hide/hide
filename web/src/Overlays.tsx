@@ -25,10 +25,10 @@ import type { SurfaceKind } from "./recent";
 import { commandLabel } from "./shortcutLabels";
 import { displayMark } from "./ViewAreas";
 import { AgentMark } from "./AgentMark";
+import { BotFace, HideBotFace } from "./components/bot-mark";
 import { agentProductName } from "./agentAdapters";
 import { closeScope, closeSheet, stopWorkCopy, subtreeTitle, type StopWork, type Subtree } from "./close";
 import { RowMark, SubtreeList } from "./components/subtree-list";
-import { HideBotFace } from "./AgentMark";
 import { STATE_PILL } from "./missionList";
 import { composingKey } from "./keys";
 
@@ -59,7 +59,8 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "automation":
       return detail.unseen > 0 ? `${t("automationScreen.title")} · ${t("automationScreen.rowHint", { count: detail.unseen })}` : t("automationScreen.title");
     case "desk":
-      return detail.unread ? t("desk.list.unread") : "";
+      // Under the bot's name, what it is, so the row keeps its two lines as every other row does.
+      return detail.unread ? t("desk.list.unread") : t("desk.name");
     case "text":
       return detail.text;
   }
@@ -89,7 +90,7 @@ export function CycleOverlay() {
         </div>
         {rows.map((item, offset) => {
           const selected = start + offset === cycle.index;
-          const itemTitle = item.kind === "main" ? t("common.home") : item.kind === "desk" ? t("desk.name") : item.title;
+          const itemTitle = item.kind === "main" ? t("common.home") : item.kind === "desk" ? item.title || t("desk.name") : item.title;
           const itemDetail = cycleDetail(item.detail, t);
           return (
             <div
@@ -119,7 +120,7 @@ export function CycleOverlay() {
   );
 }
 
-/** What a row's `data-cycle-row` names: the surface, the pane, the mission or the automation it brings forward, else its key. */
+/** What a row's `data-cycle-row` names: the surface, the pane, the mission, the automation or the bot room it brings forward, else its key. */
 function cycleRowId(item: CycleItem): string {
   switch (item.target.kind) {
     case "surface":
@@ -130,6 +131,8 @@ function cycleRowId(item: CycleItem): string {
       return item.target.missionId;
     case "automation":
       return item.target.automationId;
+    case "desk":
+      return `desk:${item.target.bot}`;
     default:
       return item.key;
   }
@@ -157,7 +160,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "desk") return <HideBotFace />;
+  if (item.kind === "desk") return item.detail.kind === "desk" && item.detail.bot ? <BotFace bot={item.detail.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
   return displayMark({ kind: item.kind, label: title });
 }
 

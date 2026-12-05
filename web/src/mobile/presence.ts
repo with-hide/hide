@@ -1,6 +1,6 @@
 import type { PairedHost } from "./hosts";
-import { asksOf, gatheredOf, looksOf, missionAsksOf, type GatheredAsk, type GatheredLook } from "./gather";
-import { refusalOf, type AgentGroup, type PhoneMission, type ServerFrame } from "./protocol";
+import { asksOf, botAsksOf, gatheredOf, looksOf, missionAsksOf, type GatheredAsk, type GatheredBotAsk, type GatheredLook } from "./gather";
+import { LEGACY_OWN_GROUPS, refusalOf, withOwnFrame, type AgentGroup, type NoticeStanding, type OwnGroups, type OwnKnown, type PhoneMission, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 
 export type Presence = {
@@ -8,6 +8,8 @@ export type Presence = {
   needs?: number;
   working?: number;
   lastSeen: number | null;
+  /** The name its last hello gave it (`mac_name`), which the phone keeps in place of the one it saved. */
+  name?: string;
   protocolMismatch?: number;
   revoked?: boolean;
   /** Its last list's groups for the gathered view (`gather.ts`); absent until a list arrived and once the socket closed. */
@@ -20,6 +22,14 @@ export type Presence = {
   looks?: GatheredLook[];
   /** Its missions that are their own 내 차례 item, from its last missions frame, as the computer counts them: more of 내 차례 in the gathered view. */
   missions?: PhoneMission[];
+  /** Its Hide Bot threads' questions, from its last bots frame: more of 내 차례 in the gathered view (PRD Hide Bot 2 B37). */
+  botAsks?: GatheredBotAsk[];
+  /** The group its core puts each kind of these lines in, from its last missions, automations or bots frame. */
+  ownGroups?: OwnGroups;
+  /** Each own kind's lines as its frames told them, whole or not (`withOwnFrame`), for the app's cleanup and icon number. */
+  ownKnown?: OwnKnown;
+  /** Its notices to this app that still stand, from its last `notice_state` frame, for the app's cleanup. */
+  noticeStanding?: NoticeStanding;
 };
 
 /**
@@ -31,6 +41,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
   let socket: RelaySocket | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastSeen = host.lastSeen;
+  let name: string | undefined;
   let attempt = 0;
   const clear = () => { if (timer) clearTimeout(timer); timer = null; };
   const open = () => {
@@ -44,7 +55,11 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let asks: GatheredAsk[] | undefined;
     let looks: GatheredLook[] | undefined;
     let missions: PhoneMission[] | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}) });
+    let botAsks: GatheredBotAsk[] | undefined;
+    let ownGroups: OwnGroups | undefined;
+    let ownKnown: OwnKnown = {};
+    let noticeStanding: NoticeStanding | undefined;
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(botAsks ? { botAsks } : {}), ...(ownGroups ? { ownGroups } : {}), ownKnown, ...(noticeStanding ? { noticeStanding } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -52,7 +67,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
       heard = Date.now();
       try {
         const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.type === "hello") { attempt = 0; lastSeen = Date.now(); changed({ online: true, lastSeen }); }
+        if (frame.type === "hello") { attempt = 0; lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
         if (frame.type === "agents") {
           listed = {
             needs: frame.groups.find((g) => g.group === "needs_you")?.count ?? 0,
@@ -63,6 +78,10 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
           tell();
         }
         // Before its list, a computer is still connecting: its automations' and missions' asks wait for the list rather than stand alone.
+        if (frame.type === "automations" || frame.type === "missions" || frame.type === "bots") {
+          ownGroups = frame.own_groups ?? LEGACY_OWN_GROUPS;
+          ownKnown = withOwnFrame(ownKnown, frame);
+        }
         if (frame.type === "automations") {
           asks = asksOf(frame.items, frame.asks ?? []);
           looks = looksOf(frame.items, frame.looks ?? []);
@@ -70,6 +89,14 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         }
         if (frame.type === "missions") {
           missions = missionAsksOf(frame.items, frame.asks ?? []);
+          if (listed.gathered) tell();
+        }
+        if (frame.type === "bots") {
+          botAsks = botAsksOf(frame.bots, frame.asks ?? []);
+          if (listed.gathered) tell();
+        }
+        if (frame.type === "notice_state") {
+          noticeStanding = { tags: frame.tags, complete: frame.complete };
           if (listed.gathered) tell();
         }
         if (frame.type === "refused") { denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; ws.close(); }
@@ -85,7 +112,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     timer = setTimeout(health, 10_000);
     ws.onclose = () => {
       clear(); socket = null;
-      changed({ online: false, lastSeen, protocolMismatch, ...(revoked ? { revoked } : {}) });
+      changed({ online: false, lastSeen, ...(name ? { name } : {}), protocolMismatch, ...(revoked ? { revoked } : {}) });
       if (!ended && !denied) timer = setTimeout(open, Math.min(10_000, 1000 * 2 ** Math.min(attempt++, 4)) * (0.75 + Math.random() * 0.5));
     };
   };

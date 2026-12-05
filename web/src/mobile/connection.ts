@@ -1,7 +1,9 @@
-// The phone's one socket to hided (PRD mobile-companion D-16): pair with the
-// QR's code or authenticate with the stored credential, then keep the list
-// live and retry forever after a loss (B23). Nothing here calls any HTTP path
-// but `/ws`; the page, its script and the service worker are the static shell.
+// The phone's one session with hided (PRD mobile-companion D-16; mission-127):
+// pair with the QR's code or authenticate with the saved computer's
+// credential over the encrypted session, which the computer's direct door or
+// the relay carries (relaySocket.ts), then keep the list live and retry
+// forever after a loss (B23). The page, its script and the service worker are
+// the static shell.
 //
 // A Mac that went to sleep leaves the socket open on the phone, and hided's own
 // ping is invisible to the page, so the phone watches its socket itself: one
@@ -12,13 +14,12 @@ import {
   MAX_UPDATES,
   messageCount,
   automationFailure,
-  credentialHash,
   inputFailure,
   listedAgents,
-  macNameOf,
   missionAnswerFailure,
   missionMaterialFailure,
   missionReopenFailure,
+  ownTarget,
   parseFragment,
   prFailure,
   refusalOf,
@@ -42,19 +43,20 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openMission, openPr, patch, resetForHost, setListScope, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, openAutomation, openBotAsk, openMission, openPr, patch, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
-import { browserPushResult, forgetPush, forgetPushResult, syncPush } from "./push";
-import { RelaySocket, type PhoneSocket } from "./relaySocket";
+import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
+import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
+import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
 import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
-import { ADD_COMPUTER_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validMachine, type PairedHost } from "./hosts";
+import { ADD_DEVICE_LINK, HOST_LIST_LINK, hostStore, JOINED_PROTOCOL_KEY, validDirect, validMachine, type PairedHost } from "./hosts";
 import type { PairingQr } from "../../../hide-relay-protocol/web";
 
 let relayHost: PairedHost | null = null;
@@ -65,7 +67,6 @@ export const currentHost = () => relayHost;
 function storageFailed(): void { patch({ relayError: "storage" }); }
 
 
-const CREDENTIAL_KEY = "hide.phone.credential";
 const RETRY_MS = [1000, 2000, 4000, 8000, 10000];
 /** Silence on a live socket before the phone asks hided whether it is there. */
 const IDLE_MS = 20_000;
@@ -74,14 +75,6 @@ const REPLY_MS = 10_000;
 /** How long a new socket has to say hello; the browser's own connect timeout can take minutes. */
 const OPEN_MS = 15_000;
 
-function storedCredential(): string | null {
-  try {
-    return window.localStorage.getItem(CREDENTIAL_KEY);
-  } catch {
-    return null;
-  }
-}
-
 /** Writes to the host store one after another, so a pairing and a refusal that follows it never overtake each other. */
 let storing: Promise<unknown> = Promise.resolve();
 function persist(write: () => Promise<void>): void {
@@ -89,21 +82,10 @@ function persist(write: () => Promise<void>): void {
 }
 
 function storeCredential(credential: string | null): void {
-  if (hostedPhone()) {
-    const host = relayHost;
-    if (host && credential) { relayHost = { ...host, credential }; const saved = relayHost; persist(() => hostStore().save(saved)); }
-    // A revoked device stays listed as disconnected, without the credential it refused.
-    else if (host) { relayHost = { ...host, credential: null }; persist(() => hostStore().revoke(host.room)); }
-    return;
-  }
-  try {
-    if (credential) window.localStorage.setItem(CREDENTIAL_KEY, credential);
-    else window.localStorage.removeItem(CREDENTIAL_KEY);
-  } catch {
-    // A private tab refuses storage; the address still carries the credential.
-  }
-  const hash = credential ? credentialHash(credential) : "";
-  window.history.replaceState(null, "", `${window.location.pathname}${hash}`);
+  const host = relayHost;
+  if (host && credential) { relayHost = { ...host, credential }; const saved = relayHost; persist(() => hostStore().save(saved)); }
+  // A revoked device stays listed as disconnected, without the credential it refused.
+  else if (host) { relayHost = { ...host, credential: null }; persist(() => hostStore().revoke(host.room)); }
 }
 
 let socket: PhoneSocket | null = null;
@@ -262,17 +244,13 @@ function wake(): void {
   }
 }
 
-function socketUrl(): string {
-  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${window.location.host}/ws`;
-}
-
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
   try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
   catch { if (socket) lose(socket); return false; }
 }
 bindUploads(send);
+bindBotThreads(send, () => newRequestId());
 
 function scheduleRetry(): void {
   if (stopped || retryTimer !== null) return;
@@ -281,7 +259,7 @@ function scheduleRetry(): void {
   retryTimer = window.setTimeout(() => {
     retryTimer = null;
     connect();
-  }, hostedPhone() ? delay! * (0.75 + Math.random() * 0.5) : delay);
+  }, delay! * (0.75 + Math.random() * 0.5));
 }
 
 /** Retries at once when the phone comes back (network, foreground). */
@@ -303,7 +281,8 @@ function connect(): void {
   const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
   let refused = false;
   const host = relayHost;
-  const ws: PhoneSocket = demo ? new DemoSocket() : host ? new RelaySocket(host, (joined) => {
+  if (!demo && !host) return;
+  const ws: PhoneSocket = demo || !host ? new DemoSocket() : new RelaySocket(host, (joined) => {
     if (socket !== ws) return;
     // Another phone protocol: the start page loads the bundle it needs, at what this page was asked to open. The join's answer goes
     // with it, so the start page opens that bundle (or its update screen) at once instead of this one again from the stale saved one.
@@ -319,7 +298,7 @@ function connect(): void {
     if (reason === "daily_limit") uploadsLost(reason);
     if (["connection_limit", "room_limit", "rate_limit", "daily_limit", "frame_limit"].includes(reason)) patch({ relayError: "busy" });
     else if (reason === "unsupported_version") { stopped = true; patch({ screen: "version" }); }
-  }) : new WebSocket(socketUrl());
+  });
   socket = ws;
   startWatch(ws);
   ws.onopen = () => {
@@ -353,9 +332,12 @@ function connect(): void {
     if (frame.type === "pong") return;
     if (frame.type === "hello") {
       attempt = 0;
+      pushConnected();
       if (relayHost) {
         // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
-        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined };
+        // The direct door goes with the hello that names it and is dropped by one that names none (mission-127).
+        const direct = frame.direct?.host;
+        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined, direct: validDirect(direct) ? direct : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }
@@ -410,6 +392,10 @@ function connect(): void {
       onAutomationResult(frame);
       return;
     }
+    if (frame.type === "bot_thread_result") {
+      onBotThreadResult(frame);
+      return;
+    }
     if (frame.type === "missions") {
       applyFrame(frame);
       settleMissionReopen();
@@ -427,7 +413,7 @@ function connect(): void {
     }
     applyFrame(frame);
     if (frame.type === "look_result" || frame.type === "look_changes") markLookSeen();
-    if (frame.type === "paired" && hostedPhone()) {
+    if (frame.type === "paired") {
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
       catch { storageFailed(); }
     }
@@ -453,6 +439,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   failPendingSleep();
   failLoadingLook();
   uploadsLost(null);
+  refuseWaitingBotCalls();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
   if (state.missionReopen) patch({ missionReopen: null, missionAnswerError: { mission: state.missionReopen.mission, notice: missionReopenFailure("offline") } });
   // A choice on its way may have landed: each is answered in the terminal from now on.
@@ -482,7 +469,7 @@ function onRefused(reason: string): void {
     storeCredential(null);
     void forgetPush();
   }
-  patch({ screen: "refused", refusal, connected: false, unreachable: false, pair: null });
+  patch({ screen: "refused", refusal, connected: false, unreachable: false });
 }
 
 function openPending(): void {
@@ -492,9 +479,22 @@ function openPending(): void {
   openNoticed(pending);
 }
 
-/** A tapped notification opens its agent as the row does: on 볼 것 while it has a View to look at (B11, status-model.md A View to look at). */
+/**
+ * A tapped notification opens what its line opens: an agent as the row does, on 볼 것 while it has a View to look at (B11,
+ * status-model.md A View to look at); a Hide Bot thread at its card (PRD Hide Bot 2 B37), a mission's page and an automation's
+ * page, as their lines of 내 차례 do; several lines at once open 내 차례 (mission-126).
+ */
 export function openNoticed(key: AgentKey): void {
-  openDetail(key, agentOf(usePhone.getState().groups, key)?.mark === "look" ? "looks" : "conversation");
+  const own = ownTarget(key);
+  if (!own) {
+    openDetail(key, agentOf(usePhone.getState().groups, key)?.mark === "look" ? "looks" : "conversation");
+    return;
+  }
+  if (usePhone.getState().detail) closeDetail();
+  if (own.kind === "list") setPhoneTab("agents");
+  else if (own.kind === "bot") openBotAsk(own.id);
+  else if (own.kind === "mission") openMission(own.id);
+  else openAutomation(own.id);
 }
 
 function reopenDetail(): void {
@@ -1288,44 +1288,16 @@ function onDelegateResult(frame: Extract<ServerFrame, { type: "start_result" }>)
 
 /** The user tapped Connect on the pairing screen (B11). */
 export function pairNow(): void {
-  const pair = usePhone.getState().pair;
-  if (!pair && !relayPair) return;
-  pairCode = relayPair?.code ?? pair!.code;
+  if (!relayPair) return;
+  pairCode = relayPair.code;
   stopped = false;
   connect();
 }
 
-/** Reads the page address and starts: pair, reconnect, or show how to pair (B11-B13). */
+/** Reads the page address and starts: the sample host, or a pairing or saved computer the start page opened (B11-B13). */
 export function start(): void {
   if (demoRequested()) { startDemo(); return; }
-  if (hostedPhone()) { void startRelay(); return; }
-  const fragment = parseFragment(window.location.hash);
-  window.addEventListener("online", wake);
-  // A socket outlives a lost network until a ping goes unanswered; the phone
-  // knows sooner, so the list and an open start sheet say so at once (B44).
-  window.addEventListener("offline", () => {
-    if (socket) lose(socket);
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (!hidden()) wake();
-  });
-  if (fragment.open) patch({ pendingOpen: fragment.open });
-  if (fragment.pair) {
-    // The code stays out of storage and out of the address once read.
-    window.history.replaceState(null, "", window.location.pathname);
-    patch({ screen: "pair", pair: fragment.pair, macName: macNameOf(fragment.pair.endpoint) });
-    return;
-  }
-  credential = fragment.credential ?? storedCredential();
-  if (!credential) {
-    patch({ screen: "unpaired" });
-    return;
-  }
-  storeCredential(credential);
-  patch({ screen: "app", unreachable: false });
-  // Opened without a network, the list is not blank: the unreachable line shows at once (B23).
-  if (!navigator.onLine) patch({ unreachable: true });
-  connect();
+  void startRelay();
 }
 
 
@@ -1344,7 +1316,7 @@ function startDemo(): void {
 /** The sample host's way out: the first screen or the list of computers, never one of them, or its real QR scan and paste flow. */
 export function leaveDemo(connectReal = false): void {
   stop();
-  window.location.assign(connectReal ? ADD_COMPUTER_LINK : HOST_LIST_LINK);
+  window.location.assign(connectReal ? ADD_DEVICE_LINK : HOST_LIST_LINK);
 }
 
 async function startRelay(): Promise<void> {
@@ -1376,9 +1348,10 @@ async function startRelay(): Promise<void> {
 
 /** What the hosted page follows for as long as it is open: the network, the foreground, leaving, and Back between computers. */
 function listenToPage(): void {
-  window.addEventListener("online", wake);
+  // A network change ends every direct door's rest after a failure: the next attempt tries it first again.
+  window.addEventListener("online", () => { directMayRetry(); wake(); });
   window.addEventListener("offline", () => { if (socket) lose(socket); });
-  document.addEventListener("visibilitychange", () => { if (!hidden()) wake(); });
+  document.addEventListener("visibilitychange", () => { if (!hidden()) { directMayRetry(); wake(); } });
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", (event) => { if (event.persisted) window.location.reload(); });
   // Back and forward between computers this page switched to in place follow the address as a load of it would.

@@ -5,7 +5,7 @@
 use super::archive::tests::program;
 use super::cache;
 use super::contract::{CONTRACT, platform};
-use super::manifest::ReleaseIdentity;
+use super::manifest::{KitRelease, ReleaseIdentity};
 use crate::ssh::host::{HelperPackages, UNPUBLISHED, hex_digest, program_by_contract};
 use hide_node_link::device::EstablishError;
 use std::collections::BTreeMap;
@@ -22,6 +22,9 @@ const BUILD: ReleaseIdentity = ReleaseIdentity {
     commit: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
     order: 42,
 };
+
+/// This build's own release, the one its kits come from.
+const OWN: KitRelease<'static> = KitRelease::Own(&BUILD);
 
 /// How the release sends an archive's body; every other answer is sent whole.
 #[derive(Clone, Copy)]
@@ -275,15 +278,8 @@ fn every_platform_kit_is_fetched_checked_and_reused_offline() {
     let server = Release::serve(fixture.routes());
     for name in CONTRACT.kits.keys() {
         let (os, arch) = split(name);
-        let files = cache::load(
-            &BUILD,
-            os,
-            arch,
-            home.path(),
-            &server.base(),
-            &cache::RELEASE,
-        )
-        .unwrap();
+        let files =
+            cache::load(&OWN, os, arch, home.path(), &server.base(), &cache::RELEASE).unwrap();
         let kit = &CONTRACT.kits[name];
         let mut expected: Vec<(String, bool)> = CONTRACT
             .programs
@@ -310,7 +306,7 @@ fn every_platform_kit_is_fetched_checked_and_reused_offline() {
     for name in CONTRACT.kits.keys() {
         let (os, arch) = split(name);
         cache::load(
-            &BUILD,
+            &OWN,
             os,
             arch,
             home.path(),
@@ -354,7 +350,7 @@ fn a_manifest_of_another_build_is_refused_before_any_archive() {
         let reason = format!(
             "{:#}",
             cache::load(
-                &BUILD,
+                &OWN,
                 "linux",
                 "aarch64",
                 home.path(),
@@ -435,7 +431,7 @@ fn a_wrong_header_or_an_unlisted_entry_is_refused_and_never_cached() {
         let reason = format!(
             "{:#}",
             cache::load(
-                &BUILD,
+                &OWN,
                 "windows",
                 "x86_64",
                 home.path(),
@@ -459,7 +455,7 @@ fn a_wrong_header_or_an_unlisted_entry_is_refused_and_never_cached() {
     let server = Release::serve(release(&BUILD, None).routes());
     assert!(
         cache::load(
-            &BUILD,
+            &OWN,
             "windows",
             "x86_64",
             home.path(),
@@ -489,7 +485,7 @@ fn wrong_archive_digest_or_size_is_never_cached_and_retry_can_succeed() {
         let failure = Release::serve(routes);
         assert!(
             cache::load(
-                &BUILD,
+                &OWN,
                 "linux",
                 "aarch64",
                 home.path(),
@@ -505,7 +501,7 @@ fn wrong_archive_digest_or_size_is_never_cached_and_retry_can_succeed() {
         let retry = Release::serve(good.routes());
         assert!(
             cache::load(
-                &BUILD,
+                &OWN,
                 "linux",
                 "aarch64",
                 home.path(),
@@ -525,7 +521,7 @@ fn a_changed_or_old_slot_is_replaced_before_upload() {
     let home = tempfile::tempdir().unwrap();
     let server = Release::serve(release(&BUILD, None).routes());
     let first = cache::load(
-        &BUILD,
+        &OWN,
         "linux",
         "aarch64",
         home.path(),
@@ -536,7 +532,7 @@ fn a_changed_or_old_slot_is_replaced_before_upload() {
     let root = cache_root(home.path());
     fs::write(root.join("linux-aarch64/hide"), "corrupt").unwrap();
     let repaired = cache::load(
-        &BUILD,
+        &OWN,
         "linux",
         "aarch64",
         home.path(),
@@ -554,7 +550,7 @@ fn a_changed_or_old_slot_is_replaced_before_upload() {
     hide_platform::fs::private::create_dir(&old).unwrap();
     fs::write(old.join("hided-linux-x86_64"), "format 3").unwrap();
     cache::load(
-        &BUILD,
+        &OWN,
         "linux",
         "x86_64",
         home.path(),
@@ -585,7 +581,7 @@ fn a_failed_download_preserves_its_reason_and_reports_failed_staging_cleanup() {
     });
     let (result, records) = crate::diagnostics::capture(|| {
         cache::load(
-            &BUILD,
+            &OWN,
             "linux",
             "aarch64",
             home.path(),
@@ -631,7 +627,7 @@ fn a_kit_that_keeps_arriving_slowly_downloads_past_the_stall_bound() {
     };
     let server = Release::serve_paced(release(&BUILD, None).routes(), pace, |_| {});
     let files = cache::load(
-        &BUILD,
+        &OWN,
         "linux",
         "aarch64",
         home.path(),
@@ -657,7 +653,7 @@ fn a_kit_download_that_stops_arriving_fails_naming_the_stall() {
     let reason = format!(
         "{:#}",
         cache::load(
-            &BUILD,
+            &OWN,
             "linux",
             "aarch64",
             home.path(),
@@ -677,7 +673,7 @@ fn a_kit_download_that_stops_arriving_fails_naming_the_stall() {
     let retry = Release::serve(routes);
     assert!(
         cache::load(
-            &BUILD,
+            &OWN,
             "linux",
             "aarch64",
             home.path(),
@@ -713,11 +709,130 @@ fn the_cache_evicts_the_least_recently_used_kit_past_its_budget() {
     assert_eq!(sizes.keys().collect::<Vec<_>>(), ["b"]);
 }
 
-/// A build that no release was published for refuses another platform's
-/// kit before any download, and its reason names the developer folder and
-/// the file names that folder takes.
+/// A published build takes its own release's kits; a local build, named
+/// after the newest release behind it, takes that release's; a fixture and
+/// a build no package numbered have no release to take one from.
 #[test]
-fn a_local_build_names_the_developer_folder_instead_of_downloading() {
+fn a_build_takes_its_own_release_or_the_one_it_was_made_after() {
+    assert_eq!(BUILD.kit_release(), Some(KitRelease::Own(&BUILD)));
+    for local in ["1.2.3-main.0123abcd", "1.2.3-main.g01234567.dirty"] {
+        let build = ReleaseIdentity {
+            version: local,
+            ..BUILD
+        };
+        assert_eq!(
+            build.kit_release(),
+            Some(KitRelease::Base("1.2.3")),
+            "{local}"
+        );
+    }
+    let unnumbered = ReleaseIdentity {
+        version: "0.1.0",
+        order: 0,
+        ..BUILD
+    };
+    let no_release = ReleaseIdentity {
+        version: "-main.0123abcd",
+        ..BUILD
+    };
+    for build in [UNPUBLISHED, unnumbered, no_release] {
+        assert_eq!(build.kit_release(), None, "{build:?}");
+    }
+}
+
+/// A local build takes the kit of the release it was made after from that
+/// release's manifest, whatever commit and build order the release was
+/// published from, and refuses one that names another version before any
+/// archive is fetched.
+#[test]
+fn a_local_build_takes_the_kit_of_the_release_it_was_made_after() {
+    let published = ReleaseIdentity {
+        commit: Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        order: 7,
+        ..BUILD
+    };
+    let base = KitRelease::Base(BUILD.version);
+    let home = tempfile::tempdir().unwrap();
+    let server = Release::serve(release(&published, None).routes());
+    let files = cache::load(
+        &base,
+        "linux",
+        "aarch64",
+        home.path(),
+        &server.base(),
+        &cache::RELEASE,
+    )
+    .unwrap();
+    assert!(!files.is_empty());
+    assert_eq!(server.archive_hits(), 1);
+
+    let newer = ReleaseIdentity {
+        version: "1.2.4",
+        ..BUILD
+    };
+    let fixture = release(&newer, None);
+    let mut routes = fixture.routes();
+    // Served where the base release is, so only the version can refuse it.
+    for (asset, bytes) in &fixture.archives {
+        routes.insert(
+            asset.replace(newer.version, BUILD.version),
+            (200, bytes.clone()),
+        );
+    }
+    let home = tempfile::tempdir().unwrap();
+    let server = Release::serve(routes);
+    let reason = format!(
+        "{:#}",
+        cache::load(
+            &base,
+            "linux",
+            "aarch64",
+            home.path(),
+            &server.base(),
+            &cache::RELEASE
+        )
+        .err()
+        .unwrap()
+    );
+    assert!(reason.contains("names another build"), "{reason}");
+    assert_eq!(server.archive_hits(), 0);
+}
+
+/// A local build whose device answers in another node protocol than its own
+/// is told that the device runs the release it was made after, and what
+/// connects it again; a build that sent its own programs is refused in the
+/// caller's own words.
+#[test]
+fn a_local_build_is_told_why_its_base_release_does_not_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = platform(std::env::consts::OS, std::env::consts::ARCH);
+    let foreign = CONTRACT.kits.keys().find(|name| **name != own).unwrap();
+    let (os, arch) = split(foreign);
+    let local = ReleaseIdentity {
+        version: "1.2.3-main.0123abcd",
+        ..BUILD
+    };
+    let packages = HelperPackages::new(Some(folder.path().to_path_buf()), local);
+    let Some(EstablishError::Unsupported { reason, .. }) =
+        packages.base_release_refusal(os, arch, 1)
+    else {
+        panic!("a local build's device on another protocol was not refused as unsupported");
+    };
+    assert!(reason.contains("release 1.2.3's programs"), "{reason}");
+    assert!(reason.contains("node protocol 1 "), "{reason}");
+    assert!(
+        reason.contains(&folder.path().display().to_string()),
+        "{reason}"
+    );
+    let published = HelperPackages::new(Some(folder.path().to_path_buf()), BUILD);
+    assert!(published.base_release_refusal(os, arch, 1).is_none());
+}
+
+/// A build with no release behind it refuses another platform's kit before
+/// any download, and its reason names the developer folder and the file
+/// names that folder takes.
+#[test]
+fn a_build_with_no_release_names_the_developer_folder_instead_of_downloading() {
     let folder = tempfile::tempdir().unwrap();
     let own = platform(std::env::consts::OS, std::env::consts::ARCH);
     let foreign = CONTRACT.kits.keys().find(|name| **name != own).unwrap();

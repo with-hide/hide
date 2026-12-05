@@ -43,13 +43,20 @@ pub type HookScope = (
     Option<hide_core::links::session_brief::BriefScope>,
 );
 
+/// A page's parts as the core addressed them, and where the sessions they
+/// and the page's letters name run (`Core::thread_sessions`).
+pub type ThreadPlaces = (
+    std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    std::collections::BTreeMap<String, hide_core::ThreadSession>,
+);
+
 enum Command {
     /// A usage event the daemon observed outside the core (a phone's
     /// pairing); the owner thread hands it to the statistics worker it owns.
     ProductEvent(hide_core::product_analytics::Event),
     /// The operator acted from a surface outside the core (a phone); the
     /// core counts the first action of each UTC day.
-    OperatorActive(hide_core::product_analytics::ActiveSurface),
+    PhoneActive(hide_core::product_analytics::PhoneRoad),
     /// A main feature used outside the core (a finished pairing with
     /// another Hide); the core counts the first use of each UTC day.
     FeatureUsed(hide_core::product_analytics::Feature),
@@ -127,7 +134,7 @@ enum Command {
         pane_id: String,
         report: hide_node_link::panes::HookStatusReport,
         lineage: Option<Vec<hide_agent_hooks::hook_request::ExecProcess>>,
-        reply: Sender<Result<(), &'static str>>,
+        reply: Sender<Result<Option<hide_core::engine::SavedWait>, &'static str>>,
     },
     AgentExec {
         device_id: String,
@@ -177,7 +184,8 @@ enum Command {
     },
     DeskThreadCall {
         call: hide_core::DeskThreadCall,
-        reply: Sender<Result<serde_json::Value, String>>,
+        surface: hide_core::product_analytics::ActiveSurface,
+        reply: Sender<Result<hide_core::DeskThreadAnswer, String>>,
     },
     DeskThread {
         device: String,
@@ -321,11 +329,12 @@ enum Command {
         reply: Sender<Option<hide_agent_adapter::AccountKey>>,
     },
     /// Where the sessions a page of a thread names run, for a phone's
-    /// conversation.
+    /// conversation, with its parts as the core addressed them.
     ThreadSessions {
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
-        reply: Sender<std::collections::BTreeMap<String, hide_core::ThreadSession>>,
+        reply: Sender<ThreadPlaces>,
     },
     /// A checkout's change-list read, prepared under the lock; the Git read
     /// runs where the caller runs it, never on the owner thread.
@@ -479,10 +488,10 @@ impl CoreHandle {
         let _ = self.commands.send(Command::ProductEvent(event));
     }
 
-    /// Tells the core the operator acted from `surface`; the core sends
-    /// `hide_active` for the first such action of a UTC day.
-    pub fn note_operator_active(&self, surface: hide_core::product_analytics::ActiveSurface) {
-        let _ = self.commands.send(Command::OperatorActive(surface));
+    /// Tells the core the operator acted from a phone over `road`; the core
+    /// sends `hide_active` for the first such action of a UTC day.
+    pub fn note_phone_active(&self, road: hide_core::product_analytics::PhoneRoad) {
+        let _ = self.commands.send(Command::PhoneActive(road));
     }
 
     /// Tells the core a main feature was used outside it; the core sends
@@ -612,6 +621,17 @@ impl CoreHandle {
         let key = key.to_owned();
         self.on_owner(move |core| core.core_store(&key))??
             .run(within)
+    }
+
+    /// This machine's usage days for machine `key` (`Core::core_usage`):
+    /// admitted on the core's thread, the answer built on the caller's.
+    pub fn core_usage(
+        &self,
+        key: &str,
+        ask: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_usage(&key))??.run(ask)
     }
 
     /// A letter a guest's node kept while this core was away, as the
@@ -814,14 +834,16 @@ impl CoreHandle {
         result.recv().ok()?
     }
 
-    /// What a pane's agent hook reported, recorded on the owner thread.
+    /// What a pane's agent hook reported, recorded on the owner thread, and
+    /// the wait for the engine's write of a session it named, which the
+    /// caller waits on (`hide_core::Core::hook_status`).
     pub fn hook_status(
         &self,
         device: &str,
         pane: &str,
         report: hide_node_link::panes::HookStatusReport,
         lineage: Option<Vec<hide_agent_hooks::hook_request::ExecProcess>>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<hide_core::engine::SavedWait>, &'static str> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::HookStatus {
@@ -1048,18 +1070,27 @@ impl CoreHandle {
     /// The automation screen's call, sent from `screen`: a focus it moves,
     /// such as giving the run's pane back, is chosen there, so one made in
     /// another machine's view counts only while that view shows.
-    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`).
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`),
+    /// made from `surface` (the usage statistics' D-48).
     pub fn desk_thread_call(
         &self,
         call: hide_core::DeskThreadCall,
+        surface: hide_core::product_analytics::ActiveSurface,
     ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
-            .send(Command::DeskThreadCall { call, reply })
+            .send(Command::DeskThreadCall {
+                call,
+                surface,
+                reply,
+            })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        // A thread delete answers once its files are on disk, waited here
+        // rather than on the owner thread (review round 1, C1).
         result
             .recv()
-            .map_err(|_| "desk_thread_unavailable".to_owned())?
+            .map_err(|_| "desk_thread_unavailable".to_owned())??
+            .settle()
     }
 
     /// `hide thread list|read|ask`, answered on the core's owner thread; an
@@ -1606,24 +1637,26 @@ impl CoreHandle {
         rx.recv().ok().flatten()
     }
 
-    /// Where the sessions a page of a thread names run; see
-    /// `Core::thread_sessions`. Empty when the owner thread is gone.
+    /// Where the sessions a page of a thread names run, and the page's
+    /// parts with each reply the core could address; see
+    /// `Core::thread_sessions`. The parts as given and no sessions when the
+    /// owner thread is gone.
     pub fn thread_sessions(
         &self,
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
-    ) -> std::collections::BTreeMap<String, hide_core::ThreadSession> {
+    ) -> ThreadPlaces {
         let (reply, rx) = mpsc::channel();
-        if self
-            .commands
-            .send(Command::ThreadSessions {
+        if let Err(mpsc::SendError(Command::ThreadSessions { parts, .. })) =
+            self.commands.send(Command::ThreadSessions {
+                session,
                 updates,
                 parts,
                 reply,
             })
-            .is_err()
         {
-            return std::collections::BTreeMap::new();
+            return (parts, std::collections::BTreeMap::new());
         }
         rx.recv().unwrap_or_default()
     }
@@ -2227,7 +2260,7 @@ fn owner_loop(
                     hide_core::product_analytics::Sink::capture(&*worker.client, event);
                 }
             }
-            Command::OperatorActive(surface) => core.note_operator_active(surface),
+            Command::PhoneActive(road) => core.note_phone_active(road),
             Command::FeatureUsed(feature) => core.note_feature_used(feature),
             Command::MemoryPrepare {
                 device_id,
@@ -2348,8 +2381,12 @@ fn owner_loop(
             Command::Access { call, reply } => {
                 let _ = reply.send(core.access(call));
             }
-            Command::DeskThreadCall { call, reply } => {
-                let _ = reply.send(core.desk_thread_call(call));
+            Command::DeskThreadCall {
+                call,
+                surface,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_thread_call(call, surface));
             }
             Command::DeskThread {
                 device,
@@ -2548,11 +2585,13 @@ fn owner_loop(
                 let _ = reply.send(core.pane_account(&pane_id));
             }
             Command::ThreadSessions {
+                session,
                 updates,
-                parts,
+                mut parts,
                 reply,
             } => {
-                let _ = reply.send(core.thread_sessions(&updates, &parts));
+                let sessions = core.thread_sessions(&session, &updates, &mut parts);
+                let _ = reply.send((parts, sessions));
             }
             Command::CheckoutChanges {
                 device_id,
@@ -2650,12 +2689,26 @@ fn owner_loop(
                 brief,
                 reply,
             } => {
+                // A Hide Bot seat's hooks are answered for its bot's working
+                // project, as a pane's are for its checkout (ADR 0068); a
+                // seat with none gets no Memory and no project sessions.
                 let give = asks.and_then(|(pane, session)| {
                     core.asks_give_scope(&context.device_id, &pane, &session)
                 });
-                let brief =
-                    brief.and_then(|(pane, session)| core.brief_scope(&context, &pane, &session));
-                let _ = reply.send((core.memory_scope(&context, &pane), give, brief));
+                let context = match hide_core::workspace_control::Caller::parse(&pane) {
+                    hide_core::workspace_control::Caller::Desk { grant } => {
+                        core.desk_seat_context(grant)
+                    }
+                    _ => Some(context),
+                };
+                let brief = context.as_ref().and_then(|context| {
+                    brief.and_then(|(pane, session)| core.brief_scope(context, &pane, &session))
+                });
+                let scope = match &context {
+                    Some(context) => core.memory_scope(context, &pane),
+                    None => Err("project_unresolved"),
+                };
+                let _ = reply.send((scope, give, brief));
             }
             Command::FoldAsk {
                 device_id,

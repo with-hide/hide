@@ -368,9 +368,9 @@ test("a revoked device stays listed as disconnected, never dials again and pairs
   expect(relay.plaintext).toEqual([]);
   await page.goto(relay.origin + "/");
   await row.getByRole("button", { name: "Reconnect" }).click();
-  // 다시 연결 knows it adds a computer, so it skips 기기 추가's choice.
-  await expect(page).toHaveURL(relay.origin + "/?add=computer");
-  await expect(page.getByRole("heading", { name: "Connect your computer" })).toBeVisible();
+  // 다시 연결 opens 컴퓨터 추가, the add page every 기기 추가 opens.
+  await expect(page).toHaveURL(relay.origin + "/?add=1");
+  await expect(page.getByRole("heading", { name: "Add a computer" })).toBeVisible();
   relay.state.refusal = "";
   await pair(page, relay);
   await expect.poll(hosts).toEqual([expect.objectContaining({ room: relay.pairing.room, credential: relay.credential })]);
@@ -415,13 +415,13 @@ test("the in-app link scanner adds a device and CSP refuses external scripts", a
   await expect(page.locator("script[src^='https://']")).toHaveCount(1); // Only the rejected test script.
 });
 
-test("the in-app camera decodes a QR inside its frame and releases its video track", async ({ page, relay }) => {
-  const qr = qrcode(0, "M"); qr.addData(relay.qr); qr.make();
+/** The browser's camera shows `text` as a QR where the scanner's frame is, as a person aims it; the track is kept to check it ends. */
+async function aimCameraAt(page: Page, text: string) {
+  const qr = qrcode(0, "M"); qr.addData(text); qr.make();
   const matrix = Array.from({ length: qr.getModuleCount() }, (_, row) =>
     Array.from({ length: qr.getModuleCount() }, (_, column) => qr.isDark(row, column)));
   await page.addInitScript((cells) => {
     navigator.mediaDevices.getUserMedia = async () => {
-      // A wide camera picture with the code where the frame is, as a person aims it.
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = 1920;
       const context = canvas.getContext("2d")!;
@@ -434,11 +434,38 @@ test("the in-app camera decodes a QR inside its frame and releases its video tra
       return stream;
     };
   }, matrix);
-  await page.goto(`${relay.origin}/?add=computer`);
+}
+
+test("the in-app camera decodes a QR inside its frame and releases its video track", async ({ page, relay }) => {
+  await aimCameraAt(page, relay.qr);
+  await page.goto(`${relay.origin}/?add=1`);
   await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
   await expect(page.getByRole("heading", { name: relay.pairing.name, exact: true })).toBeVisible();
   await expect(page.locator("video")).toHaveCount(0);
   expect(await page.evaluate(() => (window as unknown as { cameraTrack: MediaStreamTrack }).cameraTrack.readyState)).toBe("ended");
+});
+
+test("a code that is not a Hide QR closes the camera with why and 다시 스캔, and an older Hide's QR asks for an update", async ({ page, relay }) => {
+  // The QR a Mac on Tailscale showed before one QR served every phone: its own address and the /m/ page.
+  const cases = [
+    ["https://mac.tail1234.ts.net/m/#pair=eyJ2IjoxLCJlbmRwb2ludCI6Imh0dHBzOi8vbWFjIiwiY29kZSI6ImMwZGUifQ", "oldHideQr", "This QR is from an older Hide."],
+    ["WIFI:S:home;T:WPA;P:secret;;", "notHideQr", "This isn't a Hide QR."],
+  ] as const;
+  for (const [code, why, words] of cases) {
+    await aimCameraAt(page, code);
+    await page.goto(`${relay.origin}/?add=1`);
+    await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
+    const notice = page.locator(`[data-phone-scan-error="${why}"]`);
+    await expect(notice).toContainText(words);
+    await expect(page.locator("video")).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { cameraTrack: MediaStreamTrack }).cameraTrack.readyState)).toBe("ended");
+    await expect(page.locator("[data-phone-scan]")).toHaveText("Scan again");
+  }
+  // 다시 스캔 opens the camera again, and a Hide QR then connects.
+  await aimCameraAt(page, relay.qr);
+  await page.reload();
+  await page.getByRole("button", { name: "Scan QR code", exact: true }).click();
+  await expect(page.getByRole("heading", { name: relay.pairing.name, exact: true })).toBeVisible();
 });
 
 test("the detail keeps its newest line above the keyboard, unless the reader scrolled up", async ({ page, relay }) => {
@@ -586,7 +613,7 @@ test("the phone keeps receiving Off across reload and reconnect, and On register
     };
   });
   await pair(page, relay);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(receive).toHaveAttribute("aria-checked", "true");
@@ -614,7 +641,7 @@ test("the phone keeps receiving Off across reload and reconnect, and On register
   relay.disconnect();
   await expect.poll(off).toBe(3);
   expect(subscriptions()).toBe(1);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   await expect(receive).toHaveAttribute("aria-checked", "false");
   await receive.click();
   await expect.poll(subscriptions).toBe(2);
@@ -647,7 +674,7 @@ for (const cleanup of [true, false]) test(`turning receiving Off handles late su
   }, cleanup);
   await pair(page, relay);
   await expect.poll(() => page.evaluate(() => "finishSubscription" in window)).toBe(true);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await expect(receive).toHaveAttribute("aria-checked", "true");
   await receive.click();
@@ -659,19 +686,35 @@ for (const cleanup of [true, false]) test(`turning receiving Off handles late su
   if (!cleanup) await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
 });
 
+// PRD Hide Bot 2 B37: a computer rings a line that is no agent's only on a phone that said it opens one. A phone subscribed
+// before it said so gives its subscription again as it is, once a connection, so it says so with no new permission ask.
+test("an already subscribed phone gives its subscription again once a connection, saying what it opens", async ({ page, relay }) => {
+  await installBrowserPush(page);
+  await pair(page, relay);
+  const subscriptions = () => relay.received.filter((frame) => frame.type === "push_subscription");
+  await expect.poll(() => subscriptions().length).toBe(1);
+  expect(subscriptions()[0]).toMatchObject({ opens: ["own", "list"] });
+  await page.reload();
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  await expect.poll(() => subscriptions().length).toBe(2);
+  // The same subscription, not a new one; that a later sync on the same connection gives nothing more is
+  // `reconnecting reconciles a subscription after unchanged`.
+  expect(subscriptions()[1]).toMatchObject({ subscription: subscriptions()[0]!.subscription, opens: ["own", "list"] });
+});
+
 test("a receiving choice that cannot be saved survives visibility and Settings remount", async ({ page, relay }) => {
   await installBrowserPush(page);
   await pair(page, relay);
   await expect.poll(() => relay.state.notifications).toBe("on");
   await page.evaluate(() => { localStorage.setItem("hide.phone.web-push", "on"); localStorage.setItem("fixture.storage-fail", "true"); });
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(page.locator('[data-phone-notifications="off"]')).toContainText("Could not save on this phone");
   const registrations = relay.received.filter((frame) => frame.type === "push_subscription").length;
   await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); window.dispatchEvent(new StorageEvent("storage")); });
-  await page.locator('[data-phone-tab="agents"]').click();
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-back="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   await expect(receive).toHaveAttribute("aria-checked", "false");
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_permission" && frame.state === "denied").length).toBeGreaterThan(1);
   expect(relay.received.filter((frame) => frame.type === "push_subscription")).toHaveLength(registrations);
@@ -687,14 +730,14 @@ test("receiving Off retries an inactive computer's failed cleanup after reload",
     await expect.poll(() => second.state.notifications).toBe("on");
     const scope = `/push/${relay.pairing.room}/`;
     await page.evaluate((scope) => localStorage.setItem("fixture.cleanup-refuse", scope), scope);
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.click();
     await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.push:/push/${room}/`), second.pairing.room)).toBeNull();
     await page.reload();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     await expect.poll(() => page.evaluate((scope) => Number(localStorage.getItem(`fixture.cleanup:${scope}`)), scope)).toBeGreaterThan(1);
     await expect(page.locator('[data-phone-notifications="failed"] [role="alert"]')).toContainText("Try again");
     await page.evaluate(() => localStorage.removeItem("fixture.cleanup-refuse"));
@@ -714,7 +757,7 @@ test("receiving On restores the inactive computer even when its saved state is o
     await expect.poll(() => relay.state.notifications).toBe("on");
     await pair(page, { ...second, origin: relay.origin });
     await expect.poll(() => second.state.notifications).toBe("on");
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
     await receive.click();
     await expect(receive).toHaveAttribute("aria-checked", "false");
@@ -734,7 +777,7 @@ test("Off cleanup is shared across reconnects and finishes before a newer On", a
   await expect.poll(() => relay.state.notifications).toBe("on");
   const scope = `/push/${relay.pairing.room}/`;
   await page.evaluate((scope) => localStorage.setItem("fixture.cleanup-hold", scope), scope);
-  await page.locator('[data-phone-tab="settings"]').click();
+  await page.locator('[data-phone-settings-open]').click();
   const receive = page.getByRole("switch", { name: "Receive notifications", exact: true });
   await receive.click();
   await expect(page.locator('[data-phone-notifications="stopping"]')).toBeVisible();
@@ -769,10 +812,13 @@ for (const reason of ["unchanged", "gone", "key_changed"]) test(`reconnecting re
   relay.disconnect();
   await expect.poll(() => relay.received.filter((frame) => frame.client_kind === "phone").length).toBeGreaterThan(connections);
   if (reason === "unchanged") {
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     await expect(page.getByRole("switch", { name: "Receive notifications", exact: true })).toHaveAttribute("aria-checked", "true");
     expect(await page.evaluate((room) => localStorage.getItem(`fixture.cleanup:/push/${room}/`), relay.pairing.room)).toBeNull();
-    expect(relay.received.filter((frame) => frame.type === "push_subscription")).toHaveLength(1);
+    // No new subscription: the same one is given again once on the new connection, saying what this phone opens.
+    const given = relay.received.filter((frame) => frame.type === "push_subscription");
+    expect(given).toHaveLength(2);
+    expect(given[1]).toMatchObject({ subscription: before, opens: ["own", "list"] });
     return;
   }
   await expect.poll(() => relay.received.filter((frame) => frame.type === "push_subscription").length).toBe(2);
@@ -789,7 +835,7 @@ for (const permission of ["denied", "unsupported"]) {
       else Object.defineProperty(Notification, "permission", { configurable: true, get: () => "denied" });
     }, permission);
     await pair(page, relay);
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     await expect(page.locator(`[data-phone-notifications="${permission === "denied" ? "denied" : "install_first"}"]`)).toBeVisible();
   });
 }
@@ -833,13 +879,11 @@ test("기기 추가 asks first, in the language the Mac chose, and a device reac
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "기기 추가" }).click();
   await expect(page).toHaveURL(relay.origin + "/?add=1");
-  await expect(page.getByRole("heading", { name: "기기 추가" })).toBeVisible();
-  await expect(page.locator('[data-phone-add-kind="server"]')).toContainText("설정\u00a0› 기기\u00a0› 기기 추가\u00a0› 컴퓨터");
-  await page.locator('[data-phone-add-kind="computer"]').click();
-  await expect(page.getByRole("heading", { name: "컴퓨터를 연결하세요" })).toBeVisible();
+  // 기기 추가 is 컴퓨터 추가 at once, with no choice first: the computer's path in step 1 and SSH as one line under the scan.
+  await expect(page.getByRole("heading", { name: "컴퓨터 추가" })).toBeVisible();
+  await expect(page.locator("ol > li").first()).toContainText("설정\u00a0› 기기\u00a0› 기기 추가\u00a0› 폰");
+  await expect(page.locator("[data-phone-add-server]")).toHaveText("SSH 서버는 컴퓨터의 Hide에서 추가하면 그 컴퓨터 밑에 저절로 보여요.");
   await page.locator("[data-phone-add-back]").click();
-  await expect(page.locator("[data-phone-add-choice]")).toBeVisible();
-  await page.locator('[data-phone-back="add-choice"]').click();
   await expect(page).toHaveURL(relay.origin + "/?list=1");
   await expect(page.locator("[data-phone-add]")).toHaveText("기기 추가");
 });
@@ -934,6 +978,9 @@ test.describe("the Android app's notifications", () => {
         "HidePush.registration": () => granted() ? answer() : { found: false },
         "HidePush.forget": () => ({}),
         "HidePush.takeOpen": () => ({}),
+        // No notification is shown in this page's stand-in, so there is nothing to close.
+        "HidePush.notices": () => ({ rooms: [], delivered: [] }),
+        "HidePush.settle": () => ({ closed: 0 }),
       };
       Object.assign(window, { Capacitor: {
         getPlatform: () => "android",
@@ -950,7 +997,7 @@ test.describe("the Android app's notifications", () => {
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     expect(await page.evaluate(() => window.location.origin)).toBe("https://localhost");
-    await page.locator('[data-phone-tab="settings"]').click();
+    await page.locator('[data-phone-settings-open]').click();
     return page.getByRole("switch", { name: "Receive notifications", exact: true });
   }
 
@@ -961,7 +1008,7 @@ test.describe("the Android app's notifications", () => {
     const receive = await openAndroidApp(page, relay);
     await expect(page.locator('[data-phone-notifications="off"]')).toBeVisible();
     await receive.click();
-    await expect.poll(() => registrations(relay)).toEqual([{ type: "fcm_registration", token: REGISTRATION.token, key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth } }]);
+    await expect.poll(() => registrations(relay)).toEqual([{ type: "fcm_registration", token: REGISTRATION.token, key: { p256dh: REGISTRATION.p256dh, auth: REGISTRATION.auth }, opens: ["own", "list", "notice_state"] }]);
     await expect(page.locator('[data-phone-notifications="on"]')).toBeVisible();
     await expect(receive).toHaveAttribute("aria-checked", "true");
   });
@@ -973,7 +1020,7 @@ test.describe("the Android app's notifications", () => {
     await expect.poll(() => registrations(relay).map((frame) => frame.type)).toEqual(["fcm_registration"]);
     await expect(page.locator("[data-phone-notifications]")).toContainText("Update Hide on the computer");
     // The same session: the agents list is still live, and the phone never joined again.
-    await page.locator('[data-phone-tab="agents"]').click();
+    await page.locator('[data-phone-back="settings"]').click();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     expect(sessions(relay)).toBe(1);
   });

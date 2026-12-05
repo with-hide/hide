@@ -110,7 +110,7 @@ pub struct RowState {
     /// Every ask a Needs You row stands for, each as a key that stays the
     /// same for as long as that ask stands, whatever the row's read or group
     /// does meanwhile (`ask_keys`): the row is announced only for an ask it
-    /// has not stood with (`push::Transitions`). A Done row stands for the
+    /// has not stood with (`push::TurnRow::asks`). A Done row stands for the
     /// turn that finished, by its number, so each turn is announced once.
     /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -139,7 +139,7 @@ pub struct Ask {
 }
 
 /// The key of a person's turn: its declaration, whoever raised it.
-fn human_key(id: &str) -> String {
+pub(crate) fn human_key(id: &str) -> String {
     format!("human:{id}")
 }
 
@@ -165,10 +165,11 @@ fn own_key(agent: &SidebarAgentSnapshot, what: &str) -> String {
     if let Some(lead) = &agent.laid_lead {
         return format!("laid:{lead}");
     }
-    match (agent.changed_at_unix_ms, agent.state_change_seq) {
-        (Some(at), _) => format!("own:{what}@{at}"),
-        (None, Some(seq)) => format!("own:{what}#{seq}"),
-        (None, None) => format!("own:{what}"),
+    // The engine's sequence starts again with the daemon, so a row without
+    // the time it changed is known by its demand alone.
+    match agent.changed_at_unix_ms {
+        Some(at) => format!("own:{what}@{at}"),
+        None => format!("own:{what}"),
     }
 }
 
@@ -650,6 +651,61 @@ pub(crate) fn has_work_in_progress(agent: &SidebarAgentSnapshot) -> bool {
         || super::axes::subagents_running(agent)
 }
 
+/// Whether the row's turn rests on nothing of its own: at rest, asking
+/// nothing (`asks`), and nothing it started still runs (its settled wait,
+/// `has_work_in_progress`). The one reading a mission's stopped worker
+/// (`Runtime::worker_row_stopped`) and a delegated child's end
+/// (`runtime::child_ends`) share.
+pub(crate) fn rests_on_nothing(agent: &SidebarAgentSnapshot) -> bool {
+    agent.turn.phase == crate::model::TurnPhase::Resting
+        && !asks(agent)
+        && !has_work_in_progress(agent)
+}
+
+/// Whether the row waits on someone: a question or approval of its own, a
+/// block, a wait it declared, a person's turn or a sleep.
+fn asks(agent: &SidebarAgentSnapshot) -> bool {
+    matches!(agent.demand.as_str(), "question" | "approval")
+        || agent.blocked
+        || agent.wait.is_some()
+        || agent.human_turn.is_some()
+        || agent.declared_human_turn.is_some()
+        || agent.sleep.is_some()
+}
+
+/// Whether a pane that goes with this row ends its program mid-turn
+/// (`runtime::child_ends`): something of it still works, its own turn or
+/// what it started, and it asks nothing ([`rests_on_nothing`]'s other
+/// side).
+pub(crate) fn exited_mid_turn(agent: &SidebarAgentSnapshot) -> bool {
+    has_work_in_progress(agent) && !asks(agent)
+}
+
+/// How the row's last turn ended, once it rests on nothing
+/// (`rests_on_nothing`): refused by its provider (its hook's word, or an
+/// error the screen shows), stopped by a key or before it ran, or done.
+/// None while anything of it goes on, and for a rest that shows no end, such
+/// as a pane that never took a turn.
+pub(crate) fn turn_end(agent: &SidebarAgentSnapshot) -> Option<crate::model::SessionEnd> {
+    use crate::model::{SessionEnd, TurnEnd};
+    if !rests_on_nothing(agent) {
+        return None;
+    }
+    if let Some(refused) = &agent.refused {
+        return Some(match refused.refusal.kind {
+            hide_node_link::panes::RefusalKind::Limit => SessionEnd::Limit,
+            hide_node_link::panes::RefusalKind::Error => SessionEnd::Error,
+        });
+    }
+    if agent.demand == "error" {
+        return Some(SessionEnd::Error);
+    }
+    match agent.turn.ended? {
+        TurnEnd::Done => Some(SessionEnd::Done),
+        TurnEnd::Interrupted | TurnEnd::NeverRan => Some(SessionEnd::Interrupted),
+    }
+}
+
 pub(crate) fn is_waiting_for_operator(agent: &SidebarAgentSnapshot) -> bool {
     agent.demand != "none" || agent.blocked
 }
@@ -691,6 +747,13 @@ pub enum AgentGroup {
     Done,
     Working,
     Seen,
+}
+
+/// A group is its name on the wire, as a row's `group` is.
+impl serde::Serialize for AgentGroup {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
 }
 
 impl AgentGroup {
@@ -757,30 +820,39 @@ pub fn agent_group_for(
         // from the row: the thread's own line does (B17).
         return AgentGroup::Seen;
     }
+    // Running work is never the operator's to read yet, whatever it opened:
+    // a View to look at waits under the row's chip until the work stops.
+    let running = activity == AgentActivity::Working || waiting;
     if let Ownership::HideAi {
         operator_turn,
-        look_calls,
+        look_reads,
     } = ownership
     {
         // Its home shows the work's progress and result; the operator is
         // called out only for what the operator has to do: the agent's own
-        // question or block, read like any row's, the home's turn, or, for
-        // a home that shows no result of its own, a View the agent opened.
-        return if operator_turn
-            || blocked
-            || (demand != AgentDemand::None && unread)
-            || (look_calls && look)
-        {
+        // question or block, read like any row's, or the home's turn. For a
+        // home that shows no result of its own, a View the agent opened is
+        // the result, as any agent's is: in Working while the work runs and
+        // to read once it stopped (operator decision 2026-12-03).
+        return if operator_turn || blocked || (demand != AgentDemand::None && unread) {
             AgentGroup::NeedsYou
+        } else if look_reads && look {
+            if running {
+                AgentGroup::Working
+            } else {
+                AgentGroup::Done
+            }
         } else {
             AgentGroup::Seen
         };
     }
-    // An agent's open the operator has not looked at is theirs to look at
-    // (PRD unseen-agent-views D-05, D-08) until they read the row, as an ask
-    // is (`look` is `axes::look_calls`): the View stays unseen and its chip
-    // with it, wherever the row is listed (operator decision 2026-11-23).
-    if blocked || (demand != AgentDemand::None && unread) || look {
+    // Only what the operator has to do is Needs You (operator decision
+    // 2026-12-03): an unread question or approval, or a block. A View an
+    // agent opened for them is something to read, not to do (`look` is
+    // `axes::look_unread`): a stopped row with one stands with the finished
+    // work to read, and a running one stays in Working with the View's chip,
+    // until the operator reads the row (operator decision 2026-11-23).
+    if blocked || (demand != AgentDemand::None && unread) {
         AgentGroup::NeedsYou
     } else if waiting {
         AgentGroup::Working
@@ -792,6 +864,8 @@ pub fn agent_group_for(
         AgentGroup::Done
     } else if activity == AgentActivity::Working {
         AgentGroup::Working
+    } else if look {
+        AgentGroup::Done
     } else {
         AgentGroup::Seen
     }
@@ -1033,7 +1107,7 @@ pub fn group_of(agent: &SidebarAgentSnapshot) -> AgentGroup {
         agent.blocked,
         ownership_of(agent),
         agent.wait.is_some(),
-        super::axes::look_calls(agent),
+        super::axes::look_unread(agent),
     )
 }
 
@@ -1072,7 +1146,7 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
         agent.blocked,
         ownership_of(agent),
         waiting,
-        super::axes::look_calls(agent),
+        super::axes::look_unread(agent),
     );
     let raised = raise_calls(agent);
     let group = if raised || human {
@@ -1331,458 +1405,6 @@ pub(crate) fn verb_of(
     RequestVerb::Idle
 }
 
-/// The notification state machine. Transport and subscription policy stay
-/// in hided; the status transition and descendant raise live with agent state.
-pub mod push {
-    use super::super::tally::phone::{AgentKey, PhoneAgent, Projection};
-    use super::human_key;
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::time::Duration;
-    /// What a root agent's notification says, or would say.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum Effective {
-        NeedsYou,
-        /// In Needs You only for a View to look at, with nothing asked of the
-        /// operator on the row (status-model.md, A View to look at).
-        Look,
-        Done,
-        Working,
-        Seen,
-        Other,
-    }
-
-    impl Effective {
-        /// The state a notification announces for this one, if any.
-        fn announced(self) -> Option<NoticeState> {
-            match self {
-                Self::NeedsYou | Self::Look => Some(NoticeState::NeedsYou),
-                Self::Done => Some(NoticeState::Done),
-                Self::Working | Self::Seen | Self::Other => None,
-            }
-        }
-
-        fn from_group(group: &str) -> Self {
-            match group {
-                "needs_you" => Self::NeedsYou,
-                "done" => Self::Done,
-                "working" => Self::Working,
-                // 다시 볼 것 is read: it clears a phone notice as 확인함 does.
-                "seen" | "revisit" => Self::Seen,
-                _ => Self::Other,
-            }
-        }
-    }
-
-    /// The states a notification announces; the wire value is also the key of
-    /// the phone's translated word for it. The last is the human delivery
-    /// cause (`hide_core::delivery::worker::HumanNoticeKind`).
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum NoticeState {
-        NeedsYou,
-        Done,
-        ObserverUnconfirmed,
-        /// A new phone paired with this computer, told to the phones already
-        /// paired (PRD device-connect-iroh D-70); it names no agent.
-        PhonePaired,
-    }
-
-    impl NoticeState {
-        pub fn as_str(self) -> &'static str {
-            match self {
-                Self::NeedsYou => "needs_you",
-                Self::Done => "done",
-                Self::ObserverUnconfirmed => "observer_unconfirmed",
-                Self::PhonePaired => "phone_paired",
-            }
-        }
-    }
-
-    /// One notification to send to every subscribed phone. It carries data only:
-    /// the title and the place are the operator's own words, the state is a key
-    /// the phone words in its own language.
-    #[derive(Clone, Debug, Eq, PartialEq)]
-    pub struct Notice {
-        pub key: AgentKey,
-        pub title: String,
-        pub state: NoticeState,
-        /// The row's own status code and already-chosen second-line sentence.
-        /// Delivery notices carry neither; no transport generates a sentence.
-        pub status_code: Option<String>,
-        pub detail: Option<String>,
-        /// What the core asks on the row for the agent, which the receiver
-        /// words in its own language.
-        pub subject: Option<crate::model::AskSubject>,
-        /// The project (`project`, or the part of `project · branch` before the
-        /// branch separator); empty when the agent has no place.
-        pub place: String,
-    }
-
-    /// Root rows use the group notices follow (`notice_group`: their core
-    /// group, which a raised descendant already moved to Needs You), and a
-    /// View to look at is its own state unless the row asks something itself;
-    /// a delegated row never notifies on its own (PRD B9).
-    /// Existing human delivery notices own undelivered-letter and
-    /// unconfirmed-watch notifications.
-    fn effective(projection: &Projection) -> BTreeMap<AgentKey, (Effective, &PhoneAgent)> {
-        let mut roots = BTreeMap::new();
-        for agent in projection.agents() {
-            let state = if agent.root_pane_id != agent.pane_id {
-                // Its root carries any raise; clear a delegated row's previous
-                // state without a disappearance grace.
-                Effective::Seen
-            } else if agent.human_notice {
-                Effective::Other
-            } else if agent.read {
-                // A read ask is read: it clears a notice and never announces
-                // again (needs-you-cleanup D-10, B12).
-                Effective::Seen
-            } else if agent.look.is_some()
-                && agent.group == "needs_you"
-                && agent.notice_group != "needs_you"
-            {
-                // A question, approval or block on the row keeps its own
-                // notice; a finished turn with a View to look at is the View's
-                // one notice, never a Done beside it.
-                Effective::Look
-            } else if agent.notification_finalized && agent.notice_group == "needs_you" {
-                // A later judgment updates the row, not a finalized notice.
-                Effective::Done
-            } else if agent.notification_pending && agent.notice_group == "done" {
-                // The lifecycle stopped before its asynchronous judgment.
-                // Explicit asks still announce immediately.
-                Effective::Working
-            } else {
-                Effective::from_group(&agent.notice_group)
-            };
-            roots.insert(agent.key(), (state, agent));
-        }
-        roots
-    }
-
-    /// The notice a root says in `state`, worded from its row as it is now.
-    fn notice_of(
-        key: &AgentKey,
-        agent: &PhoneAgent,
-        state: NoticeState,
-        look: bool,
-        subject: Option<crate::model::AskSubject>,
-    ) -> Notice {
-        Notice {
-            key: key.clone(),
-            title: agent.title.clone(),
-            state,
-            // `look` is the eye's word, `볼 것`, and the newest View is the
-            // sentence (`볼 것 · report.html · app`).
-            status_code: Some(if look {
-                "look".to_owned()
-            } else {
-                agent.status_code.clone()
-            }),
-            detail: if look {
-                agent.look.clone()
-            } else {
-                agent.detail.clone()
-            },
-            subject: if look { None } else { subject },
-            place: agent
-                .place
-                .as_deref()
-                .map(|place| place.split(" · ").next().unwrap_or(place).to_owned())
-                .unwrap_or_default(),
-        }
-    }
-
-    /// A notice's subject as another machine sent it, when this build can
-    /// read it: a window words only a subject it knows (PRD
-    /// device-connect-iroh D-60).
-    pub fn known_subject(subject: serde_json::Value) -> Option<serde_json::Value> {
-        serde_json::from_value::<crate::model::AskSubject>(subject)
-            .ok()
-            .and_then(|subject| serde_json::to_value(subject).ok())
-    }
-
-    /// The notice a root that waits on the operator says now: the person's
-    /// turn `declared` while it still stands on the row, otherwise the row's
-    /// own ask, so a notice held back for a moment says the row's latest state.
-    pub fn waiting_notice(
-        key: &AgentKey,
-        agent: &PhoneAgent,
-        declared: Option<&crate::model::AskSubject>,
-    ) -> Notice {
-        let subject = declared
-            .filter(|declared| agent.human_turns.values().any(|turn| turn == *declared))
-            .cloned()
-            .or_else(|| agent.subject.clone());
-        notice_of(key, agent, NoticeState::NeedsYou, false, subject)
-    }
-
-    /// Follows root agents across projections and says which entered Needs You
-    /// or Done, and which the desktop made Seen. The first projection it sees
-    /// only seeds it: nothing that was already waiting is announced.
-    ///
-    /// A root is announced in Needs You once per ask: it remembers every ask
-    /// each root has stood in Needs You with (`Known`, by
-    /// `RowState::ask_keys`) and every person's turn declared on it or raised
-    /// to it, and a root that comes back to Needs You with only asks it
-    /// already stood with says nothing, whatever took it away meanwhile: a
-    /// read that turned unread again, a View or a finished turn in between, a
-    /// device that was gone past `VANISHED_TTL` or a list that came back after
-    /// a reconnect.
-    #[derive(Default)]
-    pub struct Transitions {
-        last: Option<BTreeMap<AgentKey, Effective>>,
-        /// Agents that left the list, with their state and when: a device that
-        /// reconnects, or a list that was briefly empty, brings them back in the
-        /// state they had, which is no transition (and no second notice).
-        vanished: BTreeMap<AgentKey, (Effective, std::time::Instant)>,
-        known: Known,
-    }
-
-    /// How long a vanished agent's state is kept for its return.
-    pub const VANISHED_TTL: Duration = Duration::from_secs(10 * 60);
-
-    /// The asks one root keeps known at once; past it the one it stood with
-    /// first is forgotten.
-    pub const KNOWN_ASKS: usize = 32;
-
-    /// The roots whose asks are kept at once; past it the root that stood
-    /// longest ago is forgotten, as one never seen.
-    pub const KNOWN_ROOTS: usize = 1024;
-
-    /// The asks each root has stood in Needs You with, and the persons'
-    /// turns declared on it, by key. Kept past a read, a vanish and a reset:
-    /// an ask once said or once waiting when the ledger seeded is never said
-    /// again.
-    #[derive(Default)]
-    struct Known {
-        roots: BTreeMap<AgentKey, KnownRoot>,
-        /// Counts the passes that touched a root, so the cap drops the one
-        /// touched longest ago.
-        tick: u64,
-    }
-
-    struct KnownRoot {
-        touched: u64,
-        asks: std::collections::VecDeque<String>,
-    }
-
-    impl Known {
-        fn has(&self, key: &AgentKey, ask: &str) -> bool {
-            self.roots
-                .get(key)
-                .is_some_and(|root| root.asks.iter().any(|known| known == ask))
-        }
-
-        /// Records what `agent` stands with now: every person's turn on it,
-        /// and in Needs You or Done every ask it stands for.
-        fn stand(&mut self, key: &AgentKey, agent: &PhoneAgent, state: Effective) {
-            self.tick += 1;
-            let tick = self.tick;
-            let asks = agent
-                .human_turns
-                .keys()
-                .map(|id| human_key(id))
-                .chain(
-                    agent
-                        .ask_keys
-                        .iter()
-                        .filter(|_| keyed(state, agent))
-                        .cloned(),
-                )
-                .collect::<Vec<_>>();
-            if asks.is_empty() && !self.roots.contains_key(key) {
-                return;
-            }
-            let root = self.roots.entry(key.clone()).or_insert_with(|| KnownRoot {
-                touched: tick,
-                asks: std::collections::VecDeque::new(),
-            });
-            root.touched = tick;
-            for ask in asks {
-                if !root.asks.contains(&ask) {
-                    if root.asks.len() == KNOWN_ASKS {
-                        root.asks.pop_front();
-                    }
-                    root.asks.push_back(ask);
-                }
-            }
-            if self.roots.len() > KNOWN_ROOTS
-                && let Some(oldest) = self
-                    .roots
-                    .iter()
-                    .min_by_key(|(_, root)| root.touched)
-                    .map(|(key, _)| key.clone())
-            {
-                self.roots.remove(&oldest);
-            }
-        }
-    }
-
-    /// Whether the row's keys name what it is announced for in `state`:
-    /// the asks of a row in Needs You, and the finished turn of a row Done
-    /// in its own group (`RowState::ask_keys`). A finalized notice that says
-    /// Done for a row now in Needs You stands for no ask of it.
-    fn keyed(state: Effective, agent: &PhoneAgent) -> bool {
-        match state {
-            Effective::NeedsYou => true,
-            Effective::Done => agent.notice_group == "done",
-            _ => false,
-        }
-    }
-
-    impl Transitions {
-        /// Starts over from the next projection, which seeds it again. What
-        /// it knows was asked stays known.
-        pub fn reset(&mut self) {
-            self.last = None;
-            self.vanished.clear();
-        }
-
-        /// Whether a projection has seeded it since it was made or reset.
-        pub fn seeded(&self) -> bool {
-            self.last.is_some()
-        }
-
-        /// Whether the last projection observed has `key` waiting on the
-        /// operator's answer: a question, an approval, a block, a raised ask
-        /// or a person's turn, unread; never a finished turn or a View alone.
-        pub fn waits_on_operator(&self, key: &AgentKey) -> bool {
-            self.last
-                .as_ref()
-                .and_then(|last| last.get(key))
-                .is_some_and(|state| *state == Effective::NeedsYou)
-        }
-
-        /// Whether `key` was in the last projection observed: a root absent
-        /// from it is in the disappearance grace, not gone.
-        pub fn present(&self, key: &AgentKey) -> bool {
-            self.last
-                .as_ref()
-                .is_some_and(|last| last.contains_key(key))
-        }
-
-        /// The roots the last projection observed has waiting on the operator.
-        pub fn waiting(&self) -> impl Iterator<Item = &AgentKey> {
-            self.last.iter().flat_map(|last| {
-                last.iter()
-                    .filter(|(_, state)| **state == Effective::NeedsYou)
-                    .map(|(key, _)| key)
-            })
-        }
-
-        pub fn observe(&mut self, projection: &Projection) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-            self.observe_at(projection, std::time::Instant::now())
-        }
-
-        pub fn observe_at(
-            &mut self,
-            projection: &Projection,
-            at: std::time::Instant,
-        ) -> (Vec<Notice>, BTreeSet<AgentKey>) {
-            let now = effective(projection);
-            let states: BTreeMap<AgentKey, Effective> = now
-                .iter()
-                .map(|(key, (state, _))| (key.clone(), *state))
-                .collect();
-            let Some(last) = self.last.replace(states) else {
-                // What waits when the ledger seeds was never news to it.
-                for (key, (state, agent)) in &now {
-                    self.known.stand(key, agent, *state);
-                }
-                return (Vec::new(), BTreeSet::new());
-            };
-            let mut notices = Vec::new();
-            let mut seen = BTreeSet::new();
-            for (key, (state, agent)) in &now {
-                let before = last
-                    .get(key)
-                    .copied()
-                    .or_else(|| self.vanished.remove(key).map(|(state, _)| state))
-                    .unwrap_or(Effective::Other);
-                // Each declaration not known before is a notice of its own,
-                // in its own words, also on a row already in Needs You (B17).
-                let declared_now: Vec<_> = agent
-                    .human_turns
-                    .iter()
-                    .filter(|(id, _)| !self.known.has(key, &human_key(id)))
-                    .map(|(_, subject)| subject)
-                    .collect();
-                // Asks the root already stood in Needs You with are no news
-                // when it comes back to them; a row that names none is judged
-                // by its move alone.
-                let ask_new = agent.ask_keys.is_empty()
-                    || agent.ask_keys.iter().any(|ask| !self.known.has(key, ask));
-                self.known.stand(key, agent, *state);
-                if before == *state && (declared_now.is_empty() || *state != Effective::NeedsYou) {
-                    continue;
-                }
-                // The row stays in Needs You, or the View's notice already
-                // carried the finished turn: nothing new to say.
-                let absorbed = matches!(
-                    (before, *state),
-                    (Effective::NeedsYou, Effective::Look) | (Effective::Look, Effective::Done)
-                );
-                let announced = state.announced().filter(|_| !absorbed);
-                if let Some(announced) = announced {
-                    let look = *state == Effective::Look;
-                    // The row's own notice when it moved, unless it came
-                    // back to Needs You with an ask already said, then every
-                    // new declaration it does not already say.
-                    let entered = (before != *state && (!keyed(*state, agent) || ask_new))
-                        .then(|| agent.subject.clone());
-                    let declarations = declared_now
-                        .iter()
-                        .filter(|subject| {
-                            !look
-                                && *state == Effective::NeedsYou
-                                && entered
-                                    .as_ref()
-                                    .is_none_or(|lead| lead.as_ref() != Some(**subject))
-                        })
-                        .map(|subject| Some((*subject).clone()))
-                        .collect::<Vec<_>>();
-                    for subject in entered.into_iter().chain(declarations) {
-                        notices.push(notice_of(key, agent, announced, look, subject));
-                    }
-                } else if (*state == Effective::Seen
-                    && matches!(before, Effective::NeedsYou | Effective::Done))
-                    || (before == Effective::Look && *state != Effective::NeedsYou)
-                    || (before == Effective::Done
-                        && agent.wait.as_deref() == Some("children")
-                        && !agent.unread)
-                {
-                    // A View looked at takes its notice back, whatever the
-                    // row's own group is then, and so does a finished turn
-                    // the operator read while its children still work: the
-                    // row waits on them again rather than resting
-                    // (status-model.md, A quiet row that waits). A verdict
-                    // judged again is no read and keeps the notice.
-                    seen.insert(key.clone());
-                }
-            }
-            for (key, before) in &last {
-                if !now.contains_key(key) {
-                    self.vanished.insert(key.clone(), (*before, at));
-                }
-            }
-            // An agent gone for good: its notification is closed on the next push.
-            self.vanished.retain(|key, (before, since)| {
-                let expired = at.duration_since(*since) >= VANISHED_TTL;
-                if expired
-                    && matches!(
-                        before,
-                        Effective::NeedsYou | Effective::Look | Effective::Done
-                    )
-                {
-                    seen.insert(key.clone());
-                }
-                !expired
-            });
-            (notices, seen)
-        }
-    }
-}
-
 #[cfg(test)]
 mod row_tests {
     use super::*;
@@ -1796,37 +1418,89 @@ mod row_tests {
         project_agents(payload).agents.remove(0)
     }
 
-    /// PRD automations B15: a View an automation run's agent opened calls
-    /// the operator to Needs You, since the automation's home shows no
-    /// result of its own; another Hide AI home's row stays Seen for it.
+    /// Operator decision 2026-12-03: Needs You holds only what the operator
+    /// has to do, so a View an agent opened for them is something to read.
+    /// While the agent works it stays in Working with its own mark (the
+    /// View's chip under it); stopped, it is in Done with the `look` mark,
+    /// counted with the rows to read and never as the turn; an unread
+    /// question on the same row is still the operator's turn.
     #[test]
-    fn a_view_an_automation_run_opened_calls_the_operator_and_another_homes_does_not() {
-        let group = |look_calls| {
+    fn a_view_to_look_at_is_to_read_once_the_agent_stops_and_never_the_turn() {
+        let derived = |activity: &str, demand: &str| {
+            let mut agent = row();
+            agent.set_activity(activity);
+            agent.demand = demand.into();
+            agent.unread = true;
+            agent.unseen_views = vec![crate::model::UnseenViewFact {
+                device_id: crate::node::TEST_NODE.into(),
+                path: "/fixture/work".into(),
+                view_id: "v1".into(),
+                label: "report.html".into(),
+                workspace_id: None,
+                checkout_id: None,
+                opened_unix_ms: 1,
+                ancestors_read: false,
+            }];
+            crate::agent_state::rederive(&mut agent);
+            let mut counts = crate::model::MarkCountsSnapshot::default();
+            agent.mark.count_into(&mut counts);
+            (
+                agent.group,
+                agent.mark,
+                counts.turn,
+                counts.unread,
+                agent.look.is_some(),
+            )
+        };
+        use crate::agent_state::RowMark;
+        assert_eq!(
+            derived("working", "none"),
+            ("working".into(), RowMark::Going, 0, 0, true)
+        );
+        assert_eq!(
+            derived("stopped", "none"),
+            ("done".into(), RowMark::Look, 0, 1, true)
+        );
+        assert_eq!(
+            derived("stopped", "question"),
+            ("needs_you".into(), RowMark::Turn, 1, 0, true)
+        );
+    }
+
+    /// PRD automations B15: a View an automation run's agent opened is the
+    /// run's result, in Working while the run works and to read once it
+    /// stopped, as any agent's View is, since the automation's home shows no
+    /// result of its own; it is never the operator's turn (operator decision
+    /// 2026-12-03). Another Hide AI home's row stays Seen for it.
+    #[test]
+    fn a_view_an_automation_run_opened_is_to_read_and_another_homes_is_not() {
+        let group = |look_reads, activity| {
             agent_group_for(
                 AgentDemand::None,
-                AgentActivity::Stopped,
+                activity,
                 true,
                 false,
                 false,
                 Ownership::HideAi {
                     operator_turn: false,
-                    look_calls,
+                    look_reads,
                 },
                 false,
                 true,
             )
         };
-        assert_eq!(group(true), AgentGroup::NeedsYou);
-        assert_eq!(group(false), AgentGroup::Seen);
+        assert_eq!(group(true, AgentActivity::Stopped), AgentGroup::Done);
+        assert_eq!(group(true, AgentActivity::Working), AgentGroup::Working);
+        assert_eq!(group(false, AgentActivity::Stopped), AgentGroup::Seen);
         assert!(
             crate::coordination::TaskKind::Automation
                 .home()
-                .is_some_and(|home| home.calls_on_look())
+                .is_some_and(|home| home.reads_on_look())
         );
         assert!(
             !crate::coordination::TaskKind::MemoryPromote
                 .home()
-                .is_some_and(|home| home.calls_on_look())
+                .is_some_and(|home| home.reads_on_look())
         );
     }
 
@@ -1847,7 +1521,7 @@ mod row_tests {
             super::super::axes::ownership_of(&agent),
             Ownership::HideAi {
                 operator_turn: false,
-                look_calls: true
+                look_reads: true
             }
         );
         agent.hide_ai.as_mut().unwrap().once = true;
@@ -1856,7 +1530,7 @@ mod row_tests {
             ownership,
             Ownership::HideAi {
                 operator_turn: false,
-                look_calls: false
+                look_reads: false
             }
         );
         let group = |demand| {
@@ -1910,7 +1584,6 @@ mod row_tests {
             unreceived_by: None,
             path: Vec::new(),
             checkout: None,
-            human_notice: false,
         }
     }
 

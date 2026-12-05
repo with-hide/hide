@@ -5607,6 +5607,22 @@ impl Runtime {
             RowRegistration::Retain
         };
         match answer {
+            // Hide Bot's folders, a bot's among them, are never a project
+            // of this machine, by whatever spelling its row reached them
+            // (PRD Hide Bot 2 B31); another machine's folder of the same
+            // spelling is its own.
+            Ok(judged)
+                if registration.device_id == self.node.as_str()
+                    && self.desk_folder_holds(&judged.root) =>
+            {
+                let message = format!("{} is Hide Bot's own folder, not a project", judged.root);
+                return self.refuse_row_registration(
+                    &registration,
+                    why,
+                    "workspace.create_bot_folder",
+                    message,
+                );
+            }
             Ok(judged) if Path::new(&judged.root) == Path::new(&registration.path) => {}
             Ok(judged) => {
                 let message = format!(

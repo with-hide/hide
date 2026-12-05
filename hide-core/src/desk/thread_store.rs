@@ -41,8 +41,30 @@ pub(crate) const MAX_THREADS: usize = 1000;
 /// The sessions a thread's line remembers (D-28): past it the oldest ended
 /// one goes, and one still waiting or holding a place never does.
 pub(crate) const MAX_SPAWNED: usize = 64;
-/// The first post's words a line keeps for the list (D-16).
-pub(crate) const LINE_TEXT_BYTES: usize = 400;
+/// The projects a thread's line records ([`ThreadLine::record_project`];
+/// operator decision 2026-12-04, review round 1 O1). It counts the distinct
+/// projects one thread worked in, the unit its use adds (a project worked in
+/// again adds nothing). It is [`MAX_SPAWNED`] because an older index kept a
+/// project on each of a line's at most 64 sessions, so an older line folds
+/// into the record whole ([`ThreadLine::fold_projects`]) and a line's
+/// project bytes are no more than those 64 copies were: about 200 bytes an
+/// entry with a device-scoped id and a folder's name, at most about 400 with
+/// a 255-byte name, so 12 to 25 KiB a full line. That is a bound on a
+/// line's entries, not a proof the index fits: the other fields and lines
+/// still kept for their work past [`MAX_THREADS`] count too, and
+/// [`INDEX_READ_CAP`] stays the writer's last stop ([`encode`]).
+/// At the cap, a new project takes the place of the oldest the line
+/// records that Hide knows is gone (one of this machine's that the catalog
+/// no longer lists; never a device's, whose list may only be away), and
+/// when none is, the new one is not recorded; either way the line says its
+/// record is no longer whole ([`ThreadLine::projects_cut`]) and the caller
+/// writes a diagnostic. A line read with more (written by an uncapped
+/// build) keeps every one and takes a new one only in a gone one's place.
+pub(crate) const MAX_THREAD_PROJECTS: usize = MAX_SPAWNED;
+/// The first post's words a line keeps for the list (D-16): past the six
+/// lines its row shows before `더 보기` in any script (operator 2026-12-03),
+/// the thread itself holding the whole post.
+pub(crate) const LINE_TEXT_BYTES: usize = 1024;
 /// The first line of the last reply a line keeps as its preview (B7).
 pub(crate) const PREVIEW_CHARS: usize = 200;
 /// The first post's files a line keeps for its row (D-31): the row draws
@@ -68,6 +90,46 @@ pub(crate) struct ThreadSpawned {
     pub at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<NamedSession>,
+    /// Where an index an older Hide wrote kept the registered project the
+    /// session started in (PRD Hide Bot 2 D-14), read once into the line's
+    /// [`ThreadLine::projects`] at the start ([`ThreadLine::fold_projects`])
+    /// and never written again.
+    #[serde(default, skip_serializing)]
+    pub project: Option<ThreadProject>,
+}
+
+/// A registered project a thread worked in, by the catalog's id and the
+/// name it had when it was recorded.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadProject {
+    pub id: String,
+    pub label: String,
+}
+
+/// What recording a project did to a line ([`ThreadLine::record_project`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Recorded {
+    /// It is new to the line.
+    Added,
+    /// The line records it already.
+    Already,
+    /// The line was full: `dropped`, the oldest project it recorded that
+    /// Hide knows is gone, made room for it.
+    Replaced { dropped: ThreadProject },
+    /// The line was full of projects not known to be gone: it is not
+    /// recorded. `first` when the line's record was whole until now.
+    Full { first: bool },
+}
+
+impl Recorded {
+    /// Whether the line changed, so it is saved and its row moves.
+    pub(crate) fn moved(&self) -> bool {
+        match self {
+            Self::Added | Self::Replaced { .. } => true,
+            Self::Already => false,
+            Self::Full { first } => *first,
+        }
+    }
 }
 
 /// Hide AI's read of the thread's last reply (D-11, D-29, D-30): the reply
@@ -105,6 +167,14 @@ pub(crate) enum ThreadStopped {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadLine {
     pub number: u64,
+    /// The bot whose room it is in (PRD Hide Bot 2 D-06); none is the
+    /// default bot, so every line from before many bots is its (B30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// The window's key for the post that made it, so the post sent again,
+    /// before or after a restart, answers this thread (B52).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
     #[serde(default)]
     pub opener: ThreadOpener,
     pub at_ms: u64,
@@ -120,6 +190,12 @@ pub(crate) struct ThreadLine {
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The instructions `session` was told, by their digest
+    /// (`hide_desk::instructions_digest`): a session loaded again under
+    /// another is told the current ones once. None for a session kept before
+    /// the digest was, which was told older instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<String>,
     /// The first post, cut at [`LINE_TEXT_BYTES`] on a character.
     pub text: String,
     #[serde(default)]
@@ -136,9 +212,26 @@ pub(crate) struct ThreadLine {
     pub replies: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spawned: Vec<ThreadSpawned>,
+    /// The registered projects the thread worked in, each once, in the order
+    /// they were recorded (operator decision 2026-12-04): its bot's working
+    /// project when it was posted, a project a session it started went to,
+    /// a project whose checkout holds a file its bot opened. A project is
+    /// taken off neither by a change of the bot's settings nor by its
+    /// removal from Hide, so the record outlives the catalog, until the
+    /// line holds [`MAX_THREAD_PROJECTS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ThreadProject>,
+    /// The record lost a project at [`MAX_THREAD_PROJECTS`], a gone one
+    /// dropped or a new one left out, so `projects` is not every project the
+    /// thread worked in. It stays once set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projects_cut: bool,
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
+    /// The same reply's time, when known in the persisted index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_ms: Option<u64>,
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
@@ -169,6 +262,77 @@ pub(crate) struct ThreadLine {
     /// fell between their writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
+    /// The record of the ends of its sessions it was told
+    /// (`runtime::child_ends`), written in the pass that sees one.
+    #[serde(default, skip_serializing_if = "ThreadEnds::is_empty")]
+    pub ends: ThreadEnds,
+}
+
+/// The ends a thread's record keeps unread that its conversation draws
+/// already, at most: past it, one superseded by a newer end of the same
+/// session goes before the oldest, logged (engineering #15). Each session
+/// keeps its latest undrawn end until the body is read in to draw it. The
+/// drawn record fills only while
+/// the thread's agent cannot take a turn, since a waiting end wakes it.
+pub(crate) const UNREAD_ENDS: usize = 16;
+
+/// A delegated session's end its parent is told (`runtime::child_ends`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ChildEnd {
+    /// The child's registration.
+    pub agent_id: String,
+    /// Its pane, as the core names it (a device's with its address).
+    pub pane_id: String,
+    pub name: String,
+    pub end: crate::model::SessionEnd,
+    /// The core's turn number: with the registration, which end this is;
+    /// for a pane parent, its cell's revision.
+    pub turn: u64,
+    /// When it ended, as far as Hide knows.
+    pub at_ms: u64,
+    /// On a thread's record: its conversation does not draw it yet, its body
+    /// being away. A read that brings the body in draws it, unless the
+    /// conversation holds it already (a stop between the body's write and
+    /// the index's).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_draw: bool,
+}
+
+/// The ends of its sessions a thread was told (`runtime::child_ends`), on
+/// its index line, which is always in memory and saved on every change: the
+/// one record, apart from its conversation, which lets its oldest items go
+/// (`desk::MAX_ITEMS`), so a restart neither writes one twice nor loses one
+/// unread, and a session's next end cannot take the place of one the thread
+/// has not stored.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadEnds {
+    /// The newest turn of each session, by registration, whose end the
+    /// thread holds: an end of that turn or an earlier one is not written
+    /// again. A registration the ledger no longer has is let go.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub told: BTreeMap<String, u64>,
+    /// The ends no turn of its agent read yet, oldest first, each marked
+    /// while its conversation does not draw it; a turn that read them and
+    /// ended done lets them go. A turn runs with its body in, which draws
+    /// first, so an end not drawn is always unread too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<ChildEnd>,
+}
+
+impl ThreadEnds {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.told.is_empty() && self.unread.is_empty()
+    }
+
+    /// Whether an end waits for its conversation to draw it.
+    pub(crate) fn to_draw(&self) -> bool {
+        self.unread.iter().any(|end| end.to_draw)
+    }
+
+    /// Whether the end of `agent`'s turn `turn` is held already.
+    pub(crate) fn holds(&self, agent: &str, turn: u64) -> bool {
+        self.told.get(agent).is_some_and(|told| *told >= turn)
+    }
 }
 
 /// A waiting question of the thread's agent, as its card holds it: the
@@ -267,6 +431,8 @@ impl ThreadLine {
         }
         Self {
             number: 0,
+            bot: None,
+            intent: None,
             opener: ThreadOpener::Operator,
             at_ms,
             last_at_ms: at_ms,
@@ -274,6 +440,7 @@ impl ThreadLine {
             model: None,
             effort: None,
             session: None,
+            guide: None,
             text: text[..end].to_owned(),
             text_cut: end < text.len(),
             files: file_count(files),
@@ -281,7 +448,10 @@ impl ThreadLine {
             preview: None,
             replies: 0,
             spawned: Vec::new(),
+            projects: Vec::new(),
+            projects_cut: false,
             last_reply: None,
+            last_reply_at_ms: None,
             seen: 0,
             verdict: None,
             line_since_ms: None,
@@ -290,6 +460,7 @@ impl ThreadLine {
             paused: false,
             stopped: None,
             ask: None,
+            ends: ThreadEnds::default(),
         }
     }
 
@@ -318,7 +489,56 @@ impl ThreadLine {
             intent: intent.to_owned(),
             at_ms,
             session: None,
+            project: None,
         });
+    }
+
+    /// Records that the thread worked in `project`, once, the one way each
+    /// source records it (the bot's start folder at the start, a session
+    /// that started, a file its bot opened); `gone` says which recorded
+    /// project Hide knows is gone, the only kind that makes room at
+    /// [`MAX_THREAD_PROJECTS`].
+    pub(crate) fn record_project(
+        &mut self,
+        project: ThreadProject,
+        gone: impl Fn(&str) -> bool,
+    ) -> Recorded {
+        if self.holds_project(&project.id) {
+            return Recorded::Already;
+        }
+        if self.projects.len() < MAX_THREAD_PROJECTS {
+            self.projects.push(project);
+            return Recorded::Added;
+        }
+        let first = !self.projects_cut;
+        self.projects_cut = true;
+        let Some(at) = self.projects.iter().position(|known| gone(&known.id)) else {
+            return Recorded::Full { first };
+        };
+        let dropped = self.projects.remove(at);
+        self.projects.push(project);
+        Recorded::Replaced { dropped }
+    }
+
+    /// Whether the line already records the project `id`.
+    pub(crate) fn holds_project(&self, id: &str) -> bool {
+        self.projects.iter().any(|known| known.id == id)
+    }
+
+    /// Takes the projects an older Hide kept on the line's sessions into
+    /// the line's record through [`Self::record_project`], in the order its
+    /// sessions started: at most [`MAX_SPAWNED`] sessions held them, so they
+    /// fit the cap, and nothing is known gone while the index loads; a start
+    /// reads it again until the next index write leaves them out.
+    fn fold_projects(&mut self) {
+        let older: Vec<ThreadProject> = self
+            .spawned
+            .iter_mut()
+            .filter_map(|spawned| spawned.project.take())
+            .collect();
+        for project in older {
+            self.record_project(project, |_| false);
+        }
     }
 
     /// Whether a message of the thread can go to its agent once a seat is
@@ -332,7 +552,8 @@ impl ThreadLine {
 
     /// Whether its waiting messages are held until the operator acts: its
     /// process stopped under it or its agent refused it for the sign-in
-    /// (`다시 시작`, a reply to it or a session that opens answers that).
+    /// (`다시 시작` or a reply to it answers that, and for the sign-in a turn
+    /// of its agent answered in any thread, `desk_signed_in`).
     pub(crate) fn held(&self) -> bool {
         matches!(
             self.stopped,
@@ -366,11 +587,13 @@ impl ThreadLine {
                 _ => false,
             })
             .count() as u32;
-        let last = items
-            .iter()
-            .rposition(|item| matches!(item, DeskItem::Reply { .. }));
-        self.last_reply = last.map(|at| items[at].id());
-        self.preview = last.and_then(|at| preview(&items[at], items));
+        let last = items.iter().rev().find_map(|item| match item {
+            DeskItem::Reply { id, at_ms, .. } => Some((*id, *at_ms, item)),
+            _ => None,
+        });
+        self.last_reply = last.map(|(id, _, _)| id);
+        self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
+        self.preview = last.and_then(|(_, _, item)| preview(item, items));
         self.queued = body.queued.len() as u32;
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;
         if body.queued.is_empty() {
@@ -435,6 +658,14 @@ impl ThreadLine {
 
     pub(crate) fn unread(&self) -> bool {
         self.last_reply.is_some_and(|reply| reply > self.seen)
+    }
+
+    /// Whether the operator read the reply `reply` that a question Hide AI
+    /// read stands on, the thread's own or a session's the thread left open
+    /// (none: the operator had no reply to read). The one rule both follow: read, the
+    /// question leaves Needs You and rests (PRD Hide Bot 2 D-30).
+    pub(crate) fn question_read(&self, reply: Option<u64>) -> bool {
+        reply.is_some_and(|reply| self.seen >= reply)
     }
 
     /// Whether Hide AI read the last reply as a question still open: the
@@ -514,6 +745,11 @@ pub(crate) struct ThreadHead {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ThreadBody {
     pub number: u64,
+    /// Its bot again, as its line names it: an older Hide writes the index
+    /// without it, and a body it never wrote again still says it
+    /// ([`restore`], PRD Hide Bot 2 B30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
     pub head: ThreadHead,
     #[serde(deserialize_with = "super::conversation_leniently")]
     pub conversation: Conversation,
@@ -571,6 +807,11 @@ pub(crate) struct ThreadIndex {
     pub next_number: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migrated: Option<ThreadsMigrated>,
+    /// Written by a build that keeps each line's bot: an index without it
+    /// was written by an older Hide, which leaves a line's bot out
+    /// ([`restore`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bots: bool,
     #[serde(default)]
     pub lines: Vec<ThreadLine>,
 }
@@ -580,6 +821,7 @@ impl Default for ThreadIndex {
         Self {
             next_number: 1,
             migrated: None,
+            bots: true,
             lines: Vec::new(),
         }
     }
@@ -592,16 +834,19 @@ struct File<T> {
     value: T,
 }
 
-/// What the save thread writes.
+/// What the save thread writes: the threads, and the bots their files name
+/// (`super::bots`), so one line orders them all.
 pub(crate) enum ThreadFile {
     Index(ThreadIndex),
     Body(Box<ThreadBody>),
+    Bots(Box<super::bots::BotList>),
 }
 
 /// A file's bytes, never past the cap its read takes (review m9): one the
 /// read would refuse is not written, and the file before it stays.
 fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
     let (bytes, cap) = match file {
+        ThreadFile::Bots(list) => return super::bots::encode(list),
         ThreadFile::Index(index) => (
             serde_json::to_vec(&File {
                 schema_version: SCHEMA_VERSION,
@@ -640,18 +885,39 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
 }
 
 /// The thread folder's writer, kept by the runtime; every write runs on its
-/// save thread, never under the lock.
+/// save thread, never under the lock. It writes `bots.json` too, before any
+/// thread file waiting (PRD Hide Bot 2 review round 1): a thread is never on
+/// disk naming a bot the list on disk lacks, and a delete's mark is on disk
+/// before any of its threads goes.
 pub(crate) struct ThreadStore {
     dir: PathBuf,
+    bots: PathBuf,
     files: LatestFiles<ThreadFile>,
 }
 
 impl ThreadStore {
-    pub(crate) fn new(dir: PathBuf) -> Self {
+    pub(crate) fn new(dir: PathBuf, bots: PathBuf) -> Self {
         Self {
             dir,
+            bots,
             files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode),
         }
+    }
+
+    /// Saves the bots, before every thread file waiting; `after` runs once
+    /// the list is on disk.
+    pub(crate) fn save_bots(
+        &self,
+        list: super::bots::BotList,
+        after: Vec<crate::latest_file::After>,
+    ) -> crate::latest_file::Written {
+        self.files.save_then(
+            self.bots.clone(),
+            ThreadFile::Bots(Box::new(list)),
+            Tier::Base,
+            after,
+        );
+        self.files.written(self.bots.clone())
     }
 
     pub(crate) fn dir(&self) -> &Path {
@@ -659,13 +925,16 @@ impl ThreadStore {
     }
 
     /// Saves the index, with the wait for it, or a newer one, to reach the
-    /// disk.
-    pub(crate) fn save_index_written(&self, index: ThreadIndex) -> crate::latest_file::Written {
-        self.files.save_written(
-            hide_kit::layout::desk_threads_index(&self.dir),
-            ThreadFile::Index(index),
-            Tier::Root,
-        )
+    /// disk, and `after` run once it is there.
+    pub(crate) fn save_index_then(
+        &self,
+        index: ThreadIndex,
+        after: Vec<crate::latest_file::After>,
+    ) -> crate::latest_file::Written {
+        let path = hide_kit::layout::desk_threads_index(&self.dir);
+        self.files
+            .save_then(path.clone(), ThreadFile::Index(index), Tier::Root, after);
+        self.files.written(path)
     }
 
     pub(crate) fn save_body(&self, body: ThreadBody) {
@@ -680,6 +949,23 @@ impl ThreadStore {
     pub(crate) fn remove_body(&self, number: u64) {
         self.files
             .remove(hide_kit::layout::desk_thread_file(&self.dir, number));
+    }
+
+    /// The wait for the bots, as handed now or newer, to be on disk.
+    pub(crate) fn bots_written(&self) -> crate::latest_file::Written {
+        self.files.written(self.bots.clone())
+    }
+
+    /// [`Self::remove_body`], with the wait for the file to be gone.
+    pub(crate) fn remove_body_written(&self, number: u64) -> crate::latest_file::Written {
+        self.files
+            .remove_written(hide_kit::layout::desk_thread_file(&self.dir, number))
+    }
+
+    /// Whether the index may still be older than the one handed last.
+    pub(crate) fn index_pending(&self) -> bool {
+        self.files
+            .pending(&hide_kit::layout::desk_threads_index(&self.dir))
     }
 
     /// Whether the thread's file may still be older than its body in
@@ -737,6 +1023,7 @@ impl ThreadBody {
         }));
         let mut body = Self {
             number: line.number,
+            bot: line.bot.clone(),
             head: ThreadHead {
                 item: 0,
                 text: line.text.clone(),
@@ -766,17 +1053,23 @@ pub(crate) struct ThreadsRestored {
     /// the read settled ([`ThreadLine::settle_ask`]). Their body and line
     /// are saved once the store is in place.
     pub rebuilt: Vec<u64>,
+    /// The index an older Hide wrote, which this build writes once so it
+    /// says it keeps each line's bot.
+    pub marked: bool,
 }
 
 /// Reads the folder before the lock, moving `stored`'s conversation into a
 /// thread first when it holds one (D-17); `desk_file` is `desk.json`, which
 /// the move writes again without it, and `backup` where its first copy is
-/// kept.
+/// kept. `first_thread` is the number the first made bot's first thread
+/// could take (`bots::BotList::first_thread`), none while no bot was ever
+/// made.
 pub(crate) fn restore(
     dir: &Path,
     desk_file: &Path,
     backup: &Path,
     stored: &mut Stored,
+    first_thread: Option<u64>,
 ) -> ThreadsRestored {
     let index_path = hide_kit::layout::desk_threads_index(dir);
     let index = match read_capped(&index_path, INDEX_READ_CAP)
@@ -794,6 +1087,7 @@ pub(crate) fn restore(
                 bodies: BTreeMap::new(),
                 unreadable: Some(reason),
                 rebuilt: Vec::new(),
+                marked: false,
             };
         }
     };
@@ -807,6 +1101,13 @@ pub(crate) fn restore(
         }));
     }
     sweep_orphans(dir, &index);
+    let marked = !index.bots;
+    if marked {
+        recover_bots(dir, &mut index, first_thread);
+    }
+    for line in &mut index.lines {
+        line.fold_projects();
+    }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
     for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
@@ -834,7 +1135,42 @@ pub(crate) fn restore(
         bodies,
         unreadable: None,
         rebuilt,
+        marked,
     }
+}
+
+/// An index an older Hide wrote leaves each line's bot out, so each line
+/// from `first_thread` on that names none reads it back from its file, which
+/// keeps it unless that Hide wrote the file too (PRD Hide Bot 2 B30). A line
+/// whose file names no bot, or cannot be read, stays the default bot's: a
+/// thread is never dropped for its bot. Before any bot was made every line
+/// is the default bot's, and no file is read.
+fn recover_bots(dir: &Path, index: &mut ThreadIndex, first_thread: Option<u64>) {
+    index.bots = true;
+    let Some(first) = first_thread else {
+        return;
+    };
+    let mut recovered = 0u32;
+    let mut stayed = 0u32;
+    for line in index
+        .lines
+        .iter_mut()
+        .filter(|line| line.bot.is_none() && line.number >= first)
+    {
+        match read_body(dir, line.number) {
+            Ok(Some(body)) if body.bot.is_some() => {
+                line.bot = body.bot;
+                recovered += 1;
+            }
+            _ => stayed += 1,
+        }
+    }
+    crate::diagnostic!(serde_json::json!({
+        "component": "desk",
+        "kind": "desk.thread_bots_recovered",
+        "recovered": recovered,
+        "default": stayed,
+    }));
 }
 
 /// Moves `stored`'s conversation and waiting messages into a new thread:
@@ -940,11 +1276,13 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
                 intent,
                 at_ms,
                 session: None,
+                project: None,
             }
         })
         .collect::<Vec<_>>();
     let body = ThreadBody {
         number,
+        bot: None,
         head: ThreadHead {
             item: 0,
             text: EARLIER_TITLE.to_owned(),

@@ -7,8 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { FakeTailscale } from "./fake-tailscale";
-import { pairDirectPhone } from "./phone-direct-pair";
+import { startLoopbackRelay } from "./loopback-relay";
+import { pairPhone } from "./phone-pair";
 import { enterWorkspace, screenshot } from "./wire";
 import { chooseCoreLanguage, withControl } from "./daemon-actions";
 import type { HideAnswer } from "./agent-pane";
@@ -53,13 +53,11 @@ test.describe.configure({ timeout: 120_000 }); // wait-ok: two registered stand-
 test("general nodes end in their preset's icon and name, a deploy node's start gate asks before it starts, and the phone draws the same (PRD node-presets B1-B3, B5, B10, B12)", async ({ page, browser }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const fixture = await startFixture({ family: true });
-  const tailscale = new FakeTailscale();
-  tailscale.install();
-  tailscale.ready();
+  const relay = await startLoopbackRelay();
   let daemon: Daemon | null = null;
   let phoneContext: BrowserContext | null = null;
   try {
-    daemon = await startHided(fixture, "mission-presets", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    daemon = await startHided(fixture, "mission-presets", undefined, relay.env);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const conductor = fixture.runAs(fixture.panes[0]);
@@ -83,7 +81,8 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     // The deploy node's start gate shows ahead as the faint band, the operator's turn not yet (B3).
     const ship = map.locator('[data-mission-node="ship"]');
     await expect(ship.locator('[data-node-gate="ahead"]')).toHaveText("whether to deploy");
-    await expect(ship.locator("[data-node-turn], [data-node-gate-tag]")).toHaveCount(0);
+    await expect(ship.locator("[data-node-gate-tag]")).toHaveCount(0);
+    await expect(ship).not.toHaveAttribute("data-node-yours");
     // The waiting node has no worker: its head's mark is how its wait stands and its line is what it waits for, its pull request
     // in one sentence (B12; option A of the operator's decision on pull request 2848). Without a code host to read, its wait may
     // stand unread, which is still a wait.
@@ -106,7 +105,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await mission(conductor, ["node", "check", "--status", "done", "--verdict", "fail", "--checks", "5/7"]);
     await expect(foot("check")).toHaveText("Failed 5/7");
     await expect(foot("check")).toHaveAttribute("data-line-tone", "failed");
-    await expect(map.locator('[data-mission-node="check"] [data-node-mark-failed]')).toBeVisible();
+    await expect(map.locator('[data-mission-node="check"]')).toHaveAttribute("data-node-failed", "true");
     // Its dependency done, the deploy node asks: the band is the operator's turn, and no worker binds before the pass (B3).
     await expect(ship.locator('[data-node-gate="open"]')).toHaveText("whether to deploy");
     await expect(ship.locator('[data-node-gate-tag="open"]')).toHaveText("Needs you");
@@ -117,7 +116,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     const tidy = map.locator('[data-dependency-node="tidy"]');
     const model = await tidy.locator("[data-node-model]").textContent();
     // The phone reads the same presets, gate, result lines and verdicts from its frame, drawn by the desktop's card (B10).
-    const paired = await pairDirectPhone(browser, daemon);
+    const paired = await pairPhone(browser, daemon, relay);
     phoneContext = paired.context;
     const phone = paired.phone;
     await phone.locator('[data-phone-tab="missions"]').tap();
@@ -131,7 +130,7 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     }
     await expect(phoneFoot("cause")).toHaveText("재시도 때 잠금이 먼저 풀림");
     await expect(phoneFoot("check")).toHaveText("Failed 5/7");
-    await expect(phone.locator('[data-mission-node="check"] [data-node-mark-failed]')).toBeVisible();
+    await expect(phone.locator('[data-mission-node="check"]')).toHaveAttribute("data-node-failed", "true");
     // The planned worker's model as the desktop names it, marked planned, the Conductor's two steps not started, and the reviewer
     // beside the card, not bound yet so its tap opens nothing.
     const phoneTidy = phone.locator('[data-dependency-node="tidy"]');
@@ -167,6 +166,6 @@ test("general nodes end in their preset's icon and name, a deploy node's start g
     await phoneContext?.close();
     daemon?.stop();
     fixture.stop();
-    tailscale.remove();
+    await relay.stop();
   }
 });

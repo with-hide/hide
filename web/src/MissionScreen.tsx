@@ -2,14 +2,12 @@ import { CheckIcon, ChevronRightIcon, SettingsIcon, XIcon } from "lucide-react";
 import { HeldMark, useDelayPill } from "./components/mission-hold";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
-import { AgentMark } from "./AgentMark";
 import { KindHelpButton } from "./components/kind-help-dialog";
-import { KindIcon, KindMark } from "./components/kind-mark";
+import { KindMark } from "./components/kind-mark";
 import { GateAheadCount } from "./components/mission-gate";
+import { StatusMark } from "./components/status-mark";
 import { useElapsed } from "./components/elapsed";
-import { PILL_TONE, ProgressCells, STATE_PILL_TONE } from "./components/mission-tone";
-import { PrMark } from "./components/pr-mark";
-import { pullLabel } from "./codeHost";
+import { ProgressCells } from "./components/mission-tone";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { RowButton, RowOverlayButton } from "./components/ui/row-button";
@@ -29,21 +27,21 @@ import {
   deviceMissions,
   groupMissions,
   listedMissions,
+  entryLineText,
   missionEntry,
-  missionPillKey,
   missionProjects,
+  rowActionKey,
   rowLine,
-  rowLineText,
-  STATE_PILL,
+  rowMark,
   type MissionEntry,
   type MissionGroup,
   type MissionProject,
 } from "./missionList";
-import { mergePull, gatesAhead, heldNodes, missionCells, missionCounts, type TurnItem } from "./missions";
+import { gatesAhead, heldNodes, missionCells, missionCounts } from "./missions";
 import { MissionNumber } from "./missionParts";
 import { useWorkerEscalation } from "./missionWorkers";
 import { machineName } from "./screenMachine";
-import { catalogOf, type Mission, type MissionNode } from "./snapshot";
+import { catalogOf, type Mission } from "./snapshot";
 import { useShellStore } from "./store";
 import { useFrontTool } from "./toolCells";
 import { useUiStore } from "./ui";
@@ -321,42 +319,93 @@ function TableGroup({ group, entries, connected, projectLabel, actions }: { grou
 }
 
 /**
- * One mission (B5, B6, B9): its number, state, title and one line; its
- * project; a cell per step with `n/m`; how long it has run, or the day it
- * closed. `이어받기` takes a mission no Conductor holds without opening it;
- * the rest of the row opens it. A device that does not answer dims the row
- * and holds its actions.
+ * One mission (B5, B6, B9; operator decision 2026-12-04, list-tidy option 가),
+ * drawn as the sidebar's 내 차례 row: its status mark, its number dim and its
+ * title, then one line of words, in the operator's colour only on a 내 차례
+ * row; its project; a cell per step with `n/m`; how long it has run, or the
+ * day it closed. The group's head says its state, so the row draws no pill.
+ * The row's action (`답하기`, `머지하기`, `지휘 다시 열기` ...) is one small
+ * button at the end of the line, shown on hover and keyboard focus; the rest
+ * of the row opens it. A device that does not answer dims the row and holds
+ * its actions.
  */
-/** A row's action keeps the line's height so it never outgrows the line it sits in, and keeps a button's square corners and outline so it never reads as the row's state pill. */
+/** A row's action keeps the line's height so it never outgrows the line it sits in. */
 const TABLE_ACTION = "-my-px h-auto rounded-xs px-xs text-caption leading-normal";
+/** The line starts under the title, past the status mark, as the sidebar's row's does. */
+const LINE_INSET = "flex min-w-0 pl-[calc(var(--size-agent-mark)+var(--spacing-xs))]";
+/** The action shows while the pointer is over its row or the keyboard is in it; a screen reader reaches it always. */
+const ROW_ACTION_REVEAL = "opacity-0 group-hover/mission-row:opacity-100 group-focus-within/mission-row:opacity-100 focus-visible:opacity-100";
 
 function TableRow({ entry, connected, project, actions }: { entry: MissionEntry; connected: boolean; project: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const { mission, group, turn } = entry;
+  const { mission, group } = entry;
   const closed = group === "closed";
   const stale = mission.stale || !connected;
   return (
-    <div className={cn("relative min-w-0 rounded-xs px-xs py-xs", TABLE_COLUMNS, stale && "opacity-(--opacity-dimmed)")} data-mission-row={mission.id} data-mission-row-group={group} data-mission-row-stale={stale || undefined}>
+    <div className={cn("group/mission-row relative min-w-0 rounded-xs px-xs py-xs", TABLE_COLUMNS, stale && "opacity-(--opacity-dimmed)")} data-mission-row={mission.id} data-mission-row-group={group} data-mission-row-stale={stale || undefined}>
       <RowOverlayButton aria-label={t("missionScreen.open", { title: mission.title })} onClick={() => actions.showMissionOnScreen(mission.id)} />
       <span className="pointer-events-none relative flex min-w-0 flex-col gap-xxs">
         <span className="flex min-w-0 items-center gap-xs">
+          <RowLead entry={entry} />
           <MissionNumber mission={mission} className="text-caption" />
-          {closed ? <ClosedMark mission={mission} /> : <Pill mission={mission} turn={turn[0] ?? null} />}
           <span className={cn("min-w-0 truncate text-body", closed ? "text-subtle-foreground" : "font-semibold text-foreground")} title={mission.title}>{mission.title}</span>
           <AwayDevice mission={mission} />
           <ToolMark tool={mission.tool} className="max-w-2/5" />
         </span>
-        {closed ? null : (
-          <span className="flex min-w-0 items-center gap-xs">
-            <RowLine mission={mission} turn={turn[0] ?? null} />
-            {turn[0]?.kind === "takeover" ? <span className={cn("shrink-0", stale ? "pointer-events-none" : "pointer-events-auto")}><MissionTakeOver mission={mission} actions={actions} disabled={stale} className={TABLE_ACTION} /></span> : null}
-          </span>
-        )}
+        {closed ? null : <span className={LINE_INSET}><RowSecondLine entry={entry} action={<RowAction entry={entry} stale={stale} actions={actions} />} /></span>}
       </span>
       <span className="pointer-events-none relative hidden min-w-0 truncate text-caption text-subtle-foreground missions-split:block" title={project ?? undefined} data-mission-row-project={mission.workspace_id}>{project}</span>
       <Steps mission={mission} onOpen={() => actions.showMissionOnScreen(mission.id)} />
       <span className="pointer-events-none relative text-right text-caption text-muted-foreground"><Time mission={mission} /></span>
     </div>
+  );
+}
+
+/** A row's lead: the sidebar's status mark for an open mission (`rowMark`), grey in an external tool's cell, whose turn is the tool's; a closed one's ✓ or ✕. */
+function RowLead({ entry }: { entry: MissionEntry }) {
+  const tool = useContext(InToolCell);
+  const mark = rowMark(entry);
+  if (!mark) return <ClosedMark mission={entry.mission} />;
+  return <StatusMark mark={tool && mark === "turn" ? "waiting" : mark} data-mission-row-mark={mark} />;
+}
+
+/**
+ * A row's one line (`rowLine`, worded by `rowLineText` as on the phone): in
+ * the operator's colour only on a 내 차례 row, grey otherwise; a mission held
+ * by a delay says so first with its pause, and `action` stands at its end.
+ */
+function RowSecondLine({ entry, action = null }: { entry: MissionEntry; action?: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const tool = useContext(InToolCell);
+  const held = useDelayPill(entry.mission);
+  const line = rowLine(entry.mission, entry.lead);
+  const text = entryLineText(entry, t);
+  if (!text && !held && !action) return null;
+  const asks = entry.group === "turn" && !tool;
+  return (
+    <span className="flex min-w-0 items-center gap-xs text-caption" data-mission-row-line={line?.kind ?? "held"}>
+      {held ? <span className="flex shrink-0 items-center gap-xxs text-muted-foreground" data-mission-row-delay="true"><HeldMark />{held}</span> : null}
+      {text ? <span className={cn("min-w-0 truncate", asks ? "text-mission-hold" : "text-muted-foreground")} title={text} data-mission-row-text={asks ? "turn" : "quiet"}>{text}</span> : null}
+      {action}
+    </span>
+  );
+}
+
+/** The row's one action (`rowActionKey`): `지휘 다시 열기` takes a mission no Conductor holds without opening it, any other opens the mission where it is done. */
+function RowAction({ entry, stale, actions }: { entry: MissionEntry; stale: boolean; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const key = rowActionKey(entry.mission, entry.lead);
+  if (!key || !entry.lead) return null;
+  return (
+    <span className={cn("shrink-0", stale ? "pointer-events-none" : "pointer-events-auto")}>
+      {entry.lead.kind === "takeover" ? (
+        <MissionTakeOver mission={entry.mission} actions={actions} disabled={stale} className={cn(TABLE_ACTION, ROW_ACTION_REVEAL)} />
+      ) : (
+        <Button size="sm" variant="secondary" className={cn(TABLE_ACTION, ROW_ACTION_REVEAL)} disabled={stale} onClick={() => actions.showMissionOnScreen(entry.mission.id)} data-mission-row-action={entry.lead.kind}>
+          {t(key)}
+        </Button>
+      )}
+    </span>
   );
 }
 
@@ -424,76 +473,6 @@ function ClosedMark({ mission }: { mission: Mission }) {
     : <XIcon aria-label={t("mission.pill.cancelled")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />;
 }
 
-/** The state pill: what the operator does on their turn, in the decision colour, else the map head's own pill; a takeover row draws none, since its 이어받기 button is the action. */
-function Pill({ mission, turn }: { mission: Mission; turn: TurnItem | null }) {
-  const { t } = useInterfaceTranslation();
-  const tool = useContext(InToolCell);
-  const held = useDelayPill(mission);
-  if (turn?.kind === "takeover") return null;
-  if (turn) {
-    return <span className={cn("flex shrink-0 items-center rounded-full px-sm text-caption font-semibold", tool ? PILL_TONE.quiet : PILL_TONE.hold)} data-mission-row-pill={turn.kind}>{t(missionPillKey(mission, turn))}</span>;
-  }
-  // A delay holds every new start: the pill says so, with how long, in place of 진행 중.
-  if (held) {
-    return (
-      <span className={cn("flex shrink-0 items-center gap-xxs rounded-full px-sm text-caption font-semibold", PILL_TONE.quiet)} data-mission-row-pill="held">
-        <HeldMark />
-        {held}
-      </span>
-    );
-  }
-  return (
-    <span className={cn("flex shrink-0 items-center gap-xxs rounded-full px-sm text-caption font-semibold", STATE_PILL_TONE[mission.status])} data-mission-row-pill={mission.status}>
-      {mission.status === "done" ? <CheckIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : null}
-      {t(STATE_PILL[mission.status])}
-    </span>
-  );
-}
-
-/** The row's one line (B5): `rowLine` decides it and `rowLineText` words it, as on the phone; this adds the worker's mark and the PR marks. */
-function RowLine({ mission, turn }: { mission: Mission; turn: TurnItem | null }) {
-  const { t } = useInterfaceTranslation();
-  const line = rowLine(mission, turn);
-  if (!line) return null;
-  switch (line.kind) {
-    case "landing":
-      return <LandingLine nodes={line.nodes} join={line.join} />;
-    case "now":
-      return (
-        <span className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-mission-row-line="now">
-          {line.first.worker ? <AgentMark kind={line.first.worker.agent} /> : null}
-          <span className="min-w-0 truncate">{rowLineText(line, t)}</span>
-        </span>
-      );
-    default:
-      return <Line data={line.kind}>{rowLineText(line, t)}</Line>;
-  }
-}
-
-function Line({ data, children }: { data: string; children: ReactNode }) {
-  return <span className="min-w-0 truncate text-caption text-muted-foreground" data-mission-row-line={data}>{children}</span>;
-}
-
-/** `머지 순서 #1 → #2`: each change by its PR mark in its state, or its title where it has no pull request. */
-function LandingLine({ nodes, join }: { nodes: MissionNode[]; join: boolean }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <span className="flex min-w-0 items-center gap-xxs overflow-hidden text-caption text-muted-foreground" data-mission-row-line={join ? "join" : "merge"}>
-      <span className="shrink-0">{t(join ? "mission.turn.join" : "mission.turn.merge")}</span>
-      {nodes.map((node, index) => {
-        const pr = join ? { number: node.pr, state: node.pr_state, reference: node.pr_reference ?? null, more: 0 } : mergePull(node);
-        return (
-          <span key={node.key} className="flex min-w-0 shrink-0 items-center gap-xxs">
-            {index > 0 ? <span aria-hidden="true">→</span> : null}
-            {pr.number != null && pr.state ? <PrMark state={pr.state} label={pullLabel({ number: pr.number, reference: pr.reference })} /> : pr.number != null ? <span className="font-mono">{pullLabel({ number: pr.number, reference: pr.reference })}</span> : <span className="max-w-(--size-flow-title) truncate">{node.title}</span>}
-            {pr.more > 0 ? <span>+{pr.more}</span> : null}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
 /**
  * The list beside the detail (B10, B11): the table's groups and order, the
  * mission shown selected; ↑ and ↓ show the previous or next one. In a window
@@ -546,7 +525,7 @@ function AwayDevice({ mission }: { mission: Mission }) {
 
 function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry; selected: boolean; connected: boolean; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const { mission, group, turn } = entry;
+  const { mission, group } = entry;
   const stale = mission.stale || !connected;
   return (
     <RowButton
@@ -558,22 +537,13 @@ function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry;
       data-selected={selected ? "true" : undefined}
     >
       <span className="flex min-w-0 items-center gap-xs">
-        {group === "closed" ? <ClosedMark mission={mission} /> : <KindIcon kind="mission" className="size-(--size-icon-sm)" />}
+        <RowLead entry={entry} />
         <span className={cn("min-w-0 flex-1 truncate text-body", group === "closed" ? "text-subtle-foreground" : "text-foreground")} title={mission.title}>{mission.title}</span>
         <AwayDevice mission={mission} />
         <ToolMark tool={mission.tool} className="max-w-2/5" />
         <span className="shrink-0 text-caption text-muted-foreground"><Time mission={mission} /></span>
       </span>
-      {group !== "closed" && ((group === "turn" && turn[0]) || mission.nodes.length > 0) ? (
-        <span className="flex min-w-0 items-center gap-xs pl-[calc(var(--size-icon-sm)+var(--spacing-xs))]">
-          {group === "turn" && turn[0] ? (
-            <span className="min-w-0 flex-1 truncate text-caption text-mission-hold">{t(missionPillKey(mission, turn[0]))}</span>
-          ) : (
-            <span className="min-w-0 flex-1"><ProgressCells tones={missionCells(mission)} size="chip" /></span>
-          )}
-          <GateCount mission={mission} />
-        </span>
-      ) : null}
+      {group === "closed" ? null : <span className={LINE_INSET}><RowSecondLine entry={entry} /></span>}
     </RowButton>
   );
 }

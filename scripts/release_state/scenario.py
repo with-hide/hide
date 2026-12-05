@@ -59,6 +59,7 @@ class Scenario:
         self.agents = {}
         self.device = None
         self.missions = []
+        self.desk_thread = None
 
     # --- the shell's side -------------------------------------------------
 
@@ -664,6 +665,65 @@ class Scenario:
             return next((row["tab_id"] for row in pairs if row.get("pane_id") == pane), None)
         return f"{pane} paired on tab {self.wait(answered, 'the pair view')}"
 
+    def thread_desk(self):
+        """A Hide Bot thread's own desk holding a page of dev-proj's HTML file
+        on mini, as the operator's press in that thread opens one
+        (`desk_view_open` of the file, naming its `thread`): the desk store keeps it under
+        the thread (`thread_views[].views`), the page's `origin.device_id`
+        naming the device that serves it. Desk is switched on first, as its
+        settings switch does, and the thread is a post to Hide Bot; the press
+        needs no reply from the bot. An opener on a thread's desk is the
+        bot's own open, which no stand-in agent makes; the start renames it
+        by the rule it renames the room desk's with (`DESK_MACHINE_FIELDS` in
+        `hide-core/src/desk.rs`). A release before thread desks names no
+        thread on its desk (`desk_view.thread`). Desk refuses into its log,
+        not the snapshot, so each part waits for what it makes."""
+        self.send("desk_settings_set", {"enabled": True})
+        view = self.wait(lambda rest: rest.get("desk_view"), "Desk switched on with its desk")
+        if "thread" not in view:
+            raise NotInRelease("its desk names no thread")
+        self.send("desk_thread_call", {"request_id": self.rid("thread"), "call": {"send": {
+            "text": "release state thread", "mentions": [], "intent": "release-state-thread-desk"}}})
+        thread = self.wait(lambda rest: next((row["number"] for row in ((rest.get("desk_threads") or {}).get("rows") or [])),
+                                             None), "a Hide Bot thread")
+        subprocess.run(["ssh", ALIAS, f"printf '<title>release state</title>\\n' > {DEVICE_REPO}/report.html"], check=True)
+        workspace, checkout = self.checkout(self.daemon.snapshot(), True, DEVICE_REPO)
+        self.desk_thread = thread
+        # An HTML file pressed opens as its page, loading from its checkout on
+        # mini, on the thread's desk, which comes in front.
+        self.send("desk_view_open", {"thread": thread, "kind": "file", "workspace_id": workspace["id"],
+                                     "checkout_id": checkout["id"], "path": f"{DEVICE_REPO}/report.html",
+                                     "device_id": self.device})
+
+        def placed(rest):
+            view = rest.get("desk_view") or {}
+            return view.get("thread") == thread and "report.html" in json.dumps(view.get("layout")) or None
+        self.wait(placed, f"report.html on thread {thread}'s desk")
+        return f"thread {thread}'s desk holds dev-proj's report.html as a page from mini"
+
+    def bot_room_side(self):
+        """Hide Bot's room left with dev-a's session beside it, a quick view
+        out of the thread `thread_desk` made, as the window names its room
+        to the core (`desk_front` with the room's bot and its right side):
+        the desk store keeps it as that bot's side
+        (`lane.bot_sides.<bot>.session`), the device's pane id spelling the
+        device. A release before the rooms kept their sides takes a thread
+        alone and refuses the rest of the payload."""
+        if self.desk_thread is None:
+            raise NotInRelease("no Hide Bot thread was made")
+        pane = self.agents["dev-a"]["pane"]
+        seen = ((self.daemon.snapshot() or {}).get("status") or {}).get("last_error") or {}
+        self.send("desk_front", {"bot": "hide", "thread": None, "session": pane, "from": self.desk_thread})
+
+        def kept(rest):
+            error = (rest.get("status") or {}).get("last_error") or {}
+            if error != seen and error.get("kind") == "event.invalid_payload":
+                raise NotInRelease(error.get("message"))
+            side = (((rest.get("desk") or {}).get("lane") or {}).get("bot_sides") or {}).get("hide") or {}
+            return side.get("session") == pane or None
+        self.wait(kept, "Hide Bot's room keeping dev-a's session")
+        return f"Hide Bot's room keeps dev-a's {pane} beside it, a quick view out of thread {self.desk_thread}"
+
     def project_settings(self):
         """Project settings saved for a core and a device project, as the
         Project settings sheet saves them: the record a project default
@@ -802,6 +862,8 @@ class Scenario:
             self.step("missions in each state a later build reads", self.mission_states)
             self.step("remains card beside a device agent", self.remains)
             self.step("pair view of a device agent's tab", self.pair)
+            self.step("a Hide Bot thread's desk with a device page", self.thread_desk)
+            self.step("a bot room's device session at its right", self.bot_room_side)
             self.step("sleeping device agent", self.sleep)
             self.step("Pi on the core asleep with its pane closed", self.dormant)
             self.step("agent started from the start panel", self.start_panel)

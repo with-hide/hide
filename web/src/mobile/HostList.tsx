@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { LaptopIcon, PlusIcon, ServerIcon, type LucideIcon } from "lucide-react";
+import { LaptopIcon, PlusIcon, ServerIcon } from "lucide-react";
+import { DeviceTile } from "../components/device-tile";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../components/ui/context-menu";
 import { cn } from "../lib/utils";
 import { leaveHostPush } from "./appPush";
-import { hostStore, removeHost, dropHostPush, ADD_COMPUTER_LINK, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
+import type { StartError } from "./StartScreens";
+import { hostStore, removeHost, dropHostPush, ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { watchHost, type Presence } from "./presence";
 import { Landing, DeviceIdentity } from "./Landing";
 import { PHONE_PROTOCOL } from "./phoneVersion";
@@ -65,7 +67,7 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
         </div>
         <span className="flex min-w-0 flex-col items-start pl-[calc(var(--size-control-lg)+var(--spacing-md))]">
           <span className="whitespace-normal break-keep text-body text-muted-foreground opacity-(--opacity-dimmed)">{t("mobile.relay.revokedReason")}</span>
-          <Button variant="text" className="min-h-(--size-touch-target) px-none text-body" onClick={() => window.location.assign(ADD_COMPUTER_LINK)}>{t("mobile.relay.reconnect")}</Button>
+          <Button variant="text" className="min-h-(--size-touch-target) px-none text-body" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>{t("mobile.relay.reconnect")}</Button>
         </span>
       </div>)}</div>;
       const viewing = host.room === activeRoom && state?.online === true;
@@ -101,13 +103,6 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
     </Button>
     {error ? <p role="alert">{t("mobile.relay.storage")}</p> : null}
   </div>;
-}
-
-/** A device's icon in its small rounded tile: a paired computer's laptop, a reached device's server (`compact`, a size smaller), and 기기 추가's choices. */
-export function DeviceTile({ icon: Icon, compact = false }: { icon: LucideIcon; compact?: boolean }) {
-  return <span aria-hidden="true" className={cn("flex shrink-0 items-center justify-center rounded-sm bg-secondary text-subtle-foreground", compact ? "size-(--size-control)" : "size-(--size-control-lg)")}>
-    <Icon className={compact ? "size-(--size-icon)" : "size-(--size-icon-lg)"} />
-  </span>;
 }
 
 /**
@@ -156,7 +151,7 @@ function ReachedDevices({ t, devices }: { t: TFunction; devices: readonly PhoneD
 }
 
 /** A chosen device while its bundle opens: the blinking owl holds the wait (the start page has no log, so a failed drawing goes to the console). */
-export function DeviceConnecting({ t, name, error, onChoose }: { t: TFunction; name: string; error: "qrError" | "cameraError" | "cameraBusy" | "storage" | "loadError" | "limit" | null; onChoose: () => void }) {
+export function DeviceConnecting({ t, name, error, onChoose }: { t: TFunction; name: string; error: StartError | null; onChoose: () => void }) {
   return <Landing>
     <MovingOwl motion={blink} still={blinkStill} scene="phone_connecting" className="size-(--size-brand-owl)"
       onUnavailable={(asset) => console.error(JSON.stringify({ event: "brand_owl.unavailable", scene: "phone_connecting", asset }))} />

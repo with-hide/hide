@@ -1,27 +1,31 @@
 import type { NodeLook, NodePace } from "../missions";
 import { cn } from "../lib/utils";
-import { MARK_RESTING, MARK_WAITING, MARK_WORKING, MarkCircle } from "./mark-shapes";
+import { MARK_RESTING, MarkCircle } from "./mark-shapes";
 import { Hint } from "./ui/tooltip";
 
-// A mission card's state as a mark of the same family as an agent's status
-// mark (`StatusMark`, operator decision 2026-12-02): one circle of the same
+// A mission node's state as a mark of the same family as an agent's status
+// mark (`StatusMark`, operator decision 2026-12-02), where no border says it:
+// the node panel's head, the phone's step list and a plan's checklist. A map
+// card and its hover draw none, since the card's border and surface say the
+// state (operator decision 2026-12-04). One circle of the same
 // size in every state, a change of state moving its colour and fill. A filled
-// dot is a node someone moves or moved: in progress in the working grey,
-// breathing while the node is worked (`NodePace`); done in the done colour, a
-// failed verdict in the failed colour (PRD node-presets D-08), and the same
-// grey dot held still at its faintest while its worker rests on someone or sleeps, as an
-// agent waiting on proven work is drawn (its label names the sleep, B1;
-// operator decision 2026-12-03). A ring is a node no one works now: one no one
-// moves because its worker stopped or is gone in the faint resting ring, since
-// a grey dot is the one in progress (operator decision 2026-12-03); waiting to start, an outside node still
+// dot is a node someone moves or moved: in progress in the mission blue,
+// which a mission keeps for work in progress where an agent's mark is grey
+// (operator decision 2026-12-03), breathing while the node is worked
+// (`NodePace`); done in the done colour, a failed verdict in the failed colour
+// (PRD node-presets D-08), and the same blue dot held still and faint, as
+// faint as the resting ring, while its worker rests on someone or sleeps, as an agent
+// waiting on proven work is drawn (its label names the sleep, B1). A ring is a
+// node no one works now: one no one moves because its worker stopped or is
+// gone in the faint resting ring; waiting to start, an outside node still
 // watching (its `↗` drawn beside its number on the card in every state),
 // cancelled in the cancelled colour, dropped dimmed. What someone has to look
-// at is the card's `!` tag, not a mark. The hover and the accessible name say
+// at is the card's `!` tag, not a mark. Its hint and accessible name say
 // the state word, which carries what the colours alone do not (PRD
 // mission-map-git-criteria D-02, B26). A reduced-motion setting keeps the dot
 // still.
 
-/** `hint` false draws the mark alone, where its word stands beside it already (the card's hover, D-58). */
+/** `hint` false draws the mark alone, where its word stands beside it already (the phone's step list, D-58). */
 /** `failed` draws a done node that ended on a failed verdict in the failed colour (PRD node-presets D-08). */
 export function MissionNodeMark({ look, label, pace = null, failed = false, hint = true, className }: { look: NodeLook; label: string; pace?: NodePace | null; failed?: boolean; hint?: boolean; className?: string }) {
   const moves = look === "working" ? (pace ?? "working") : null;
@@ -40,9 +44,12 @@ type Drawn = { filled: boolean; className: string };
 
 const FAILED: Drawn = { filled: true, className: "fill-mission-failed stroke-mission-failed" };
 
+/** A mission's work in progress keeps the mission blue, unlike an agent's grey dot (operator decision 2026-12-03). */
+const MISSION_WORKING = "fill-mission-working stroke-mission-working";
+
 const PACES: Record<NodePace, Drawn> = {
-  working: { filled: true, className: MARK_WORKING },
-  waiting: { filled: true, className: MARK_WAITING },
+  working: { filled: true, className: MISSION_WORKING },
+  waiting: { filled: true, className: `${MISSION_WORKING} opacity-(--opacity-quiet-mark)` },
   stopped: { filled: false, className: MARK_RESTING },
 };
 

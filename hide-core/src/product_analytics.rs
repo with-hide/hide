@@ -18,9 +18,11 @@ pub enum Event {
         /// for every failure.
         path: Option<DevicePath>,
     },
-    /// A mission's plan was started (Planning to Running), with its size.
+    /// A mission's plan was started (Planning to Running), with its size
+    /// and whether a Hide Bot thread started its Conductor.
     MissionStarted {
         nodes: MissionSize,
+        from: MissionFrom,
     },
     /// A started mission's first close: a reopened one that closes again,
     /// and a waiting one that later lands, add none.
@@ -34,24 +36,27 @@ pub enum Event {
         stage: PracticeStage,
     },
     /// A phone paired with this core.
-    PhonePaired {
-        route: PhoneRoute,
-    },
+    PhonePaired,
     /// The operator acted from `surface` for the first time in a UTC day
-    /// ([`ActiveDays`]).
+    /// ([`ActiveDays`]); from a phone's own action, with the road its
+    /// session came by (mission-127).
     Active {
         surface: ActiveSurface,
+        road: Option<PhoneRoad>,
     },
     /// An automation was made, with the example its form started from and
     /// whether it runs once or repeats (mission-104).
     AutomationCreated {
         start: AutomationStart,
         schedule: AutomationSchedule,
+        runner: AutomationRunner,
     },
-    /// A run of an automation ended, once per run.
+    /// A run of an automation ended, once per run: a bot automation's the
+    /// moment its post was placed (PRD bot-automation D-28).
     AutomationRunEnded {
         outcome: AutomationOutcome,
         trigger: AutomationTrigger,
+        runner: AutomationRunner,
     },
     /// A main feature was used for the first time in a UTC day
     /// ([`ActiveDays`]).
@@ -72,6 +77,84 @@ pub enum Event {
         copied: u8,
         failed: u8,
     },
+    /// A Hide Bot bot was made (PRD Hide Bot 2 D-48), with the agent it
+    /// runs and how many bots this machine has now; never its name, face,
+    /// words or project.
+    DeskBotCreated {
+        agent: Option<hide_session::Agent>,
+        bots: BotCount,
+    },
+    /// A post started a Hide Bot thread, once per thread: the operator's,
+    /// from the surface they posted on, or an automation's, from none
+    /// (PRD bot-automation D-25).
+    DeskThreadStarted {
+        bot: DeskBotKind,
+        opener: ThreadOpener,
+        surface: Option<ActiveSurface>,
+    },
+    /// The operator answered a bot's question card, once per card.
+    DeskAskAnswered {
+        bot: DeskBotKind,
+        way: AnswerWay,
+        surface: ActiveSurface,
+    },
+}
+
+/// What an automation runs (PRD bot-automation D-25): an agent, or a post
+/// in a bot's room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomationRunner {
+    Agent,
+    Bot,
+}
+
+/// Who opened a Hide Bot thread (PRD bot-automation D-25).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadOpener {
+    Operator,
+    Automation,
+}
+
+/// Which bot a Hide Bot event is of: the default bot, or one the operator
+/// made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskBotKind {
+    Hide,
+    Made,
+}
+
+/// How many bots a machine has once one was made: the default bot and one
+/// made is two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotCount {
+    Two,
+    ThreeToFour,
+    FiveOrMore,
+}
+
+impl BotCount {
+    pub(crate) fn of(bots: usize) -> Self {
+        match bots {
+            0..=2 => Self::Two,
+            3..=4 => Self::ThreeToFour,
+            _ => Self::FiveOrMore,
+        }
+    }
+}
+
+/// How a bot's question card was answered: one of its choices, or words
+/// written there or in the box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnswerWay {
+    Choice,
+    Direct,
+}
+
+/// Whether a mission's Conductor was started by a Hide Bot thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissionFrom {
+    Bot,
+    Other,
 }
 
 /// How a bot came in: made in Settings › Bots and joined with its code, or
@@ -177,6 +260,9 @@ pub fn measures() -> Vec<String> {
         "hide_automation_created",
         "hide_automation_run_ended",
         "hide_bot_connected",
+        "hide_desk_bot_created",
+        "hide_desk_thread_started",
+        "hide_desk_ask_answered",
     ]
     .map(str::to_owned)
     .to_vec();
@@ -266,6 +352,8 @@ pub enum AgentSource {
     Mission,
     /// An automation's run.
     Automation,
+    /// A Hide Bot thread's session (PRD Hide Bot 2 D-48).
+    Bot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,6 +399,7 @@ pub enum PracticeChapter {
     Answer,
     Attachments,
     Conversation,
+    HideBots,
 }
 
 impl PracticeChapter {
@@ -329,6 +418,7 @@ impl PracticeChapter {
             "answer" => Self::Answer,
             "attachments" => Self::Attachments,
             "conversation" => Self::Conversation,
+            "hide-bots" => Self::HideBots,
             _ => return None,
         })
     }
@@ -340,10 +430,12 @@ pub enum PracticeStage {
     Finished,
 }
 
+/// The road a phone's session came by: Hide's relay, or the direct door on
+/// a tailnet both machines share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PhoneRoute {
+pub enum PhoneRoad {
     Relay,
-    Tailnet,
+    Direct,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,13 +546,16 @@ impl Event {
             Self::MissionStarted { .. } => "hide_mission_started",
             Self::MissionEnded { .. } => "hide_mission_ended",
             Self::Practice { .. } => "hide_practice",
-            Self::PhonePaired { .. } => "hide_phone_paired",
+            Self::PhonePaired => "hide_phone_paired",
             Self::Active { .. } => "hide_active",
             Self::AutomationCreated { .. } => "hide_automation_created",
             Self::AutomationRunEnded { .. } => "hide_automation_run_ended",
             Self::FeatureUsed { .. } => "hide_feature_used",
             Self::BotConnected { .. } => "hide_bot_connected",
             Self::SettingsCopied { .. } => "hide_settings_copied",
+            Self::DeskBotCreated { .. } => "hide_desk_bot_created",
+            Self::DeskThreadStarted { .. } => "hide_desk_thread_started",
+            Self::DeskAskAnswered { .. } => "hide_desk_ask_answered",
         }
     }
 
@@ -479,6 +574,7 @@ impl Event {
                             AgentSource::Spawn => "spawn",
                             AgentSource::Mission => "mission",
                             AgentSource::Automation => "automation",
+                            AgentSource::Bot => "bot",
                         },
                     ));
                 }
@@ -521,15 +617,24 @@ impl Event {
                 }
                 properties
             }
-            Self::MissionStarted { nodes } => vec![(
-                "nodes",
-                match nodes {
-                    MissionSize::One => "1",
-                    MissionSize::TwoToThree => "2-3",
-                    MissionSize::FourToSeven => "4-7",
-                    MissionSize::EightOrMore => "8+",
-                },
-            )],
+            Self::MissionStarted { nodes, from } => vec![
+                (
+                    "nodes",
+                    match nodes {
+                        MissionSize::One => "1",
+                        MissionSize::TwoToThree => "2-3",
+                        MissionSize::FourToSeven => "4-7",
+                        MissionSize::EightOrMore => "8+",
+                    },
+                ),
+                (
+                    "from",
+                    match from {
+                        MissionFrom::Bot => "bot",
+                        MissionFrom::Other => "other",
+                    },
+                ),
+            ],
             Self::MissionEnded { outcome } => vec![(
                 "outcome",
                 match outcome {
@@ -555,6 +660,7 @@ impl Event {
                         PracticeChapter::Answer => "answer",
                         PracticeChapter::Attachments => "attachments",
                         PracticeChapter::Conversation => "conversation",
+                        PracticeChapter::HideBots => "hide-bots",
                     },
                 ),
                 (
@@ -565,21 +671,25 @@ impl Event {
                     },
                 ),
             ],
-            Self::PhonePaired { route } => vec![(
-                "route",
-                match route {
-                    PhoneRoute::Relay => "relay",
-                    PhoneRoute::Tailnet => "tailnet",
-                },
-            )],
-            Self::Active { surface } => vec![(
-                "surface",
-                match surface {
-                    ActiveSurface::Desktop => "desktop",
-                    ActiveSurface::Phone => "phone",
-                },
-            )],
-            Self::AutomationCreated { start, schedule } => vec![
+            Self::PhonePaired => Vec::new(),
+            Self::Active { surface, road } => {
+                let mut properties = vec![("surface", surface_name(surface))];
+                if let Some(road) = road {
+                    properties.push((
+                        "road",
+                        match road {
+                            PhoneRoad::Relay => "relay",
+                            PhoneRoad::Direct => "direct",
+                        },
+                    ));
+                }
+                properties
+            }
+            Self::AutomationCreated {
+                start,
+                schedule,
+                runner,
+            } => vec![
                 (
                     "start",
                     match start {
@@ -596,8 +706,13 @@ impl Event {
                         AutomationSchedule::Repeat => "repeat",
                     },
                 ),
+                ("runner", runner_name(runner)),
             ],
-            Self::AutomationRunEnded { outcome, trigger } => vec![
+            Self::AutomationRunEnded {
+                outcome,
+                trigger,
+                runner,
+            } => vec![
                 (
                     "outcome",
                     match outcome {
@@ -614,6 +729,7 @@ impl Event {
                         AutomationTrigger::Manual => "manual",
                     },
                 ),
+                ("runner", runner_name(runner)),
             ],
             Self::FeatureUsed { feature } => vec![("feature", feature.name())],
             Self::BotConnected { way, mode } => vec![
@@ -635,7 +751,74 @@ impl Event {
             Self::SettingsCopied { copied, failed } => {
                 vec![("copied", count(copied)), ("failed", count(failed))]
             }
+            Self::DeskBotCreated { agent, bots } => {
+                let mut properties = Vec::with_capacity(2);
+                if let Some(agent) = agent {
+                    properties.push(("agent", agent_name(agent)));
+                }
+                properties.push((
+                    "bots",
+                    match bots {
+                        BotCount::Two => "2",
+                        BotCount::ThreeToFour => "3-4",
+                        BotCount::FiveOrMore => "5+",
+                    },
+                ));
+                properties
+            }
+            Self::DeskThreadStarted {
+                bot,
+                opener,
+                surface,
+            } => {
+                let mut properties = vec![
+                    ("bot", bot_kind(bot)),
+                    (
+                        "opener",
+                        match opener {
+                            ThreadOpener::Operator => "operator",
+                            ThreadOpener::Automation => "automation",
+                        },
+                    ),
+                ];
+                if let Some(surface) = surface {
+                    properties.push(("surface", surface_name(surface)));
+                }
+                properties
+            }
+            Self::DeskAskAnswered { bot, way, surface } => vec![
+                ("bot", bot_kind(bot)),
+                (
+                    "way",
+                    match way {
+                        AnswerWay::Choice => "choice",
+                        AnswerWay::Direct => "direct",
+                    },
+                ),
+                ("surface", surface_name(surface)),
+            ],
         }
+    }
+}
+
+fn bot_kind(bot: DeskBotKind) -> &'static str {
+    match bot {
+        DeskBotKind::Hide => "hide",
+        DeskBotKind::Made => "made",
+    }
+}
+
+fn runner_name(runner: AutomationRunner) -> &'static str {
+    match runner {
+        AutomationRunner::Agent => "agent",
+        AutomationRunner::Bot => "bot",
+    }
+}
+
+fn surface_name(surface: ActiveSurface) -> &'static str {
+    match surface {
+        ActiveSurface::Desktop => "desktop",
+        ActiveSurface::Phone => "phone",
     }
 }
 
@@ -771,6 +954,45 @@ mod tests {
             event(BotWay::Asked, Mode::All),
             [("way", "asked"), ("mode", "all")]
         );
+    }
+
+    /// PRD Hide Bot 2 D-48: the bot events spell their closed values and
+    /// nothing of the bot, a mission says where it came from, and each is a
+    /// measure a What's new highlight may name.
+    #[test]
+    fn the_bot_events_say_closed_values_only() {
+        let made = Event::DeskBotCreated {
+            agent: Some(hide_session::Agent::Antigravity),
+            bots: BotCount::of(5),
+        };
+        assert_eq!(
+            made.properties(),
+            [("agent", "antigravity"), ("bots", "5+")]
+        );
+        assert_eq!(BotCount::of(2), BotCount::Two);
+        assert_eq!(BotCount::of(4), BotCount::ThreeToFour);
+        let answered = Event::DeskAskAnswered {
+            bot: DeskBotKind::Made,
+            way: AnswerWay::Direct,
+            surface: ActiveSurface::Phone,
+        };
+        assert_eq!(
+            answered.properties(),
+            [("bot", "made"), ("way", "direct"), ("surface", "phone")]
+        );
+        let started = Event::MissionStarted {
+            nodes: MissionSize::One,
+            from: MissionFrom::Bot,
+        };
+        assert_eq!(started.properties(), [("nodes", "1"), ("from", "bot")]);
+        let measures = measures();
+        for name in [
+            "hide_desk_bot_created",
+            "hide_desk_thread_started",
+            "hide_desk_ask_answered",
+        ] {
+            assert!(measures.iter().any(|measure| measure == name), "{name}");
+        }
     }
 
     /// A paired machine's ready device names the path its connection came

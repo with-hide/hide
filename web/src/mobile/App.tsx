@@ -9,16 +9,18 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
 import { AutomationDetail } from "./AutomationDetail";
-import { AutomationAskRows, AutomationsScreen } from "./AutomationsScreen";
+import { AutomationsScreen } from "./AutomationsScreen";
 import { Detail } from "./Detail";
 import { GroupRows } from "./ListRows";
 import { MissionDetail } from "./MissionDetail";
-import { MissionAskRows, MissionsScreen } from "./MissionsScreen";
+import { MissionsScreen } from "./MissionsScreen";
 import { PrDetail } from "./PrDetail";
 import { PrsScreen } from "./PrsScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { StartSheet } from "./StartSheet";
-import { TabBar } from "./TabBar";
+import { SettingsButton, TabBar } from "./TabBar";
+import { BotsTab } from "./BotsScreen";
+import { OwnRows } from "./OwnRows";
 import { ScreenHead } from "./layout";
 import {
   GROUP_TITLE,
@@ -27,9 +29,14 @@ import {
   headerLine,
   machinesName,
   noticeText,
+  OWN_LINE_KINDS,
+  ownCount,
+  ownGroups,
+  type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
-import { patch, usePhone } from "./store";
+import { useAppNotices } from "./useAppNotices";
+import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -42,6 +49,7 @@ import { ComputerChoice, GatheredList, useConnectableHosts, type Watch } from ".
 
 export function App() {
   const demo = usePhone((s) => s.demo);
+  useAppNotices(!demo);
   if (!demo) return <Screens />;
   // The bar sits over the screen the sample host draws, which scrolls beneath it as it does alone.
   return (
@@ -59,6 +67,7 @@ function Screens() {
   const name = usePhone((s) => s.macName);
   const deviceProtocol = usePhone((s) => s.deviceProtocol);
   const tab = usePhone((s) => s.tab);
+  const settingsOpen = usePhone((s) => s.settingsOpen);
   const missionOpen = usePhone((s) => s.missionOpen);
   const missionsRead = usePhone((s) => s.missions !== null);
   const automationsRead = usePhone((s) => s.automations !== null);
@@ -81,11 +90,13 @@ function Screens() {
   if (waiting) return <main className="min-h-full" />;
   // A worker or a Conductor opened from a mission step is the agent's own detail, on either tab (B36).
   if (detail) return <Detail onBack={closeDetail} />;
+  // Settings opens from the button at the top of every list (PRD Hide Bot 2 B35), over whichever tab it was pressed on.
+  if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
   // A page asked for before its computer's list came waits on that list's screen, head and tabs drawn.
   if (tab === "missions") return missionOpen && missionsRead ? <MissionDetail /> : <MissionsScreen />;
   if (tab === "automations") return automationOpen && automationsRead ? <AutomationDetail /> : <AutomationsScreen />;
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
-  if (tab === "settings") return <SettingsScreen />;
+  if (tab === "bots") return <BotsTab />;
   return <ListScreen />;
 }
 
@@ -152,8 +163,10 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const devices = usePhone((s) => s.devices);
   const installHint = usePhone((s) => s.installHint);
   const relayError = usePhone((s) => s.relayError);
-  // The automations that stopped for a person and the missions that are their own item are lines of 내 차례 too (PRD automations D-12, B23).
-  const asks = usePhone((s) => s.automationAsks.length + s.automationLooks.length + s.missionAsks.length);
+  // The lines with no agent row, each in the group the core puts it in: an automation stopped for a person, a mission's own item and a
+  // Hide Bot thread that asks in 내 차례 (PRD automations D-12, B23; Hide Bot 2 B37), a once automation's result in 읽을 것 (2026-12-03).
+  const own = useOwnLines();
+  const ownGroupsOf = usePhone((s) => s.ownLineGroups);
   const scope = usePhone((s) => s.listScope);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const hosts = useConnectableHosts();
@@ -164,9 +177,12 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
   const offered = deviceConnect ?? open?.deviceConnect === true;
   const computers = offered && hosted && open && hosts && hosts.length > 1 ? hosts : null;
+  // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
+  // agent's while the list left agents out.
+  const listed = usePhone((s) => JSON.stringify(ownListed(s)));
   useEffect(() => {
-    if (groups && connected) void closeStaleNotifications(groups);
-  }, [groups, connected]);
+    if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed, omitted === 0);
+  }, [groups, connected, listed, omitted]);
   const dim = unreachable && !connected;
   return (
     <main className="flex min-h-full flex-col">
@@ -177,9 +193,12 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
         title={computers && activeRoom ? "hide" : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : macName ? machinesName(macName, devices) : "hide"}
         line={computers && activeRoom ? <ComputerChoice hosts={computers} activeRoom={activeRoom} /> : otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null}
         action={
-          <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="-mr-sm size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
-            <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-          </Button>
+          <>
+            <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="size-(--size-touch-target) text-foreground" onClick={openStartSheet}>
+              <PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+            </Button>
+            <SettingsButton />
+          </>
         }
       />
       {/* Out of reach, or before the computer's first list (a page just opened, another computer just switched to): one line says which. */}
@@ -188,36 +207,24 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} watch={gathered?.watch} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
-        {groups && groups.length === 0 ? (
+        {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
+        {groups && groups.length === 0 && own.every((line) => line.count === 0) ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="true">
             {t("mobile.noAgents")}
           </p>
         ) : null}
-        {groups && asks > 0 && !groups.some((group) => group.group === "needs_you") ? (
-          <section className="px-xl pt-lg" data-phone-group="needs_you">
-            <GroupHead id="needs_you" count={asks} />
-            <AutomationAskRows />
-            <MissionAskRows />
-          </section>
-        ) : null}
-        {groups?.map((group) => {
-          const id = group.group;
-          // An automation that stopped for a person, or a mission that is its own item, is one more line of 내 차례 (PRD automations D-12, B23).
-          const count = group.count + (id === "needs_you" ? asks : 0);
+        {groups ? ownGroups(groups.map((group) => group.group), own).map((id) => {
+          const group = groups.find((one) => one.group === id);
+          const count = (group?.count ?? 0) + ownCount(own, id);
           if (count === 0) return null;
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GroupHead id={id} count={count} />
-              {id === "needs_you" ? (
-                <>
-                  <AutomationAskRows />
-                  <MissionAskRows />
-                </>
-              ) : null}
-              {group.count > 0 ? <GroupRows group={group} /> : null}
+              {OWN_LINE_KINDS.filter((kind) => ownGroupsOf[kind] === id).map((kind) => <OwnRows key={kind} kind={kind} group={id} />)}
+              {group && group.count > 0 ? <GroupRows group={group} /> : null}
             </section>
           );
-        })}
+        }) : null}
         {groups && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}
@@ -286,3 +293,4 @@ function InstallHint() {
     </div>
   );
 }
+

@@ -61,9 +61,9 @@ describe("the group a mission stands in (B5) and the rail's number (D-08)", () =
   it("puts an open mission with anything in its 내 차례 there, whatever its state", () => {
     expect(group(mission("m", { decision: "Which order?" }))).toBe("turn");
     expect(group(mission("m", { conductor: { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: true } }))).toBe("turn");
-    expect(group(mission("m", { nodes: [node("x", { kind: "wait", status: "working", attention: { reason: "pr_closed", pr: 3, to: "operator", since_unix_ms: 1, on_row: false, item: true, choices: ["leave", "drop"] } })] }))).toBe("turn");
+    expect(group(mission("m", { nodes: [node("x", { kind: "wait", status: "working", attention: { reason: "pr_closed", pr: 3, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).toBe("turn");
     // What waits on the Conductor is not the operator's yet.
-    expect(group(mission("m", { nodes: [node("x", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, on_row: false, item: false, choices: ["leave", "drop"] } })] }))).not.toBe("turn");
+    expect(group(mission("m", { nodes: [node("x", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).not.toBe("turn");
     expect(group(mission("m", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] }))).toBe("turn");
     const raised = { escalation: { cause: "draft" } } as unknown as AgentRow;
     expect(group(mission("m", { nodes: [node("x", { status: "working", pane_id: "p9" })] }), (n) => (n.pane_id === "p9" ? raised : null))).toBe("turn");
@@ -81,6 +81,29 @@ describe("the group a mission stands in (B5) and the rail's number (D-08)", () =
     const entries = [mission("a", { decision: "?" }), mission("b"), mission("c", { status: "done", decision: "?" }), mission("d", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 1, pr_state: "pending", landing: { state: "left", action: "merge" } })], landing_order: ["x"] })].map((m) => missionEntry(m, () => null));
     expect(turnCount(entries)).toBe(2);
     expect(turnCount([])).toBe(0);
+  });
+});
+
+describe("the group a mission stands in, from the core's asks (mission-126 A1)", () => {
+  // The same merge wait the older rule above counts as the operator's: the core that sends its asks judges it, so the list agrees with
+  // the sidebar, the device's Needs You number and the notices.
+  const waiting = { status: "merge_wait" as const, nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] };
+
+  it("puts a merge wait whose core asks nothing in 머지 기다림, still drawing what is left to merge, and counts it nowhere", () => {
+    const entry = missionEntry(mission("m", { ...waiting, asks: [] }), () => null);
+    expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["merge_wait", 0, "landing"]);
+    expect(turnCount([entry])).toBe(0);
+  });
+
+  it("puts a merge the core asks of the operator in 내 차례 and counts it once", () => {
+    const entry = missionEntry(mission("m", { ...waiting, asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] }), () => null);
+    expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["turn", 1, "landing"]);
+    expect(turnCount([entry])).toBe(1);
+  });
+
+  it("puts a running mission whose core asks nothing in 진행 중 even with a decision it no longer asks", () => {
+    expect(group(mission("m", { decision: "Which order?", asks: [] }))).toBe("running");
+    expect(group(mission("m", { decision: "Which order?", asks: [{ kind: "decision", since_unix_ms: 1 }] }))).toBe("turn");
   });
 });
 
@@ -122,6 +145,13 @@ describe("a mission whose Conductor has not got its letters (hide-private issue 
     expect(missionPillKey(held, entry.turn[0] ?? null)).toBe("missionScreen.pill.letters");
     expect(rowLineText(rowLine(held, entry.turn[0] ?? null)!, t)).toBe("Letters waiting for the Conductor: 4 · unsent text in the Conductor's input: send or clear it");
     expect(group(mission("a", { conductor_letters: null }))).toBe("running");
+    // Hide's notice alone is not a letter to read: its pill names the notice (B2 review, finding 8).
+    const notices = mission("a", { conductor_letters: { count: 0, notices: 1, reason: "draft", since_unix_ms: 1 } });
+    const noticeEntry = missionEntry(notices, () => null);
+    expect(missionPillKey(notices, noticeEntry.turn[0] ?? null)).toBe("missionScreen.pill.notices");
+    expect(t(missionPillKey(notices, noticeEntry.turn[0] ?? null))).toBe("Deliver notice");
+    const mixed = mission("a", { conductor_letters: { count: 2, notices: 1, reason: "draft", since_unix_ms: 1 } });
+    expect(missionPillKey(mixed, missionEntry(mixed, () => null).turn[0] ?? null)).toBe("missionScreen.pill.letters");
   });
 });
 

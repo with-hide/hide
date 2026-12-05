@@ -41,6 +41,7 @@ pub(crate) struct ProjectedPane {
     pub terminal_id: String,
     pub restore_error: Option<String>,
     pub(crate) foreground_process: Option<String>,
+    pub(crate) shell_foreground: bool,
     /// The engine's screen, which only the turn module reads.
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
     pub(crate) pane_id: String,
@@ -68,6 +69,7 @@ pub(crate) struct ProjectedAgent {
     pub(crate) agent: Option<String>,
     /// The engine's reading of the agent's screen, which only the turn reads.
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
+    pub(crate) inferred_blocker: bool,
     pub(crate) agent_session: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub(crate) spawned_from_pane_id: Option<String>,
     pub(crate) spawned_from_machine_id: Option<String>,
@@ -205,6 +207,7 @@ impl ProjectionState {
                     cwd: agent.cwd.clone(),
                     agent: agent.agent.clone(),
                     agent_status: agent.agent_status.clone(),
+                    inferred_blocker: agent.inferred_blocker,
                     agent_session: agent.agent_session.clone(),
                     spawned_from_pane_id: agent.spawned_from_pane_id.clone(),
                     spawned_from_machine_id: agent.spawned_from_machine_id.clone(),
@@ -254,6 +257,7 @@ impl ProjectionState {
                     .as_ref()
                     .map(|_| pane.terminal_id.clone()),
                 foreground_process: pane.foreground_process.clone(),
+                shell_foreground: pane.shell_foreground,
                 pane_id: pane.pane_id.clone(),
                 tokens: pane.tokens.clone(),
                 cwd: pane.cwd.clone(),

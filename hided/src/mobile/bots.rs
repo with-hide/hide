@@ -1,0 +1,362 @@
+//! A phone's Hide Bot (PRD Hide Bot 2 B35-B37, B40, B46, B49): the `bots`
+//! frame, and the phone's two requests on the threads, each the desktop
+//! window's own way into the core. `bot_thread` is one `desk_thread_call`
+//! (`read` a page, `list` a bot's older rows, `send` a post or a reply, an
+//! answer to the bot's card among them) with the phone as its surface,
+//! answered by `bot_thread_result` to this phone alone; `bot_seen` is the
+//! desktop's `desk_thread_seen`. A call is taken only while the phone's
+//! `bots` frame lists a bot (Hide Bot on) and, for `list` and a new post, only
+//! for a bot it lists; a read's page and a list's rows reach the phone through
+//! the core's phone whitelist (`hide_core::agent_state::phone::PhoneThreadPage`).
+//! A send is an effect: claimed by its request id as a mission's answer is,
+//! so a repeat of the same press, on this socket or another, reaches the core
+//! once; a new post also carries its intent, which the core answers with the
+//! thread the first one made.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::projection::PhoneBots;
+use super::{InputState, Mobile, Reservation};
+use hide_core::agent_state::phone::{PhoneThreadPage, rows_of_wire};
+use hide_core::product_analytics::ActiveSurface;
+
+pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
+    let mut frame = serde_json::to_value(bots).unwrap_or_else(|_| json!({}));
+    frame["type"] = json!("bots");
+    frame
+}
+
+/// The calls a phone makes, and nothing else of a window's: no files, no
+/// chips, no bot settings, no taking a post back.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Call {
+    Read {
+        thread: u64,
+        #[serde(default)]
+        before: Option<u64>,
+    },
+    List {
+        bot: String,
+        before: u64,
+        #[serde(default)]
+        since: Option<u64>,
+    },
+    Send(Send),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Send {
+    #[serde(default)]
+    thread: Option<u64>,
+    #[serde(default)]
+    bot: Option<String>,
+    text: String,
+    #[serde(default)]
+    ask: Option<u64>,
+    #[serde(default)]
+    way: Option<String>,
+    #[serde(default)]
+    intent: Option<String>,
+}
+
+/// What a `bot_thread` asks, judged against the bots the phone was sent:
+/// the core's call, or why it goes no further.
+fn core_call(call: &Call, bots: &PhoneBots) -> Result<hide_core::DeskThreadCall, &'static str> {
+    if bots.bots.is_empty() {
+        return Err("desk_off");
+    }
+    let listed = |bot: &str| bots.bot(bot).is_some();
+    let value = match call {
+        Call::Read { thread, before } => json!({"read": {"thread": thread, "before": before}}),
+        Call::List { bot, before, since } if listed(bot) => {
+            json!({"list": {"bot": bot, "before": before, "since": since}})
+        }
+        Call::List { .. } => return Err("gone"),
+        Call::Send(send) => {
+            // A card's answer names its thread, and says how it was given.
+            if send.ask.is_some() && send.thread.is_none() {
+                return Err("invalid_request");
+            }
+            if !matches!(send.way.as_deref(), None | Some("choice" | "direct")) {
+                return Err("invalid_request");
+            }
+            // A new post names its bot; a reply goes to its thread's.
+            if send.thread.is_none() && !send.bot.as_deref().is_some_and(listed) {
+                return Err("gone");
+            }
+            json!({"send": {
+                "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
+                "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
+            }})
+        }
+    };
+    serde_json::from_value(value).map_err(|_| "invalid_request")
+}
+
+/// The core's answer, as the phone reads it: a page and a list through the
+/// whitelist, a send's thread as it is.
+fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
+    let shown = match call {
+        Call::Read { .. } => {
+            serde_json::to_value(PhoneThreadPage::of_wire(value).map_err(|_| "unavailable")?)
+        }
+        Call::List { .. } => {
+            let (rows, more) = rows_of_wire(value).map_err(|_| "unavailable")?;
+            Ok(json!({"rows": rows, "more": more}))
+        }
+        Call::Send(_) => Ok(json!({"thread": value.get("thread")})),
+    };
+    shown.map_err(|_| "unavailable")
+}
+
+/// The Hide Bot calls one connection has waiting on the core at once: a
+/// read, an older page and a send or two go together, and a phone that
+/// sends more is answered `busy` until one ends.
+pub(super) const CALLS_MAX: usize = 8;
+
+/// A phone's `bot_thread`: answered on the phone's own frame channel once
+/// the core has, so the socket keeps reading meanwhile; `calls` is the
+/// connection's calls the core has not answered.
+pub(super) fn bot_thread(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    frames: &mpsc::Sender<Value>,
+    calls: &mut Vec<tokio::task::JoinHandle<()>>,
+) -> Option<Value> {
+    let Some(request_id) = super::phone::request_id_of(message).map(str::to_owned) else {
+        return Some(result("", Err("invalid_request")));
+    };
+    let call = match message
+        .get("call")
+        .cloned()
+        .map(serde_json::from_value::<Call>)
+    {
+        Some(Ok(call)) => call,
+        _ => return Some(result(&request_id, Err("invalid_request"))),
+    };
+    let send = matches!(call, Call::Send(_));
+    // An id this phone already sent is answered from its claim, before the
+    // bots are judged again.
+    if send && let Some(state) = mobile.claimed_input(phone_id, &request_id) {
+        return Some(result(&request_id, claimed(state)));
+    }
+    let core_call = match core_call(&call, &mobile.bots()) {
+        Ok(core_call) => core_call,
+        Err(reason) => {
+            super::phone::refusal_logged(
+                "scope.refused",
+                Some(phone_id),
+                &format!("bot_thread:{reason}"),
+            );
+            return Some(result(&request_id, Err(reason)));
+        }
+    };
+    calls.retain(|call| !call.is_finished());
+    if calls.len() >= CALLS_MAX {
+        return Some(result(&request_id, Err("busy")));
+    }
+    let (mobile, phone_id, frames) = (Arc::clone(mobile), phone_id.to_owned(), frames.clone());
+    calls.push(tokio::spawn(async move {
+        let answer = tokio::task::spawn_blocking({
+            let (mobile, request_id) = (Arc::clone(&mobile), request_id.clone());
+            move || run(&mobile, &phone_id, &request_id, send, core_call)
+        })
+        .await
+        .unwrap_or_else(|_| Err("unavailable".to_owned()));
+        let frame = result_of(
+            &request_id,
+            answer.and_then(|value| phone_value(&call, value).map_err(str::to_owned)),
+        );
+        let _ = frames.send(frame).await;
+    }));
+    None
+}
+
+/// The core's answer to one call; a send's claim settles with it, and a
+/// refusal the core made frees the id, since nothing was written.
+fn run(
+    mobile: &Mobile,
+    phone_id: &str,
+    request_id: &str,
+    send: bool,
+    call: hide_core::DeskThreadCall,
+) -> Result<Value, String> {
+    mobile.still_admitted(phone_id).map_err(str::to_owned)?;
+    if !send {
+        return mobile
+            .config
+            .core
+            .desk_thread_call(call, ActiveSurface::Phone);
+    }
+    match mobile.reserve_input(phone_id, request_id) {
+        Reservation::Write => {}
+        Reservation::Seen(state) => return claimed(state).map_err(str::to_owned),
+    }
+    let answer = mobile
+        .config
+        .core
+        .desk_thread_call(call, ActiveSurface::Phone);
+    let state = answer.is_ok().then_some(InputState::Written);
+    mobile.settle_input(phone_id, request_id, state);
+    answer
+}
+
+fn claimed(state: InputState) -> Result<Value, &'static str> {
+    match state {
+        InputState::Written => Ok(json!({"thread": null})),
+        InputState::InFlight => Err("in_flight"),
+        InputState::Uncertain => Err("uncertain"),
+    }
+}
+
+fn result(request_id: &str, answer: Result<Value, &str>) -> Value {
+    result_of(request_id, answer.map_err(str::to_owned))
+}
+
+fn result_of(request_id: &str, answer: Result<Value, String>) -> Value {
+    match answer {
+        Ok(value) => {
+            json!({"type": "bot_thread_result", "request_id": request_id, "ok": true, "value": value})
+        }
+        Err(code) => {
+            json!({"type": "bot_thread_result", "request_id": request_id, "ok": false, "code": code})
+        }
+    }
+}
+
+/// A phone showed a thread's replies up to item `through`: the desktop's
+/// `desk_thread_seen`, which only moves forward, so a repeat changes
+/// nothing. Only while Hide Bot is on.
+pub(super) fn seen_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
+    if bots.bots.is_empty() {
+        return Err("desk_off");
+    }
+    let (Some(thread), Some(through)) = (
+        message.get("thread").and_then(Value::as_u64),
+        message.get("through").and_then(Value::as_u64),
+    ) else {
+        return Err("invalid_request");
+    };
+    Ok(json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "desk_thread_seen",
+        "payload": {"thread": thread, "through": through},
+    })
+    .to_string()
+    .into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hide_core::agent_state::phone::PhoneBot;
+
+    fn bots(listed: &[&str]) -> PhoneBots {
+        PhoneBots {
+            bots: listed
+                .iter()
+                .map(|id| PhoneBot {
+                    id: (*id).into(),
+                    name: (*id).into(),
+                    default: *id == "hide",
+                    rows_rev: 0,
+                    look: None,
+                    agent: None,
+                    model: None,
+                    effort: None,
+                    unread: false,
+                    turn: false,
+                    counts: Default::default(),
+                    more: false,
+                })
+                .collect(),
+            ..PhoneBots::default()
+        }
+    }
+
+    fn call(value: Value) -> Result<Call, serde_json::Error> {
+        serde_json::from_value(value)
+    }
+
+    /// B35, B40: with Hide Bot off nothing is asked of the core, and a
+    /// phone names only bots it was sent and only the calls it has.
+    #[test]
+    fn a_phone_reaches_only_the_bots_it_was_sent_with_its_own_calls() {
+        let read = call(json!({"read": {"thread": 3}})).unwrap();
+        assert_eq!(core_call(&read, &bots(&[])).err(), Some("desk_off"));
+        assert!(core_call(&read, &bots(&["hide"])).is_ok());
+        let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
+        assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
+        let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();
+        let hide_core::DeskThreadCall::List(refresh) =
+            core_call(&refresh, &bots(&["hide"])).unwrap()
+        else {
+            panic!("a room refresh is a list page");
+        };
+        assert_eq!((refresh.before, refresh.since), (10, Some(5)));
+        let post = call(json!({"send": {"bot": "b9", "text": "x"}})).unwrap();
+        assert_eq!(core_call(&post, &bots(&["hide"])).err(), Some("gone"));
+        let post = call(json!({"send": {"bot": "hide", "text": "x", "intent": "k1"}})).unwrap();
+        assert!(core_call(&post, &bots(&["hide"])).is_ok());
+        for refused in [
+            json!({"send": {"bot": "hide", "text": "x", "stages": ["a.png"]}}),
+            json!({"send": {"bot": "hide", "text": "x", "files": []}}),
+            json!({"send": {"thread": 1, "text": "x", "mentions": []}}),
+            json!({"cancel": {"thread": 1}}),
+            json!({"bot_delete": {"id": "b1"}}),
+            json!({"delete": {"thread": 1}}),
+        ] {
+            assert!(call(refused.clone()).is_err(), "{refused}");
+        }
+        let answer = call(json!({"send": {"text": "x", "ask": 4}})).unwrap();
+        assert_eq!(
+            core_call(&answer, &bots(&["hide"])).err(),
+            Some("invalid_request"),
+            "a card's answer names its thread"
+        );
+        let way =
+            call(json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "other"}})).unwrap();
+        assert_eq!(
+            core_call(&way, &bots(&["hide"])).err(),
+            Some("invalid_request")
+        );
+    }
+
+    /// B46: a card's answer reaches the core as the reply it is, with the
+    /// card it answers and how it was given.
+    #[test]
+    fn a_card_s_answer_is_the_thread_s_reply_with_its_card_and_way() {
+        let answer = call(json!({"send": {"thread": 2, "bot": "hide", "text": "새로 만들기", "ask": 7, "way": "choice"}})).unwrap();
+        let hide_core::DeskThreadCall::Send(send) = core_call(&answer, &bots(&["hide"])).unwrap()
+        else {
+            panic!("a send");
+        };
+        assert_eq!((send.thread, send.ask, send.bot), (Some(2), Some(7), None));
+        assert!(send.way.is_some());
+        assert!(send.files.is_empty() && send.kept.is_empty() && !send.check);
+    }
+
+    #[test]
+    fn seen_moves_a_thread_only_while_hide_bot_is_on() {
+        let message = json!({"type": "bot_seen", "thread": 2, "through": 9});
+        assert_eq!(seen_event(&message, &bots(&[])).err(), Some("desk_off"));
+        let event: Value =
+            serde_json::from_slice(&seen_event(&message, &bots(&["hide"])).unwrap()).unwrap();
+        assert_eq!(event["kind"], "desk_thread_seen");
+        assert_eq!(event["payload"], json!({"thread": 2, "through": 9}));
+        assert!(seen_event(&json!({"thread": 2}), &bots(&["hide"])).is_err());
+    }
+
+    #[test]
+    fn the_frame_is_typed_bots() {
+        let frame = bots_frame(&bots(&["hide"]));
+        assert_eq!(frame["type"], "bots");
+        assert_eq!(frame["bots"][0]["id"], "hide");
+    }
+}

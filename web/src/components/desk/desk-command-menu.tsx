@@ -4,7 +4,7 @@ import type { DeskCommand, DeskCommandsUnread } from "../../snapshot";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { Command, CommandGroup, CommandItem } from "../ui/command";
 import { Kbd } from "../ui/kbd";
-import { DeskMenuLine, DeskMenuList } from "./desk-menu";
+import { DeskMenuLine, DeskMenuList, type DeskMenuIds } from "./desk-menu";
 
 /**
  * What the `/` panel shows (feedback 1 frame P 가): the agent's commands
@@ -40,7 +40,7 @@ const UNREAD_WORDS = {
  * into the box. `active` is the highlighted row's name, which the composer
  * moves.
  */
-export function DeskCommandMenu({ agent, panel, query = "", active, onActive, onPick }: {
+export function DeskCommandMenu({ agent, panel, query = "", active, onActive, onPick, onIds }: {
   /** The agent's name, which heads the list. */
   agent: string;
   panel: DeskCommandPanel;
@@ -49,6 +49,8 @@ export function DeskCommandMenu({ agent, panel, query = "", active, onActive, on
   active: string;
   onActive: (name: string) => void;
   onPick: (command: DeskCommand) => void;
+  /** The list's and the highlighted row's ids, for the box (`DeskMenuList`). */
+  onIds?: (ids: DeskMenuIds | null) => void;
 }) {
   const { t, i18n } = useInterfaceTranslation();
   const heading = t("desk.command.heading", { agent });
@@ -78,7 +80,7 @@ export function DeskCommandMenu({ agent, panel, query = "", active, onActive, on
   }
   return (
     <Command value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.command.menu")} className="bg-transparent" data-desk-command-menu="rows">
-      <DeskMenuList>
+      <DeskMenuList active={active} onIds={onIds}>
         <CommandGroup heading={heading}>
           {panel.commands.map((command) => (
             <CommandItem key={command.name} value={command.name} onSelect={() => onPick(command)} className="flex-col items-start gap-none" data-desk-command={command.name}>

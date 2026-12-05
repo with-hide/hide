@@ -7,6 +7,8 @@ import { assemble, parsePins } from './assemble.mjs';
 import { pin } from './pin-bundles.mjs';
 
 const POLICY = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' wss://relay.withhide.dev";
+// The current bundle also reaches the direct door on a tailnet name (mission-127); a retained one keeps POLICY.
+const CURRENT = `${POLICY} wss://*.ts.net:47443`;
 const page = (name, policy = POLICY) => `<!doctype html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head>${name}`;
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const entries = (files) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, { sha256: sha(text), size: Buffer.byteLength(text) }]));
@@ -33,12 +35,12 @@ function site({ files = { ...OLD, 'p/5/index.html': page('five-published') }, pr
 async function build() {
   const dist = join(root, 'dist');
   await mkdir(join(dist, 'p/5'), { recursive: true });
-  await writeFile(join(dist, 'index.html'), page('loader'));
+  await writeFile(join(dist, 'index.html'), page('loader', CURRENT));
   await writeFile(join(dist, 'sw.js'), 'worker');
   await mkdir(join(dist, '.well-known'), { recursive: true });
   await writeFile(join(dist, '.well-known/apple-app-site-association'), '{}');
   await writeFile(join(dist, '.well-known/assetlinks.json'), '[]');
-  await writeFile(join(dist, 'p/5/index.html'), page('five-built'));
+  await writeFile(join(dist, 'p/5/index.html'), page('five-built', CURRENT));
   await writeFile(join(dist, 'protocols.json'), '[5]');
   return dist;
 }
@@ -67,7 +69,7 @@ describe('the folder the app serves', () => {
     const dist = await build();
     const options = { dist, out: join(root, 'www'), pins: pins(), fetcher: site() };
     await expect(assemble({ ...options, simulatorRelayPort: 43179 })).rejects.toThrow(/fixture relay/);
-    const local = page('simulator', POLICY.replace('wss://relay.withhide.dev', 'ws://127.0.0.1:43179'));
+    const local = page('simulator', CURRENT.replace('wss://relay.withhide.dev', 'ws://127.0.0.1:43179'));
     await writeFile(join(dist, 'index.html'), local);
     await writeFile(join(dist, 'p/5/index.html'), local);
     await expect(assemble(options)).rejects.toThrow(/production relay/);
@@ -96,6 +98,14 @@ describe('the folder the app serves', () => {
   it('refuses a pin for the protocol this source builds itself', async () => {
     const own = parsePins({ schema: 1, protocols: { 5: entries({ 'p/5/index.html': page('five') }) } });
     await expect(run(site(), own)).rejects.toThrow(/this source's own/);
+  });
+
+  it('keeps a retained bundle\'s relay-only policy and refuses it for the bundle this source builds', async () => {
+    const dist = await build();
+    await writeFile(join(dist, 'p/5/index.html'), page('five-built'));
+    await expect(assemble({ dist, out: join(root, 'www'), pins: pins(), fetcher: site() })).rejects.toThrow(/production relay/);
+    await writeFile(join(dist, 'p/5/index.html'), page('five-built', CURRENT.replace(':47443', ':443')));
+    await expect(assemble({ dist, out: join(root, 'www'), pins: pins(), fetcher: site() })).rejects.toThrow(/production relay/);
   });
 
   it('stops when a pinned page does not keep the phone site\'s content policy', async () => {

@@ -1,8 +1,8 @@
 import type { Catalog, Catalogs } from "../schema";
 
 // A conversation's rows (mockup v3 sections 1-5), which a session beside Desk, the pane conversation mode, Desk's own
-// conversation and the phone share: a run's gray line, a letter's band, a question line and where background work
-// ended.
+// conversation and the phone share: a run's gray line, a letter's band, a question line, where background work
+// ended and where the agent compacted its conversation.
 export const conversationEnglish = {
   "conversation.run.commands_one": "Ran {{count}} command",
   "conversation.run.commands_other": "Ran {{count}} commands",
@@ -46,6 +46,13 @@ export const conversationEnglish = {
   "conversation.question.asked": "Question",
   "conversation.question.waiting": "Waiting for an answer",
   "conversation.question.unanswered": "Not answered",
+  "conversation.end.done": "Ended",
+  "conversation.end.stopped": "Stopped",
+  "conversation.end.exited": "Exited",
+  "conversation.compacted": "Conversation summarized",
+  "conversation.end.reason.interrupted": "interrupted",
+  "conversation.end.reason.error": "error",
+  "conversation.end.reason.limit": "usage limit",
 };
 
 const ko: Catalog<typeof conversationEnglish> = {
@@ -91,6 +98,13 @@ const ko: Catalog<typeof conversationEnglish> = {
   "conversation.question.asked": "질문",
   "conversation.question.waiting": "답을 기다리는 중",
   "conversation.question.unanswered": "답하지 않음",
+  "conversation.end.done": "끝남",
+  "conversation.end.stopped": "멈춤",
+  "conversation.end.exited": "종료됨",
+  "conversation.compacted": "대화를 요약함",
+  "conversation.end.reason.interrupted": "중단됨",
+  "conversation.end.reason.error": "오류",
+  "conversation.end.reason.limit": "사용 한도",
 };
 
 const zh: Catalog<typeof conversationEnglish> = {
@@ -136,6 +150,13 @@ const zh: Catalog<typeof conversationEnglish> = {
   "conversation.question.asked": "提问",
   "conversation.question.waiting": "等待回答",
   "conversation.question.unanswered": "未回答",
+  "conversation.end.done": "已结束",
+  "conversation.end.stopped": "已停止",
+  "conversation.end.exited": "已退出",
+  "conversation.compacted": "已总结对话",
+  "conversation.end.reason.interrupted": "已中断",
+  "conversation.end.reason.error": "出错",
+  "conversation.end.reason.limit": "用量上限",
 };
 
 const ja: Catalog<typeof conversationEnglish> = {
@@ -181,6 +202,13 @@ const ja: Catalog<typeof conversationEnglish> = {
   "conversation.question.asked": "質問",
   "conversation.question.waiting": "回答待ち",
   "conversation.question.unanswered": "未回答",
+  "conversation.end.done": "完了",
+  "conversation.end.stopped": "停止",
+  "conversation.end.exited": "終了",
+  "conversation.compacted": "会話を要約",
+  "conversation.end.reason.interrupted": "中断",
+  "conversation.end.reason.error": "エラー",
+  "conversation.end.reason.limit": "使用上限",
 };
 
 export const conversationCatalogs = { en: conversationEnglish, ko, "zh-CN": zh, ja } satisfies Catalogs<typeof conversationEnglish>;

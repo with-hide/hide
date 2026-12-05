@@ -1,45 +1,34 @@
 // Pulling older terminal output crosses the phone, daemon and real holder.
 // A component test cannot tell whether styled, soft-wrapped PTY output is
 // still available at the phone's paging boundary.
-import { devices, expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { sendKeys, viewPane, withControl } from "./daemon-actions";
-import { FakeTailscale } from "./fake-tailscale";
-import { chooseDirect, openPhoneGroup, openPhoneQr } from "./phone-settings";
+import { startLoopbackRelay, type LoopbackRelay } from "./loopback-relay";
+import { pairPhone, phoneFrames, recordPhoneFrames } from "./phone-pair";
 import { screenshot } from "./wire";
 import { animationsFinished } from "./wait";
 
-type PhoneFixture = { fixture: Awaited<ReturnType<typeof startFixture>>; daemon: Daemon; phone: Page; rowsFrames: Record<string, unknown>[] };
+type PhoneFixture = { fixture: Awaited<ReturnType<typeof startFixture>>; daemon: Daemon; phone: Page; rowsFrames: () => Promise<Record<string, unknown>[]> };
 
 async function withPhone(browser: Browser, page: Page, check: (fixture: PhoneFixture) => Promise<void>): Promise<void> {
   const fixture = await startFixture();
-  const tailscale = new FakeTailscale();
-  const context = await browser.newContext({ ...devices["iPhone 13"], locale: "ko-KR", colorScheme: "dark" });
+  let relay: LoopbackRelay | null = null;
   let daemon: Daemon | null = null;
+  let context: Awaited<ReturnType<typeof pairPhone>>["context"] | null = null;
   try {
-    tailscale.install(); tailscale.ready();
-    daemon = await startHided(fixture, "mobile-scrollback", undefined, { HIDE_TAILSCALE_BIN: tailscale.bin });
+    relay = await startLoopbackRelay();
+    daemon = await startHided(fixture, "mobile-scrollback", undefined, relay.env);
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await expect(page.locator("[data-sidebar-overview]")).toBeVisible();
-    await openPhoneGroup(page);
-    await chooseDirect(page);
-    await openPhoneQr(page);
-    const qr = page.locator("[data-mobile-qr]");
-    await expect(qr).toBeVisible();
-    const address = (await qr.getAttribute("data-mobile-qr"))!;
-    const phone = await context.newPage();
-    const rowsFrames: Record<string, unknown>[] = [];
-    phone.on("websocket", (socket) => socket.on("framereceived", (message) => {
-      const frame = JSON.parse(String(message.payload)) as Record<string, unknown>;
-      if (frame.type === "rows") rowsFrames.push(frame);
-    }));
-    await phone.goto(`${daemon.origin}/m/${address.slice(address.indexOf("#"))}`);
-    await phone.locator("[data-phone-pair]").tap();
-    await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible();
+    const paired = await pairPhone(browser, daemon, relay, { locale: "ko-KR", prepare: recordPhoneFrames });
+    context = paired.context;
+    const phone = paired.phone;
+    const rowsFrames = async () => (await phoneFrames(phone)).map((frame) => JSON.parse(frame) as Record<string, unknown>).filter((frame) => frame.type === "rows");
     await check({ fixture, daemon, phone, rowsFrames });
   } finally {
-    await context.close(); daemon?.stop(); fixture.stop(); tailscale.remove();
+    await context?.close(); daemon?.stop(); fixture.stop(); await relay?.stop();
   }
 }
 
@@ -134,7 +123,7 @@ test("the phone updates its history explanation when only the screen mode change
       sendKeys(control, pane, "\x1b[?1049l\x1b[3J\x1b[2J\x1b[H");
     });
     await expect(output).toHaveText(/^\s*$/);
-    const primary = rowsFrames.at(-1)!;
+    const primary = (await rowsFrames()).at(-1)!;
     const unchanged = (frame: Record<string, unknown>) => ({ text: frame.text, state: frame.state, lines: frame.lines, more: frame.more });
     expect(primary.alternate_screen ?? false).toBe(false);
     expect(primary.more).toBe(false);
@@ -142,11 +131,11 @@ test("the phone updates its history explanation when only the screen mode change
     // publish a rows frame and show, then clear, the phone's explanation.
     await withControl(daemon, async (control) => { sendKeys(control, pane, "\x1b[?1049h"); });
     await expect(hint).toHaveCount(1);
-    expect(rowsFrames.at(-1)!.alternate_screen).toBe(true);
-    expect(unchanged(rowsFrames.at(-1)!)).toEqual(unchanged(primary));
+    expect((await rowsFrames()).at(-1)!.alternate_screen).toBe(true);
+    expect(unchanged((await rowsFrames()).at(-1)!)).toEqual(unchanged(primary));
     await withControl(daemon, async (control) => { sendKeys(control, pane, "\x1b[?1049l"); });
     await expect(hint).toHaveCount(0);
-    expect(rowsFrames.at(-1)!.alternate_screen ?? false).toBe(false);
-    expect(unchanged(rowsFrames.at(-1)!)).toEqual(unchanged(primary));
+    expect((await rowsFrames()).at(-1)!.alternate_screen ?? false).toBe(false);
+    expect(unchanged((await rowsFrames()).at(-1)!)).toEqual(unchanged(primary));
   });
 });

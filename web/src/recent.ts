@@ -22,6 +22,8 @@
 // and saves it, so the cycle survives a reload and a restart.
 
 import { deskOn } from "./desk";
+import { botOf } from "./deskBots";
+import { DEFAULT_BOT } from "./deskRoom";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
 import { cardTitle } from "./cardTitle";
@@ -29,7 +31,7 @@ import { translate } from "./i18n/client";
 import { remoteContext, remoteView } from "./remote";
 import { missionProjectLabel } from "./missionList";
 import { machineName, windowDeviceId } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
+import { frontCheckout, listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type Mission, type MissionStatus, type PaneRow, type RecentPlace, type SnapshotRest, type Tab, type ViewDisplaySnapshot, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { Screen } from "./ui";
 import { activeDisplay, areasOf } from "./viewLayout";
@@ -209,7 +211,7 @@ export function placeKey(place: RecentPlace): string {
     case "automation":
       return `automation\u0000${place.automation_id}`;
     case "desk":
-      return "desk";
+      return `desk\u0000${place.bot}`;
   }
 }
 
@@ -345,6 +347,33 @@ export function expectPlace(key: string | null) {
   expectedPlace = key;
 }
 
+export type PaletteVisit = { id: string; at: number };
+
+/** One record per visited session, branch or bot thread, newest first. Past 50, keep the newest visits, including the current one. */
+const PALETTE_VISIT_LIMIT = 50;
+let paletteVisits: PaletteVisit[] = [];
+let paletteFront: { branch: string | null; place: string | null } = { branch: null, place: null };
+
+export function recentPaletteVisits(): readonly PaletteVisit[] {
+  return paletteVisits;
+}
+
+/** A change to the visible place, from the existing focus observations. It sends no event. */
+export function observePaletteVisit(rest: SnapshotRest | null, screen: Screen | null, room: { thread: number | null; session: string | null }, now = Date.now()) {
+  const checkout = screen?.kind === "workspace" ? frontCheckout(rest) : null;
+  const remote = remoteContext(rest);
+  const pane = !checkout ? null : remote ? remoteView(remote.session, rest?.workspace_view)?.focusedPaneId : rest?.focused?.pane_id;
+  const branch = checkout ? `checkout:${checkout.id}` : null;
+  const place = screen?.kind === "desk"
+    ? room.session ? `agent:${room.session}` : room.thread !== null ? `thread:${room.thread}` : null
+    : pane ? `agent:${pane}` : null;
+  const moved = [branch !== paletteFront.branch ? branch : null, place !== paletteFront.place ? place : null];
+  paletteFront = { branch, place };
+  for (const id of moved) {
+    if (id) paletteVisits = [{ id, at: now }, ...paletteVisits.filter((visit) => visit.id !== id)].slice(0, PALETTE_VISIT_LIMIT);
+  }
+}
+
 /** The places, the one the operator was on last first; a remote pane id is scoped to its device, so one id names one pane. */
 export function recentPlaces(rest: SnapshotRest | null): readonly RecentPlace[] {
   const held = rest?.ui_state?.recent_places ?? [];
@@ -393,6 +422,8 @@ export function recentProjectOrder(existing: readonly string[]): string[] {
 export function resetRecent() {
   entries = [];
   projects = [];
+  paletteVisits = [];
+  paletteFront = { branch: null, place: null };
   reportVisit = () => {};
   reported = null;
   reportedOver = null;
@@ -413,8 +444,8 @@ export type CycleTarget =
   | { kind: "mission"; missionId: string }
   /** An automation's detail on the automation screen. */
   | { kind: "automation"; automationId: string }
-  /** Desk's room. */
-  | { kind: "desk" }
+  /** A bot's room in Desk. */
+  | { kind: "desk"; bot: string }
   /** A device's Home Overview or a Project's Overview, which the page shows itself once the device is in front. */
   | { kind: "screen"; screen: PageScreen; deviceId: string }
   /** A project with no surface to restore, on its checkout and device. */
@@ -429,8 +460,8 @@ export type CycleDetail =
   | { kind: "mission"; project: string; status: MissionStatus }
   /** The automation kind's word, then how many of its runs were not looked at. */
   | { kind: "automation"; unseen: number }
-  /** How many of Desk's sessions ask the operator. */
-  | { kind: "desk"; unread: boolean }
+  /** Whether a thread of the room's bot holds an unread reply, and the bot, whose face the row wears (PRD Hide Bot 2 D-19). */
+  | { kind: "desk"; unread: boolean; bot: DeskBot | null }
   | { kind: "text"; text: string };
 
 /** What a switcher row draws and what committing it names. */
@@ -519,8 +550,9 @@ function automationOf(automationId: string) {
  * A place cycle row, for a place the shell holds: an agent pane as the Agent
  * pane row (`paneItem`), a mission by its title with its project and state
  * and the chip of its device, an automation by its name with its runs not
- * looked at, and Desk. A pane running no agent, a mission or automation
- * the core no longer lists, and Desk switched off are no rows.
+ * looked at, and a bot's room by the bot's name and face. A pane running no
+ * agent, a mission, automation or bot the core no longer lists, and Desk
+ * switched off are no rows.
  */
 export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleItem | null {
   const key = placeKey(place);
@@ -541,7 +573,11 @@ export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleI
     case "desk": {
       const state = useShellStore.getState();
       if (!deskOn(state.desk)) return null;
-      return { key, title: "", detail: { kind: "desk", unread: state.deskThreads?.unread ?? false }, kind: "desk", chip: null, agent: null, target: { kind: "desk" } };
+      const bot = botOf(state.desk, place.bot);
+      // A deleted bot's room is no row; a core before many bots has the default bot's one room.
+      if (state.desk?.bots ? bot?.id !== place.bot : place.bot !== DEFAULT_BOT) return null;
+      const unread = (bot ? state.deskThreads?.bots?.find((one) => one.bot === bot.id)?.unread : undefined) ?? state.deskThreads?.unread ?? false;
+      return { key, title: bot?.name ?? "", detail: { kind: "desk", unread, bot }, kind: "desk", chip: null, agent: null, target: { kind: "desk", bot: place.bot } };
     }
   }
 }
@@ -556,7 +592,7 @@ export function placeOfItem(item: CycleItem): RecentPlace | null {
     case "automation":
       return { kind: "automation", automation_id: item.target.automationId };
     case "desk":
-      return { kind: "desk" };
+      return { kind: "desk", bot: item.target.bot };
     default:
       return null;
   }

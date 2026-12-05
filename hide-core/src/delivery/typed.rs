@@ -127,6 +127,33 @@ fn is_zero_ms(value: &u64) -> bool {
     *value == 0
 }
 
+/// The registrations with input Hide sent them that their own record has
+/// not taken yet and no notice called untaken: a spawn's brief, or a
+/// letter's bell. A rest then waits for that input and ends no turn
+/// (`runtime::child_ends`): an agent can show the end of its last turn for a
+/// moment after the next input arrived and before it set to work. One walk
+/// of the spawns and the open letters.
+pub(crate) fn awaiting_record(
+    ledger: &crate::delivery::ledger::Ledger,
+) -> std::collections::BTreeSet<&str> {
+    let waits = |input: Option<TypedInput>| {
+        input.is_some_and(|input| {
+            input.attempts > 0 && input.confirmed_at_unix_ms.is_none() && input.noticed == 0
+        })
+    };
+    let briefs = ledger
+        .spawns
+        .iter()
+        .filter(|spawn| waits(spawn.brief_input.clone()))
+        .filter_map(|spawn| spawn.child.as_deref());
+    let bells = ledger
+        .letters
+        .iter()
+        .filter(|letter| letter.open() && waits(letter.typed_input()))
+        .filter_map(|letter| letter.to.as_deref());
+    briefs.chain(bells).collect()
+}
+
 /// What the record and the pane say about one typed input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {

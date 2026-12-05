@@ -8,8 +8,8 @@ import { Button } from "../components/ui/button";
 import { DeviceConnecting, HostList, VersionScreen } from "./HostList";
 import { Landing, DeviceIdentity } from "./Landing";
 import { scanInApp } from "./ScanQr";
-import { AddChoice, AddScreen, FirstScreen, StartSettings } from "./StartScreens";
-import { addStep, ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_PROTOCOL_KEY, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
+import { AddScreen, FirstScreen, StartSettings, type StartError } from "./StartScreens";
+import { ASKED_KEYS, bundlePath, HOST_LIST_LINK, hostStore, hostToOpen, JOINED_PROTOCOL_KEY, knownProtocol, MAX_HOSTS, type PairedHost } from "./hosts";
 import { appHost, markAppHost, serviceWorkerAllowed } from "./appHost";
 import { RELAY_URL, relayReady, takePairing } from "./relayRuntime";
 import { followPhoneTheme } from "./settings";
@@ -17,6 +17,7 @@ import { followNativeLinks } from "./nativeLink";
 import { followPushOpens, pushOpenAddress } from "./pushOpen";
 import { PHONE_PROTOCOL } from "./phoneVersion";
 import { PlayIcon } from "lucide-react";
+import { useAppNoticeSweep } from "./appNotices";
 
 markAppHost();
 followPhoneTheme();
@@ -50,15 +51,16 @@ function protocolOf(room: string, signal: AbortSignal): Promise<number> {
 function Loader() {
   const { t } = useLoaderTranslation();
   const [pair, setPair] = useState<PairingQr | null>(null);
-  // 기기 추가 asks what is added first (`choice`); a computer's own page is `computer`, reached from the choice or straight away.
-  const [adding, setAdding] = useState<"choice" | "computer" | null>(addStep(new URLSearchParams(location.search)));
-  // The computer's page came from the choice, so its back returns there.
-  const [chose, setChose] = useState(false);
+  // 기기 추가 opens 컴퓨터 추가 at once, at every add address (`?add=1`, and `?add=computer` an older bundle still opens).
+  const [adding, setAdding] = useState(new URLSearchParams(location.search).has("add"));
   const [target, setTarget] = useState<PairedHost | PairingQr | null>(null);
-  const [error, setError] = useState<"qrError" | "cameraError" | "cameraBusy" | "storage" | "loadError" | "limit" | null>(null);
+  const [error, setError] = useState<StartError | null>(null);
   const [version, setVersion] = useState<{ device: number; supported: number[] } | null>(null);
   // How many computers this phone knows: none shows the first screen, any shows the list (one opens at once, hostToOpen). Null while it is read.
   const [known, setKnown] = useState<number | null>(null);
+  // The computers kept with a credential, whose notifications the app settles while this page is in front with none open.
+  const [saved, setSaved] = useState<(PairedHost & { credential: string })[] | null>(null);
+  useAppNoticeSweep(target ? null : saved, null);
   const [settings, setSettings] = useState(false);
   const [openingNotice, setOpeningNotice] = useState(appHost() && new URLSearchParams(location.search).has("open"));
   useEffect(() => {
@@ -82,17 +84,18 @@ function Loader() {
       const open = paired ? null : hostToOpen(new URLSearchParams(location.search), hosts);
       if (open) setTarget(open);
       setKnown(hosts.length);
+      setSaved(hosts.filter((host): host is PairedHost & { credential: string } => host.credential !== null));
     }, () => { setKnown(-1); if (new URLSearchParams(location.search).has("host")) setError("storage"); });
     const followQr = () => {
       void takePairing().then((qr) => {
         if (!qr) return;
         paired = true;
-        setTarget(null); setVersion(null); setError(null); setAdding(null); setPair(qr);
+        setTarget(null); setVersion(null); setError(null); setAdding(false); setPair(qr);
       }).catch(() => setError("qrError"));
     };
     window.addEventListener("hashchange", followQr);
     // A link that opened the app lands on the same pairing screen a scanned QR does, and waits for the person's tap.
-    const stopLinks = followNativeLinks((qr) => { paired = true; setTarget(null); setVersion(null); setError(null); setAdding(null); setPair(qr); }, () => setError("qrError"));
+    const stopLinks = followNativeLinks((qr) => { paired = true; setTarget(null); setVersion(null); setError(null); setAdding(false); setPair(qr); }, () => setError("qrError"));
     if (serviceWorkerAllowed()) void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => setError("loadError"));
     return () => { window.removeEventListener("hashchange", followQr); stopLinks(); stopOpens(); };
   }, []);
@@ -154,28 +157,23 @@ function Loader() {
     <DeviceIdentity name={pair.name} large />
     <p className="max-w-(--size-mobile-copy) text-subhead leading-relaxed text-subtle-foreground">{t("mobile.pair.description")}</p>
     <Button variant="secondary" className="min-h-(--size-touch-target) rounded-lg px-xl text-subhead" disabled={!!target} onClick={() => setTarget(pair)}>{t(target ? "mobile.relay.connecting" : "mobile.pair.connect")}</Button>
-    {target ? <Button variant="ghost" className="min-h-(--size-touch-target) text-body" onClick={() => { setTarget(null); setPair(null); setAdding(null); setError(null); }}>{t("mobile.relay.choose")}</Button> : null}
+    {target ? <Button variant="ghost" className="min-h-(--size-touch-target) text-body" onClick={() => { setTarget(null); setPair(null); setAdding(false); setError(null); }}>{t("mobile.relay.choose")}</Button> : null}
     {error ? <p role="alert" className="max-w-(--size-mobile-copy) text-body text-warning">{t(`mobile.relay.${error}`)}</p> : null}
   </Landing>;
   if (target && openingNotice && !error) return <main className="min-h-full" />;
   if (target) return <DeviceConnecting t={t} name={target.name} error={error}
-    onChoose={() => { setTarget(null); setPair(null); setAdding(null); setError(null); }} />;
+    onChoose={() => { setTarget(null); setPair(null); setAdding(false); setError(null); }} />;
   const demo = () => window.location.assign(`/p/${PHONE_PROTOCOL}/?demo=1`);
   if (!adding && known === null) return <main className="min-h-full" />;
   if (!adding && known === 0) {
     if (settings) return <StartSettings t={t} onBack={() => setSettings(false)} />;
-    return <>
-      <FirstScreen t={t} onDemo={demo} onSettings={() => setSettings(true)}
-        // The app reads the code in its own camera view at once; a browser has the camera and paste page.
-        onScan={() => { setError(null); if (appHost()) void scanInApp(t, (qr) => setPair(qr), (failure) => setError(failure)); else setAdding("computer"); }} />
-      {error ? <p role="alert" className="px-xl pb-lg text-center text-subhead text-warning">{t(`mobile.relay.${error}`)}</p> : null}
-    </>;
+    return <FirstScreen t={t} error={error} onDemo={demo} onSettings={() => setSettings(true)}
+      // The app reads the code in its own camera view at once; a browser has the camera and paste page.
+      onScan={() => { setError(null); if (appHost()) void scanInApp(t, (qr) => setPair(qr), (failure) => setError(failure)); else setAdding(true); }} />;
   }
   // Back from adding: the list when a computer is kept, else the first screen, at an address that opens neither by itself.
-  const leaveAdding = () => { setError(null); setAdding(null); setChose(false); window.history.replaceState(null, "", known ? HOST_LIST_LINK : "/"); };
-  if (adding === "choice") return <AddChoice t={t} onBack={leaveAdding} onComputer={() => { setChose(true); setAdding("computer"); }} />;
-  if (adding === "computer") return <AddScreen t={t} full={(known ?? 0) >= MAX_HOSTS} onPair={(qr) => { setError(null); setPair(qr); setAdding(null); setChose(false); }}
-    onBack={chose ? () => { setError(null); setAdding("choice"); } : leaveAdding} />;
+  const leaveAdding = () => { setError(null); setAdding(false); window.history.replaceState(null, "", known ? HOST_LIST_LINK : "/"); };
+  if (adding) return <AddScreen t={t} full={(known ?? 0) >= MAX_HOSTS} onPair={(qr) => { setError(null); setPair(qr); setAdding(false); }} onBack={leaveAdding} />;
   return <main className="phone-safe-top phone-safe-bottom flex min-h-full flex-col gap-lg px-xl">
     <h1 className="pt-lg text-headline font-semibold">hide</h1>
     <h2 className="text-title">{t("mobile.relay.devices")}</h2>

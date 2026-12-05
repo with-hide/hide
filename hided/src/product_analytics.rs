@@ -327,6 +327,7 @@ mod tests {
         worker.client.set_enabled(true);
         worker.client.capture(Event::MissionStarted {
             nodes: hide_core::product_analytics::MissionSize::TwoToThree,
+            from: hide_core::product_analytics::MissionFrom::Other,
         });
         let first = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
         use hide_core::product_analytics::{DeviceFailure, DeviceOutcome, DevicePlatform};
@@ -367,7 +368,7 @@ mod tests {
         release.send(()).unwrap();
         let sixth = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
         use hide_core::product_analytics::{
-            MissionOutcome, PhoneRoute, PracticeChapter, PracticeStage,
+            MissionOutcome, PhoneRoad, PracticeChapter, PracticeStage,
         };
         worker.client.capture(Event::MissionEnded {
             outcome: MissionOutcome::MergeWait,
@@ -380,13 +381,12 @@ mod tests {
         });
         release.send(()).unwrap();
         let practice = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
-        worker.client.capture(Event::PhonePaired {
-            route: PhoneRoute::Relay,
-        });
+        worker.client.capture(Event::PhonePaired);
         release.send(()).unwrap();
         let phone = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
         worker.client.capture(Event::Active {
             surface: hide_core::product_analytics::ActiveSurface::Phone,
+            road: Some(PhoneRoad::Direct),
         });
         release.send(()).unwrap();
         let active = bodies.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -409,6 +409,7 @@ mod tests {
         });
         let mut mission = common.clone();
         mission["nodes"] = "2-3".into();
+        mission["from"] = "other".into();
         assert_eq!(first["properties"], mission);
         assert_eq!(second["properties"], common);
         let mut started = common.clone();
@@ -422,11 +423,10 @@ mod tests {
         chapter["chapter"] = "mission".into();
         chapter["stage"] = "finished".into();
         assert_eq!(practice["properties"], chapter);
-        let mut paired = common.clone();
-        paired["route"] = "relay".into();
-        assert_eq!(phone["properties"], paired);
+        assert_eq!(phone["properties"], common);
         let mut used = common.clone();
         used["surface"] = "phone".into();
+        used["road"] = "direct".into();
         assert_eq!(active["properties"], used);
         let mut device_ready = common.clone();
         device_ready["outcome"] = "ready".into();

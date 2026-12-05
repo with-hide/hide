@@ -5,7 +5,8 @@
 
 ## Connect your phone
 
-On macOS, Windows or Linux, open Settings › Devices, choose **+ 기기 추가** and then **폰**: it turns on **폰에서 Hide 열기** when it is off and shows the QR once the relay is connected.
+On macOS, Windows or Linux, open Settings › Devices, choose **+ 기기 추가** and then **폰**: it shows the QR once the relay is connected.
+Every phone pairs with this one QR, and there is nothing to turn on first.
 Scan that QR.
 On an iPhone, install the App Store app (Hide - Remote Coding Agents) and scan with its **Scan QR code** button; on another phone, scan with the camera, which opens `app.withhide.dev`.
 Choose **연결** to see your agents and reply to them.
@@ -19,25 +20,27 @@ Keep the computer running and connected; when it sleeps or goes offline, the pho
 The relay does not keep messages for later delivery.
 
 Add the phone app to the Home Screen and enable notifications there if you want them.
-If you used the older Tailscale address, scan the new QR and enable notifications once at the new address.
+A phone paired through the older Tailscale address cannot connect any more: its row in the **폰** group asks you to scan the QR again, with **QR 보기**; scan it and enable notifications once in the app.
 The device name in the phone header lets you switch computers; **기기 추가** adds another computer that runs Hide, including inside the Home Screen app, and says where an SSH server is added instead (in the computer's Hide).
 Each computer allows four paired phones; Settings › Devices lists them in its **폰** group, where each phone's ⋯ renames or disconnects it.
 
 A computer paired with yours by its link pairs a phone from its own screen in your window, in its Settings › Devices, as on its own window.
-On a computer no Hide window shows, such as a server you reach over SSH, run `hide phone pair` in a terminal outside Hide's panes: it turns **Open hide from your phone** on, draws the QR in the terminal and waits until a phone scans it.
+On a computer no Hide window shows, such as a server you reach over SSH, run `hide phone pair` in a terminal outside Hide's panes: it draws the QR in the terminal and waits until a phone scans it.
 It needs a terminal window big enough for the QR, about 80 columns by 45 rows, and says how big when the window is smaller; it never prints the link the QR holds.
 `hide phone list` shows the paired phones, `hide phone rename <phone> <name>` changes the name this computer shows one under (an empty name gives back the one it paired with), and `hide phone remove <phone>` disconnects one, by its name or the id the list shows.
 When a new phone pairs, the phones already paired with that computer are told once.
 
-**폰 연결 방식** in the **폰** group holds the relay's state and, under **고급**, **Tailscale로 직접 연결**, the existing direct option on systems that support it.
-Switching connection method shows only that method's paired phones; scan its QR to pair again, or switch back to see the earlier phones.
-Turning **Open hide from your phone** off closes the relay and all phone connections.
+If the computer and the phone are on the same Tailscale network, the iOS and Android apps go straight to the computer over Tailscale and use the relay only when that does not answer within a few seconds; the conversation stays encrypted the same way.
+For that, Tailscale must be signed in on both, with HTTPS certificates turned on in the tailnet's admin console; Hide then adds its own `tailscale serve` entry on port 47443 while a phone is paired, and removes it when the last phone is gone.
+On Linux, run `sudo tailscale set --operator=$USER` once so Hide may add that entry.
+Nothing asks you to set this up: without it the relay carries the phone, and **연결 정보…** on a phone's ⋯ says which way it is connected now.
+With no phone paired and no QR open, the computer keeps no relay link and no Tailscale entry.
 
 ## Connect another computer that runs Hide
 
 Two computers that each run Hide can open each other, with no account and no sign-in: one shares a link, both screens show the same four words, and each person says yes.
-On the computer to be opened, open Settings › Devices and press `링크 만들기` on `이 컴퓨터 공유하기`; the link works once and for nine minutes.
-On the other computer, press `기기 추가`, paste the link and press `연결`.
+On the computer to be opened, open Settings › Devices › `기기 추가` › `Hide가 있는 컴퓨터` and press `공유하기` under `이 컴퓨터를 열게 하기`; the link works once and for nine minutes.
+On the other computer, open the same window, paste the link under `다른 컴퓨터 열기` and press `연결`.
 Both screens then show four words: check that they are the same words in the same order, press `같아요` on the computer that pasted the link and `허락` on the one that shared it.
 The allow window says what allowing gives: the other computer can run commands and agents here and see the screen, and its Hide program and agent hooks are installed in this account.
 A no from either person, two minutes without an answer, or a closed window connects nothing.
@@ -53,9 +56,9 @@ A project kept outside those folders, such as `~/projects`, needs nothing, which
 An answer of Don't Allow is undone in System Settings › Privacy & Security › Files and Folders, under hide.
 One limit stays: an agent that opens such a folder for a reason of its own, as Claude Code does when its settings point into iCloud Drive, is asked the same way even when the project is elsewhere.
 
-A computer you reach over SSH that already runs its own Hide needs no link: choose its Host under `SSH 기계`, and when the card says `Hide가 있어요 → 설치 없이 바로 이어요`, press `서버로 연결`.
+A computer you reach over SSH that already runs its own Hide needs no link: choose its Host under `기기 추가` › `SSH 서버`, and when the card says `Hide가 있어요 → 설치 없이 바로 이어요`, press `서버로 연결`.
 Nothing is installed there and there are no words to compare, because signing in to that account over SSH already proves it is yours.
-A computer that runs no Hide is connected the same way by default: the card says `Hide가 없어요 → <기기>에 Hide를 깔아요`, and `깔고 서버로 연결` installs Hide's helper there, starts that account's own Hide and connects the two, so its work goes on while this computer sleeps.
+A computer that runs no Hide is connected the same way by default: the card says `Hide가 없어요. Hide를 깔아 서버로 연결하면 이 컴퓨터를 꺼도 계속 돌아요.`, and `깔고 서버로 연결` installs Hide's helper there, starts that account's own Hide and connects the two, so its work goes on while this computer sleeps.
 An agent that Hide there says is installed starts in its terminals however that Hide was started, by its login item (`systemd --user` on Linux, launchd on a Mac) or over SSH: a terminal there finds what your own terminal there finds on the folders your login files put on `PATH`, such as `~/.local/bin` added in `~/.profile`, and on Linux also what Hide found in its usual install folders ([What each system supports](systems.md#what-each-system-supports)).
 To use a machine over SSH alone, with only a small tool there and everything run from this computer, press `이걸로 연결` in the row under the card; a machine that cannot be a server (Windows for now, a Linux without systemd, a login that asks for a password) says why in one line and offers only that way.
 At a terminal, `hide device add <alias>` takes the same way, and `hide device add <alias> --ssh` adds over SSH alone.
@@ -122,7 +125,7 @@ Versions before 1.2.0 could move this Mac's core to an always-on Mac reached ove
 A Mac whose core was moved then is split from it the first time this version reaches the other Mac, without a question, because moving the core there was the consent:
 
 1. This Mac updates the core on the other Mac to this app's build over the SSH alias the move used, as it always did.
-2. The two are connected both ways over that same SSH login, as `SSH로 추가` connects a computer that already runs Hide: no link, no words to compare.
+2. The two are connected both ways over that same SSH login, as `SSH 서버` connects a computer that already runs Hide: no link, no words to compare.
 3. This Mac reaches the other Mac once over the connection two Hides use, so a login that works is not taken for a connection that does.
 4. This Mac sets its record of the moved core aside and runs a core of its own; the window reconnects to it by itself.
 

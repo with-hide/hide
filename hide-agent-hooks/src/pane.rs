@@ -41,6 +41,63 @@ pub fn named_by(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     get(HIDE_PANE_ID).filter(|value| !value.is_empty())
 }
 
+/// The variable a Hide Bot seat's process names its seat's reference by,
+/// which the core hands it as it starts the process (`hide_desk::adapter`).
+pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
+
+/// What a hook's own records and logs name a Hide Bot seat by, in the place
+/// a pane's id goes.
+pub const SEAT: &str = "hide-bot-seat";
+
+/// Whether this process runs in a Hide Bot seat (ADR 0068): it names no
+/// pane and carries the reference the core handed the seat's process. Only
+/// a claim, as a pane's name is: the daemon proves it by the seat's process
+/// before it answers as that seat.
+pub fn in_seat() -> bool {
+    seat_named_by(|key| std::env::var(key).ok())
+}
+
+/// Whether `get` names a Hide Bot seat, by the same rule as [`in_seat`].
+pub fn seat_named_by(get: impl Fn(&str) -> Option<String>) -> bool {
+    !detached(&get)
+        && named_by(&get).is_none()
+        && get(HIDE_CAP_REF).is_some_and(|value| !value.is_empty())
+}
+
+/// The name a hook's records and logs give the caller: the pane it runs in,
+/// or [`SEAT`] in a Hide Bot seat; none outside both.
+pub fn caller() -> Option<String> {
+    from_env().or_else(|| in_seat().then(|| SEAT.to_owned()))
+}
+
+/// The reference a Hide Bot seat's process was handed, when this process
+/// runs in one.
+pub fn seat_reference() -> Option<std::path::PathBuf> {
+    in_seat()
+        .then(|| std::env::var_os(HIDE_CAP_REF))
+        .flatten()
+        .map(std::path::PathBuf::from)
+}
+
+/// What the record of the caller's sessions is kept under: the pane it runs
+/// in, or in a Hide Bot seat that seat's process, by the reference it was
+/// handed ([`seat_record`]), so no seat's sessions push another live seat's
+/// out of a shared record (ADR 0068); none outside both.
+pub fn record_key() -> Option<String> {
+    from_env().or_else(|| seat_reference().map(|reference| seat_record(&reference)))
+}
+
+/// The record name of the seat whose reference is `reference`: [`SEAT`] and
+/// the reference's own name, which the daemon removes with the seat's
+/// capability (`counters::forget_ended_seats`).
+pub fn seat_record(reference: &std::path::Path) -> String {
+    let name = reference
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("{SEAT}-{name}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,6 +124,18 @@ mod tests {
             ])),
             None
         );
+        // A seat names no pane and carries its reference; a pane's
+        // reference never makes it a seat.
+        assert!(seat_named_by(env(&[(
+            HIDE_CAP_REF,
+            "/s/pane-capabilities/a.json"
+        )])));
+        assert!(!seat_named_by(env(&[
+            (HIDE_PANE_ID, "w1:p2"),
+            (HIDE_CAP_REF, "/s/pane-capabilities/a.json"),
+        ])));
+        assert!(!seat_named_by(env(&[(HIDE_CAP_REF, "")])));
+        assert!(!seat_named_by(env(&[])));
         // An empty job folder is no background session.
         assert_eq!(
             named_by(env(&[(HIDE_PANE_ID, "w1:p2"), (CLAUDE_JOB_DIR, "")])).as_deref(),

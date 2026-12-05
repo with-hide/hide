@@ -18,7 +18,7 @@ use serde::Serialize;
 /// for every count of marks, so a badge that stands for folded rows says what
 /// opening them would show. The shell draws the shape and its colour; no
 /// surface draws a mark of its own.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowMark {
     /// The operator's move: a question, an approval or a block, drawn as a
@@ -48,9 +48,11 @@ pub enum RowMark {
     /// Hide put the agent to sleep; opening it wakes it. A grey moon, the
     /// one shape outside the four, counted on no badge (status-marks D-21).
     Asleep,
-    /// The operator's move is to look: the agent opened a View they have not
-    /// seen and nothing else is asked of them (PRD unseen-agent-views D-05,
-    /// D-15). The turn's badge with an eye, counted as the turn (B12).
+    /// To read: a stopped agent opened a View the operator has not seen and
+    /// nothing else is asked of them (PRD unseen-agent-views D-05, D-15). A
+    /// dot to read, never the turn's colour, and counted with the rows to
+    /// read, since looking is reading, not the operator's turn (operator
+    /// decision 2026-12-03, replacing B12's count as the turn).
     Look,
 }
 
@@ -84,13 +86,17 @@ impl RowMark {
         if tool && agent.human_turn.is_some() {
             return Self::Turn;
         }
-        // A View to look at is the turn only when nothing else is asked:
+        // A View to look at is the mark only when nothing else is asked:
         // a block, a question, an approval or a raise outranks it and takes
-        // the mark (D-18). Once the operator read the row it is no turn of
-        // theirs: the row draws its own mark and keeps the View's chip.
+        // the mark (D-18). Once the operator read the row it waits on no
+        // one: the row draws its own mark and keeps the View's chip, as a
+        // running row does, whose work in progress is its mark (operator
+        // decision 2026-12-03).
+        let running = activity == AgentActivity::Working || agent.wait.is_some();
         if agent.look.is_some()
+            && !running
             && (tool
-                || (super::axes::look_calls(agent)
+                || (super::axes::look_unread(agent)
                     && demand == AgentDemand::None
                     && !agent.blocked
                     && agent.raised.is_empty()
@@ -151,10 +157,10 @@ impl RowMark {
 
     pub(crate) fn count_into(self, counts: &mut crate::model::MarkCountsSnapshot) {
         match self {
-            Self::Turn | Self::Look => counts.turn += 1,
+            Self::Turn => counts.turn += 1,
             Self::Going | Self::Waiting => counts.going += 1,
             Self::Done => counts.done += 1,
-            Self::Unread => counts.unread += 1,
+            Self::Unread | Self::Look => counts.unread += 1,
             Self::Quiet | Self::Unknown | Self::Asleep => {}
         }
     }
@@ -201,10 +207,10 @@ fn rank_within(agent: &SidebarAgentSnapshot, ownership: Ownership) -> (u8, u8) {
         agent.blocked,
         ownership,
         agent.wait.is_some(),
-        // Only an operator row's View is the operator's to look at, while
-        // it calls; a delegated child's ranks among its siblings by its own
-        // axes (D-10).
-        agent.look.is_some() && look_calls(agent),
+        // Only an operator row's View is the operator's to read, while it
+        // waits unread; a delegated child's ranks among its siblings by its
+        // own axes (D-10).
+        agent.look.is_some() && look_unread(agent),
     );
     (group.rank(), demand_rank)
 }
@@ -306,6 +312,8 @@ pub fn any_agent_active(agents: &[SidebarAgentSnapshot], connected: bool) -> boo
 /// The phone-safe projection, built only from accepted core snapshot values.
 pub mod phone {
     mod automations;
+    mod bot_thread;
+    mod bots;
     mod missions;
     mod prs;
     mod tree;
@@ -313,9 +321,16 @@ pub mod phone {
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
     };
+    pub use bot_thread::{
+        PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
+        rows_of_wire,
+    };
+    pub use bots::{
+        PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
+    };
     pub use missions::{
-        MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAttention, PhoneConductor, PhoneEscalation,
-        PhoneMission, PhoneMissions, PhoneNode,
+        MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAsk, PhoneAttention, PhoneConductor,
+        PhoneEscalation, PhoneMission, PhoneMissions, PhoneNode,
     };
     pub use prs::{
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
@@ -569,13 +584,6 @@ pub mod phone {
         /// Whether opening the phone keeps this root notification. A read root
         /// question deliberately holds it even when the server clears its push.
         pub holds_notification: bool,
-        /// The delivery notice is already responsible for this transition: a
-        /// root in Needs You only for raised causes that notice announces.
-        pub human_notice: bool,
-        #[serde(skip)]
-        pub notification_pending: bool,
-        #[serde(skip)]
-        pub notification_finalized: bool,
         /// Its live descendants by state, for the pills a parent's row wears
         /// (PRD mobile-companion-ui B2); absent for a row with none.
         #[serde(skip_serializing_if = "Descendants::is_none")]
@@ -654,7 +662,7 @@ pub mod phone {
         }
     }
 
-    #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+    #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
     pub struct AgentKey {
         pub device_id: String,
         pub pane_id: String,
@@ -1250,32 +1258,6 @@ pub mod phone {
                 emphasized: matches!(str_of(agent, "group"), "needs_you" | "done"),
                 holds_notification: matches!(str_of(agent, "group"), "needs_you" | "done")
                     || matches!(str_of(agent, "demand"), "question" | "approval" | "error"),
-                notification_finalized: agent
-                    .get("notification_finalized")
-                    .and_then(Value::as_bool)
-                    == Some(true)
-                    && agent.get("user_turn").is_none_or(Value::is_null)
-                    && agent.get("ask_subject").is_none_or(Value::is_null)
-                    && agent
-                        .get("raised")
-                        .and_then(Value::as_array)
-                        .is_none_or(Vec::is_empty),
-                notification_pending: agent.get("notification_pending").and_then(Value::as_bool)
-                    == Some(true),
-                human_notice: str_of(agent, "demand") == "none"
-                    && !agent
-                        .get("blocked")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    && agent
-                        .get("raised")
-                        .and_then(Value::as_array)
-                        .is_some_and(|raised| {
-                            !raised.is_empty()
-                                && raised.iter().all(|ask| {
-                                    ask.get("human_notice").and_then(Value::as_bool) == Some(true)
-                                })
-                        }),
                 agent_kind: str_of(agent, "agent_kind").to_owned(),
                 title: title.to_owned(),
                 place: places.get(pane_id).map(|place| place.place.clone()),

@@ -405,15 +405,79 @@ impl Runtime {
         }
     }
 
-    /// The doorbell's reasons for each pending letter after a pass at `now`.
-    /// A pass that moves neither a raise nor a waiting mark publishes
-    /// nothing, so the mark costs one publish when it shows and one when it
-    /// goes, never one per pass.
+    /// The doorbell's reasons for each pending letter and each due status
+    /// ring after a pass at `now`: `None` when they did not move since its
+    /// last publish, which leaves the runtime's copy, already cut by what
+    /// the receivers took since (`delivery_holds_taken`), as it is. A
+    /// changed payload keeps only the notice cells still due
+    /// (`keep_notices_still_due`), so a pass that read its rings before a
+    /// take never brings a taken notice back, news forgotten at the take
+    /// included, and only a payload that moved is hashed for the mission
+    /// views. A pass that moves neither a raise nor a waiting mark
+    /// publishes nothing, so the mark costs one publish when it shows and
+    /// one when it goes, never one per pass; the mark is read no further
+    /// while no hold is one a mark shows (`Holds::any_shown`).
     pub(crate) fn publish_delivery_holds(
         &mut self,
-        holds: BTreeMap<String, crate::delivery::doorbell::Hold>,
+        moved: crate::delivery::held::HoldsMoved,
         now: u64,
     ) {
+        // Only a pass that handed a part over is compared and hashed, and
+        // the mission views hear only of a change in what they read.
+        let digest = (moved.letters.is_some() || moved.notices.is_some())
+            .then(|| self.delivery_holds.operator_digest());
+        let mut changed = false;
+        if let Some(letters) = moved.letters {
+            changed |= letters != self.delivery_holds.letters;
+            self.delivery_holds.letters = letters;
+        }
+        if let Some(mut notices) = moved.notices {
+            self.keep_notices_still_due(&mut notices);
+            changed |= notices != self.delivery_holds.notices;
+            self.delivery_holds.notices = notices;
+        }
+        let missions =
+            changed && digest.is_some_and(|before| before != self.delivery_holds.operator_digest());
+        let moved = changed;
+        let inputs_moved = self.publish_input_asks(now);
+        if !self.settle_delivery_holds(moved, missions, now)
+            && inputs_moved
+            && let Some(context) = &self.worker_context
+        {
+            context.notifier.notify();
+        }
+    }
+
+    /// `recipient` took `given`: the notices it received leave the
+    /// published holds now, and the marks and the mission views follow. A
+    /// recipient that holds no notice costs nothing more.
+    pub(super) fn delivery_holds_taken(
+        &mut self,
+        recipient: &str,
+        given: &[super::status_cells::Cell],
+    ) {
+        if !self.delivery_holds.notices.contains_key(recipient) {
+            return;
+        }
+        let before = self.delivery_holds.operator_digest();
+        if self.delivery_holds.drop_taken(
+            recipient,
+            given
+                .iter()
+                .map(|cell| (cell.subject.as_str(), cell.episode)),
+        ) {
+            let missions = self.delivery_holds.operator_digest() != before;
+            self.settle_delivery_holds(true, missions, unix_milliseconds());
+        }
+    }
+
+    /// Lays the published holds (`moved` when they changed) on the panes'
+    /// marks and the rows, and announces the change when a row or a scope
+    /// moved, or when `missions` says the part the mission views read moved
+    /// (`Holds::operator_digest`): an approval or a notice held on a
+    /// Conductor marks no pane, and an idle Mission screen still has to
+    /// hear of it. Whether it announced.
+    fn settle_delivery_holds(&mut self, moved: bool, missions: bool, now: u64) -> bool {
         let waiting = self
             .delivery_ledger
             .as_ref()
@@ -421,30 +485,29 @@ impl Runtime {
             .map(|ledger| {
                 crate::delivery::doorbell::letters_waiting(
                     ledger,
-                    &holds,
+                    &self.delivery_holds,
                     &self.delivery_observations,
                     now,
                 )
             })
             .unwrap_or_default();
-        let inputs_moved = self.publish_input_asks(now);
-        if self.delivery_holds == holds && self.letters_waiting == waiting {
-            if inputs_moved && let Some(context) = &self.worker_context {
-                context.notifier.notify();
-            }
-            return;
+        if !moved && self.letters_waiting == waiting {
+            return false;
         }
-        self.delivery_holds = holds;
         self.set_letters_waiting(waiting);
-        if (self.sync_session_state() | self.refresh_agent_scopes())
+        let rows = self.sync_session_state() | self.refresh_agent_scopes();
+        if (rows || missions)
             && let Some(context) = &self.worker_context
         {
             context.notifier.notify();
+            return true;
         }
+        false
     }
 
-    /// Logs each pane whose waiting mark appears or goes, with its count and
-    /// never a letter, so a held letter shown to the operator can be traced.
+    /// Logs each pane whose waiting mark appears or goes, with its counts
+    /// and never a letter or a notice's words, so a held letter or notice
+    /// shown to the operator can be traced.
     pub(super) fn set_letters_waiting(
         &mut self,
         waiting: BTreeMap<String, crate::delivery::held::Waiting>,
@@ -452,8 +515,8 @@ impl Runtime {
         for (pane, shown) in &waiting {
             if self.letters_waiting.get(pane) != Some(shown) {
                 crate::diagnostic!(serde_json::json!({"component":"delivery",
-                    "kind":"letter_mark.shown","pane_id":pane,"letters":shown.count,
-                    "reason":shown.reason}));
+                    "kind":"letter_mark.shown","pane_id":pane,"letters":shown.letters,
+                    "notices":shown.notices,"reason":shown.reason}));
             }
         }
         for pane in self.letters_waiting.keys() {
@@ -473,21 +536,38 @@ impl Runtime {
         let mut rows = self.session_rows().cloned().collect::<Vec<_>>();
         let mut invalid = Vec::new();
         let mut deadline = u64::MAX;
-        self.blocked_children.observe(&mut rows, at);
+        let mission_workers =
+            self.mission_worker_panes(self.delivery_ledger.as_ref().ok().map(AsRef::as_ref));
+        self.blocked_children
+            .observe(&mut rows, at, &mission_workers);
         for row in &mut rows {
             row.escalation = escalation::of(
                 row,
                 self.delivery_ledger.as_ref().ok().map(AsRef::as_ref),
-                &self.delivery_holds,
+                &self.delivery_holds.letters,
                 at,
             );
+            // A mission worker that stands as its own root, its Conductor
+            // gone, is its mission's work for as long as it is one: its row
+            // never calls from Needs You, a block's grace included, and its
+            // own step, or its block once the grace is over, is its
+            // mission's ask.
+            row.mission_carried = !row.delegated && mission_workers.contains(&row.pane_id);
+            if row.mission_carried {
+                row.escalation = escalation::own(row, at);
+            }
             // A blocked child's grace ends on the same clock as the
             // Resolved window.
             if let Some(end) = escalation::grace_end(row).filter(|&end| end > at) {
                 deadline = deadline.min(end);
             }
             let waiting = self.letters_waiting.get(&row.pane_id);
-            row.letters_waiting = waiting.map(|shown| shown.count);
+            row.letters_waiting = waiting
+                .map(|shown| shown.letters)
+                .filter(|&count| count > 0);
+            row.notices_waiting = waiting
+                .map(|shown| shown.notices)
+                .filter(|&count| count > 0);
             row.letters_reason = waiting.map(|shown| shown.reason);
             let record = self.snapshot.ui_state.resolved_sessions.get(&row.pane_id);
             let pending = self.pending_session_resolutions.get(&row.pane_id);
@@ -511,7 +591,7 @@ impl Runtime {
             }
         }
         let ledger = self.delivery_ledger.as_ref().ok();
-        escalation::lift(&mut rows, |id| {
+        escalation::lift(&mut rows, &mission_workers, |id| {
             ledger?
                 .letters
                 .iter()

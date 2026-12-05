@@ -64,7 +64,8 @@ export function AgentTitle({ agent }: { agent: PhoneAgent }) {
 
 /**
  * The SSH device's chip: where an agent or a mission runs when that is not this Mac. `computer` is the gathered view's mark of the
- * paired computer whose work the row is (`gather.ts`), drawn outlined so it reads apart from a device the work runs on.
+ * paired computer whose work the row is (`gather.ts`), drawn outlined so it reads apart from a device the work runs on, on a line
+ * of its own at the row's foot and only while the list mixes computers (`computerChip`).
  */
 export function DeviceTag({ label, computer = false }: { label: string; computer?: boolean }) {
   const Icon = computer ? LaptopIcon : ServerIcon;
@@ -80,16 +81,14 @@ export function DeviceTag({ label, computer = false }: { label: string; computer
 }
 
 /**
- * Where an agent works, as pieces of a line its caller lays out: the gathered view's computer (`computer`), the tool whose work
- * the row is, leading as on the desktop's sidebar row (PRD hide-external-control B46), the place, and the SSH device's chip. A
+ * Where an agent works, as pieces of a line its caller lays out: the tool whose work the row is, leading as on the desktop's sidebar row (PRD hide-external-control B46), the place, and the SSH device's chip. A
  * list row names the project alone (`project`), from a Mac that predates it the whole place; the detail names project and branch.
  * A row's place keeps at most half its line, for the words after it; a line the place has to itself (`alone`, the detail's) gives it all.
  */
-export function PlaceParts({ agent, project = false, computer, alone = false }: { agent: PhoneAgent; project?: boolean; computer?: string; alone?: boolean }) {
+export function PlaceParts({ agent, project = false, alone = false }: { agent: PhoneAgent; project?: boolean; alone?: boolean }) {
   const place = project ? (agent.project ?? agent.place) : agent.place;
   return (
     <>
-      {computer ? <DeviceTag label={computer} computer /> : null}
       {/* The tool whose work this is leads the line, as on the desktop's sidebar row (PRD hide-external-control B46). */}
       {agent.tool ? (
         <span className="flex min-w-0 max-w-2/5 shrink-0 items-baseline gap-xs text-muted-foreground" data-phone-tool={agent.tool}>

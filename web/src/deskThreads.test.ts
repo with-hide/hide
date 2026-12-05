@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fitTabs, freshRows, leftLive, listRows, nextThread, threadRow, threadStateWord } from "./deskThreads";
-import type { DeskThreadRow } from "./snapshot";
+import type { DeskJob, DeskOutput } from "./desk";
+import { freshRows, leftLive, listRows, nextThread, threadRow, threadShelf, threadStateWord } from "./deskThreads";
+import type { AgentRow, DeskMission, DeskThreadRow, SessionPull } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
   return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 };
@@ -43,21 +44,6 @@ describe("listRows (B46)", () => {
   });
 });
 
-describe("fitTabs (B13, B52)", () => {
-  it("shows every tab that fits and folds none", () => {
-    expect(fitTabs([60, 80, 80], 300, 40, null)).toEqual({ shown: [0, 1, 2], folded: [] });
-  });
-
-  it("folds the tabs past the room into +n, keeping room for the +n button", () => {
-    // 360px panel minus the replies tab: 4 sessions of 100px and a 40px `+n`.
-    expect(fitTabs([100, 100, 100, 100], 290, 40, null)).toEqual({ shown: [0, 1], folded: [2, 3] });
-  });
-
-  it("brings a tab picked from +n into the strip in place of the last one shown", () => {
-    expect(fitTabs([100, 100, 100, 100], 290, 40, 3)).toEqual({ shown: [0, 3], folded: [1, 2] });
-  });
-});
-
 describe("threadStateWord (D-11, design 10)", () => {
   const t = (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key);
   it("names a waiting thread's place only when the core sent one", () => {
@@ -75,3 +61,44 @@ describe("leftLive and freshRows (structure 4.2, review round 1 O2)", () => {
     expect(freshRows(older, [ended, row(2)]).map((one) => [one.number, one.rev])).toEqual([[3, 1], [4, 2], [5, 1]]);
   });
 });
+
+describe("threadShelf (PRD Hide Bot 2 D-43, B47)", () => {
+  const view = (id: string, extra: Partial<DeskOutput> = {}): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen: true, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null, ...extra });
+  const pull = (number: number): SessionPull => ({ url: `https://example.test/pr/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+  const mission: DeskMission = { id: "mission-126", title: "1.3.1 릴리스", status: "running", done: 1, total: 3, turn: null, delay: null };
+  const card = (pane: string, extra: Partial<DeskJob>) => ({ id: `pane:${pane}`, pane_id: pane, project: { workspace_id: `w-${pane}`, label: pane }, outputs: [], mission: null, ...extra }) as DeskJob;
+  // A row's pull requests are its family's, a Conductor's workers' among them.
+  const rows = new Map([["c1", { pulls: { pulls: [pull(3420), pull(3421)] } }], ["p2", { pulls: { pulls: [pull(3421)] } }]] as [string, AgentRow][]);
+
+  it("gathers each mission, View and pull request of the thread's sessions once, and the Views the bot opened in this thread", () => {
+    const shared = view("shared");
+    const cards = [
+      card("c1", { mission, outputs: [view("plan"), shared] }),
+      card("p2", { mission, outputs: [shared] }),
+    ];
+    const files = [{ ...view("bot-own"), pane_id: null, thread: 9 }, { ...view("other-thread"), pane_id: null, thread: 4 }];
+    const shelf = threadShelf(9, cards, rows, files);
+    expect(shelf.missions.map((one) => one.id)).toEqual(["mission-126"]);
+    expect(shelf.outputs.map((one) => one.id)).toEqual(["plan", "shared", "bot-own"]);
+    expect(shelf.pulls.map((one) => one.number)).toEqual([3420, 3421]);
+    // Each opens as from the tab of the session that holds it; the bot's own View belongs to no project.
+    expect(shelf.pullPane.get(pull(3421).url)).toBe("c1");
+    expect(shelf.outputProject.get("mac:/repo:plan")).toBe("w-c1");
+    expect(shelf.outputProject.has("mac:/repo:bot-own")).toBe(false);
+  });
+
+  // Operator 2026-12-03: report.md stood twice, once as the session's View in its checkout and once as the bot's on
+  // Desk's desk.
+  it("lists a file two openers each opened in a View of their own once, not looked at while either View is not", () => {
+    const sessions = view("report");
+    const bots = { ...view("report", { id: "desk-report", checkout: "desk", seen: false }), pane_id: null, thread: 9 };
+    const shelf = threadShelf(9, [card("c1", { outputs: [sessions] })], new Map(), [bots]);
+    expect(shelf.outputs.map((one) => [one.id, one.seen])).toEqual([["report", false]]);
+  });
+
+  it("gathers nothing for a thread whose sessions made nothing", () => {
+    const shelf = threadShelf(9, [card("p3", {})], new Map(), []);
+    expect([shelf.missions, shelf.outputs, shelf.pulls]).toEqual([[], [], []]);
+  });
+});
+

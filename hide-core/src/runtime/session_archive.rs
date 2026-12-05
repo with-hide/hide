@@ -2195,6 +2195,9 @@ mod tests {
             ended: true,
             forked: false,
             successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
         }
     }
 
