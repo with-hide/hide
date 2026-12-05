@@ -104,14 +104,14 @@ pub(crate) fn every_agent_asks() -> AgentPermissions {
 /// Each option a full-access start of a `kind` agent adds, as its words with
 /// the option's name first; none for a kind Hide does not start.
 pub(crate) fn full_access(kind: &str) -> &'static [&'static [&'static str]] {
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| row.start)
         .map_or(&[], |start| start.options().full_access.options())
 }
 
 /// `kind`'s choice in a machine's `permissions`.
 pub(crate) fn of(permissions: &AgentPermissions, kind: &str) -> AgentPermission {
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| permissions.get(row.id))
         .cloned()
         .unwrap_or_default()

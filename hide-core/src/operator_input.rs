@@ -840,9 +840,12 @@ const QUESTION_CHOICES: usize = hide_session::turns::CHOICE_LIMIT;
 /// alias): the tables are checked on each agent's screens before they ship,
 /// so an operator's own file carries none.
 fn answer_table(agent_kind: &str) -> Option<&'static hide_agent_adapter::definition::Answer> {
-    hide_agent_adapter::definition::find(hide_agent_adapter::definition::builtins(), agent_kind)?
-        .answer
-        .as_ref()
+    hide_agent_adapter::definition::find(
+        hide_agent_adapter::definition::builtins(),
+        hide_agent_adapter::runtime_kind(agent_kind),
+    )?
+    .answer
+    .as_ref()
 }
 
 #[cfg(test)]

@@ -1657,7 +1657,7 @@ const PROMPT_SUBMIT_DELAY: std::time::Duration = std::time::Duration::from_milli
 /// moves nothing. Only the engine's own text gets either: the operator's
 /// keys are never changed.
 fn prompt_text(kind: &str, windows: bool, body: PaneInput) -> Vec<PaneInput> {
-    let kind = hide_agent_adapter::canonical_kind(kind);
+    let kind = hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind));
     let mut text = Vec::with_capacity(3);
     if kind == "copilot" {
         text.push(PaneInput::Bytes(FOCUS_GAINED.to_vec()));
@@ -1854,6 +1854,16 @@ impl<'g> Engine for OwnEngine<'g> {
             }));
             return Ok(false);
         }
+        if let Some(held) = &applied.other_runtime {
+            // A report of a runtime the pane's agent does not run on (another
+            // agent's hook firing from the pane) names no session of it; the
+            // report is not dropped unseen.
+            crate::diagnostic!(serde_json::json!({
+                "component": "agent_hooks", "kind": "hook_session.other_runtime",
+                "pane": pane, "reported": definition.id, "held": held,
+            }));
+            return Ok(false);
+        }
         if applied.rules_for.is_some() {
             self.give_rules(pane);
         }
@@ -1878,7 +1888,10 @@ impl<'g> Engine for OwnEngine<'g> {
             .healed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let healed = healed.get(pane) == Some(&definition.id) && healed.remove(pane).is_some();
+        let healed = healed
+            .get(pane)
+            .is_some_and(|kept| agents::speaks_for(&catalog, kept, &definition.id))
+            && healed.remove(pane).is_some();
         if healed {
             // The pane is no longer named healing: the next read says so.
             self.changed();
@@ -2349,8 +2362,7 @@ impl<'g> Engine for OwnEngine<'g> {
             .filter(|agent| agent.listed(std::time::Instant::now()))
             .and_then(|agent| {
                 Some(PaneSession {
-                    agent: agents::definition(&catalog, &agent.kind)
-                        .map_or_else(|| agent.kind.clone(), agents::kind_name),
+                    agent: shown_kind(&catalog, &agent.kind),
                     kind: agents::session_kind(agent.session.as_deref()?),
                     value: agent.session.clone()?,
                 })
@@ -2444,7 +2456,7 @@ impl<'g> Engine for OwnEngine<'g> {
             })?;
         let named = self
             .topology()
-            .set_agent_session(pane, &definition.id, session)?;
+            .set_agent_session(pane, &definition.id, session, &catalog)?;
         if named {
             self.session_named();
         }
@@ -5252,6 +5264,67 @@ mod tests {
                 .all(|workspace| workspace.workspace_id != made.workspace_id)
         );
         assert!(earlier_place.exists(), "Herdr's checkout stays where it is");
+    }
+
+    /// A copy is its base for hook reports: the session Claude Code's hook
+    /// names is the session of the copy's pane, whether the hook speaks
+    /// before or after the copy's program shows; the pane's kind stays the
+    /// copy's own and resolves to Claude Code's adapter (#3616).
+    #[test]
+    fn a_copy_of_claude_takes_the_session_its_bases_hook_reports() {
+        use hide_node_link::holders::ScreenState;
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        engine.set_agent_definitions(crate::test_copies::install());
+        let (_, _, shown) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        let (_, _, early) = engine
+            .create_workspace(WAIT, "/other", "other", false, Env::new())
+            .unwrap();
+
+        holders.say(&shown, &running("myclaude", ScreenState::Working));
+        engine
+            .hook_session(&shown, "claude-code", "s-shown", None)
+            .unwrap();
+        // The hook speaks while the shell still holds the terminal.
+        engine
+            .hook_session(&early, "claude-code", "s-early", None)
+            .unwrap();
+        holders.say(&early, &running("myclaude", ScreenState::Working));
+
+        let agents = engine.agents(WAIT).unwrap();
+        for (pane, session) in [(&shown, "s-shown"), (&early, "s-early")] {
+            let agent = agents.iter().find(|agent| &agent.pane_id == pane).unwrap();
+            assert_eq!(agent.agent_session.as_ref().unwrap().value, session);
+            let kind = agent.agent.as_deref().unwrap();
+            assert_eq!(kind, "myclaude", "its own name");
+            assert_eq!(hide_agent_adapter::canonical_kind(kind), "myclaude");
+            assert_eq!(
+                hide_agent_adapter::adapter(kind).unwrap().engine_kind,
+                "claude",
+                "its runtime's adapter"
+            );
+        }
+    }
+
+    /// A report of a runtime that is neither the pane's agent nor its base
+    /// names no session for it.
+    #[test]
+    fn a_report_of_another_runtime_names_no_session_for_a_copy() {
+        use hide_node_link::holders::ScreenState;
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        engine.set_agent_definitions(crate::test_copies::install());
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        holders.say(&pane, &running("myclaude", ScreenState::Working));
+        engine.hook_session(&pane, "codex", "other", None).unwrap();
+        let agents = engine.agents(WAIT).unwrap();
+        assert!(agents[0].agent_session.is_none());
     }
 
     fn launch(pane: &str, name: &str, kind: &str, args: &[&str]) -> AgentLaunch {

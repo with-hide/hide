@@ -8809,6 +8809,16 @@ pub struct AgentDefinitionsSnapshot {
     /// The folder itself could not be listed, so only the built-in agents
     /// are known; the reason in one line.
     pub unreadable: Option<String>,
+    /// The operator's copies of built-in agents (`based_on`), which a screen
+    /// names by their own definitions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopiedDefinitionSnapshot>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CopiedDefinitionSnapshot {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

@@ -3978,7 +3978,7 @@ fn resume_arguments(conversation: &Conversation) -> Option<Vec<String>> {
     if !hide_session::valid_native_id(&conversation.id) {
         return None;
     }
-    let dialect = hide_agent_adapter::adapter(&conversation.kind)?.resume?;
+    let dialect = hide_agent_adapter::builtin_adapter(&conversation.kind)?.resume?;
     Some(vec![dialect.resume_flag().into(), conversation.id.clone()])
 }
 
