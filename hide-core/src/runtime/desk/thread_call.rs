@@ -443,10 +443,11 @@ impl Runtime {
 
     /// `hide thread list|read` and `hide bot list|read`: the same rows and
     /// pages a window reads, the newest threads first and a page of at most
-    /// 64 KiB; Hide Bot switched off still answers with the threads it left
-    /// (D-05, B42). An outside connection (`caller`) reads what its kind
-    /// lets it (PRD external-connections B8, B9): a bot connection its own
-    /// bot's threads alone.
+    /// 64 KiB; Hide Bot switched off still answers an agent in a pane with
+    /// the threads it left (D-05, B42). An outside connection (`caller`)
+    /// reads what its kind lets it (PRD external-connections B8, B9): a bot
+    /// connection its own bot's threads alone, and either kind nothing while
+    /// Hide Bot is off (B25).
     pub(crate) fn desk_thread_command(
         &self,
         caller: &str,
@@ -456,6 +457,9 @@ impl Runtime {
             return Err("invalid_request".into());
         }
         let talker = self.desk_talker(caller)?;
+        if talker.is_some() && self.desk_posts() == super::DeskPosts::Off {
+            return Err(crate::access::BOT_OFF.into());
+        }
         if let DeskThreadCommand::Bots {} = command {
             return self.desk_talk_bots(talker.as_ref());
         }

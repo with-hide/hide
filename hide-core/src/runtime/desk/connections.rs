@@ -595,5 +595,22 @@ mod tests {
             talk(&mut bot.runtime, &tool, json!({"text": "hi", "thread": 1})),
             Err(BOT_OFF.into())
         );
+        // B25: a full connection runs what the operator runs while Hide Bot
+        // is off, but its bot commands are refused, as a bot connection's
+        // are.
+        let full = connect(&mut bot.runtime, "00000000000000f3", "Nightly", Mode::Full);
+        for (caller, command_) in [
+            (&full, json!({"list": {"limit": null}})),
+            (&full, json!({"read": {"thread": 1, "before": null}})),
+            (&full, json!({"bots": {}})),
+            (&tool, json!({"list": {"limit": null}})),
+        ] {
+            assert_eq!(command(&bot.runtime, caller, command_), Err(BOT_OFF.into()));
+        }
+        let pane = crate::workspace_control::checkout_caller_id("checkout", "/work/app");
+        assert!(
+            command(&bot.runtime, &pane, json!({"list": {"limit": null}})).is_ok(),
+            "an agent in a pane still reads the threads Hide Bot left"
+        );
     }
 }
