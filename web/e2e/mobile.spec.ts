@@ -339,8 +339,11 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(phone.locator('[data-phone-group="needs_you"]').locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
     // The row's press lies behind its content (Doop 01), so its line is read from the row itself.
     await expect(phone.locator(`[data-phone-row$="|${one}"] [data-phone-line]`)).toHaveText("배포 전에 테스트를 다시 돌릴까요?");
-    await expect(phone.locator('[data-phone-group="working"]').locator(`[data-phone-agent$="|${two}"]`)).toBeVisible();
     await expect(phone.locator("[data-phone-group] h2").first()).toContainText("Needs You");
+    // 작업 중 stands on the 에이전트 tab, 내 차례 on 알림 (mission-131).
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(phone.locator('[data-phone-group="working"]').locator(`[data-phone-agent$="|${two}"]`)).toBeVisible();
+    await phone.locator('[data-phone-tab="attention"]').tap();
     // B21: live; two asks and joins one under Needs You without a reload.
     await ask(fixture, daemon!, two, "어느 브랜치에 올릴까요?");
     await expect(phone.locator('[data-phone-group="needs_you"] [data-phone-group-count]')).toHaveText("2", { timeout: 20_000 });
@@ -367,7 +370,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // B24: the detail shows the head and the agent's newest 30 messages, newest at the bottom.
     const history = [...Array.from({ length: 260 }, (_, index) => `line ${String(index + 1).padStart(3, "0")}`), `wide ${"w".repeat(300)}`].join("\n");
     await withControl(daemon, async (control) => sendKeys(control, one, `${history}\n`));
-    await (await phoneRow(phone, one)).tap();
+    await (await phoneRow(phone, one, "attention")).tap();
     const detail = phone.locator("[data-phone-detail]");
     await expect(detail).toHaveAttribute("data-phone-detail", new RegExp(`\\|${one}$`));
     await expect(detail).toContainText("Agent one");
@@ -480,7 +483,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     expect(asked.authorization).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
 
     // B33: while the phone views one, its ask is read as under the desktop's focus: listed read, never announced, resting.
-    await (await phoneRow(phone, one)).tap();
+    await (await phoneRow(phone, one, "agents")).tap();
     await expect(detail).toBeVisible();
     await work(daemon!, one);
     await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("working");
@@ -520,7 +523,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     expect(closed.payload).not.toHaveProperty("notice_state");
 
     // B28: the pane closes under an open detail; the reply bar goes inert.
-    await (await phoneRow(phone, two)).tap();
+    await (await phoneRow(phone, two, "agents")).tap();
     await phone.locator('[data-phone-view="terminal"]').tap();
     await expect(phone.locator("[data-phone-scrollback]")).toBeVisible({ timeout: 20_000 });
     await withControl(daemon, (control) => closePane(control, two));
@@ -616,7 +619,10 @@ test("the phone caches group and row status words in the desktop language", asyn
     const phone = await context.newPage();
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
-    await expect(phone.locator("[data-phone-empty]")).toHaveText("No agents are running", { timeout: 20_000 });
+    // The 에이전트 tab's empty line (mission-131): 알림 says nothing waits.
+    await expect(phone.locator('[data-phone-empty="attention"]')).toHaveText("Nothing waits on you", { timeout: 20_000 });
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(phone.locator("[data-phone-empty]")).toHaveText("No agents are running");
 
     // The core's explicit language reaches the phone and gives way to the phone's own once unset.
     await page.locator('[data-settings-tab="general"]').click();
@@ -699,8 +705,10 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
 
-    // B22: no agents, one line.
-    await expect(phone.locator('[data-phone-empty="true"]')).toHaveText("No agents are running", { timeout: 20_000 });
+    // B22: no agents, one line on each list tab (mission-131).
+    await expect(phone.locator('[data-phone-empty="attention"]')).toHaveText("Nothing waits on you", { timeout: 20_000 });
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(phone.locator('[data-phone-empty="agents"]')).toHaveText("No agents are running");
     await screenshot(phone, "mobile-phone-empty");
     // B38: the phone's own light or dark setting decides the theme.
     await expect(phone.locator("html")).toHaveClass(/dark/);
@@ -1001,7 +1009,7 @@ test("a View still open after its agent ended, and after its pane closed, reads 
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
-    const row = await phoneRow(phone, pane);
+    const row = await phoneRow(phone, pane, "agents");
     const tag = (await row.getAttribute("data-phone-agent"))!;
     await row.tap();
     const views = phone.locator('[data-phone-view="looks"]');
@@ -1093,8 +1101,9 @@ test("a View an unregistered agent left open reads on the phone after its pane c
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
     const tags: string[] = [];
-    for (const pane of [closing, sleeping]) {
-      const row = await phoneRow(phone, pane);
+    // The closing agent's View waits to be looked at, on 알림; the sleeping one rests on 에이전트.
+    for (const [pane, tab] of [[closing, "attention"], [sleeping, "agents"]] as const) {
+      const row = await phoneRow(phone, pane, tab);
       tags.push((await row.getAttribute("data-phone-agent"))!);
     }
 
@@ -1152,8 +1161,9 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
 
-    // B35: none yet, one line, and no button makes one.
-    await phone.locator('[data-phone-tab="automations"]').tap();
+    // B35: none yet, one line, and no button makes one. The automations open from the 에이전트 tab's first line (mission-131).
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await phone.locator("[data-phone-automations-line]").tap();
     await expect(phone.locator('[data-phone-automations-state="empty"]')).toHaveText("No automations yetYou can create one by asking an agent");
     await screenshot(phone, "mobile-phone-automations-empty");
 
@@ -1219,10 +1229,12 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await answered("automation_call", { request_id: "e2e-bot-automation", call: { call: "add", name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } } }, "automation_result");
     const botRow = phone.locator("[data-phone-automation]").filter({ hasText: "Triage issues" });
     await expect(botRow).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the automation reaches the phone's frame
-    // The phone draws a bot it lists, which its bot tab asks for.
+    // The phone draws a bot it lists, which its bot tab asks for; the automations screen is a page, left by its back to 에이전트.
+    await phone.locator('[data-phone-back="agents"]').tap();
     await phone.locator('[data-phone-tab="bots"]').tap();
     await expect(phone.locator('[data-phone-bot="b1"]').first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
-    await phone.locator('[data-phone-tab="automations"]').tap();
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await phone.locator("[data-phone-automations-line]").tap();
     await expect(botRow.locator('[data-phone-automation-bot="b1"]')).toContainText("Morning triage");
     await botRow.locator('[data-slot="row-overlay-button"]').tap();
     await expect(phone.locator('[data-phone-automation-page] [data-phone-automation-bot="b1"]')).toContainText("Morning triage");

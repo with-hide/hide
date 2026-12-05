@@ -16,7 +16,7 @@ import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } 
 import { STATE_PILL } from "../missionList";
 import { landsInDestination } from "../missionOptions";
 import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, safetyNetLine, safetyNetUnsettledText, skipWords } from "../missions";
-import { answerMission, askMissionMaterial, openDetail, reopenMissionView, settleMissionAnswer } from "./connection";
+import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead } from "./layout";
@@ -50,7 +50,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
   return (
     <main className="flex h-full flex-col" data-phone-mission-page={mission.id}>
       <PageHead
-        back={{ label: t("mobile.tab.missions"), onClick: closeMission, tag: "missions" }}
+        back={{ label: t("mobile.tab.missions"), onClick: () => goBack(closeMission), tag: "missions" }}
         title={<span data-phone-mission-title="true">{mission.title}</span>}
         line={
           // One line (Doop 14): the branch gives way first and is cut with `…`, then the Conductor's words; the count never shrinks.

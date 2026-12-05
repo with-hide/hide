@@ -56,7 +56,8 @@ function Loader() {
   const [target, setTarget] = useState<PairedHost | PairingQr | null>(null);
   const [error, setError] = useState<StartError | null>(null);
   const [version, setVersion] = useState<{ device: number; supported: number[] } | null>(null);
-  // How many computers this phone knows: none shows the first screen, any shows the list (one opens at once, hostToOpen). Null while it is read.
+  // How many computers this phone knows: none shows the first screen; one opens at once and two or more open on 모든 기기 through
+  // the one reached last (hostToOpen), the list standing only when none takes this phone or the address asks for it. Null while read.
   const [known, setKnown] = useState<number | null>(null);
   // The computers kept with a credential, whose notifications the app settles while this page is in front with none open.
   const [saved, setSaved] = useState<(PairedHost & { credential: string })[] | null>(null);
@@ -80,7 +81,7 @@ function Loader() {
       }, () => setError("storage"));
     }, ready);
     void Promise.all([hosts, initialOpen]).then(([hosts]) => {
-      // The computer the address names, or the only one kept, opens without the list; both land in one render.
+      // The computer the address names, or the one hostToOpen picks of those kept, opens without the list; both land in one render.
       const open = paired ? null : hostToOpen(new URLSearchParams(location.search), hosts);
       if (open) setTarget(open);
       setKnown(hosts.length);
