@@ -147,7 +147,7 @@ pub use model::{
 pub use model::{
     DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_LIST_MAX, DESK_WAIT_MS,
     DeskAttachment, DeskMention, DeskThreadCall, DeskThreadCommand, DeskThreadOpener,
-    DeskThreadSend, DeskWaitEnd,
+    DeskReplyFile, DeskThreadSend, DeskWaitEnd,
 };
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;

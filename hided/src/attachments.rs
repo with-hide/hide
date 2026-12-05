@@ -29,6 +29,9 @@ pub const MAX_FILES: usize = 8;
 /// The socket a stage [`Attachments::stage_file`] made belongs to: none,
 /// so no socket's close lets it go before its commit.
 const NO_CONNECTION: u64 = u64::MAX;
+/// A file a connection named that is no regular file, or that could not be
+/// read whole.
+const UNREADABLE: &str = "file_unreadable";
 /// Staged files kept on disk. A pasted token is the staged path, so the bound
 /// is generous; older files are removed only as newer ones arrive.
 const STAGED_KEEP: usize = 512;
@@ -431,19 +434,32 @@ impl Attachments {
     /// is not a regular file, or that cannot be read whole, is refused
     /// `file_unreadable`. Answers the stage. Blocks on the disk.
     pub fn stage_file(&self, path: &Path) -> Result<String, &'static str> {
-        use std::io::Read;
-        const UNREADABLE: &str = "file_unreadable";
-        let mut file = hide_platform::fs::open_regular(path).map_err(|_| UNREADABLE)?;
+        let file = hide_platform::fs::open_regular(path).map_err(|_| UNREADABLE)?;
         let size = file.metadata().map_err(|_| UNREADABLE)?.len();
         let name = path
             .file_name()
             .and_then(std::ffi::OsStr::to_str)
             .ok_or(UNREADABLE)?;
+        self.stage_from(name, size, file)
+    }
+
+    /// Stages `bytes` as a file named `name`, as [`Attachments::stage_file`]
+    /// stages a file: a reply's file read from another machine (B15).
+    pub fn stage_bytes(&self, name: &str, bytes: &[u8]) -> Result<String, &'static str> {
+        self.stage_from(name, bytes.len() as u64, bytes)
+    }
+
+    fn stage_from(
+        &self,
+        name: &str,
+        size: u64,
+        mut source: impl std::io::Read,
+    ) -> Result<String, &'static str> {
         let stage = random_id().ok_or("stage_failed")?;
         self.begin(NO_CONNECTION, &stage, name, size, false)?;
         let mut chunk = vec![0; 256 * 1024];
         loop {
-            let read = match file.read(&mut chunk) {
+            let read = match source.read(&mut chunk) {
                 Ok(read) => read,
                 Err(_) => {
                     self.remove(&stage);

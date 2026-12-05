@@ -2532,9 +2532,9 @@ async fn scoped_client_loop(
                                         | hide_core::DeskThreadCommand::Reply { .. } => crate::desk_talk::send(
                                             &core, &attachments, &desk_calls, &cap.pane_id, command,
                                         ),
-                                        hide_core::DeskThreadCommand::Read { wait: true, .. } => {
-                                            crate::desk_talk::read_waiting(&core, &desk_waits, (&cap.context.device_id, &cap.pane_id), command)
-                                        }
+                                        hide_core::DeskThreadCommand::Read { .. } => crate::desk_talk::read(
+                                            &core, (&attachments, &desk_waits), (&cap.context.device_id, &cap.pane_id), command,
+                                        ),
                                         command => core.desk_thread_command(&cap.context.device_id, &cap.pane_id, command),
                                     }
                                     .map_err(|code| {

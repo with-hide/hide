@@ -304,6 +304,8 @@ struct Turn {
     /// The letters and end lines of its sessions it was handed, its
     /// thread's own once it ends done (`parent.rs`).
     read: parent::Read,
+    /// The files it opened for the operator, which its reply carries.
+    files: Vec<crate::model::DeskReplyFile>,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -2045,6 +2047,7 @@ impl Runtime {
             now: None,
             kind,
             read,
+            files: Vec::new(),
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -2907,6 +2910,7 @@ impl Runtime {
                 mentions,
                 missions,
                 automations,
+                files: turn.files,
             });
             self.desk.threads.changed(thread);
             // The sessions it names get their cards (D-86).

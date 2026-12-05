@@ -254,6 +254,26 @@ impl Runtime {
     /// Opens Desk's file or page in front of Desk's desk once its host has
     /// read the file, if any. The same request id asked again answers the
     /// open already made.
+    /// The turn under way in the seat holding `grant` carries `file` on its
+    /// reply, once, the newest [`crate::model::DESK_REPLY_FILES`] kept (PRD
+    /// external-connections B15); an open outside a turn carries nothing.
+    fn desk_turn_carries(&mut self, grant: u64, file: crate::model::DeskReplyFile) {
+        let Some(turn) = self
+            .desk
+            .seats
+            .granted(grant)
+            .and_then(|seat| self.desk.seats.get_mut(seat))
+            .and_then(|seat| seat.turn.as_mut())
+        else {
+            return;
+        };
+        turn.files.retain(|kept| *kept != file);
+        turn.files.push(file);
+        if turn.files.len() > crate::model::DESK_REPLY_FILES {
+            turn.files.remove(0);
+        }
+    }
+
     pub(in crate::runtime) fn desk_commit_open(
         &mut self,
         device_id: &str,
@@ -285,6 +305,16 @@ impl Runtime {
         }
         let device = read.as_ref().map(|(target, _)| target.device_id.clone());
         let worked_in = read.as_ref().map(|(target, _)| target.workspace_id.clone());
+        // A file its reply carries, read where it is (PRD external-connections
+        // B15).
+        let carried = match (&shown, &read) {
+            (Shown::File(_), Some((target, material))) => Some(crate::model::DeskReplyFile {
+                device: target.device_id.clone(),
+                root: target.root.clone(),
+                path: material.path.clone(),
+            }),
+            _ => None,
+        };
         // It lands on the desk of the thread whose seat asked, the room's
         // when no thread sits there (operator decision 2026-12-04). A refusal
         // is the agent's to read, and neither counts as an open nor stands
@@ -324,6 +354,9 @@ impl Runtime {
         // (operator decision 2026-12-04).
         if let (Some(thread), Some(project)) = (thread, worked_in.as_deref()) {
             self.desk_thread_worked_in(thread, project);
+        }
+        if let Some(file) = carried {
+            self.desk_turn_carries(grant, file);
         }
         self.note_desk_agent_open(slot);
         let page = match shown {

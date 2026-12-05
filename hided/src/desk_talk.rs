@@ -69,7 +69,7 @@ const WAIT_READ_EVERY: Duration = Duration::from_millis(250);
 /// `hide thread|bot read --wait` by `caller`: the read, once the thread
 /// says why the wait ends, the connection or its bot ended, Hide Bot was
 /// switched off, or [`DESK_WAIT_MS`] passed (D-31); `ended` says which.
-pub fn read_waiting(
+fn read_waiting(
     core: &CoreHandle,
     waits: &Waits,
     (device, caller): (&str, &str),
@@ -202,6 +202,124 @@ pub fn send(
         send["stages"] = json!(stages);
     }
     crate::desk_thread_call::talk(core, attachments, keyed, caller, send)
+}
+
+/// A connection's read (B8, B15): the files its replies carry, each as a
+/// path of this machine, a file on another machine copied into Hide Bot's
+/// files first, under a message's caps. A file that could not come says why
+/// in its place, and the rest of the page comes as it is.
+pub fn read(
+    core: &CoreHandle,
+    (attachments, waits): (&Attachments, &Waits),
+    (device, caller): (&str, &str),
+    command: DeskThreadCommand,
+) -> Result<Value, String> {
+    let mut page = match command {
+        DeskThreadCommand::Read { wait: true, .. } => {
+            read_waiting(core, waits, (device, caller), command)?
+        }
+        command => core.desk_thread_command(device, caller, command)?,
+    };
+    if matches!(
+        hide_core::workspace_control::Caller::parse(caller),
+        hide_core::workspace_control::Caller::Access { .. }
+    ) {
+        local_files(core, attachments, &mut page);
+    }
+    Ok(page)
+}
+
+/// Each reply's files of `page`, as [`read`] gives them.
+fn local_files(core: &CoreHandle, attachments: &Attachments, page: &mut Value) {
+    let items = page
+        .get_mut("items")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten();
+    for files in items.filter_map(|item| item.get_mut("files").and_then(Value::as_array_mut)) {
+        for file in files {
+            *file = match serde_json::from_value::<hide_core::DeskReplyFile>(file.clone()) {
+                Ok(carried) => local_file(core, attachments, &carried),
+                Err(_) => json!({ "error": "file_unavailable" }),
+            };
+        }
+    }
+}
+
+fn local_file(
+    core: &CoreHandle,
+    attachments: &Attachments,
+    file: &hide_core::DeskReplyFile,
+) -> Value {
+    let name = file
+        .path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&file.path)
+        .to_owned();
+    if file.device == core.node().as_str() {
+        return json!({ "name": name, "path": file.path });
+    }
+    match copy_from_device(core, attachments, file, &name) {
+        Ok(path) => json!({ "name": name, "path": path }),
+        Err(code) => json!({ "name": name, "device": file.device, "error": code }),
+    }
+}
+
+/// A device's file read whole through its node link, as a View's page reads
+/// a checkout's file there (`browser_routes`), and kept in Hide Bot's files
+/// on this machine: its path here.
+fn copy_from_device(
+    core: &CoreHandle,
+    attachments: &Attachments,
+    file: &hide_core::DeskReplyFile,
+    name: &str,
+) -> Result<String, &'static str> {
+    const UNAVAILABLE: &str = "device_file_unavailable";
+    let relative = hide_platform::path::wire_relative(&file.root, &file.path)
+        .map_err(|_| UNAVAILABLE)?
+        .to_string();
+    let link = core
+        .node_link(&file.device)
+        .map_err(|_| "device_unavailable")?;
+    let mut bytes = Vec::new();
+    let mut stamp = None;
+    loop {
+        let range = hide_core::node_access::read_bytes(
+            link.as_ref(),
+            &file.root,
+            &relative,
+            bytes.len() as u64,
+            hide_host::bytes::MAX_RANGE,
+        )
+        .map_err(|_| "device_unavailable")?;
+        if range.total > crate::attachments::MAX_FILE_BYTES {
+            return Err("too_large");
+        }
+        if stamp.as_ref().is_some_and(|old| old != &range.file) {
+            return Err("device_file_changed");
+        }
+        stamp = Some(range.file.clone());
+        let chunk = range.bytes().map_err(|_| UNAVAILABLE)?;
+        if chunk.is_empty() && (bytes.len() as u64) < range.total {
+            return Err(UNAVAILABLE);
+        }
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() as u64 >= range.total {
+            break;
+        }
+    }
+    let stage = attachments.stage_bytes(name, &bytes)?;
+    let in_use = core.desk_files_in_use().map_err(|_| UNAVAILABLE)?;
+    let kept = attachments.commit_named(&[stage.clone()], &in_use);
+    if kept.is_err() {
+        attachments.discard(&stage);
+    }
+    kept?
+        .into_iter()
+        .next()
+        .map(|kept| kept.path)
+        .ok_or(UNAVAILABLE)
 }
 
 /// What a refusal of a connection's talk says to do next.

@@ -1199,6 +1199,11 @@ pub enum DeskItem {
         /// reply kept before them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         automations: Vec<DeskAutomationMention>,
+        /// The files the agent opened for the operator in its turn (`hide
+        /// file open`), at most [`DESK_REPLY_FILES`], the newest kept (PRD
+        /// external-connections D-27, B15); none in a reply kept before them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<DeskReplyFile>,
     },
     /// A letter Desk sent a session that already runs (B16): work it
     /// handed (`kind` `request`) or word it passed on. It changes no state
@@ -1566,6 +1571,21 @@ pub struct DeskAttachment {
     pub bytes: u64,
     pub path: String,
 }
+
+/// A file a reply carries: one its agent opened in its turn, on machine
+/// `device` in the checkout at `root` there, by its absolute `path` (PRD
+/// external-connections D-27, B15). An outside connection reads it as a path
+/// of the core's machine, a device's file copied into Hide Bot's files.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskReplyFile {
+    pub device: String,
+    pub root: String,
+    pub path: String,
+}
+
+/// The files one reply carries at most: a turn that opens more keeps the
+/// newest.
+pub const DESK_REPLY_FILES: usize = 8;
 
 /// A session or project the operator named with `@`; the message's text
 /// holds it as `@session(<id> <name>)` or `@project(<path> <name>)`.

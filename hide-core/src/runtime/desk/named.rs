@@ -435,6 +435,7 @@ mod tests {
                 .collect(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
     }
 

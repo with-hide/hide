@@ -28,6 +28,7 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         mentions: Vec::new(),
         missions: Vec::new(),
         automations: Vec::new(),
+        files: Vec::new(),
     }
 }
 
