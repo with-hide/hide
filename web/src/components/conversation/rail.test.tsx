@@ -95,7 +95,9 @@ describe("RailRun", () => {
 const letter: Letter = { key: "l1", direction: "received", peer: { name: "release-check", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "report", first: "1.3.1을 다시 빌드해 서명했어요.", text: "1.3.1을 다시 빌드해 서명했어요.\ncodesign 통과", command: null };
 
 describe("RailLetter", () => {
-  it("is an envelope with ← its sender, its kind and when it came over its first line, opening the whole letter on a press and leaving the name to open its session", async () => {
+  // Letters in a conversation (operator 2026-12-05): no arrow, no bordered kind and no mono clock; the name bright, `· 답장 · 06:15`
+  // dim in the words' own face, the first line at the body size, and a step more room above and below it.
+  it("is an envelope with its sender bright, its kind and when it came dim after a ·, over its first line, opening the whole letter on a press and leaving the name to open its session", async () => {
     const toggle = vi.fn();
     const visit = vi.fn();
     const at = Date.UTC(2026, 11, 4, 7, 29);
@@ -103,7 +105,15 @@ describe("RailLetter", () => {
     const node = host.querySelector<HTMLElement>("[data-conversation-letter]")!;
     expect(node.dataset.railMark).toBe("letter");
     expect(node.dataset.conversationLetter).toBe("received");
-    expect(node.textContent).toMatch(/^←release-checkReport\d\d:\d\d1\.3\.1을 다시 빌드해 서명했어요\.$/);
+    expect(node.textContent).toMatch(/^release-check·Report·\d\d:\d\d1\.3\.1을 다시 빌드해 서명했어요\.$/);
+    expect(node.textContent).not.toMatch(/[←→]/);
+    expect(node.querySelector("[data-letter-peer]")?.className).toContain("text-foreground");
+    expect(node.querySelector("[data-letter-peer]")?.className).toContain("font-semibold");
+    // The kind and the time are words of the dim line: no box, no mono figures.
+    const meta = node.querySelector<HTMLElement>("[data-letter-meta]")!;
+    expect(meta.querySelector(".border, .font-mono, .text-micro")).toBeNull();
+    expect(meta.querySelector("time")?.className).toBe("shrink-0");
+    expect(node.querySelector("[data-letter-body]")?.className).toMatch(/\btext-body\b.*\btext-subtle-foreground\b/);
     expect(host.querySelector("[data-letter-text]")).toBeNull();
     // The press on the node opens the letter; its accessible name says whose letter it is.
     const press = node.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
@@ -115,24 +125,41 @@ describe("RailLetter", () => {
     expect(toggle).toHaveBeenCalledTimes(1);
     const open = await render(<RailLetter letter={{ ...letter, direction: "sent", kind: null }} open onToggle={toggle} link={RAIL_ALONE} trail="Read" />);
     expect(open.querySelector("[data-letter-text]")?.textContent).toBe("1.3.1을 다시 빌드해 서명했어요.\ncodesign 통과");
-    expect(open.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
+    expect(open.querySelector("[data-letter-meta]")?.textContent).toBe("·Letter·Read");
     expect(open.querySelector("[data-letter-peer]")?.textContent).toBe("release-check");
-    expect(open.querySelector("[data-letter-arrow]")?.textContent).toBe("→");
+  });
+
+  // 16 px from the words above and below it: the rows' own step (8 px) and the letter's step more, inside the rail, so a
+  // rail it joins runs on through the room unbroken.
+  it("stands apart, a step more room above and below inside the rail, its mark still on its first line", async () => {
+    const alone = (await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={RAIL_ALONE} />)).querySelector<HTMLElement>("[data-conversation-letter]")!;
+    expect(alone.dataset.railApart).toBe("true");
+    const words = (node: HTMLElement) => node.querySelector<HTMLElement>(":scope > div:not([data-rail-gutter])")!.className.split(" ");
+    const above = (node: HTMLElement) => node.querySelector<HTMLElement>("[data-rail-gutter] > span")!.className;
+    expect(words(alone)).toEqual(expect.arrayContaining(["pt-sm", "pb-sm"]));
+    expect(above(alone)).toContain("var(--spacing-sm)");
+    const joined = (await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={{ above: true, below: true }} />)).querySelector<HTMLElement>("[data-conversation-letter]")!;
+    expect(words(joined)).toEqual(expect.arrayContaining(["pt-md", "pb-sm"]));
+    expect(above(joined)).toContain("var(--spacing-md)");
+    expect(above(joined)).toContain("bg-border");
+    // Any other step keeps the rail's own room.
+    const end = (await render(<RailEnd end={{ session: letter.peer!, stopped: false, reason: null, atMs: null }} link={{ above: true, below: false }} />)).querySelector<HTMLElement>("[data-conversation-end]")!;
+    expect(end.dataset.railApart).toBeUndefined();
+    expect(words(end)).toContain("pt-xs");
+    expect(words(end)).not.toContain("pb-sm");
   });
 
   // Option A of the letters in a conversation (operator 2026-12-04): a sent letter always names whom it went to, and one
   // whose addressee Hide cannot name says so in the word a letter's press already uses, never an empty slot.
   it("names a letter whose other side Hide cannot name as someone, never leaving the slot empty", async () => {
     const host = await render(<RailLetter letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={vi.fn()} link={RAIL_ALONE} />);
-    expect(host.querySelector("[data-letter-arrow]")?.textContent).toBe("→");
     expect(host.querySelector("[data-letter-peer]")?.textContent).toBe("someone");
-    expect(host.querySelector("[data-conversation-letter]")?.textContent).toBe("→someoneReply1.3.1을 다시 빌드해 서명했어요.");
+    expect(host.querySelector("[data-conversation-letter]")?.textContent).toBe("someone·Reply1.3.1을 다시 빌드해 서명했어요.");
   });
 
-  it("does not name its sender in its sender's own message", async () => {
+  it("does not name its sender in its sender's own message, its kind then leading the line with no ·", async () => {
     const host = await render(<RailLetter letter={letter} open={false} onToggle={vi.fn()} link={RAIL_ALONE} name={false} />);
     expect(host.querySelector("[data-letter-peer]")).toBeNull();
-    expect(host.querySelector("[data-letter-arrow]")).toBeNull();
     expect(host.querySelector("[data-conversation-letter]")?.textContent).toBe("Report1.3.1을 다시 빌드해 서명했어요.");
   });
 });
@@ -140,21 +167,30 @@ describe("RailLetter", () => {
 describe("RailEnd", () => {
   const session = { name: "release-check", mark: null, agent_kind: "claude", pane_id: "w1:p2" };
 
-  it("is a green check for a finished session and a red square for a stopped one, with the session, how it ended and when", async () => {
+  // The end mark (operator 2026-12-05): red only where the session really ended; a turn cut short is a grey step.
+  it("is a green check for a finished turn, a grey step for one cut short and a red square only for a program that ended, with the session, how it ended and when", async () => {
     const host = await render(
       <>
         <RailEnd end={{ session, stopped: false, reason: null, atMs: Date.UTC(2026, 11, 4, 7, 31) }} link={{ above: true, below: false }} />
+        <RailEnd end={{ session, stopped: true, reason: "interrupted", atMs: Date.UTC(2026, 11, 4, 5, 48) }} link={RAIL_ALONE} />
         <RailEnd end={{ session, stopped: true, reason: "error", atMs: null }} link={RAIL_ALONE} />
+        <RailEnd end={{ session, stopped: true, reason: null, atMs: null }} link={RAIL_ALONE} />
         <RailEnd end={{ session, stopped: true, reason: "exited", atMs: null }} link={RAIL_ALONE} />
       </>,
     );
     const ends = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
-    expect(ends.map((end) => [end.dataset.conversationEnd, end.dataset.railMark])).toEqual([["done", "done"], ["stopped", "stopped"], ["exited", "stopped"]]);
+    expect(ends.map((end) => [end.dataset.conversationEnd, end.dataset.railMark])).toEqual([["done", "done"], ["cut", "step"], ["cut", "step"], ["cut", "step"], ["exited", "stopped"]]);
     expect(ends[0]?.textContent).toMatch(/^release-checkEnded\d\d:\d\d$/);
     expect(ends[0]?.querySelector("[data-rail-gutter] svg")?.getAttribute("class")).toContain("text-success");
-    expect(ends[1]?.textContent).toBe("release-checkStopped · error");
-    expect(ends[1]?.querySelector("[data-rail-gutter] span span")?.className).toContain("bg-destructive");
-    expect(ends[2]?.textContent).toBe("release-checkExited");
+    expect(ends[1]?.textContent).toMatch(/^release-checkTurn cut off\d\d:\d\d$/);
+    expect(ends[1]?.querySelector("time")?.className).toBe("shrink-0");
+    expect(ends[2]?.textContent).toBe("release-checkTurn cut off · error");
+    expect(ends[3]?.textContent).toBe("release-checkTurn cut off");
+    expect(ends[4]?.textContent).toBe("release-checkExited");
+    // The one red mark is the ended program's; a cut turn's dot is the rail's grey step.
+    const marks = ends.map((end) => end.querySelector("[data-rail-gutter] span span")?.className ?? "");
+    expect(marks.map((mark) => mark.includes("bg-destructive"))).toEqual([false, false, false, false, true]);
+    expect(marks[1]).toContain("bg-muted-foreground");
   });
 });
 
