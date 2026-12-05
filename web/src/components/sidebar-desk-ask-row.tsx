@@ -15,7 +15,9 @@ import { BotFace, HideBotFace } from "./bot-mark";
 import type { DeskBot } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, type DeskAsk } from "../ownAsks";
+import { askBotLine, deskAskLine, deskAsks, frontDeskAsks, pressOwnAsk, type DeskAsk } from "../ownAsks";
+import type { Digit } from "../shortcuts";
+import { Keycap } from "./ui/keycap";
 import { useShellStore } from "../store";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
@@ -65,7 +67,7 @@ export function AskFace({ bot }: { bot: DeskBot | null }) {
  * pointer, as a session row's does (`RowTimeSlot`); a line read (`rest`) stands in 쉬는 중 with its turn mark dimmed and its line in a
  * resting row's grey. `motionKey` names the row for a list that slides its rows (`ListMotion`).
  */
-export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, rest = false, task = false, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string; rest?: boolean; task?: boolean } & Record<`data-${string}`, string>) {
+export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, rest = false, task = false, number = null, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string; motionKey?: string; rest?: boolean; task?: boolean; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const { bot, line } = useAskBot(ask);
   const full = useShellStore((s) => threadRow(ask.thread, s.deskThreads));
@@ -87,7 +89,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           data-desk-ask-open={ask.thread}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openDeskThread(ask.thread, undefined, { reply: true })}
+          onClick={() => pressOwnAsk(actions, { kind: "desk", ask })}
         />
       </Hint>
       <SessionRowBody
@@ -110,6 +112,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
         detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{question}</span>}
         foot={<RowPlace data-desk-ask-bot={bot?.id ?? "hide"}>{bot ? bot.name : t("desk.name")}</RowPlace>}
       />
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
   );
   return (

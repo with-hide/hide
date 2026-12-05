@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { SPAWNS, startRooms, type AgentRunner } from "./hide-bot-stack";
 import { held } from "./chords";
-import { screenshot } from "./wire";
+import { chooseTheme, screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
 // and hided: `+` beside 봇 makes a bot, its settings standing at the room's
@@ -27,13 +27,23 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 says 
   const { engine, daemon } = await startRooms(page, "hide-bot-rooms-make", false);
   try {
     await expect(page.locator("[data-sidebar-bot]")).toHaveCount(1);
+    // The `+` opens the new bot's form in a window over the screen in front, the Workspace here, not in a room
+    // (operator 2026-12-05, mission-132); Escape closes it with nothing made, and the screen behind stays.
     await page.locator("[data-sidebar-bots-add]").click();
-    // The settings stand at the room's right, under `‹ 개요`, not over the room (drawing ⑪).
-    await expect(room(page).locator('[data-bot-settings="create"]')).toBeVisible();
-    await page.locator("[data-bot-settings-name]").fill("Release");
-    await screenshot(page, "hide-bot-rooms-settings");
-    await page.locator("[data-bot-settings-save]").click();
-    await expect(page.locator("[data-bot-settings]")).toHaveCount(0);
+    const window = page.locator("[data-bot-create]");
+    await expect(window.locator('[data-bot-settings="create"]')).toBeVisible();
+    await expect(page.locator("[data-desk-screen]")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(window).toHaveCount(0);
+    await expect(page.locator("[data-sidebar-bot]")).toHaveCount(1);
+    await page.locator("[data-sidebar-bots-add]").click();
+    await window.locator("[data-bot-settings-name]").fill("Release");
+    for (const theme of ["dark", "light"] as const) {
+      await chooseTheme(page, theme);
+      await screenshot(page, `hide-bot-rooms-settings-${theme}`);
+    }
+    await window.locator("[data-bot-settings-save]").click();
+    await expect(window).toHaveCount(0);
 
     // The made bot's tile stands beside Hide's, chosen, and its room is in front, named at its head.
     const tiles = page.locator("[data-sidebar-bot]");

@@ -283,10 +283,9 @@ describe("a thread at the right", () => {
   // Escape does not (operator decision 2026-12-04).
   it("stands the bot settings at the right in their bot's room, closed by ‹ 개요 and every other open", () => {
     const thread = openThread(DESK_ROOM_CLOSED, 12, "b1");
-    const edit = openSettings(thread, { kind: "edit", id: "b2" });
-    expect(edit).toMatchObject({ bot: "b2", thread: null, session: null, settings: { kind: "edit", id: "b2" } });
+    const edit = openSettings(thread, { id: "b2" });
+    expect(edit).toMatchObject({ bot: "b2", thread: null, session: null, settings: { id: "b2" } });
     expect(rightSide(edit, true), "a folded 개요 does not hide them").toBe("settings");
-    expect(openSettings(thread, { kind: "create" }), "a new bot's stand in the room in front").toMatchObject({ bot: "b1", settings: { kind: "create" } });
     expect(closeSession(edit)).toMatchObject({ bot: "b2", settings: null });
     // Over a folded 개요 nothing stands once they close: their way out (`actions.closeBotSettings`) unfolds it too.
     expect(rightSide(closeSession(edit), true)).toBeNull();
@@ -304,7 +303,7 @@ describe("a thread at the right", () => {
     expect(toggleProjectFiles(open, "ws-app", 0), "the same project closes it, a desk with no tab hiding").toMatchObject({ desk: false, explorer: false, folder: null });
     expect(toggleProjectFiles(open, "ws-app", 2)).toMatchObject({ desk: true, explorer: false, folder: null });
     expect(toggleProjectFiles(DESK_ROOM_CLOSED, "ws-app", 0), "개요's row lists it on the room's own desk").toMatchObject({ thread: null, desk: true, explorer: true, folder: "ws-app" });
-    const settings = openSettings(DESK_ROOM_CLOSED, { kind: "create" });
+    const settings = openSettings(DESK_ROOM_CLOSED, { id: "hide" });
     expect(toggleProjectFiles(settings, "ws-app", 0), "the bot settings have none").toBe(settings);
     const tab = openSession(replies, "p4", { thread: 12 });
     expect(toggleProjectFiles(tab, "ws-app", 0), "a session tab has its own").toBe(tab);

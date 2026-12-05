@@ -2333,16 +2333,16 @@ impl Runtime {
                 label: agent.id.clone(),
             });
         }
-        // A bot thread's own sessions on this machine, each by the spawn the
-        // thread made for it, read from the work the threads keep (never a
-        // Conductor's: D-39) rather than the rows, which come as each agent
-        // is read: a thread's first session makes its tab, so sessions found
-        // on one pass (an update, a restart) are placed in the order they
-        // started, the ledger's.
+        // A bot thread's own starts on this machine, each by the spawn the
+        // thread made for it, a Conductor it handed off among them (by who
+        // started it, `bot_starts`), read from the ledger rather than the
+        // rows, which come as each agent is read: a thread's first session
+        // makes its tab, so sessions found on one pass (an update, a
+        // restart) are placed in the order they started, the ledger's.
         let node = self.node.as_str();
         let mut placing = Vec::new();
         let mut seen = HashSet::new();
-        for work in self.bot_work_kept() {
+        for work in self.bot_starts() {
             let Some(intent) = &work.intent else {
                 continue;
             };

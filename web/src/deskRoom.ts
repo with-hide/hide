@@ -80,7 +80,7 @@ export type DeskRoomWindow = {
 };
 
 /** What the bot settings at the right edit: a new bot, or bot `id`, its name selected for `이름 바꾸기`. */
-export type BotSettingsOpen = { kind: "create" } | { kind: "edit"; id: string; rename?: boolean };
+export type BotSettingsOpen = { id: string; rename?: boolean };
 
 /** A desk left shown: the thread whose desk it is (null for the room's own) and whether it covered the chat. */
 export type KeptDesk = { thread: number | null; expanded: boolean };
@@ -161,11 +161,12 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
 }
 
 /**
- * `⚙` in the room's head, a tile's `봇 설정` or `이름 바꾸기`, or the sidebar's `+` (drawing ⑪): the settings stand at the
- * right in the room of the bot they edit, the room's own for a new bot, with the room's own desk behind them.
+ * `⚙` in the room's head, or a tile's `봇 설정` or `이름 바꾸기` (drawing ⑪): the settings stand at the right in the room
+ * of the bot they edit, with the room's own desk behind them. A new bot is made in a window over the screen in front
+ * (`ui.botCreate`, mission-132), never in a room.
  */
 export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskRoomWindow {
-  const bot = open.kind === "edit" ? open.id : room.bot;
+  const bot = open.id;
   return withDesk(room, { ...room, bot, thread: null, session: null, from: null, explorer: false, folder: null, answer: null, reply: null, terminal: false, settings: open });
 }
 

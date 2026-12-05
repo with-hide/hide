@@ -49,8 +49,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   onPhoto: () => void;
   onSave: () => void;
   onDelete: () => void;
-  /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go. */
-  onBack: () => void;
+  /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go; absent in a window, which has its own title and ✕. */
+  onBack?: () => void;
   onAgentSettings: () => void;
 }) {
   const { t } = useInterfaceTranslation();
@@ -73,8 +73,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-body" aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
-      <GlanceCrumb title={title} onBack={onBack} />
+    <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col text-body", onBack && "bg-background")} aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
+      {onBack ? <GlanceCrumb title={title} onBack={onBack} /> : null}
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-md py-md">
           <section className="flex flex-col gap-sm" aria-label={t("deskBots.settings.nameFace")}>
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.nameFace")}</span>
