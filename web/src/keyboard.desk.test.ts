@@ -30,6 +30,20 @@ function emit(type: string, key: string, modifiers: { metaKey?: boolean; altKey?
   for (const listener of listeners.get(type) ?? []) listener(event);
 }
 
+/** An element of the screen, by the selectors it matches and the element it stands in. */
+class Place {
+  constructor(readonly matches: readonly string[] = [], readonly parent: Place | null = null) {}
+  contains(other: Place | null): boolean {
+    for (let at = other; at; at = at.parent) if (at === this) return true;
+    return false;
+  }
+  closest(selectors: string): Place | null {
+    const wanted = selectors.split(",").map((one) => one.trim());
+    for (let at: Place | null = this; at; at = at.parent) if (at.matches.some((one) => wanted.includes(one))) return at;
+    return null;
+  }
+}
+
 function wake(at: number) {
   expect(pending.size).toBe(1);
   const [id, timer] = [...pending][0]!;
@@ -59,9 +73,10 @@ beforeEach(() => {
     removeEventListener: (type: string, listener: (event: KeyboardEvent) => void) => listeners.get(type)?.delete(listener),
   };
   vi.stubGlobal("window", events);
-  // Escape reads whether a text field holding text has the keyboard.
-  vi.stubGlobal("HTMLInputElement", class {});
-  vi.stubGlobal("HTMLTextAreaElement", class {});
+  // Escape reads whether a text field holding text has the keyboard, and which place on the screen holds it.
+  vi.stubGlobal("Element", Place);
+  vi.stubGlobal("HTMLInputElement", class extends Place {});
+  vi.stubGlobal("HTMLTextAreaElement", class extends Place {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
   useShellStore.setState({ rest: null, desk: { settings: { enabled: true }, lane: {} } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
   useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
@@ -74,12 +89,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// Operator decision 2026-12-04: in Hide Bot, Escape never closes or steps back. It is ■'s press while the shown
-// thread's bot or session works (`escapeStops`), and nothing at rest; closing is `‹` and `✕`. The session beside the
-// room covers nothing, so ⌥'s keycaps, the Overview and ⌘W act as they do with nothing beside it.
+// Operator decision 2026-12-04: in Hide Bot, Escape never closes or steps back. It is the press of the ■ standing where
+// the keyboard is (`escapeStops`, mission-132 focus option 나), and nothing at rest; closing is `‹` and `✕`. The
+// session beside the room covers nothing, so ⌥'s keycaps, the Overview and ⌘W act as they do with nothing beside it.
 describe("Desk with a session open beside it", () => {
   const room = () => useUiStore.getState().deskRoom;
   const field = (inside: string | null) => Object.assign(new HTMLTextAreaElement(), { value: "words", closest: (selector: string) => (selector === inside ? {} : null) });
+  const box = (parent: Place | null = null) => new Place(["[data-desk-composer]"], parent);
+  // A text field in `composer` holding words, which the stubbed `HTMLTextAreaElement` (a `Place`) draws.
+  const typing = (composer: Place) => Object.assign(new (HTMLTextAreaElement as unknown as typeof Place)([], composer), { value: "words" });
+  // A ■ standing in `place`, as `useEscapeStop` holds one.
+  const hold = (place: Place, stop: () => void) => useUiStore.getState().holdEscapeStop({ stop, place: () => place as unknown as Element });
 
   it.each([
     ["a session beside the room", { session: "w1:p2" }],
@@ -94,9 +114,11 @@ describe("Desk with a session open beside it", () => {
     expect(room()).toBe(before);
   });
 
-  it("presses ■ while it stands, from anywhere and from a composer box holding words, after an open layer", () => {
+  it("presses the one ■ running, with the keyboard in no place and in its own box holding words, after an open layer", () => {
     const answered: string[] = [];
-    useUiStore.getState().holdEscapeStop(() => answered.push("stop"));
+    const thread = new Place(["[data-escape-place]"]);
+    const own = box(thread);
+    hold(thread, () => answered.push("stop"));
     const pop = useUiStore.getState().pushEscape(() => {
       answered.push("layer");
       pop();
@@ -104,7 +126,7 @@ describe("Desk with a session open beside it", () => {
     emit("keydown", "Escape");
     expect(answered).toEqual(["layer"]);
     emit("keydown", "Escape");
-    emit("keydown", "Escape", {}, field("[data-desk-composer]"));
+    emit("keydown", "Escape", {}, typing(own));
     expect(answered).toEqual(["layer", "stop", "stop"]);
     expect(room().session).toBe("w1:p2");
   });
@@ -122,19 +144,40 @@ describe("Desk with a session open beside it", () => {
     expect(sentEvents).toEqual([]);
   });
 
-  it("keeps an earlier ■ reachable once a later one is gone", () => {
+  // Mission-132: the operator pressed Escape in the bot's own box and the thread at the right stopped.
+  it("presses only the ■ of the place the keyboard is in, and nothing in a box with no turn running", () => {
     const answered: string[] = [];
-    useUiStore.getState().holdEscapeStop(() => answered.push("first"));
-    const release = useUiStore.getState().holdEscapeStop(() => answered.push("second"));
+    const bot = box();
+    const thread = new Place(["[data-escape-place]"]);
+    const reply = box(thread);
+    // A box in a place answers for the place (`useEscapeStop`).
+    hold(thread, () => answered.push("thread"));
+    emit("keydown", "Escape", {}, typing(bot));
+    expect(answered).toEqual([]);
+    // Anywhere in the thread's panel, its words or its tabs, is the thread's place.
+    emit("keydown", "Escape", {}, new Place([], thread));
+    emit("keydown", "Escape", {}, typing(reply));
+    expect(answered).toEqual(["thread", "thread"]);
+    // A place whose ■ is not running presses nothing, however many run elsewhere.
+    const idle = new Place(["[data-escape-place]"]);
+    emit("keydown", "Escape", {}, new Place([], idle));
+    expect(answered).toEqual(["thread", "thread"]);
+  });
+
+  it("presses nothing with the keyboard in no place while two ■ run, and the one left once the other is gone", () => {
+    const answered: string[] = [];
+    hold(box(), () => answered.push("first"));
+    const release = hold(new Place(["[data-escape-place]"]), () => answered.push("second"));
     emit("keydown", "Escape");
+    expect(answered).toEqual([]);
     release();
     emit("keydown", "Escape");
-    expect(answered).toEqual(["second", "first"]);
+    expect(answered).toEqual(["first"]);
   });
 
   it("leaves Escape to a terminal and to another text field", () => {
     const stop = vi.fn();
-    useUiStore.getState().holdEscapeStop(stop);
+    hold(box(), stop);
     emit("keydown", "Escape", {}, field(".xterm"));
     emit("keydown", "Escape", {}, field(null));
     expect(stop).not.toHaveBeenCalled();
@@ -142,7 +185,7 @@ describe("Desk with a session open beside it", () => {
 
   it("answers a close confirmation before ■", () => {
     const stop = vi.fn();
-    useUiStore.getState().holdEscapeStop(stop);
+    hold(box(), stop);
     useUiStore.setState({ pendingClose: { kind: "pane" } as never });
     emit("keydown", "Escape");
     expect(useUiStore.getState().pendingClose).toBeNull();
