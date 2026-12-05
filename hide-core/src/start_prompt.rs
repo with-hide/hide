@@ -213,19 +213,21 @@ pub(crate) fn carried(kind: &str, native: &[String], prompt: &str) -> Result<Vec
 }
 
 /// The longest first prompt, in bytes once encoded, that a start carries.
-/// The engine types the command into the pane's shell, and the slowest shell
-/// measured bounds it: through Herdr's `agent.start`, macOS bash took 27 s to take
-/// a 76 KB command and did not finish 300 KB within 60 s, where zsh took 5 s;
-/// 64 KB stays well inside the 120 s start wait on either.
+/// It was set while the engine typed the prompt into the pane's shell, where
+/// macOS bash took 27 s to take a 76 KB command; the prompt now travels in a
+/// file, and 64 KB stays inside Linux's limit for one argument (128 KiB).
 pub(crate) const MAX_PROMPT_BYTES: usize = 64 * 1024;
 
-/// The first prompt as one argument the engine can type into the pane's shell,
-/// which refuses a line break or a tab in an argument. Each line break becomes
-/// U+2028 (LINE SEPARATOR), which the engine passes through and the model reads as
-/// a line break, and a tab four spaces; any other control character is refused
-/// rather than dropped, and so is a prompt over [`MAX_PROMPT_BYTES`]. Every
-/// start event checks its prompt with this before anything is created, so a
-/// refused prompt leaves no tab or worktree behind; the worker encodes it.
+/// The first prompt as the one argument the start hands the agent. The
+/// pane's node keeps it in a file that `hide agent exec` reads (the own
+/// engine's `prompt_file`), so no shell reads it and its line breaks reach
+/// the agent as line breaks (LF), as a typed prompt's do: written as U+2028
+/// instead, omp showed a brief as one line and models read it as one run-on
+/// line (with-hide/hide#3229). A tab becomes the four spaces every rung gives
+/// it; any other control character is refused rather than dropped, and so is
+/// a prompt over [`MAX_PROMPT_BYTES`]. Every start event checks its prompt
+/// with this before anything is created, so a refused prompt leaves no tab
+/// or worktree behind; the worker encodes it.
 pub(crate) fn prompt_argument(prompt: &str) -> Result<String, String> {
     let prompt = hide_agent_hooks::delivery::input_text(prompt);
     let mut argument = String::with_capacity(prompt.len());
@@ -234,9 +236,9 @@ pub(crate) fn prompt_argument(prompt: &str) -> Result<String, String> {
         match c {
             '\r' => {
                 chars.next_if_eq(&'\n');
-                argument.push('\u{2028}');
+                argument.push('\n');
             }
-            '\n' => argument.push('\u{2028}'),
+            '\n' => argument.push('\n'),
             c if c.is_control() => {
                 return Err(format!(
                     "The first prompt has a control character (U+{:04X}) that cannot be passed to the agent; remove it and start again.",
@@ -263,12 +265,12 @@ mod tests {
     use crate::node_access::{LinkAnswer, LinkError, NodeLink};
 
     #[test]
-    fn a_launched_prompt_uses_the_same_tab_width_as_typed_and_channel_input() {
-        let brief = "@missing.md\n\tIt needs no change.\n\nReply with exactly TOKEN";
+    fn a_launched_prompt_keeps_its_line_breaks_and_the_tab_width_of_typed_input() {
+        let brief = "@missing.md\r\n\tIt needs no change.\n\nReply with exactly TOKEN";
         let argument = prompt_argument(brief).unwrap();
         assert_eq!(
             argument,
-            "@missing.md\u{2028}    It needs no change.\u{2028}\u{2028}Reply with exactly TOKEN"
+            "@missing.md\n    It needs no change.\n\nReply with exactly TOKEN"
         );
         assert_eq!(
             hide_agent_hooks::delivery::prompt_digest(&argument),
@@ -297,7 +299,7 @@ mod tests {
         ));
         assert_eq!(
             words("codex", &[], "-x\ny"),
-            Ok(Some(vec!["--".into(), "-x\u{2028}y".into()]))
+            Ok(Some(vec!["--".into(), "-x\ny".into()]))
         );
         // A whole brief, 16 KiB, rides the start.
         let brief = "x".repeat(16 * 1024);

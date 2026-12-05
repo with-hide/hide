@@ -254,12 +254,13 @@ def brief_verdict(spawn, launched=False):
 
 def as_started(text):
     """`text` as an agent's record of a start's prompt argument may give it:
-    each line break, which the start line carries as U+2028 and an agent
-    records as given, as LF or as CRLF, read as LF, and each tab as the four
-    spaces the start line gives it (`worktree_control::prompt_argument`).
-    Nothing else changes, so a record that lost, added or moved a character
-    differs."""
-    return (text.replace("\r\n", "\n").replace("\u2028", "\n").replace("\t", "    ")).strip()
+    each line break as LF or as CRLF, read as LF, and each tab as the four
+    spaces the start gives it (`start_prompt::prompt_argument`). Nothing
+    else changes, so a record that lost, added or moved a character
+    differs, and so does one whose line breaks came as anything else: a
+    brief whose breaks reached omp as U+2028 showed as one line, which
+    models read as a corrupted message (with-hide/hide#3229)."""
+    return (text.replace("\r\n", "\n").replace("\t", "    ")).strip()
 
 
 def record_verdict(read, brief, token):

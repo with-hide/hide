@@ -1262,8 +1262,8 @@ pub(crate) mod tests {
     }
 
     /// A launched brief's record is the prompt argument as the agent kept
-    /// it, line breaks as U+2028 and a tab as four spaces (Codex, agy): the
-    /// same canonical rule reads it as the brief, so it is taken.
+    /// it, a tab as four spaces: the same canonical rule reads it as the
+    /// brief, so it is taken.
     #[test]
     fn a_launched_brief_with_a_tab_is_taken_by_the_record_of_its_argument() {
         const T: u64 = 100_000;
@@ -1273,7 +1273,7 @@ pub(crate) mod tests {
             &mut runtime,
             "child",
             "codex",
-            "Steps:\u{2028}    add the call\u{2028}Report by letter.",
+            "Steps:\n    add the call\nReport by letter.",
             T + 1_000,
         );
         let work = runtime.typed_input_work(T + 1_000);
