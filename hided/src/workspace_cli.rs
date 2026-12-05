@@ -716,25 +716,52 @@ pub fn request_memory(
     })
 }
 
-/// `hide thread list|read`: a read of Hide Bot's threads, answered by the
-/// core without a shell.
+/// `hide thread list|read|ask` and an outside connection's `hide bot
+/// list|read|send|reply`: answered by the core without a shell.
 pub fn request_thread(
     credential: &mut Credential,
     command: &hide_core::DeskThreadCommand,
 ) -> Result<Value, String> {
+    let (action, timeout) = thread_exchange(command);
     credential.run(|path, after| {
         let reference = read_reference(path)?;
         let request_id = fresh_request_id()?;
-        run_exchange(
+        run_exchange_within(
             path,
             &reference,
             json!({"type":"thread","request_id":request_id,"command":command}),
             &request_id,
-            false,
+            action,
+            timeout,
             after,
         )
     })
 }
+
+/// How long the exchange of a thread command waits for its answer: a
+/// `read --wait` the daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by
+/// the daemon and not by this side, and a post or reply long enough for its
+/// files to be copied (PRD external-connections D-31, B14). A post or reply
+/// is an action, so its answer stands once the daemon gave it.
+fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
+    match command {
+        hide_core::DeskThreadCommand::Read { wait: true, .. } => (
+            false,
+            Duration::from_millis(hide_core::DESK_WAIT_MS) + THREAD_WAIT_MARGIN,
+        ),
+        hide_core::DeskThreadCommand::Send { .. } | hide_core::DeskThreadCommand::Reply { .. } => {
+            (true, THREAD_SEND_TIMEOUT)
+        }
+        _ => (false, TIMEOUT),
+    }
+}
+
+/// What a wait's exchange waits past the daemon's own end of the wait, for
+/// its last read.
+const THREAD_WAIT_MARGIN: Duration = Duration::from_secs(30);
+/// A post's or reply's exchange: its files, at most 40 MiB, are copied
+/// before the core takes it.
+const THREAD_SEND_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `hide mission`: a Conductor's command over its mission, answered by
 /// the core without a shell. Running it again converges: a plan or node

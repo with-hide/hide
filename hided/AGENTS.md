@@ -14,7 +14,7 @@ Do not copy those contracts here.
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
 | A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
-| A program outside Hide's panes that the operator lets use `hide` | topic `bot`, variable `HIDE_BOT` | `access`, the topic's retired word, and `HIDE_ACCESS`, still read beside `HIDE_BOT` |
+| A program outside Hide's panes that the operator lets use `hide`, as a bot connection or a full one, and its talk with Hide Bot's bots | topic `bot` (`hide bot list\|send\|reply\|read` and the connection's own `join\|request\|status\|leave`), variable `HIDE_BOT` | `access`, the topic's retired word, and `HIDE_ACCESS`, still read beside `HIDE_BOT`; `connection` as a topic, which `hide` refuses as an unknown command (PRD external-connections D-20) |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
 | The text an agent starts with | `--brief <text>` | `--task`, retired on `automation add` and `edit` |
 | A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |
@@ -23,8 +23,8 @@ Do not copy those contracts here.
 | An answer a command offers the operator to pick (`mission decide`, `thread ask`) | `--option <answer>`, given once per answer | `--choice` |
 | A plan document given on the command line | `--inline <plan>` | `--json <plan>`, retired on `mission plan` and `task set` |
 | A session's own plan and its steps | topic `task`, `node`, option `--plan-node` | a second topic for it; the glossary's `task` is the sidebar's unit of work, and this topic keeps the word it has |
-| A post to Hide Bot and the conversation under it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12` | `thread` for an agent's session or its record, which is `session` |
-| A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `automation add` and `edit`, cleared by `--no-bot`, its id or name as Hide Bot's rooms list them | topic `bot` and `HIDE_BOT`, a program outside Hide's panes with its own list of names; a second option word for the same Hide Bot bot |
+| A post to Hide Bot and the conversation under it, as an agent in a Hide pane reads it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12`; an outside connection reads the same with `hide bot list <bot>` and `hide bot read`, the one core command under each side's topic, with the same answer (PRD external-connections D-20, B32) | `thread` for an agent's session or its record, which is `session` |
+| A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `automation add`, `edit` and `bot request`, cleared by `--no-bot`, and the subject `<bot>` of `bot list` and `bot send`, its id or name as `hide bot list` lists them | a second option word for the same Hide Bot bot |
 
 ## Shape
 
@@ -80,7 +80,10 @@ Do not copy those contracts here.
   A retired option never stays a current option of its command, unless the retired spelling is the one with a value and the current one the switch of the same name (`--json <plan>` beside a bare `--json` on `mission plan` and `task set`): the contract keeps it as the retired option with the value type it had.
   `hided`'s parser, `hide-session`'s thread reader and `hide-desk`'s step reader all read a command line through `hide_shell::retired::current`, and none keeps its own copy.
 - The contract only grows: the retired command stays an entry marked with the command it is now (`retired_for`), a retired option stays in its command's options, and a retired topic's envelope key stays, because a calling tool looks them up by the word it types and refuses a build where they are gone (`docs/delivery.md`).
-  Format 2 has the one exception: main's `retired_words` row of `workspace info --hook`, a command kept under its own spelling, went with the command, which nothing called; no release's contract had the row.
+  It has two exceptions. In format 2, main's `retired_words` row of `workspace info --hook`, a command kept under its own spelling, went with the command, which nothing called; no release's contract had the row.
+  `hide bot list` is the other, recorded once (PRD external-connections D-20, B33): it listed the connections and now lists Hide Bot's bots, so its entry lost the `access_list` answer and gained the `bot` argument and `--limit`.
+  The operator chose to give the word its new meaning rather than a new word, because `bot` now names Hide Bot's bots; the new answer (`desk_bots`, `{bots}`) has none of the old one's fields, so a script that read the connections fails at once instead of misreading, and the connections moved to `hide bot status --all` with the answer they had.
+  The change ships in one release with that PRD's other breaking changes (D-24); no other entry may change this way.
   `cli_contract.rs` writes those entries from the table, each right after the command it is now, and the table's rows as `retired_words`, so a rename changes no entry by hand.
   An argument's name or a value's type does not change outside a release that changes the contract's format.
 - A retired (command, word) is never used again for something else.

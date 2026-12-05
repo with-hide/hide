@@ -806,6 +806,29 @@ const VIEW_ID: &[Arg] = &[Arg {
     value_with: None,
 }];
 
+/// A Hide Bot thread by its number, bare or as `#12`.
+const THREAD_ARG: Arg = Arg {
+    name: "thread",
+    value: Thread,
+    required: true,
+    value_with: None,
+};
+
+/// What refuses a connection's post or reply on its own rule (PRD
+/// external-connections B6, B7, B13, B14, B17).
+const TALK_REFUSALS: &[&str] = &[
+    "access_from_pane",
+    "access_bot_off",
+    "access_bot_deleted",
+    "access_bot_talk_only",
+    "access_approval_operator_only",
+    "access_in_flight",
+    "desk_bot_unknown",
+    "file_unreadable",
+    "too_large",
+    "too_many_files",
+];
+
 const CARD_ARG: Arg = Arg {
     name: "card",
     value: Card,
@@ -1360,6 +1383,89 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["ps"],
         refusals: &["here_unavailable", "ps_answer_unreadable"],
     },
+    // A connection's talk with Hide Bot's bots (PRD external-connections
+    // D-20, B6-B10): the bots, a bot's threads, a thread, a new post and a
+    // reply. `list` and `read` answer what `thread list` and `thread read`
+    // answer (B32); `list` without a bot lists the bots, where it listed the
+    // connections before (B33, the one contract change `hided/AGENTS.md`,
+    // Renaming, records).
+    Spec {
+        words: &["bot", "list"],
+        arguments: &[Arg {
+            name: "bot",
+            value: Text,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[optional("--limit", Unsigned32), switch("--json")],
+        rest: None,
+        answers: &["desk_bots"],
+        refusals: &["access_bot_off", "desk_bot_unknown", "access_bot_talk_only"],
+    },
+    Spec {
+        words: &["bot", "send"],
+        arguments: &[Arg {
+            name: "bot",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--body", Body),
+            repeated("--file", Text, crate::attachments::MAX_FILES),
+            required("--intent", Key),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &["desk_sent"],
+        refusals: TALK_REFUSALS,
+    },
+    Spec {
+        words: &["bot", "reply"],
+        arguments: &[THREAD_ARG],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--body", Body),
+            repeated("--file", Text, crate::attachments::MAX_FILES),
+            required("--intent", Key),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &["desk_sent"],
+        refusals: TALK_REFUSALS,
+    },
+    Spec {
+        words: &["bot", "read"],
+        arguments: &[THREAD_ARG],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            Opt {
+                conflicts: &["--before"],
+                ..optional("--after", Unsigned)
+            },
+            Opt {
+                conflicts: &["--after"],
+                ..optional("--before", Unsigned)
+            },
+            switch("--wait"),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "access_bot_off",
+            "access_bot_deleted",
+            "access_bot_talk_only",
+            "access_in_flight",
+            "thread_not_found",
+        ],
+    },
     // A connection's own commands (PRD hide-external-control D-25), run
     // outside Hide's panes on the core's machine. Making a connection,
     // approving, refusing and disconnecting are the operator's, in Settings
@@ -1415,14 +1521,16 @@ pub const COMMANDS: &[Spec] = &[
             "access_bot_off",
         ],
     },
+    // `--all` lists every connection and request, which `bot list` listed
+    // before it listed bots (B33); a bot connection is refused it.
     Spec {
         words: &["bot", "status"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
-        options: &[switch("--json")],
+        options: &[switch("--all"), switch("--json")],
         rest: None,
-        answers: &["access_standing"],
+        answers: &["access_standing", "access_list"],
         refusals: &[
             "access_from_pane",
             "access_ambiguous",
@@ -1430,6 +1538,8 @@ pub const COMMANDS: &[Spec] = &[
             "access_request_expired",
             "access_revoked",
             "access_key_unreadable",
+            "access_not_connected",
+            "access_bot_talk_only",
         ],
     },
     Spec {
@@ -1444,21 +1554,6 @@ pub const COMMANDS: &[Spec] = &[
             "access_from_pane",
             "access_ambiguous",
             "access_not_connected",
-            "access_key_unreadable",
-        ],
-    },
-    Spec {
-        words: &["bot", "list"],
-        arguments: &[],
-        repeats: None,
-        needs_one_of: &[],
-        options: &[switch("--json")],
-        rest: None,
-        answers: &["access_list"],
-        refusals: &[
-            "access_not_connected",
-            "access_ambiguous",
-            "access_revoked",
             "access_key_unreadable",
         ],
     },
@@ -3561,8 +3656,8 @@ pub const VERBS: &[(&str, &str)] = &[
         "move the pointer over an element or a point of a page",
     ),
     ("issue", "read what links to an issue"),
-    ("join", "connect a bot with a code"),
-    ("leave", "disconnect a bot"),
+    ("join", "connect a program outside Hide's panes with a code"),
+    ("leave", "disconnect a program outside Hide's panes"),
     ("list", "list the topic's things"),
     (
         "look-ssh",
@@ -3603,7 +3698,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("remove", "remove a thing from the topic's list"),
     ("rename", "change a thing's name"),
     ("reopen", "open a closed mission again"),
-    ("reply", "answer a letter"),
+    ("reply", "answer a letter, or write on in a Hide Bot thread"),
     ("request", "ask to be let in"),
     ("resume", "start again what pause stopped"),
     ("retry", "try a failed connection again now"),
@@ -3612,7 +3707,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("scroll", "scroll a page, or bring an element into view"),
     ("search", "find things by words"),
     ("select", "bring a View to the front of its area"),
-    ("send", "send a letter or keys"),
+    ("send", "send a letter or keys, or post to a Hide Bot bot"),
     ("session", "read what links to a session"),
     ("set", "set a session's plan"),
     ("settings", "show a mission's settings"),
@@ -3629,7 +3724,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("split", "split a View area at an edge"),
     ("stale", "say what the operator says now contradicts a card"),
     ("start", "start a thing"),
-    ("status", "show where a bot stands"),
+    (
+        "status",
+        "show where a connection stands, or every connection",
+    ),
     ("stop", "stop a watch"),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
@@ -4269,6 +4367,10 @@ fn core_answers() -> Value {
     // Where a tool stands: not_connected, pending (with next_action) or
     // connected (with level); its leave; and the tools and requests.
     map.insert("access_standing".into(), shape(&["state"]));
+    // The bots a connection talks with (B9), and where its post or reply
+    // went (B6, B7, B10).
+    map.insert("desk_bots".into(), shape(&["bots"]));
+    map.insert("desk_sent".into(), shape(&["thread"]));
     map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(
         "access_list".into(),
@@ -4654,6 +4756,7 @@ mod tests {
             "body" => "multi\nline body".to_owned(),
             "paste_text" => "line one\nline two\tend".to_owned(),
             "unsigned" | "unsigned32" => "1".to_owned(),
+            "thread" => "#12".to_owned(),
             "ref" => "@1".to_owned(),
             "number" => "-1.5".to_owned(),
             "word" => "--a-word".to_owned(),
