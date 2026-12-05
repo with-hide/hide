@@ -61,11 +61,11 @@ type BotFaceProps = {
  */
 export function BotFace({ name, bot, size, mode, agent = null, className }: BotFaceProps) {
   if (agent && size === "message") {
-    // The logo sits on the face's corner as it is, with no ring or ground around it (operator 2026-12-05).
+    // The logo sits on the face's corner, cut out of it in the colour of the surface under it (`badge-cutout`).
     return (
       <span aria-hidden="true" className={cn("relative flex shrink-0", className)} data-bot-face-agent={agent}>
         {bot ? <BotFace bot={bot} size={size} /> : <BotFace name={name} size={size} />}
-        <span className="pointer-events-none absolute -right-xxs -bottom-xxs flex rounded-xs">
+        <span className="pointer-events-none absolute -right-xxs -bottom-xxs flex rounded-xs badge-ground badge-cutout">
           <AgentLogo kind={agent} className="size-(--size-bot-face-badge-message)!" />
         </span>
       </span>
@@ -86,7 +86,7 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   return (
     <span aria-hidden="true" className={cn("relative flex shrink-0", className)}>
       {drawn}
-      <span data-bot-full="true" className="absolute -right-xxs -bottom-xxs flex size-(--size-rail-badge) items-center justify-center rounded-xs bg-primary text-primary-foreground">
+      <span data-bot-full="true" className="absolute -right-xxs -bottom-xxs flex size-(--size-rail-badge) items-center justify-center rounded-xs bg-primary text-primary-foreground badge-cutout">
         <UserIcon className="size-(--size-hide-badge-mark)" strokeWidth={3} />
       </span>
     </span>
@@ -149,11 +149,11 @@ export function AutomationFace({ className }: { className?: string }) {
 /**
  * A bot's dot on its face's upper-right corner (PRD Hide Bot 2 B2; operator 2026-12-03): orange while a line of its
  * threads stands in 내 차례, green while a reply is unread (something finished to see; blue is work in progress, operator
- * 2026-12-04), with no ring around it (operator 2026-12-05).
- * The sidebar's tile, a room's unread post and the phone's both wear the same one. Given a `mark` instead, the core's status mark of a
- * thread the face stands for (a reply bar's, operator 2026-12-04) in the same place and size, in that mark's own
- * colour and breath (`markLook`), dimmed when `read`; a thread at rest wears the faint ring a resting row does
- * (final.html 3).
+ * 2026-12-04), cut out of the face in the colour of the surface it stands on (`badge-cutout`, operator 2026-12-05).
+ * The sidebar's tile, a room's unread post and the phone's both wear the same one. Given a `mark` instead, a status
+ * mark in the same place and size, in that mark's own colour and breath (`markLook`), dimmed when `read`, on the
+ * surface's own ground; a quiet mark is its faint ring. A reply bar draws its thread's mark before `답글 n` instead
+ * (`StatusMark`, operator 2026-12-05).
  */
 type BotDotProps = ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>;
 
@@ -162,7 +162,7 @@ export function BotDot({ dot, mark, read = false, className, ...data }: BotDotPr
   if (mark !== undefined && look === null) return null;
   return (
     <span aria-hidden="true" data-bot-dot={dot ?? "mark"} data-mark={mark} data-mark-read={read ? "true" : undefined} {...data}
-      className={cn("size-(--size-hide-badge) shrink-0 rounded-full", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "bg-background", read && "opacity-(--opacity-read-turn)", className)}>
+      className={cn("size-(--size-hide-badge) shrink-0 rounded-full badge-cutout", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "badge-ground", read && "opacity-(--opacity-read-turn)", className)}>
       {look ? (
         <svg viewBox="0 0 12 12" className="block size-full">
           <MarkCircle filled={look.filled} working={look.working} fullSize className={look.className} />
@@ -172,7 +172,10 @@ export function BotDot({ dot, mark, read = false, className, ...data }: BotDotPr
   );
 }
 
-/** A bot's face and status corner, with the replying agent's logo in the lower corner of a reply line. */
+/**
+ * A bot's face and status corner, with the replying agent's logo in the lower corner of a reply line; at the reply
+ * size each badge's cutout is the thinner one (`--size-reply-bar-badge-ring`).
+ */
 export function BotFaceWithDot({ face, badge, agent, size = "tile", className }: {
   face: ReactNode;
   badge: BotDotProps | null;
@@ -183,13 +186,13 @@ export function BotFaceWithDot({ face, badge, agent, size = "tile", className }:
   const reply = size === "reply";
   const replyAgent = reply ? agent : null;
   return (
-    <span className={cn("relative flex shrink-0", replyAgent && "mr-xs", className)} data-bot-face-with-dot={size}>
+    <span className={cn("relative flex shrink-0", replyAgent && "mr-xs", reply && "[--badge-cutout-size:var(--size-reply-bar-badge-ring)]", className)} data-bot-face-with-dot={size}>
       {face}
       {badge ? (
-        <BotDot {...badge} className={cn("absolute -top-xxs -right-xxs", reply && "size-(--size-status-mark)", badge.className)} />
+        <BotDot {...badge} className={cn("absolute", reply ? "-top-(--size-reply-bar-badge-ring) -right-(--size-reply-bar-badge-ring) size-(--size-status-mark)" : "-top-xxs -right-xxs", badge.className)} />
       ) : null}
       {replyAgent ? (
-        <span className="pointer-events-none absolute -right-xs -bottom-xs flex rounded-(--radius-reply-bar-agent)" data-bot-reply-agent={replyAgent}>
+        <span className="pointer-events-none absolute -right-xs -bottom-xs flex rounded-(--radius-reply-bar-agent) badge-ground badge-cutout" data-bot-reply-agent={replyAgent}>
           <AgentLogo kind={replyAgent} className="size-(--size-agent-mark)! rounded-(--radius-reply-bar-agent)!" />
           <span className="sr-only">{agentProductName(replyAgent)}</span>
         </span>

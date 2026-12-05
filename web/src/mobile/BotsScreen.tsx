@@ -226,8 +226,8 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
         {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
         {line || hasReplies ? (
           <p className="mt-xs flex min-w-0 items-center gap-sm text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
-            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
-              badge={{ mark: row.mark, read: row.mark_read, "data-phone-thread-state": row.state }} />
+            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
+            <StatusMark mark={row.mark} read={row.mark_read} data-phone-thread-state={row.state} />
             {hasReplies ? <span className="shrink-0 font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
             {replyAt != null ? <><span aria-hidden="true">·</span><ThreadClock at={replyAt} /></> : null}
             {line ? <span className="min-w-0 truncate">{line}</span> : null}

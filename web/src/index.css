@@ -410,6 +410,24 @@ html[data-view-drag="row-resize"] * {
   & :is([data-variant="secondary"], [data-variant="outline"]):not(.border-dashed) { border-color: transparent; }
 }
 
+/* A badge on a bot face's corner (its dot, the answering agent's logo, the
+   person of a bot that works as the operator) is cut out of the face in the
+   colour of the surface it stands on, so the face only looks notched and no
+   line of another colour shows (operator 2026-12-05). The place sets
+   `--badge-cutout` to its own surface, the app's ground where none does, and
+   `--badge-cutout-tint` to a see-through hover or selection, laid over it as
+   that place's own fill is; `--badge-cutout-size` is the cutout's width.
+   `badge-ground` fills a badge's own ground the same way. */
+@utility badge-cutout {
+  box-shadow:
+    0 0 0 var(--badge-cutout-size, var(--spacing-xxs)) var(--badge-cutout-tint, transparent),
+    0 0 0 var(--badge-cutout-size, var(--spacing-xxs)) var(--badge-cutout, var(--background));
+}
+@utility badge-ground {
+  background-color: var(--badge-cutout, var(--background));
+  background-image: linear-gradient(var(--badge-cutout-tint, transparent), var(--badge-cutout-tint, transparent));
+}
+
 /* A filled control's hover: --secondary and --accent both see through, so the
    hover fill is laid over the control's own fill rather than swapped in for it,
    which would make the hovered control fainter than the resting one

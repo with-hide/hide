@@ -68,13 +68,9 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                 <Hint label={reason ? [bot.name, reason].join(", ") : selected === bot.id && leave ? `${bot.name} · ${leave.label}` : label} shortcut={selected === bot.id && leave ? leave.chord : null}>
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
-                    className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-                    {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
-                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={
-                      dot === "working" ? { mark: "going", className: "bg-sidebar ring-sidebar" }
-                        : dot ? { dot, className: "ring-sidebar" }
-                          : null
-                    } />
+                    className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal [--badge-cutout:var(--sidebar)]", selected === bot.id ? "bg-selected text-foreground hover:bg-selected [--badge-cutout-tint:var(--color-selected)]" : "text-subtle-foreground hover:[--badge-cutout-tint:var(--accent)]")}>
+                    {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, cut out of it in the tile's own colour (operator 2026-12-05). */}
+                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={dot === "working" ? { mark: "going" } : dot ? { dot } : null} />
                     <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
                   </Button>
                 </Hint>

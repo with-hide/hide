@@ -13,6 +13,7 @@ import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lu
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
+import { StatusMark } from "../status-mark";
 import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -132,10 +133,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 }
 
 /**
- * A post's reply bar (Doop ReplyBar): the bot's face with the core's status
- * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; its bot at work grey and
- * breathing, the operator's turn orange, a wait or a session at work still and faint, the faint ring at rest;
- * operator 2026-12-04, final.html 3), `답글 n` in bold, a seat's
+ * A post's reply bar (Doop ReplyBar): the bot's face, then the core's status mark as a sidebar row draws it
+ * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
+ * session at work still, the faint ring at rest; operator 2026-12-05, final.html 3), `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
  * at the face's lower-right corner, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
@@ -162,8 +162,9 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
     <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
-          badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }} />
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null}
+          className={selected ? "[--badge-cutout-tint:var(--color-selected)] group-hover/bar:[--badge-cutout-tint:var(--accent)]" : "group-hover/thread:[--badge-cutout-tint:var(--accent)]"} />
+        <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
