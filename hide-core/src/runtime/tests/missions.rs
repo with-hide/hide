@@ -22691,7 +22691,7 @@ fn an_own_mode_bot_lists_and_shows_the_missions_its_agents_conduct_only() {
 }
 
 /// The project's repository read as `stored`'s, as its host answered it.
-fn read_as(stored: &str) -> GithubSnapshot {
+pub(super) fn read_as(stored: &str) -> GithubSnapshot {
     let mut project = GithubProjectSnapshot {
         pull_requests_read: true,
         root_path: PROJECT.into(),

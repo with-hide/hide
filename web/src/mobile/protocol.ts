@@ -15,7 +15,7 @@ import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
-import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -167,6 +167,8 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
  * worker's kind and row, and the escalation the core raised for its worker. Nothing else of the core's node reaches the phone.
  */
 export type PhoneMissionNode = MissionNodeBrief & {
+  /** The issues the step works on, as the map names them (`MissionIssue`); absent with none and from a Mac before them. */
+  issues?: MissionIssue[];
   delivery: MissionDelivery | null;
   base_pr: number | null;
   /** `base_pr` as its host's unit names it (`!12` on gitlab.com); absent with none and from a Mac before it, which reads as `#n`. */

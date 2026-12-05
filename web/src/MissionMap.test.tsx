@@ -323,7 +323,8 @@ it("keeps an answer Herdr may have typed as unconfirmed and types it again only 
 it("ends an open mission from its head's menu: asks a present Conductor once, cancels one no Conductor holds, after a confirm either way (UI_BEHAVIOR, A mission's map)", async () => {
   const openMenu = async (map: Awaited<ReturnType<typeof mount>>) => {
     await act(async () => map.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    return document.querySelector<HTMLElement>('[role="menuitem"]')!;
+    // Rename comes first; ending stands last, apart from it.
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].at(-1)!;
   };
   const held = await mount({ items: [mission()] });
   try {
@@ -353,11 +354,41 @@ it("ends an open mission from its head's menu: asks a present Conductor once, ca
     await act(async () => document.querySelector<HTMLElement>("[data-mission-end-keep]")!.click());
     expect(gone.events.some((event) => event.kind === "mission_end")).toBe(false);
   } finally { await gone.unmount(); }
-  // A closed mission has nothing to end.
+  // A closed mission has nothing to end: its menu only renames it.
   const closed = await mount({ items: [mission({ status: "cancelled", closed_at_unix_ms: 2 })] });
   try {
-    expect(closed.q("[data-mission-more]")).toBeNull();
+    await act(async () => closed.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Rename…"]);
   } finally { await closed.unmount(); }
+});
+
+it("renames the mission from its head's menu and a node from its card's right-click, each in its title's place, and shows a node's issues under its title (issues 3465 and 3466)", async () => {
+  const issues = [{ label: "#87", url: "https://github.com/acme/app/issues/87" }, { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }];
+  const map = await mount({ items: [mission({ title: "Lens filter", planned_title: "Fix the bug", nodes: [node("fix", { issues }), node("docs")] })] });
+  try {
+    // The card names its issues under its title, another repository's after its last name, and reads them out.
+    expect([...card(map, "fix").querySelectorAll("[data-node-issue]")].map((one) => one.textContent)).toEqual(["#87", "ui#12"]);
+    expect(card(map, "fix").getAttribute("aria-label")).toContain("Issues #87 with-hide/ui#12");
+    expect(card(map, "docs").querySelector("[data-node-issues]")).toBeNull();
+    // The head's ⋯ turns the mission's title, which the screen around the map draws, into its field.
+    await act(async () => map.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitem"]')!.click());
+    expect(useUiStore.getState().missionRenaming).toEqual({ mission: "mission-1", node: null });
+    await act(async () => useUiStore.getState().setMissionRenaming(null));
+    // A card's right-click opens the node's menu where the pointer is; its rename opens the node's panel with the field in its title.
+    await act(async () => card(map, "fix").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 })));
+    const item = document.querySelector<HTMLElement>('[data-node-context-menu="fix"] [role="menuitem"]')!;
+    expect(item.textContent).toBe("Rename…");
+    await act(async () => item.click());
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    const field = map.q('[data-mission-renaming="mission-1:fix"]') as HTMLInputElement;
+    expect(field.value).toBe("Node fix");
+    await type(field, "");
+    await press(field, "Enter");
+    expect(map.events.filter((event) => event.kind === "mission_rename").at(-1)?.payload).toMatchObject({ mission: "mission-1", node: "fix", title: null });
+    // The panel opens each issue's page.
+    expect([...map.container.querySelectorAll("[data-panel-issue]")].map((one) => one.textContent)).toEqual(["#87", "with-hide/ui#12"]);
+  } finally { await map.unmount(); }
 });
 
 it("turns the choices off with a reason when no Conductor or no device can read the answer, and says why an answer did not arrive (B28, B39)", async () => {

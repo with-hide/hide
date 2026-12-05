@@ -15,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { Hint } from "./components/ui/tooltip";
 import { DeviceChip } from "./components/device-chip";
 import { deviceConnected, directDevice, frontDeviceId, missionHome } from "./devices";
+import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
 import { useInterfaceTranslation } from "./i18n/client";
 import { formatDateTime } from "./i18n/format";
 import { requireInterfaceLanguage } from "./i18n/locale";
@@ -555,12 +556,18 @@ function ListRow({ entry, selected, connected, actions }: { entry: MissionEntry;
  */
 function Detail({ mission, project, actions }: { mission: Mission; project: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
+  // The map's ⋯ › 이름 바꾸기… turns the title here into its field (issue 3465).
+  const rename = useMissionRenaming(mission.id, null);
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={mission.title} data-mission-screen-detail={mission.id}>
       <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md text-caption" data-mission-screen-detail-head="true">
         <KindMark kind="mission" />
         <KindHelpButton from="mission" />
-        <span className="min-w-0 truncate text-body font-semibold" title={mission.title}>{mission.title}</span>
+        {rename.renaming ? (
+          <MissionTitleField mission={mission} onDone={rename.end} actions={actions} className="text-body font-semibold" boxClassName="w-(--size-mission-side) flex-none" />
+        ) : (
+          <span className="min-w-0 truncate text-body font-semibold" title={mission.title}>{mission.title}</span>
+        )}
         {project ? <span className="min-w-0 shrink truncate text-subtle-foreground" title={project}>{project}</span> : null}
         <span className="ml-auto flex shrink-0 items-center gap-xxs">
           <Hint label={t("missionScreen.settings")}>

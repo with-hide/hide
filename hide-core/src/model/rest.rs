@@ -164,6 +164,7 @@ section!(whole StatusSections, StatusSnapshot, s, {
     server_discovery: ServerDiscoverySnapshot => s.server_discovery,
     tab_rename: Option<TabRenameSnapshot> => s.tab_rename,
     session_rename: Option<SessionRenameSnapshot> => s.session_rename,
+    mission_rename: Option<MissionRenameSnapshot> => s.mission_rename,
     engine: ProviderStatusSnapshot => s.engine,
     herdr_import: Option<HerdrImportSnapshot> => s.herdr_import,
     herdr_import_devices: Vec<HerdrImportSnapshot> => s.herdr_import_devices,

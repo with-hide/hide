@@ -121,6 +121,20 @@ impl CodeHost for Plain {
         format!("!{number}")
     }
 
+    fn issue_url(&self, repository: &RepositoryRef, number: u32) -> String {
+        format!("{}/-/issues/{number}", self.repository_url(repository))
+    }
+
+    fn issue_at(&self, url: &str) -> Option<(RepositoryRef, u32)> {
+        let rest = url.strip_prefix("https://")?;
+        let (repository, number) = rest.split_once("/-/issues/")?;
+        Some((self.repository(repository)?, number.parse().ok()?))
+    }
+
+    fn issue_label(&self, number: u32) -> String {
+        format!("#{number}")
+    }
+
     fn change_request_name(&self, number: u32) -> String {
         format!("change !{number}")
     }
@@ -341,6 +355,44 @@ fn holds_the_base_contract(host: Host, stored: &str, remotes: &[&str]) {
         change_request(host.unit(), repository.clone(), 13).key,
         reference.key
     );
+    // An issue's page is the unit's own too, apart from the change
+    // request's of the same number, and reads back as that issue alone.
+    let issue_page = host.issue_url(&repository, 12);
+    assert!(
+        issue_page.starts_with(&page) && issue_page.contains("12"),
+        "{issue_page}"
+    );
+    assert!(!pages.contains(&issue_page), "{issue_page}");
+    let read_issue = host
+        .issue_at(&issue_page)
+        .unwrap_or_else(|| panic!("{host:?} reads {issue_page}"));
+    assert!(
+        same(&read_issue.0, &repository) && read_issue.1 == 12,
+        "the unit reads the issue address it made"
+    );
+    assert_eq!(
+        host.issue_at(&pages[0]),
+        None,
+        "a change request's page is not an issue"
+    );
+    assert_eq!(
+        host.change_request_at(&issue_page),
+        None,
+        "an issue's page is not a change request"
+    );
+    let carried = issue(host.unit(), repository.clone(), 12);
+    assert_eq!(
+        (&carried.url, &carried.label, &carried.name),
+        (
+            &issue_page,
+            &host.issue_label(12),
+            &host.stored_name(&repository)
+        ),
+        "a carried issue holds the unit's own page, label and name"
+    );
+    assert_eq!(issue(host.unit(), read_issue.0, 12).key, carried.key);
+    assert_ne!(issue(host.unit(), repository.clone(), 13).key, carried.key);
+    assert!(host.issue_label(12).contains("12"));
     let sha = "0123456789abcdef0123456789abcdef01234567";
     let commit = host.commit_url(&repository, sha);
     assert!(
@@ -419,6 +471,8 @@ fn github_writes_its_own_addresses_and_number_labels() {
             github.change_request_url(&repository, 7, ChangeRequestPage::Files),
             github.commit_url(&repository, "abc"),
             github.number_label(7),
+            github.issue_url(&repository, 7),
+            github.issue_label(7),
         ),
         (
             "https://github.com/acme/app/pull/7".to_owned(),
@@ -426,7 +480,16 @@ fn github_writes_its_own_addresses_and_number_labels() {
             "https://github.com/acme/app/pull/7/files".to_owned(),
             "https://github.com/acme/app/commit/abc".to_owned(),
             "#7".to_owned(),
+            "https://github.com/acme/app/issues/7".to_owned(),
+            "#7".to_owned(),
         )
+    );
+    // An issue's address names its issue whatever follows the number.
+    assert_eq!(
+        github
+            .issue_at("https://github.com/acme/app/issues/7#issuecomment-1")
+            .map(|(repository, number)| (github.stored_name(&repository), number)),
+        Some(("acme/app".to_owned(), 7))
     );
     let enterprise = github.repository("GHE.example.com:8443/acme/app").unwrap();
     assert_eq!(

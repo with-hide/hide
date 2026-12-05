@@ -301,6 +301,11 @@ pub struct PhoneNode {
     /// absent for a branch, until GitHub answered and from a core before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_state: Option<String>,
+    /// The issues the step works on, as the map names them
+    /// (`mission_issues::NodeIssue`), the line's head on the phone; empty
+    /// for none and from a core before them (with-hide/hide#3466).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues: Vec<crate::mission_issues::NodeIssue>,
     pub stage: Option<u8>,
     pub attention: Option<PhoneAttention>,
     /// Where the work is on its way to main.
@@ -700,6 +705,8 @@ struct NodeIn {
     machine: Option<String>,
     #[serde(default)]
     launched: Option<LaunchIn>,
+    #[serde(default)]
+    issues: Vec<crate::mission_issues::NodeIssue>,
     #[serde(default)]
     finished_at_unix_ms: Option<u64>,
     #[serde(default)]
@@ -1236,6 +1243,7 @@ fn phone_mission(
             PhoneNode {
                 key: source.key,
                 title: cut(&source.title),
+                issues: source.issues,
                 kind: phone_kind(source.kind, source.preset.as_deref()),
                 preset: source.preset,
                 icon: source.icon,
