@@ -39,8 +39,8 @@ class Place {
   }
   closest(selectors: string): Place | null {
     const wanted = selectors.split(",").map((one) => one.trim());
-    for (let at: Place | null = this; at; at = at.parent) if (at.matches.some((one) => wanted.includes(one))) return at;
-    return null;
+    if (this.matches.some((one) => wanted.includes(one))) return this;
+    return this.parent?.closest(selectors) ?? null;
   }
 }
 
