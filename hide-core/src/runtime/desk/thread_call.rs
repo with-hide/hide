@@ -263,13 +263,24 @@ impl Runtime {
         // A reply goes on its thread's agent (thread 1 moved from a
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
-        let agent = match parts {
-            Some((line, _)) => line.agent.or(self.desk.stored.selection.agent),
-            None => self.desk_selection(&self.desk.bots.live(bot)?.id).agent,
-        }
-        .ok_or("no_agent")?;
+        let (agent, profile) = match parts {
+            Some((line, _)) => (
+                line.agent.or(self.desk.stored.selection.agent),
+                line.profile.clone(),
+            ),
+            None => {
+                let selection = self.desk_selection(&self.desk.bots.live(bot)?.id);
+                (selection.agent, selection.profile.clone())
+            }
+        };
+        let agent = agent.ok_or("no_agent")?;
         if self.desk_agent_state(agent) != crate::model::DeskAgentState::Ready {
             return Err("agent_not_ready");
+        }
+        // The one judgment of a profile a bot cannot take, as the send
+        // itself asks it (mission-132).
+        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
+            return Err(refusal.code());
         }
         let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut;

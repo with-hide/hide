@@ -400,7 +400,7 @@ mod tests {
                     id: "high".into(),
                     label: "High".into(),
                 }],
-                profiles: Vec::new(),
+                profiles: Some(Vec::new()),
             }],
             settings: DeskSettings {
                 enabled,

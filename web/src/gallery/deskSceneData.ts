@@ -46,6 +46,11 @@ export const AGENTS_PROFILED: DeskAgent[] = AGENTS.map((agent) =>
       : agent,
 );
 
+/** A profile picked with a model whose name is long, as Claude Code's session offers it: the bar gives way in a narrow column. */
+export const AGENTS_LONG_MODEL: DeskAgent[] = AGENTS_PROFILED.map((agent) =>
+  agent.id === "claude" ? { ...agent, models: [{ id: "default", label: "Default (recommended)" }, ...agent.models] } : agent,
+);
+
 /** Right after Desk is turned on: every adapter not in place downloads at once (D-80). */
 export const AGENTS_PREPARING: DeskAgent[] = AGENTS.map((agent) => (agent.id === "codex" || agent.id === "pi" ? { ...agent, state: "preparing" } : agent));
 

@@ -18,7 +18,7 @@ use crate::env::Env;
 /// The guide `hide automation help` prints.
 pub const HELP: &str = include_str!("../assets/automation/help.md");
 
-pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation remove <id|name>\nhide automation preview --schedule <when>";
+pub const USAGE: &str = "hide automation help\nhide automation add --name <name> --brief <text> --schedule <when> --kind <kind> [--profile <name>] [--model <model>] [--effort <effort>] [--repo <path> [--worktree]] [--run-now]\nhide automation add --name <name> --brief <text> --schedule <when> --bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] [--run-now]\nhide automation list\nhide automation show <id|name>\nhide automation run <id|name>\nhide automation pause <id|name>\nhide automation resume <id|name>\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path> | --no-repo] [--worktree | --no-worktree]\nhide automation edit <id|name> [--name <name>] [--brief <text>] [--schedule <when>] (--bot <id|name> [--kind <kind> [--profile <name>] [--model <model>] [--effort <effort>]] [--repo <path>] | --no-bot --kind <kind> ...)\nhide automation remove <id|name>\nhide automation preview --schedule <when>";
 
 /// The forms `--schedule` takes, as a refusal and the guide name them.
 const SCHEDULE_FORMS: &str = "Give --schedule as one of: \"daily 09:00\", \"weekdays 09:00\", \"weekly mon,thu 09:00\", \"every 15m\" (every 5, 10, 15 or 30 minutes from the hour), \"every 3h 09:00\" (every 1 to 12 hours from that time), \"cron <minute> <hour> <day> <month> <weekday>\", such as \"cron 0 9 * * 1-5\", or one time: \"once 2026-12-02 09:00\", \"once in 7d 09:00\" (7 days from today at 09:00), \"once in 3h\" or \"once in 30m\" (from now); times are HH:MM on a 24-hour clock in the zone of the machine that runs Hide";
@@ -245,10 +245,9 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             else {
                 return Err("hide automation add needs --name, --brief and --schedule".to_owned());
             };
-            let profile = take("--profile");
             let agent = agent(
                 take("--kind"),
-                profile.clone(),
+                take("--profile"),
                 take("--model"),
                 take("--effort"),
             )?;
@@ -256,7 +255,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             let worktree = on.contains("--worktree");
             let runs = match take("--bot") {
                 Some(bot) => {
-                    bot_picks(&bot, profile.is_some(), worktree)?;
+                    bot_picks(&bot, worktree)?;
                     Runs::Bot(Bot {
                         bot,
                         agent,
@@ -287,10 +286,9 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
         }
         "edit" => {
             let id = id(&positional)?;
-            let profile = take("--profile");
             let mut agent = agent(
                 take("--kind"),
-                profile.clone(),
+                take("--profile"),
                 take("--model"),
                 take("--effort"),
             )?;
@@ -305,7 +303,6 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                     }
                     bot_picks(
                         &bot,
-                        profile.is_some(),
                         on.contains("--worktree") || on.contains("--no-worktree"),
                     )?;
                     Some(Some(Bot {
@@ -386,18 +383,13 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
 }
 
 /// What goes with `--bot` (PRD bot-automation B7): a bot named as `key`
-/// admits it, never a profile or a worktree, which only an agent
-/// automation's run has. The agent its posts take is read when the command
-/// runs (`bot_json`).
-fn bot_picks(bot: &str, profile: bool, worktree: bool) -> Result<(), String> {
+/// admits it, never a worktree, which only an agent automation's run has.
+/// The agent and profile its posts take are read when the command runs
+/// (`bot_json`), a profile by its name as Hide Bot's agent menu lists it
+/// (mission-132).
+fn bot_picks(bot: &str, worktree: bool) -> Result<(), String> {
     if !key(bot) {
         return Err("--bot needs a bot's id or name, as hide thread list prints them".to_owned());
-    }
-    if profile {
-        return Err(
-            "--profile goes with an agent automation; a bot's post takes the bot's sign-in"
-                .to_owned(),
-        );
     }
     if worktree {
         return Err("--worktree goes with an agent automation; --repo with --bot names the project its post goes to".to_owned());
@@ -666,7 +658,7 @@ fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
     if let Some(agent) = &bot.agent {
         // A bot's post goes to an agent Hide Bot talks with, by its name there.
         hide_desk::AdapterId::parse(&agent.kind).ok_or("automation_agent_unknown")?;
-        value["agent"] = json!({"agent": agent.kind, "model": agent.model, "effort": agent.effort});
+        value["agent"] = json!({"agent": agent.kind, "profile": agent.profile, "model": agent.model, "effort": agent.effort});
     }
     if let Some(path) = &bot.project {
         value["project"] =

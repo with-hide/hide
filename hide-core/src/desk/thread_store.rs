@@ -194,6 +194,10 @@ pub(crate) struct ThreadLine {
     /// one, as every thread before profiles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// That profile's name when it was picked, so a profile the machine no
+    /// longer lists is still named by it, never by its id (mission-132).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
     /// The thread's ACP session, told Hide Bot's guide, loaded again on its
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -458,6 +462,7 @@ impl ThreadLine {
             model: None,
             effort: None,
             profile: None,
+            profile_name: None,
             session: None,
             guide: None,
             text: text[..end].to_owned(),

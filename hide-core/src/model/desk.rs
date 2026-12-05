@@ -1053,8 +1053,11 @@ pub struct DeskAgentSnapshot {
     pub models: Vec<DeskChoiceSnapshot>,
     pub efforts: Vec<DeskChoiceSnapshot>,
     /// The agent's profiles on this machine besides its built-in one, in
-    /// the machine's order, each with why a bot cannot take it (mission-132).
-    pub profiles: Vec<DeskAgentProfileSnapshot>,
+    /// the machine's order, each with why a bot cannot take it (mission-132);
+    /// absent until the machine's first list is read, which is not a list of
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<DeskAgentProfileSnapshot>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1682,6 +1685,10 @@ pub enum DeskNotice {
     /// The session before could not be resumed, so a new one started.
     ResumeFailed,
     LoginNeeded,
+    /// A profile's account refused the sign-in (mission-132): the detail is
+    /// the profile's name; it signs in from Settings › Agents, since its
+    /// account is the profile's and no one command reaches it on every agent.
+    ProfileLoginNeeded,
     InstallFailed,
     /// The turn failed; the detail is the agent's own one-line reason, when
     /// it gave one.

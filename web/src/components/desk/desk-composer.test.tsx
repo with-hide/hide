@@ -193,3 +193,13 @@ it("keeps a thread on an agent with no profile as a fixed value", async () => {
   expect(document.body.querySelector("[data-desk-bar-fixed]")?.textContent).toContain("Pi");
   expect(document.body.querySelector("[data-desk-agent-line]")).toBeNull();
 });
+
+it("marks the chosen profile a bot cannot take beside the bar with its reason, and names no profile before the machine's list is read", async () => {
+  await mountBar({ open: undefined, selection: { agent: "claude", model: null, effort: null, profile: "p-out" } });
+  expect(document.body.querySelector("[data-desk-agent-bar-refused]")?.getAttribute("data-desk-agent-bar-refused")).toBe("signed_out");
+  await act(async () => document.body.replaceChildren());
+  const unread = AGENTS.map((agent) => ({ ...agent, profiles: undefined }));
+  await mountBar({ open: undefined, agents: unread, selection: { agent: "claude", model: null, effort: null, profile: "p-work" } });
+  expect(document.body.querySelector("[data-desk-agent-bar-refused]")).toBeNull();
+  expect(document.body.querySelector("[data-desk-bar='agent']")?.textContent).toContain("Claude Code · …");
+});

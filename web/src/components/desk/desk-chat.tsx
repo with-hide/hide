@@ -288,6 +288,7 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   preparing: "desk.notice.preparing",
   install_failed: "desk.notice.install_failed",
   login_needed: "desk.notice.login_needed",
+  profile_login_needed: "desk.notice.profile_login_needed",
   host_stopped: "desk.notice.host_stopped",
   resume_failed: "desk.notice.resume_failed",
   turn_failed: "desk.notice.turn_failed",
@@ -302,6 +303,7 @@ const NOTICE_ACTION: Partial<Record<DeskNoticeKind, DeskNoticeAction>> = {
   install_failed: "reinstall",
   host_stopped: "restart",
   login_needed: "restart",
+  profile_login_needed: "restart",
   turn_failed: "retry",
 };
 
@@ -343,7 +345,7 @@ export function DeskNotice({ item, reason = failureReason(item.detail, null), se
           </Hint>
         </span>
       ) : null}
-      {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction(action)}>{t(item.notice === "login_needed" && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
+      {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction(action)}>{t((item.notice === "login_needed" || item.notice === "profile_login_needed") && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
     </p>
   );
 }

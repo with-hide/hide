@@ -27,15 +27,17 @@ use super::super::Runtime;
 impl Runtime {
     /// The profiles of `agent` this machine lists besides its built-in one,
     /// in the machine's order, each with why a bot cannot take it now; none
-    /// on a machine whose node keeps no profiles.
-    pub(super) fn desk_agent_profiles(&self, agent: AdapterId) -> Vec<DeskAgentProfileSnapshot> {
-        let Some(profiles) = self.machine_profiles(self.node.as_str()) else {
-            return Vec::new();
-        };
+    /// on a machine whose node keeps no profiles, and no list at all before
+    /// the machine's first list is read, which is not a list of none.
+    pub(super) fn desk_agent_profiles(
+        &self,
+        agent: AdapterId,
+    ) -> Option<Vec<DeskAgentProfileSnapshot>> {
+        let profiles = self.machine_profiles(self.node.as_str())?;
         if profiles.state == crate::model::ProfilesState::Unsupported {
-            return Vec::new();
+            return Some(Vec::new());
         }
-        profiles
+        let listed = profiles
             .profiles
             .iter()
             .filter(|profile| profile.kind == agent.catalog().id)
@@ -44,19 +46,23 @@ impl Runtime {
                 name: profile.name.clone(),
                 refused: refusal(agent, profile),
             })
-            .collect()
+            .collect();
+        Some(listed)
     }
 
     /// Why a bot's session of `agent` cannot open in the profile `id` now;
     /// none when it can. The built-in default always can, and so does none.
+    /// Before the machine's first list nothing is judged: the seat's start
+    /// asks the machine itself (`launch::resolve`), which refuses a profile
+    /// it does not have by name, so a list not read yet never reads as gone.
     pub(super) fn desk_profile_refusal(
         &self,
         agent: AdapterId,
         id: Option<&str>,
     ) -> Option<DeskProfileRefusal> {
         let id = id.filter(|id| !ProfileId((*id).to_owned()).is_default())?;
-        let listed = self
-            .machine_profiles(self.node.as_str())
+        let profiles = self.machine_profiles(self.node.as_str())?;
+        let listed = Some(profiles)
             .filter(|profiles| profiles.state != crate::model::ProfilesState::Unsupported)
             .and_then(|profiles| {
                 profiles
@@ -70,20 +76,64 @@ impl Runtime {
         }
     }
 
+    /// The profile of `agent` that `given` names, by its id or by its name
+    /// on this machine, as a pick keeps it (its id; none for the built-in
+    /// one); a name this machine does not list stays as given, and a post
+    /// in it is refused as gone by the one judgment.
+    pub(in crate::runtime) fn desk_profile_named(
+        &self,
+        agent: AdapterId,
+        given: Option<String>,
+    ) -> Option<String> {
+        let given = kept(given)?;
+        let Some(profiles) = self.machine_profiles(self.node.as_str()) else {
+            return Some(given);
+        };
+        let ours = || {
+            profiles
+                .profiles
+                .iter()
+                .filter(|profile| profile.kind == agent.catalog().id)
+        };
+        if ours().any(|profile| profile.id == given) {
+            return Some(given);
+        }
+        Some(
+            ours()
+                .find(|profile| profile.name == given)
+                .map_or(given, |profile| profile.id.clone()),
+        )
+    }
+
+    /// The name this machine lists `agent`'s profile `id` under, else its id.
+    pub(super) fn desk_profile_name(&self, agent: AdapterId, id: &str) -> String {
+        crate::launch::listed(
+            agent.as_str(),
+            &ProfileId(id.to_owned()),
+            self.machine_profiles(self.node.as_str()),
+        )
+        .map_or_else(|| id.to_owned(), |(_, name)| name)
+    }
+
     /// The start a seat of `agent` makes for the profile `id`: the built-in
     /// default for none, else the profile by the name this machine lists it
-    /// under, which a refusal names; one it no longer lists is named by its
-    /// id, and its machine refuses it as gone (`launch::resolve`).
+    /// under, which a refusal names; one it no longer lists is named by the
+    /// name it was picked under (`known`), else its id, and its machine
+    /// refuses it as gone (`launch::resolve`).
     pub(super) fn desk_launch_request(
         &self,
         agent: AdapterId,
         id: Option<&str>,
+        known: Option<&str>,
     ) -> crate::launch::Request {
         let kind = agent.as_str();
         let profile = id.map(|id| {
             let id = ProfileId(id.to_owned());
             crate::launch::listed(kind, &id, self.machine_profiles(self.node.as_str()))
-                .unwrap_or_else(|| (id.clone(), id.0.clone()))
+                .unwrap_or_else(|| {
+                    let name = known.map_or_else(|| id.0.clone(), str::to_owned);
+                    (id.clone(), name)
+                })
         });
         crate::launch::Request::new(kind, profile)
     }
@@ -106,7 +156,15 @@ fn refusal(agent: AdapterId, profile: &ProfileSnapshot) -> Option<DeskProfileRef
     if profile.login == Some(ProfileLogin::SignedOut) {
         return Some(DeskProfileRefusal::SignedOut);
     }
-    if profile.program.is_some() && agent.program_slot().is_none() {
+    // The same places `hide_desk::adapter::launch` puts a program in: none
+    // for Codex, and one file for Claude Code's and Pi's adapters, which a
+    // program that starts with words (npm's Windows launcher) cannot be.
+    let fits = match agent.program_slot() {
+        None => false,
+        Some(hide_desk::adapter::ProgramSlot::Process) => true,
+        Some(hide_desk::adapter::ProgramSlot::Variable(_)) => !profile.program_words,
+    };
+    if profile.program.is_some() && !fits {
         return Some(DeskProfileRefusal::Program);
     }
     None
@@ -144,6 +202,7 @@ pub(in crate::runtime::desk) mod tests {
             login: Some(ProfileLogin::SignedIn),
             account_variables: Vec::new(),
             account_key: None,
+            program_words: false,
         }
     }
 
@@ -166,6 +225,8 @@ pub(in crate::runtime::desk) mod tests {
             .find(|row| row.id == agent)
             .expect("the agent's row")
             .profiles
+            .as_ref()
+            .expect("the machine's list was read")
             .iter()
             .find(|row| row.id == id)
             .unwrap_or_else(|| panic!("{agent:?} lists no {id}"))
@@ -429,5 +490,263 @@ pub(in crate::runtime::desk) mod tests {
         assert_eq!(runtime.desk.test_seat().profile.as_deref(), Some("p-work"));
         let page = super::super::tests::page(&runtime);
         assert_eq!(page.profile.as_deref(), Some("p-work"));
+    }
+
+    use super::super::seat::{SeatReport, TurnOutcome};
+    use super::super::tests::{send, sent as sent_order};
+    use crate::model::{DeskNotice, DeskThreadBlocked};
+    use hide_desk::session::OpenError;
+
+    fn post(runtime: &mut Runtime, text: &str) -> bool {
+        send(runtime, None, json!({"text": text}))
+    }
+
+    /// Review round 1, S1: each profile is its own account. A sign-in
+    /// refused in a profile holds that profile's threads alone, names the
+    /// profile, leaves the built-in account's word and threads as they are,
+    /// and a restart in it frees it.
+    #[test]
+    fn a_sign_in_refused_in_one_profile_holds_only_that_profile_s_threads() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "profile": "p-work"})
+        ));
+        assert!(post(&mut runtime, "in work"));
+        let work = sent_order(&received);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Login,
+            turn: work.tag,
+        });
+        let blocked = |runtime: &Runtime, thread: u64| {
+            runtime.desk_thread_blocked(runtime.desk.threads.line(thread).unwrap())
+        };
+        assert_eq!(blocked(&runtime, 1), Some(DeskThreadBlocked::SignedOut));
+        assert!(items(&runtime).iter().any(|item| matches!(
+            item,
+            DeskItem::Notice { notice: DeskNotice::ProfileLoginNeeded, detail: Some(name), .. } if name == "work"
+        )));
+        let signed_in = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .unwrap()
+                .agents
+                .iter()
+                .find(|agent| agent.id == AdapterId::CLAUDE)
+                .and_then(|agent| agent.signed_in)
+        };
+        assert_ne!(
+            signed_in(&runtime),
+            Some(false),
+            "the built-in account reads as it did"
+        );
+
+        // A thread in the built-in account is not held by the profile's sign-in.
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "profile": "default"})
+        ));
+        assert!(post(&mut runtime, "built in"));
+        assert_eq!(runtime.desk.threads.line(2).unwrap().profile, None);
+        assert_eq!(blocked(&runtime, 2), None);
+
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
+        assert_eq!(blocked(&runtime, 1), None);
+    }
+
+    /// Review round 1, O1: a reply's turn is judged as a post's, so a
+    /// thread whose profile signed out since opens no process in it.
+    #[test]
+    fn a_reply_in_a_thread_whose_profile_signed_out_is_refused_before_any_process() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "profile": "p-work"})
+        ));
+        assert!(say(&mut runtime, json!({"text": "first"})));
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        listed(
+            &mut runtime,
+            vec![ListedProfile {
+                login: Some(ProfileLogin::SignedOut),
+                ..profile(AdapterId::CLAUDE, "p-work", "work")
+            }],
+        );
+        let call =
+            serde_json::from_value(json!({"send": {"text": "second", "thread": 1}})).unwrap();
+        assert_eq!(
+            runtime
+                .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
+                .err(),
+            Some("profile_signed_out".to_owned())
+        );
+        assert!(received.try_iter().all(|order| !matches!(
+            order,
+            super::super::worker::Order::Seat(_, super::super::seat::SeatOrder::Send(_))
+        )));
+    }
+
+    /// Review round 1, O3: before the machine's first list nothing is
+    /// judged: the box names no list, a pick and a post go, and the seat's
+    /// start asks the machine for the profile by its id.
+    #[test]
+    fn a_profile_list_not_read_yet_is_not_read_as_gone() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "profile": "p-work"})
+        ));
+        let row = runtime
+            .snapshot
+            .desk
+            .as_ref()
+            .unwrap()
+            .agents
+            .iter()
+            .find(|agent| agent.id == AdapterId::CLAUDE)
+            .unwrap()
+            .profiles
+            .clone();
+        assert_eq!(row, None);
+        assert!(post(&mut runtime, "hi"));
+        assert_eq!(
+            sent(&received).profile.target.profile,
+            ProfileId("p-work".into())
+        );
+    }
+
+    /// Review round 1, verify: a program that starts with words on its
+    /// machine (npm's Windows launcher) cannot be the one file Claude Code's
+    /// and Pi's adapters take, so the box refuses it there; an agent whose
+    /// process the program replaces takes it.
+    #[test]
+    fn a_program_that_starts_with_words_is_refused_where_the_agent_takes_one_file() {
+        use hide_desk::adapter::ProgramSlot;
+        for agent in AdapterId::all() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, _received) = runtime(root.path());
+            listed(
+                &mut runtime,
+                vec![
+                    ListedProfile {
+                        program: Some("C:/npm/agent.cmd".into()),
+                        program_words: true,
+                        ..profile(agent, "p-npm", "npm")
+                    },
+                    ListedProfile {
+                        program: Some("C:/bin/agent.exe".into()),
+                        ..profile(agent, "p-exe", "exe")
+                    },
+                ],
+            );
+            let (worded, plain) = match agent.program_slot() {
+                None => (
+                    Some(DeskProfileRefusal::Program),
+                    Some(DeskProfileRefusal::Program),
+                ),
+                Some(ProgramSlot::Variable(_)) => (Some(DeskProfileRefusal::Program), None),
+                Some(ProgramSlot::Process) => (None, None),
+            };
+            assert_eq!(refusal_of(&runtime, agent, "p-npm"), worded, "{agent:?}");
+            assert_eq!(refusal_of(&runtime, agent, "p-exe"), plain, "{agent:?}");
+        }
+    }
+
+    /// Review round 1, M1: a thread switched to another profile while its
+    /// session was opening keeps nothing of the session the old one opened.
+    #[test]
+    fn a_session_opened_in_the_old_profile_after_a_switch_is_not_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude"})
+        ));
+        assert!(say(&mut runtime, json!({"text": "first"})));
+        let _first = sent(&received);
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "profile": "p-work"})
+        ));
+        opened(&mut runtime, AdapterId::CLAUDE);
+        assert_eq!(runtime.desk.threads.line(1).unwrap().session, None);
+    }
+
+    /// Review round 1, O7: an automation's pick names a profile by its id
+    /// (the form) or by its name (the command line); either is kept as the
+    /// id, the built-in one as none, and a name not listed as given.
+    #[test]
+    fn a_pick_names_a_profile_by_id_or_by_name() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = runtime(root.path());
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        let named =
+            |given: &str| runtime.desk_profile_named(AdapterId::CLAUDE, Some(given.to_owned()));
+        assert_eq!(named("work").as_deref(), Some("p-work"));
+        assert_eq!(named("p-work").as_deref(), Some("p-work"));
+        assert_eq!(named("default"), None);
+        assert_eq!(named("other").as_deref(), Some("other"));
+    }
+
+    /// Review round 1, M2: a thread names a profile removed since by the
+    /// name it was picked under, never by its id.
+    #[test]
+    fn a_removed_profile_is_named_by_the_name_it_was_picked_under() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "profile": "p-work"})
+        ));
+        assert!(say(&mut runtime, json!({"text": "first"})));
+        let _first = sent(&received);
+        listed(&mut runtime, Vec::new());
+        let line = runtime.desk.threads.line(1).unwrap();
+        let request = runtime.desk_launch_request(
+            AdapterId::CLAUDE,
+            line.profile.as_deref(),
+            line.profile_name.as_deref(),
+        );
+        assert_eq!(
+            request.profile().map(|(_, name)| name).as_deref(),
+            Some("work")
+        );
     }
 }

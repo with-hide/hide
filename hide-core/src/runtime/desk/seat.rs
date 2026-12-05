@@ -772,7 +772,17 @@ impl SeatWorker {
         // gone, being removed or refused there stops the turn with why,
         // never opening in another account (mission-132).
         let profiled = crate::launch::resolve(Some(send.node.as_ref()), &send.profile)
-            .map_err(|refusal| OpenError::Failed(refusal.detail))?
+            .map_err(|refusal| {
+                // A pane's refusal advises another start; a thread's way out
+                // is another profile in its own box.
+                OpenError::Failed(match send.profile.profile() {
+                    Some((_, name)) if refusal.code == crate::launch::PROFILE_GONE => format!(
+                        "{}'s profile {name} is gone; pick another profile in this thread's box",
+                        adapter.label()
+                    ),
+                    _ => refusal.detail,
+                })
+            })?
             .desk_run()
             .map_err(OpenError::Failed)?;
         let credential = self.platform.issue(grant).map_err(OpenError::Failed)?;

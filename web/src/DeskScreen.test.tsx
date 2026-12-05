@@ -2027,6 +2027,11 @@ describe("Hide Bot's room", () => {
       // A full line stopped the same way is freed by the same button.
       await show(desk("ready", false), thread([login], { queued: full, held: true }));
       expect(document.body.querySelector("[data-desk-notice-action='restart']")).not.toBeNull();
+      // mission-132: a profile's account names the profile and where to sign in to it, and offers the same restart.
+      const profileLogin: DeskItem = { kind: "notice", id: 3, notice: "profile_login_needed", agent: "claude", detail: "work" };
+      await show(desk("ready", false), thread([profileLogin], { queued: [waiting(5, "로그인 뒤에 보낼 말")], held: true }));
+      expect(document.body.querySelector("[data-desk-notice='profile_login_needed']")?.textContent).toContain("Claude Code · work is not signed in. Sign in with this profile in Settings › Agents.");
+      expect(document.body.querySelector("[data-desk-notice-action='restart']")?.textContent).toBe("Signed in · Restart");
       // Whatever refused the line, its notice carries the restart that frees it, even a notice with no action of its own.
       const resume: DeskItem = { kind: "notice", id: 4, notice: "resume_failed", agent: "claude", detail: null };
       await show(desk(), thread([resume], { queued: [waiting(5, "다시 열지 못한 대화")], held: true }));

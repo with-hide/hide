@@ -209,6 +209,13 @@ function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollK
   return stick;
 }
 
+const PROFILE_REFUSED_HINT = {
+  profile_gone: "desk.profileRefusedHint.gone",
+  profile_removing: "desk.profileRefusedHint.removing",
+  profile_signed_out: "desk.profileRefusedHint.signed_out",
+  profile_program: "desk.profileRefusedHint.program",
+} as const;
+
 /** What the box says when the core refused a post or a reply (PRD hide-bot-threads B22, B23, B32): words and files stay. */
 function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
   switch (code) {
@@ -220,6 +227,12 @@ function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof us
       return t(`desk.send.${code}`);
     case "desk_command_left_out":
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
+    // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
+    case "profile_gone":
+    case "profile_removing":
+    case "profile_signed_out":
+    case "profile_program":
+      return t(PROFILE_REFUSED_HINT[code]);
     default:
       return refusalText(code, t) ?? t("desk.send.failed");
   }

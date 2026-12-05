@@ -3792,6 +3792,7 @@ fn conductor_runs_team(runtime: &mut Runtime) {
             env_keys: Vec::new(),
             empty_env_keys: Vec::new(),
             version: 1,
+            program_words: false,
             install: None,
             folder: None,
             hook: None,
