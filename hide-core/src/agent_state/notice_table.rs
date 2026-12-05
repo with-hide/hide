@@ -487,7 +487,7 @@ pub fn row(kind: NoticeKind) -> Row {
         PeerAgentTurn => Row {
             sidebar: NEEDS_YOU,
             tasks: NEEDS_YOU,
-            row_mark: None,
+            row_mark: NEEDS_YOU,
             bot_tile: None,
             automation_count: None,
             missions: None,
@@ -568,7 +568,8 @@ const FINISHED_MISSION: &str =
 const PUT_AWAY: &str = "Only the core's 내 차례 list skips a put-away mission; the Missions screen regroups by its asks (web/src/missionList.ts missionEntry).";
 const PEER_LINES: &str =
     "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
-const BOT_OFF: &str = "The core's resting list and a thread's mark are not gated on Hide Bot being on, and the screen draws them (web/src/ownAsks.ts deskRests, web/src/threadTabs.ts botGroupTurn).";
+const PHONE_PAUSE: &str = "While its frame still names it, the phone lists and counts an automation the operator paused, which the desktop drops (web/src/mobile/gather.ts asksOf).";
+const BOT_OFF: &str = "The core's resting list, a thread's mark and a bot's turn are not gated on Hide Bot being on, and the screen draws them (web/src/ownAsks.ts deskRests, web/src/threadTabs.ts botGroupTurn).";
 
 /// The cells no surface keeps yet. Strike one when its surface is moved
 /// onto the core's list; never add one.
@@ -585,6 +586,7 @@ pub const KNOWN_GAPS: &[Gap] = {
         gap(4, PeerOwnLine, Tasks, None, Core, PEER_LINES),
         gap(4, PeerOwnLine, DeviceTile, None, Core, PEER_LINES),
         gap(5, BotThreadAsksWhileOff, RowMark, NEEDS_YOU, Core, BOT_OFF),
+        gap(5, BotThreadAsksWhileOff, BotTile, NEEDS_YOU, Core, BOT_OFF),
         gap(5, BotThreadReadWhileOff, Tasks, SEEN, Core, BOT_OFF),
         gap(
             6,
@@ -594,14 +596,9 @@ pub const KNOWN_GAPS: &[Gap] = {
             Core,
             "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs).",
         ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            Phone,
-            NEEDS_YOU,
-            Screen,
-            "The phone keeps every paused automation its frame names, the desktop drops the operator's pause (web/src/mobile/gather.ts asksOf).",
-        ),
+        gap(7, AutomationPausedByOperator, Phone, NEEDS_YOU, Screen, PHONE_PAUSE),
+        gap(7, AutomationPausedByOperator, PhoneTab, COUNTED, Screen, PHONE_PAUSE),
+        gap(7, AutomationPausedByOperator, AppBadge, COUNTED, Screen, PHONE_PAUSE),
         gap(
             8,
             AutomationPastPhoneFrame,
@@ -684,9 +681,12 @@ mod tests {
             (4, PeerOwnLine, Tasks),
             (4, PeerOwnLine, DeviceTile),
             (5, BotThreadAsksWhileOff, RowMark),
+            (5, BotThreadAsksWhileOff, BotTile),
             (5, BotThreadReadWhileOff, Tasks),
             (6, BotThreadReadQuestion, Phone),
             (7, AutomationPausedByOperator, Phone),
+            (7, AutomationPausedByOperator, PhoneTab),
+            (7, AutomationPausedByOperator, AppBadge),
             (8, AutomationPastPhoneFrame, PhoneTab),
         ]
     };

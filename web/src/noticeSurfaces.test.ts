@@ -46,7 +46,7 @@ type World = {
 type Fixture = { family: "agent" | "mission" | "automation" | "thread" | "peer"; world: World };
 
 function mission(id: string, status: Mission["status"], asks: Mission["asks"]): Mission {
-  return { id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: LOCAL, status, scope: "pr", cap: 4, exempt: false, strength: null, conductor: null, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: status === "running" ? null : 2, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, asks } as unknown as Mission;
+  return { id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: LOCAL, status, scope: "pr", cap: 4, exempt: false, strength: null, conductor: null, nodes: [{ key: "fix", title: "Fix it", kind: "change", depends_on: [], status: "working", attention: { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } }], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: status === "running" ? null : 2, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, asks } as unknown as Mission;
 }
 
 const RAISE: Mission["asks"] = [{ kind: "attention", node: "fix", since_unix_ms: 1 }];
@@ -104,8 +104,11 @@ const FIXTURES: Record<string, () => Fixture> = {
   finished_mission_ask: () => missionWorld("done", true),
   put_away_mission_ask: () => missionWorld("running", false),
   automation_paused: () => automationWorld(automation({ paused: { reason: "login_expired", at_unix_ms: 1 } }), { asks: ["item"] }),
-  // The core never names it; a frame from before the pause still does, and each screen reads that frame by its own filter.
-  automation_paused_by_operator: () => automationWorld(automation({ paused: { reason: "operator", at_unix_ms: 1 } }), { asks: ["item"] }),
+  // The core never names it; a phone frame from before the operator paused it still does, and the phone keeps what its frame names.
+  automation_paused_by_operator: () => {
+    const fixture = automationWorld(automation({ paused: { reason: "operator", at_unix_ms: 1 } }));
+    return { ...fixture, world: { ...fixture.world, phone: { automationAsks: ["item"] } } };
+  },
   automation_look: () => automationWorld(automation({ once: true, look_run: 1, unseen: 1, records: [run(false)] }), { looks: ["item"] }),
   automation_rest: () => automationWorld(automation({ once: true, records: [run(true)] })),
   automation_unseen_run: () => automationWorld(automation({ unseen: 1, records: [run(false, { has_results: true })] })),
@@ -118,7 +121,7 @@ const FIXTURES: Record<string, () => Fixture> = {
   bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
   bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false),
   // Off, the core names no ask and sends no bots frame; the section keeps the thread's row and its resting list.
-  bot_thread_asks_while_off: () => ({ ...threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: false }], asks: [asking] } as unknown as DeskThreadsSection, false) }),
+  bot_thread_asks_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, false),
   bot_thread_read_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
   peer_agent_turn: () => ({ family: "peer", world: { peer: { needs_you: 1, done: 0, rows: [{ id: "w1:p1", group: "needs_you", mark: "turn" }] } } }),
   // The paired machine tells of its agent rows only (`peer_work::told`), so its mission's line reaches nothing here.

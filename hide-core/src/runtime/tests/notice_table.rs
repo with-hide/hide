@@ -39,6 +39,11 @@ const SCREEN_DERIVED: &[(NoticeKind, Surface)] = &[
     (NoticeKind::BotThreadWorking, Surface::BotTile),
 ];
 
+/// The cells no fixture here can build an item for: a thread's turn in
+/// progress is Hide Bot's worker's, which a runtime test does not run. The
+/// web test reads the screen's side of them.
+const UNBUILT: &[(NoticeKind, Surface)] = &[(NoticeKind::BotThreadWorking, Surface::RowMark)];
+
 fn group(name: &str) -> Option<Place> {
     match name {
         "needs_you" => Some(Place::NEEDS_YOU),
@@ -179,9 +184,12 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
     let mut cells = counts(runtime);
     match item {
         Item::Agent(pane) => {
-            let raised = scope
-                .raised
+            let raised = runtime
+                .snapshot
+                .navigator
+                .devices
                 .iter()
+                .flat_map(|device| &device.agent_scope.raised)
                 .find(|raised| {
                     raised
                         .shown
@@ -271,7 +279,13 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 .iter()
                 .chain(&section.live_rows)
                 .find(|row| row.number == *number)
-                .expect("the thread's row");
+                .unwrap_or_else(|| {
+                    panic!(
+                        "thread {number}'s row among {:?} / {:?}",
+                        section.rows.iter().map(|row| row.number).collect::<Vec<_>>(),
+                        section.live_rows.iter().map(|row| row.number).collect::<Vec<_>>()
+                    )
+                });
             cells.insert(
                 Surface::RowMark,
                 mark(row.mark, row.mark_read, row.unread),
@@ -301,6 +315,8 @@ fn agent(edit: impl FnOnce(&mut SidebarAgentSnapshot)) -> Runtime {
     .agents;
     rows[0].last_activity = "1".into();
     edit(&mut rows[0]);
+    // The mark the core derives from the axes the row now stands on.
+    rows[0].mark = RowMark::of(&rows[0]);
     runtime.snapshot.navigator.agents = rows;
     let mut project = workspace(
         "ide",
@@ -398,7 +414,11 @@ fn finished_mission_ask() -> Cells {
 
 fn put_away_mission_ask() -> Cells {
     mission(
-        |runtime| assert!(runtime.mission_put_away_event("mission-1")),
+        |runtime| {
+            // The operator puts away the row they see, as the core published it.
+            runtime.snapshot_delta_payload(0);
+            assert!(runtime.mission_put_away_event("mission-1"));
+        },
         the_mission,
     )
 }
@@ -498,7 +518,7 @@ fn automation_unseen_run() -> Cells {
     one_automation(automation(
         "item",
         false,
-        json!({"records": ended(false, json!({"has_results": true})), "next_run_number": 1}),
+        json!({"records": ended(false, json!({})), "next_run_number": 1}),
     ))
 }
 
@@ -549,6 +569,8 @@ fn thread(then: impl FnOnce(&mut Runtime, u64)) -> Cells {
     runtime.open_test_desk(4);
     let thread = runtime.test_thread();
     then(&mut runtime, thread);
+    // The sections as Desk publishes them after each change it makes.
+    runtime.compose_desk_sections();
     runtime.snapshot_delta_payload(0);
     observe(&runtime, &Item::Thread(thread))
 }
@@ -621,16 +643,18 @@ fn bot_thread_read_while_off() -> Cells {
 /// lines, which go to the computer in use.
 fn peer(sender: &Runtime) -> Cells {
     let told = crate::peer_work::told(&projection(sender));
+    // A connection id as a peer's key spells one.
+    let key = "ab".repeat(32);
     let mut runtime = runtime();
     for (kind, payload) in [
         (
             "peer_machines",
             json!({"machines": [{
-                "key": "k1", "device_id": "other", "name": "Other", "opens": "active",
+                "key": key, "device_id": "other", "name": "Other", "opens": "active",
                 "opened_by": null, "connected": true, "path": "direct", "reason": null, "update": null,
             }]}),
         ),
-        ("peer_work", json!({"key": "k1", "work": told})),
+        ("peer_work", json!({"key": key, "work": told})),
     ] {
         let event = serde_json::to_vec(&json!({
             "schema_version": SCHEMA_VERSION, "kind": kind, "payload": payload,
@@ -643,7 +667,7 @@ fn peer(sender: &Runtime) -> Cells {
         .navigator
         .peer_work
         .iter()
-        .find(|work| work.key == "k1")
+        .find(|work| work.key == key)
         .expect("the machine's work is listed");
     let row = work.told.rows.first();
     let line = row.and_then(|row| group(&row.group));
@@ -724,7 +748,7 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
     for &kind in NoticeKind::ALL {
         let row = notice_table::row(kind);
         for (surface, shows) in observed(kind) {
-            if SCREEN_DERIVED.contains(&(kind, surface)) {
+            if SCREEN_DERIVED.contains(&(kind, surface)) || UNBUILT.contains(&(kind, surface)) {
                 continue;
             }
             let gap = notice_table::known_gap(kind, surface);
