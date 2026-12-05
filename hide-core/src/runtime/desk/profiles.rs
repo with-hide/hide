@@ -267,8 +267,8 @@ pub(in crate::runtime::desk) mod tests {
                 refusal_of(&runtime, agent, "p-going"),
                 Some(DeskProfileRefusal::Removing)
             );
-            // Codex's adapter runs Codex itself, so no program takes its
-            // place; every other agent's bot process has a place for one.
+            // Codex's adapter is given no profile's program; every other
+            // agent's bot process has a place for one.
             assert_eq!(
                 refusal_of(&runtime, agent, "p-wrapped"),
                 (agent == AdapterId::CODEX).then_some(DeskProfileRefusal::Program),
