@@ -8,7 +8,7 @@ import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, ty
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
-import type { DeskAttachment, RowMark } from "../snapshot";
+import type { DeskAttachment } from "../snapshot";
 import { MarkCircle } from "./mark-shapes";
 import { markLook } from "./status-mark";
 
@@ -150,22 +150,21 @@ export function AutomationFace({ className }: { className?: string }) {
  * A bot's dot on its face's upper-right corner (PRD Hide Bot 2 B2; operator 2026-12-03): orange while a line of its
  * threads stands in 내 차례, green while a reply is unread (something finished to see; blue is work in progress, operator
  * 2026-12-04), cut out of the face in the colour of the surface it stands on (`badge-cutout`, operator 2026-12-05).
- * The sidebar's tile, a room's unread post and the phone's both wear the same one. Given a `mark` instead, a status
- * mark in the same place and size, in that mark's own colour and breath (`markLook`), dimmed when `read`, on the
- * surface's own ground; a quiet mark is its faint ring. A reply bar draws its thread's mark before `답글 n` instead
- * (`StatusMark`, operator 2026-12-05).
+ * The sidebar's tile, a room's unread post and the phone's both wear the same one. `working` is the status mark of
+ * work in progress in the same place and size, grey and breathing (`markLook("going")`), on the surface's own ground.
+ * A reply bar draws its thread's mark before `답글 n` instead (`StatusMark`, operator 2026-12-05).
  */
-type BotDotProps = ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>;
+type BotDotProps = { dot: "turn" | "unread" | "working"; className?: string } & Record<`data-${string}`, string | undefined>;
 
-export function BotDot({ dot, mark, read = false, className, ...data }: BotDotProps) {
-  const look = mark === undefined ? null : markLook(mark);
-  if (mark !== undefined && look === null) return null;
+const WORKING = markLook("going")!;
+
+export function BotDot({ dot, className, ...data }: BotDotProps) {
   return (
-    <span aria-hidden="true" data-bot-dot={dot ?? "mark"} data-mark={mark} data-mark-read={read ? "true" : undefined} {...data}
-      className={cn("size-(--size-hide-badge) shrink-0 rounded-full badge-cutout", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "badge-ground", read && "opacity-(--opacity-read-turn)", className)}>
-      {look ? (
+    <span aria-hidden="true" data-bot-dot={dot} data-mark={dot === "working" ? "going" : undefined} {...data}
+      className={cn("size-(--size-hide-badge) shrink-0 rounded-full badge-cutout", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "badge-ground", className)}>
+      {dot === "working" ? (
         <svg viewBox="0 0 12 12" className="block size-full">
-          <MarkCircle filled={look.filled} working={look.working} fullSize className={look.className} />
+          <MarkCircle filled={WORKING.filled} working fullSize className={WORKING.className} />
         </svg>
       ) : null}
     </span>

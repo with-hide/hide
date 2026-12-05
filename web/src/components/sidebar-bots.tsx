@@ -70,7 +70,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
                     className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal [--badge-cutout:var(--sidebar)]", selected === bot.id ? "bg-selected text-foreground hover:bg-selected [--badge-cutout-tint:var(--color-selected)]" : "text-subtle-foreground hover:[--badge-cutout-tint:var(--accent)]")}>
                     {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, cut out of it in the tile's own colour (operator 2026-12-05). */}
-                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={dot === "working" ? { mark: "going" } : dot ? { dot } : null} />
+                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={dot ? { dot } : null} />
                     <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
                   </Button>
                 </Hint>

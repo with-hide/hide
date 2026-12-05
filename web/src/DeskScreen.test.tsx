@@ -246,7 +246,10 @@ describe("Hide Bot's room", () => {
     const face = bar().querySelector('[data-bot-face-with-dot="reply"]')!;
     expect(face.querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
     expect(bar().querySelector("time")?.getAttribute("datetime")).toBe(new Date(answered.at_ms).toISOString());
-    expect(bar().querySelector("time")?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
+    // `답글 n · 09:53` holds together, in the bar's own words rather than mono figures (operator 2026-12-05).
+    expect(bar().querySelector("time")?.parentElement?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
+    expect(bar().querySelector("time")?.parentElement?.firstElementChild?.matches("[data-desk-thread-replies]")).toBe(true);
+    expect(bar().querySelector("time")?.className).not.toContain("font-mono");
     expect(bar().textContent).toContain("Claude Code");
     await show(desk(), thread([answered], { row: { preview } }));
     expect(bar().querySelector("time")).toBeNull();
@@ -310,7 +313,7 @@ describe("Hide Bot's room", () => {
     // Operator 2026-12-05: the mark stands before `답글 n` as a sidebar row draws it, off the face, which keeps only the
     // answering agent's logo.
     expect(mark()?.previousElementSibling?.matches("[data-bot-face-with-dot='reply']")).toBe(true);
-    expect(mark()?.nextElementSibling?.matches("[data-desk-thread-replies]")).toBe(true);
+    expect(mark()?.nextElementSibling?.firstElementChild?.matches("[data-desk-thread-replies]")).toBe(true);
     expect(mark()?.previousElementSibling?.querySelector("[data-bot-dot]")).toBeNull();
     expect(row().textContent, "no state word for a question").not.toMatch(/Asking/);
     plain();

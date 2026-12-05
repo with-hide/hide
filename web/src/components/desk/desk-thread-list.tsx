@@ -31,7 +31,7 @@ import { RowOverlayButton } from "../ui/row-button";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
-import { ThreadClock } from "./thread-clock";
+import { ClockWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
@@ -161,19 +161,18 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
   return (
     <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
-      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
+      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null}
           className={selected ? "[--badge-cutout-tint:var(--color-selected)] group-hover/bar:[--badge-cutout-tint:var(--accent)]" : "group-hover/thread:[--badge-cutout-tint:var(--accent)]"} />
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
-        {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
+        {row.replies > 0 ? (
+          <span className="flex shrink-0 items-center gap-xxs">
+            <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
+            {replyAt != null ? <><span aria-hidden="true">·</span><ClockWords at={replyAt} /></> : null}
+          </span>
+        ) : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
-        {replyAt != null ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <ThreadClock at={replyAt} />
-          </>
-        ) : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
         {waiting && onCancel ? (
           <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>

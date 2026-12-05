@@ -338,7 +338,8 @@ it("shows a green unread dot alongside an open question and keeps the question's
     expect(replies?.textContent).toBe("1 reply");
     const clock = thread().querySelector("[data-phone-thread-line] time");
     expect(clock?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
-    expect(clock?.nextElementSibling?.textContent).toBe("Make a new signing key?");
+    expect(clock?.parentElement?.nextElementSibling?.textContent).toBe("Make a new signing key?");
+    expect(clock?.className).not.toContain("font-mono");
 
     await serve(BOTS);
     expect(left()).toBeNull();
@@ -347,7 +348,7 @@ it("shows a green unread dot alongside an open question and keeps the question's
     await serve({ ...BOTS, rows: [row(12, { state: "thinking", mark: "going", replies: 2, last_at_unix_ms: NOW, rev: 4 })] });
     const duringFollowup = thread().querySelector("[data-phone-thread-line] time");
     expect(duringFollowup?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
-    expect(duringFollowup?.nextElementSibling?.textContent).toBe("Make a new signing key?");
+    expect(duringFollowup?.parentElement?.nextElementSibling?.textContent).toBe("Make a new signing key?");
 
     await serve({ ...BOTS, rows: [row(12, { last_reply_at_unix_ms: undefined, rev: 5 })] });
     expect(thread().querySelector("[data-phone-thread-line] time")).toBeNull();

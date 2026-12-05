@@ -307,7 +307,7 @@ function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
     const dot = entry.botDot;
     return <BotFaceWithDot size="reply" className="[--badge-cutout:var(--popover)] group-data-[selected=true]/palette-row:[--badge-cutout-tint:var(--accent)]"
       face={<BotFace bot={entry.bot} size="row" className={chip ? undefined : "size-(--size-search-bot-face)"} />}
-      badge={dot === "working" ? { mark: "going" } : dot ? { dot } : null} />;
+      badge={dot ? { dot } : null} />;
   }
   // An agent draws its status mark in the slot, a conversation an empty slot of the same width, so every title starts on one column (PRD agent-mark-quiet D-09).
   if (entry.kind === "agent" || entry.kind === "session") {
