@@ -1195,7 +1195,7 @@ impl Engine {
         // weeks need none.
         let moved = *self.costs.projects != **projects
             || self.costs.today != today
-            || self.costs.built.is_none();
+            || self.costs.sessions.is_none();
         let due = self.costs.dirty
             && self
                 .costs
