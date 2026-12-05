@@ -211,6 +211,13 @@ function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollK
   return stick;
 }
 
+const PROFILE_REFUSED_HINT = {
+  profile_gone: "desk.profileRefusedHint.gone",
+  profile_removing: "desk.profileRefusedHint.removing",
+  profile_signed_out: "desk.profileRefusedHint.signed_out",
+  profile_program: "desk.profileRefusedHint.program",
+} as const;
+
 /** What the box says when the core refused a post or a reply (PRD hide-bot-threads B22, B23, B32): words and files stay. */
 function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
   switch (code) {
@@ -222,6 +229,12 @@ function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof us
       return t(`desk.send.${code}`);
     case "desk_command_left_out":
       return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
+    // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
+    case "profile_gone":
+    case "profile_removing":
+    case "profile_signed_out":
+    case "profile_program":
+      return t(PROFILE_REFUSED_HINT[code]);
     default:
       return refusalText(code, t) ?? t("desk.send.failed");
   }
@@ -331,6 +344,7 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
 }
 
 export function DeskScreen({ actions }: { actions: Actions }) {
+  const usage = useShellStore((s) => s.usage);
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   // Switched off while in front, the room goes and the panel before it comes back (B41).
@@ -536,7 +550,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     >
       <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-      <DeskAgentBar agents={desk.agents} selection={selection} onAgent={(id) => actions.deskSelect(id, null, null, botId)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} onAgentSettings={() => actions.openSettings("agents")} />
+      <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} onAgentSettings={() => actions.openSettings("agents")} />
     </DeskComposer>
   );
   const head = (
@@ -932,6 +946,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const queueHover = useMessageHover();
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
+  const usage = useShellStore((s) => s.usage);
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
   const live = useShellStore((s) => s.deskLive?.threads?.[String(thread)] ?? null);
@@ -1137,7 +1152,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               {blocked ? (
                 <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
               ) : agent && desk ? (
-                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null }} onAgent={() => undefined} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
+                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
               ) : null}
             </DeskComposer>
           </div>

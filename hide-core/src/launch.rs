@@ -182,6 +182,37 @@ impl Launch {
         holds::Finish::new(self.hold.clone())
     }
 
+    /// How a process Hide starts itself rather than types into a pane (a
+    /// Hide Bot seat, `runtime::desk::seat`) runs with this start's profile
+    /// (mission-132): the variables and program its machine answered, handed
+    /// to the process directly, so no shell or history sees them and no
+    /// executor asks again; none for the built-in default. Refused when the
+    /// machine named a program by a path this machine cannot read.
+    pub(crate) fn desk_run(&self) -> Result<Option<DeskRun>, String> {
+        let Some((_, start)) = &self.profile else {
+            return Ok(None);
+        };
+        let program = match &start.program {
+            Some(program) => Some((
+                hide_platform::path::from_wire(&program.file).map_err(|error| {
+                    format!(
+                        "{} was not started: its profile {}'s program {} is not a path this machine reads ({error})",
+                        label(&self.kind),
+                        start.name,
+                        program.file
+                    )
+                })?,
+                program.leading.clone(),
+            )),
+            None => None,
+        };
+        Ok(Some(DeskRun {
+            name: start.name.clone(),
+            env: start.env.clone(),
+            program,
+        }))
+    }
+
     /// What the started agent's record keeps, `None` for the built-in
     /// default.
     pub(crate) fn record(&self) -> Option<LaunchProfile> {
@@ -262,6 +293,29 @@ impl Launch {
             kind: kind.to_owned(),
             profile: Some((ProfileId(id.to_owned()), start)),
             hold: None,
+        }
+    }
+}
+
+/// A start's profile as a process Hide starts itself takes it
+/// ([`Launch::desk_run`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct DeskRun {
+    name: String,
+    env: Vec<(String, String)>,
+    program: Option<(std::path::PathBuf, Vec<String>)>,
+}
+
+impl DeskRun {
+    /// As `hide_desk::adapter::launch` takes it.
+    pub(crate) fn as_run(&self) -> hide_desk::adapter::ProfileRun<'_> {
+        hide_desk::adapter::ProfileRun {
+            name: &self.name,
+            env: &self.env,
+            program: self
+                .program
+                .as_ref()
+                .map(|(file, leading)| (file.as_path(), leading.as_slice())),
         }
     }
 }

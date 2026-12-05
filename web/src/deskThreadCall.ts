@@ -38,6 +38,8 @@ export type DeskBotEdit = {
   agent?: DeskAgentId | null;
   model?: string | null;
   effort?: string | null;
+  /** The agent's profile by id, `default` or null for its built-in one (mission-132). */
+  profile?: string | null;
   project?: string | null;
   words?: string;
   memory?: boolean;

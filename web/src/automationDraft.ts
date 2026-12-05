@@ -21,7 +21,7 @@ export type Runner = "agent" | "bot";
  * A bot automation's fields (PRD bot-automation B1, B2, D-04, D-15): the bot, the agent, model and effort its posts take
  * (`pick`, null to follow the bot's settings: `봇 설정대로`), and a project's id (null to follow the bot's default project).
  */
-export type BotFields = { id: string | null; pick: { agent: DeskAgentId; model: string | null; effort: string | null } | null; project: string | null };
+export type BotFields = { id: string | null; pick: { agent: DeskAgentId; model: string | null; effort: string | null; /** The agent's profile by id, null for its built-in one (mission-132). */ profile: string | null } | null; project: string | null };
 
 export type FormDraft = {
   name: string;
@@ -84,7 +84,7 @@ function agentDraft(agent: AutomationAgent | undefined): FormDraft["agent"] {
 const NO_BOT: BotFields = { id: null, pick: null, project: null };
 
 function botFields(bot: AutomationBot): BotFields {
-  const pick = bot.agent?.agent ? { agent: bot.agent.agent, model: bot.agent.model, effort: bot.agent.effort } : null;
+  const pick = bot.agent?.agent ? { agent: bot.agent.agent, model: bot.agent.model, effort: bot.agent.effort, profile: bot.agent.profile ?? null } : null;
   return { id: bot.id, pick, project: bot.project ?? null };
 }
 
@@ -117,7 +117,7 @@ export function draftBot(bot: BotFields): AutomationBot | null {
   if (bot.id === null) return null;
   return {
     id: bot.id,
-    ...(bot.pick ? { agent: { agent: bot.pick.agent, model: bot.pick.model, effort: bot.pick.effort } } : {}),
+    ...(bot.pick ? { agent: { agent: bot.pick.agent, model: bot.pick.model, effort: bot.pick.effort, ...(bot.pick.profile !== null ? { profile: bot.pick.profile } : {}) } } : {}),
     ...(bot.project !== null ? { project: bot.project } : {}),
   };
 }

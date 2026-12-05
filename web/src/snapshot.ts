@@ -3495,7 +3495,7 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 export type DeskChoice = { id: string; label: string };
 export type DeskMention = { kind: "session" | "project" | "thread"; id: string; name: string };
@@ -3520,7 +3520,15 @@ export type DeskAgent = {
   /** What the agent's last session offered; empty until one opened. */
   models: DeskChoice[];
   efforts: DeskChoice[];
+  /** Its profiles on this machine besides its built-in one, in the machine's order, each with why a bot cannot take it (mission-132); absent from a core before them. */
+  profiles?: DeskAgentProfile[];
 };
+
+/** Why a bot's session cannot open in a profile (`desk_profile_refusal`): gone from this machine, being removed, its account signed out, or a program of its own the agent's bot process has no place for. */
+export type DeskProfileRefusal = "gone" | "removing" | "signed_out" | "program";
+
+/** One profile of a Desk agent as a bot's box lists it (mission-132). */
+export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null };
 
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };
@@ -3538,6 +3546,8 @@ export type DeskItem =
    */
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
+  /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
+  | { kind: "profile"; id: number; name: string | null }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one
@@ -3742,7 +3752,7 @@ export type AutomationPauseReason = "operator" | "login_expired" | "folder_missi
  * absent to follow the bot's settings, and a registered project's folder (the core also takes its id, and shows the id it
  * keeps once no project has it), absent to follow the bot's default project.
  */
-export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null }; project?: string };
+export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null; /** The agent's profile by id, absent for its built-in one (mission-132). */ profile?: string | null }; project?: string };
 
 /** A bot automation's run's thread and its state now (PRD bot-automation B13); `state` null once the thread is gone. */
 /** A bot run's post: its thread, the bot whose room holds it (the run's own, whatever the automation writes to since), and its state now. */
@@ -3850,7 +3860,8 @@ export type AutomationsSection = {
 
 /** The `desk` section: absent until hided starts Desk. */
 export type DeskSection = {
-  selection: { agent: DeskAgentId | null; model: string | null; effort: string | null };
+  /** `profile` is the agent's profile by id, absent for its built-in one (mission-132). */
+  selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
   /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
   settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
@@ -3880,6 +3891,8 @@ export type DeskBot = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The agent's profile by id; null for its built-in one, absent from a core before profiles (mission-132). */
+  profile?: string | null;
   /** What its room's box picked for the next post. */
   selection: DeskSection["selection"];
   /** Where a session of a post that names no project starts (D-15, B9); `gone` once no registered project has its id. */
@@ -4114,6 +4127,8 @@ export type DeskThreadPage = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The profile its session opens in, by id; null for the built-in one, absent from a core before profiles (mission-132). */
+  profile?: string | null;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
