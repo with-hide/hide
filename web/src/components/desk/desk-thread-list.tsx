@@ -13,6 +13,7 @@ import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lu
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
+import { StatusMark } from "../status-mark";
 import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -30,7 +31,7 @@ import { RowOverlayButton } from "../ui/row-button";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { SentFiles } from "./desk-chat";
-import { ThreadClock } from "./thread-clock";
+import { ClockWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
@@ -103,7 +104,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}
     >
-      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
+      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
       ) : automation ? <AutomationFace /> : <MyFace />}
@@ -132,10 +133,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 }
 
 /**
- * A post's reply bar (Doop ReplyBar): the bot's face with the core's status
- * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; its bot at work grey and
- * breathing, the operator's turn orange, a wait or a session at work still and faint, the faint ring at rest;
- * operator 2026-12-04, final.html 3), `답글 n` in bold, a seat's
+ * A post's reply bar (Doop ReplyBar): the bot's face, then the core's status mark as a sidebar row draws it
+ * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
+ * session at work still, the faint ring at rest; operator 2026-12-05, final.html 3), `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
  * at the face's lower-right corner, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
@@ -161,18 +161,17 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
   return (
     <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
-      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
-          badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }} />
-        {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
+      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
+        <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
+        {row.replies > 0 ? (
+          <span className="flex shrink-0 items-center gap-xxs">
+            <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
+            {replyAt != null ? <><span aria-hidden="true">·</span><ClockWords at={replyAt} /></> : null}
+          </span>
+        ) : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
-        {replyAt != null ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <ThreadClock at={replyAt} />
-          </>
-        ) : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
         {waiting && onCancel ? (
           <Button variant="text-link" size="inline" className="pointer-events-auto text-caption" data-desk-thread-cancel={row.number} onClick={onCancel}>{t("desk.list.cancel")}</Button>

@@ -41,7 +41,7 @@ const shown = () => deskShown(useUiStore.getState().deskRoom, 1);
 
 beforeEach(() => {
   useShellStore.setState({ rest, desk, agents: [], connection: "live", deskJobs: null });
-  useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED, deskReturn: null, paneConversation: null });
+  useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED, paneConversation: null });
   sent = [];
 });
 afterEach(() => {

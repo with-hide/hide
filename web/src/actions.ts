@@ -13,6 +13,7 @@ import { findArea as findAgentArea, activeDisplay as activeAgentDisplay, adjacen
 
 import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, HumanTurnDonePayload, PaneTurnRowMode, PaneTurnRowModeSetPayload, ColorThemeSetPayload, HtmlForm, LinkOpenSetPayload, ViewShowAsPayload, FocusCheckoutPayload, InterfaceLanguageSetPayload, UiStateUsageHints, UsagePinSetPayload, UsageHiddenSetPayload } from "./generated/hided-ws";
 import type { MessageKey } from "./i18n/catalogs";
+import type { AddProjectOpener } from "./addProject";
 import { translate } from "./i18n/client";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { ThemeChoice } from "./theme";
@@ -3009,11 +3010,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * `answer` gives the keyboard to its input box. Desk's desk stays as it
      * was (PRD desk-own-desk D-03, B13, B36).
      */
-    openDeskSession(paneId: string, options: { answer?: boolean; thread?: number; from?: number } = {}) {
+    openDeskSession(paneId: string, options: { answer?: boolean; from?: number } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      const bot = options.thread === undefined ? undefined : (knownThreadBot(options.thread) ?? undefined);
       // The room first, then the screen: the room left behind is no visit of the recent order.
-      ui().setDeskRoom((room) => openDeskSession(room, paneId, { ...options, bot }));
+      ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
       if (ui().screen?.kind !== "desk") this.openDesk();
     },
 
@@ -3123,12 +3123,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().closeOverlay();
       ui().setExplorerSelection(hit.path);
       this.deskOpen({ kind: "file", device_id: hit.device_id, root: hit.root_path, path: hit.path }, beside ? { beside: true, source: true } : { preview: true, source: true });
-    },
-
-    /** ⌘↵ on a session in Desk's ⌘K (PRD desk-2-ui D-24, B39): its tab, where ⌘J brings Desk back (B7). */
-    openDeskSessionTab(paneId: string) {
-      ui().setDeskReturn(paneId);
-      this.openAgent(paneId);
     },
 
     /**
@@ -3533,6 +3527,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     copyText(text: string, what: string): Promise<boolean> {
       return board.write(text, what);
     },
+
+    readsClipboard: board.reads,
 
     /** What the clipboard holds for a paste, or null when it cannot be read, which is the log's. */
     readClipboard(what: string): Promise<ClipboardContent | null> {
@@ -4514,9 +4510,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().openOverlay("find");
     },
 
-    /** Add a project: the dialog, whose ways depend on the host chosen and on whether this window has a folder picker (`hostWays`). `device` is the host it opens on, the focused device without one. */
-    openAddProject(device: string | null = null) {
+    /**
+     * Add a project: the dialog, whose ways depend on the host chosen and on whether this window has a folder picker (`hostWays`).
+     * `device` is the host it opens on, the focused device without one. `opener` is a surface that wants the project for itself,
+     * such as a bot overview's start folder: the dialog says why under its title and hands it the first project it adds.
+     */
+    openAddProject(device: string | null = null, opener: AddProjectOpener | null = null) {
       ui().setAddProjectDevice(device);
+      ui().setAddProjectOpener(opener);
       ui().openOverlay("add_project");
     },
 

@@ -138,7 +138,7 @@ const COMPOSER_LINES = 4;
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, input, send, onStop }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, trail, input, send, onStop }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -150,6 +150,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   ring?: boolean;
   /** What stands before the field inside its frame, such as the reply bar's `+` (Doop 08). */
   lead?: ReactNode;
+  /** What stands after the field, before stop and send, such as a Hide Bot thread's context share. */
+  trail?: ReactNode;
   input?: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "placeholder" | "disabled"> & DataProps;
   send?: DataProps;
   /** ■ beside send while the agent works (PRD desk-queue B33); send then puts the words in the waiting line (B32). */
@@ -189,6 +191,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
           className={cn(field, "h-(--size-touch-target)")}
         />
       )}
+      {trail}
       {onStop ? (
         <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
           <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />

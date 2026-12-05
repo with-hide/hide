@@ -144,7 +144,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
           </>
         )}
       </div>
-      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} />
+      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} context={page?.page?.context ?? null} />
     </main>
   );
 }
