@@ -57,7 +57,7 @@ import { commandLabel } from "./shortcutLabels";
 import { projectPlace } from "./projects";
 import { AnswerFolders } from "./components/desk/file-path-chip";
 import { leaveDesk } from "./keyboard";
-import { BotSettingsPanel } from "./BotWindows";
+import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
@@ -1224,6 +1224,10 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
     return roomProjects(parts, lies);
   }, [glance, parts, rest]);
   const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
+  const { t } = useInterfaceTranslation();
+  const refusal = useRefusalWords();
+  // A start folder save the core refused, said under the button until the next pick (M5).
+  const [startError, setStartError] = useState<string | null>(null);
   if (!glance) return null;
   const threadLabel = (number: number) => {
     const row = threadRow(number, threads, older);
@@ -1233,8 +1237,11 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const device = localDeviceId(rest);
   // The start folder a pick or an added project becomes, saved as the bot settings save it (decisions 8, 9).
   const saveStart = (project: string) => {
+    setStartError(null);
     void callDeskThreads({ bot_edit: { id: bot, project } }).then((answer) => {
-      if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk bot start folder: ${answer.code}`);
+      if (answer.ok) return;
+      useShellStore.getState().noteDiagnostic(`desk bot start folder: ${answer.code}`);
+      setStartError(t("desk.glance.startFolder.failed", { reason: refusal(answer.code) }));
     });
   };
   const week = workedWeek(read);
@@ -1243,8 +1250,9 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
       <BotWeekDetail
         week={week}
         failed={read.state === "ready" && read.failed}
-        counts={(() => { const runs = automationRuns(automations, Date.now()); return { automationRuns: runs.runs, automationFailed: runs.failed }; })()}
-        projectName={(id) => catalogWorkspaces(rest).find((workspace) => workspace.id === id)?.label ?? null}
+        counts={(() => { const runs = automationRuns(automations, Date.now()); return { automationRuns: runs.runs, automationFailed: runs.failed, cut: runs.cut }; })()}
+        // A project Hide no longer lists keeps the name the bot's threads recorded it by.
+        projectName={(id) => catalogWorkspaces(rest).find((workspace) => workspace.id === id)?.label ?? parts.find((part) => part.project?.id === id)?.project?.label ?? null}
         onThread={(thread) => actions.openDeskThread(thread, bot)}
         onBack={() => actions.deskGlanceBack()}
       />
@@ -1266,6 +1274,7 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
       start={own && own.project === null ? (
         <StartFolder
           projects={catalogWorkspaces(rest).filter((workspace) => workspace.device_id === device).map((workspace) => ({ id: workspace.id, label: workspace.label, path: workspace.path }))}
+          error={startError}
           onPick={saveStart}
           onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
         />

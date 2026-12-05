@@ -7,7 +7,7 @@ import { requireInterfaceLanguage, type InterfaceLanguage } from "../../i18n/loc
 import { cn } from "../../lib/utils";
 import { costPrefix, dayHeights, durationWords, pricedUsd, tokenWords, usd } from "../../projectStatus";
 import { RowButton } from "../ui/row-button";
-import { AmountList, DayBars, Figure } from "../week-parts";
+import { AmountList, barStyle, DayBars, Figure } from "../week-parts";
 import { GlanceCrumb } from "./glance-panel";
 
 // A bot's 최근 7일 (mission-134, Doop `dneUQ8rc5r`): one line at the top of
@@ -16,7 +16,8 @@ import { GlanceCrumb } from "./glance-panel";
 // the parts a project's week is (`week-parts.tsx`).
 
 /** What 개요 counts beside the core's week, from what the window holds: the bot's automation runs of the seven days. */
-export type WeekCounts = { automationRuns: number; automationFailed: number };
+/** The bot's automation runs of the seven days as the window holds them; `cut` when that is a lower bound. */
+export type WeekCounts = { automationRuns: number; automationFailed: number; cut: boolean };
 
 /** The week's total as the rule draws it: `≈ $18.40`, `≥ $2.10` when only part is priced, `$0.00` when nothing was. */
 export function weekTotal(week: BotWeek, language: InterfaceLanguage): string {
@@ -68,7 +69,7 @@ function LineFace({ total, rest, heights, chevron = false }: { total: string; re
       <span className="shrink-0 font-semibold tabular-nums text-foreground" data-bot-week-total={total}>{total}</span>
       <span className="min-w-0 flex-1 truncate">{rest}</span>
       <span aria-hidden="true" className="flex h-(--size-icon-sm) w-(--size-bot-week-bars) shrink-0 items-end gap-px">
-        {heights.map((height, index) => <span key={index} className="min-w-0 flex-1 rounded-t-xs bg-primary" style={{ height: `${Math.max(height * 100, 12)}%`, opacity: height > 0 ? 1 : 0.3 }} />)}
+        {heights.map((height, index) => <span key={index} className="min-w-0 flex-1 rounded-t-xs bg-primary" style={barStyle(height)} />)}
       </span>
       {chevron ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-subtle-foreground" /> : null}
     </span>
@@ -108,11 +109,11 @@ export function BotWeekDetail({ week, failed, counts, projectName, onThread, onB
           <Figure label={t("desk.glance.week.threads")} value={String(week.threads)} note={t("desk.glance.week.replies", { count: week.replies })} kind="threads" />
           <Figure label={t("desk.glance.week.sessions")} value={String(week.sessions)} note={t("desk.glance.week.worked", { time: durationWords(language, week.worked_ms) })} kind="sessions" />
           <Figure label={t("projectTool.week.missions")} value={String(week.missions)} note={t("desk.glance.ended", { count: week.missions_ended })} kind="missions" />
-          <Figure label={t("desk.glance.week.automationRuns")} value={String(counts.automationRuns)} note={t("desk.glance.week.automationFailed", { count: counts.automationFailed })} kind="automations" />
+          <Figure label={t("desk.glance.week.automationRuns")} value={counts.cut ? t("desk.glance.week.atLeast", { count: counts.automationRuns }) : String(counts.automationRuns)} note={t("desk.glance.week.automationFailed", { count: counts.automationFailed })} kind="automations" />
         </div>
         <div className="grid grid-cols-2 gap-md">
-          <AmountList title={t("projectTool.cost.models")} rows={week.models.map((row) => ({ key: `${row.agent}:${row.model ?? ""}`, name: row.model ?? t("projectTool.cost.unnamedModel"), note: agentProductName(row.agent), microUsd: row.micro_usd }))} kind="models" />
-          <AmountList title={t("desk.glance.week.projects")} rows={week.projects.map((row) => ({ key: row.workspace_id ?? "", name: row.workspace_id === null ? t("deskBots.filter.none") : (projectName(row.workspace_id) ?? row.workspace_id), note: null, microUsd: row.micro_usd }))} kind="projects" />
+          <AmountList title={t("projectTool.cost.models")} rows={week.models.map((row) => ({ key: `${row.agent}:${row.model ?? ""}`, name: row.model ?? t("projectTool.cost.unnamedModel"), note: agentProductName(row.agent), microUsd: row.micro_usd }))} more={week.models_more} kind="models" />
+          <AmountList title={t("desk.glance.week.projects")} rows={week.projects.map((row) => ({ key: row.workspace_id ?? "", name: row.workspace_id === null ? t("deskBots.filter.none") : (projectName(row.workspace_id) ?? t("desk.glance.week.projectGone")), note: null, microUsd: row.micro_usd }))} more={week.projects_more} kind="projects" />
         </div>
         {week.costly.length > 0 ? (
           <section className="flex min-w-0 flex-col gap-xs" data-bot-week-costly={week.costly.length}>

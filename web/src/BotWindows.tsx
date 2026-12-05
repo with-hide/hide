@@ -57,7 +57,8 @@ function BotCreateWindow({ actions }: { actions: Actions }) {
   );
 }
 
-function useRefusalWords(): (code: string) => string {
+/** The words a bot edit the core refused says, under the fields or wherever the edit was asked. */
+export function useRefusalWords(): (code: string) => string {
   const { t } = useInterfaceTranslation();
   return (code) => (REFUSALS.has(code) ? t(`deskBots.refused.${code}` as "deskBots.refused.other") : t("deskBots.refused.other"));
 }

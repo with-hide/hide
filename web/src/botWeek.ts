@@ -26,18 +26,41 @@ export function workedWeek(read: BotWeekRead): BotWeek | null {
   return read.state === "ready" && read.week !== null && read.week.sessions > 0 ? read.week : null;
 }
 
-/** The runs of the bot's automations that started in the seven days to `now`, and how many of them failed. */
-export function automationRuns(automations: readonly Automation[], now: number): { runs: number; failed: number } {
+/**
+ * The runs of the bot's automations that started in the seven days to `now`, and how many of them failed. The core keeps
+ * an automation's newest records only, so `cut` says the count is a lower bound: a run older than the kept ones was let
+ * go (runs are numbered from 1 with no gap, so the oldest kept run's number says so) while the oldest kept record is
+ * still inside the seven days.
+ */
+export function automationRuns(automations: readonly Automation[], now: number): { runs: number; failed: number; cut: boolean } {
   let runs = 0;
   let failed = 0;
+  let cut = false;
   for (const automation of automations) {
+    let oldestRun: number | null = null;
     for (const record of automation.records) {
-      if (record.kind !== "run" || record.started_at_unix_ms + WEEK_MS < now) continue;
+      if (record.kind !== "run") continue;
+      oldestRun = Math.min(oldestRun ?? record.number, record.number);
+      if (record.started_at_unix_ms + WEEK_MS < now) continue;
       runs += 1;
       if (record.state === "failed") failed += 1;
     }
+    const oldest = automation.records.at(-1);
+    if (oldestRun !== null && oldestRun > 1 && oldest !== undefined && recordAt(oldest) + WEEK_MS >= now) cut = true;
   }
-  return { runs, failed };
+  return { runs, failed, cut };
+}
+
+/** When a record began: a run's start, the first of a skipped or missed line's times. */
+function recordAt(record: Automation["records"][number]): number {
+  switch (record.kind) {
+    case "run":
+      return record.started_at_unix_ms;
+    case "skipped":
+      return record.at_unix_ms;
+    case "missed":
+      return record.first_unix_ms;
+  }
 }
 
 /**

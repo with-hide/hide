@@ -30,7 +30,7 @@ const press = (target: Element) => act(async () => { target.dispatchEvent(new Ke
 it("lists Hide's projects with their folders, then `프로젝트 추가…` under a rule, and a pick names its project", async () => {
   const picked = vi.fn();
   const added = vi.fn();
-  await render(<StartFolder projects={[{ id: "w-ide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }, { id: "w-cr", label: "creator", path: "/Users/me/creator" }]} onPick={picked} onAdd={added} />);
+  await render(<StartFolder projects={[{ id: "w-ide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }, { id: "w-cr", label: "creator", path: "/Users/me/creator" }]} error={null} onPick={picked} onAdd={added} />);
   expect(document.querySelector("[data-desk-glance-start-folder]")?.textContent).toContain("Pick a folder and this bot starts its work there.");
   await press(document.querySelector("[data-desk-glance-start-pick]")!);
   const menu = document.querySelector<HTMLElement>("[data-desk-glance-start-menu]")!;
@@ -42,10 +42,16 @@ it("lists Hide's projects with their folders, then `프로젝트 추가…` unde
 
 it("offers `프로젝트 추가` alone when Hide has no project", async () => {
   const added = vi.fn();
-  await render(<StartFolder projects={[]} onPick={vi.fn()} onAdd={added} />);
+  await render(<StartFolder projects={[]} error={null} onPick={vi.fn()} onAdd={added} />);
   expect(document.querySelector("[data-desk-glance-start-pick]")).toBeNull();
   const add = document.querySelector<HTMLButtonElement>("[data-desk-glance-start-add]")!;
   expect(add.textContent).toBe("Add a project");
   await act(async () => add.click());
   expect(added).toHaveBeenCalledTimes(1);
+});
+
+// Review round 1, M5: a pick the core refused is said under the button, as the bot settings say it.
+it("says a start folder the core did not take under the button", async () => {
+  await render(<StartFolder projects={[{ id: "w-cr", label: "creator", path: "/Users/me/creator" }]} error="Couldn't set the start folder: Try again." onPick={vi.fn()} onAdd={vi.fn()} />);
+  expect(document.querySelector("[data-desk-glance-start-error]")?.textContent).toBe("Couldn't set the start folder: Try again.");
 });

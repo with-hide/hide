@@ -53,7 +53,7 @@ export function DayBars({ days, heights, merged = null }: { days: readonly { dat
             <Hint key={day.date} label={label} side="bottom">
               <span role="img" tabIndex={0} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-px rounded-xs outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring" data-cost-day={day.date} data-day-merged={merged ? count : undefined}>
                 {count > 0 ? <span className="size-(--lens-bar-height) shrink-0 rounded-full bg-pr-merged" data-day-merge-dot="true" /> : null}
-                <span className="w-full shrink-0 rounded-t-xs bg-primary" style={{ height: `${Math.max(height * 80, height > 0 ? 8 : 2)}%`, opacity: height > 0 ? 1 : 0.3 }} />
+                <span className="w-full shrink-0 rounded-t-xs bg-primary" style={barStyle(height)} />
               </span>
             </Hint>
           );
@@ -66,14 +66,19 @@ export function DayBars({ days, heights, merged = null }: { days: readonly { dat
   );
 }
 
+/** A day bar's height and tone: its share of the bar's room, a day with none a quiet stub. */
+export function barStyle(height: number): { height: string; opacity: number } {
+  return { height: `${Math.max(height * 80, height > 0 ? 8 : 2)}%`, opacity: height > 0 ? 1 : 0.3 };
+}
+
 /** A day's short weekday name, read as the calendar date it is (`금`). */
 export function weekdayWords(language: string, date: string): string {
   return new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
 }
 
-/** A titled list of amounts, each a name, a muted note and its money; nothing when there is no row. */
-export function AmountList({ title, rows, kind }: { title: string; rows: { key: string; name: string; note: string | null; microUsd: number }[]; kind: string }) {
-  const { i18n } = useInterfaceTranslation();
+/** A titled list of amounts, each a name, a muted note and its money, and how many more the list leaves out; nothing when there is no row. */
+export function AmountList({ title, rows, kind, more = 0 }: { title: string; rows: { key: string; name: string; note: string | null; microUsd: number }[]; kind: string; more?: number }) {
+  const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   if (rows.length === 0) return <span />;
   return (
@@ -87,6 +92,7 @@ export function AmountList({ title, rows, kind }: { title: string; rows: { key: 
           </li>
         ))}
       </ul>
+      {more > 0 ? <p className="text-micro text-muted-foreground" data-cost-amounts-more={more}>{t("desk.glance.more", { count: more })}</p> : null}
     </section>
   );
 }

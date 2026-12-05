@@ -211,7 +211,9 @@ function caseWeek(bot: string, now: number): BotWeek {
   return {
     bot, micro_usd: 18_400_000, tokens: 2_412_000, days,
     models: [{ agent: "claude", model: "claude-opus-4-1", micro_usd: 14_900_000 }, { agent: "claude", model: "claude-sonnet-4-5", micro_usd: 2_300_000 }, { agent: "codex", model: "gpt-5", micro_usd: 1_200_000 }],
+    models_more: 0,
     projects: [{ workspace_id: CREATOR.id, micro_usd: 12_600_000 }, { workspace_id: APP.id, micro_usd: 4_100_000 }, { workspace_id: null, micro_usd: 1_700_000 }],
+    projects_more: 0,
     costly: [{ number: 53, title: "Hide 강의 데모 버그 고쳐줘", micro_usd: 7_800_000, unpriced: false }, { number: 51, title: "강의 썸네일 시안 세 개 뽑아 줘", micro_usd: 4_200_000, unpriced: false }, { number: 52, title: "링크드인 글 하나 써보려고…", micro_usd: 2_900_000, unpriced: true }],
     threads: 9, replies: 31, sessions: 14, worked_ms: (6 * 60 + 40) * MINUTE, missions: 2, missions_ended: 1,
     unpriced_agents: ["codex"], partial: true, waiting: false, stale: false, limited: false,

@@ -31,15 +31,13 @@ test("a bot's 개요 with no project in Hide adds one through Add a project, and
     const dialog = page.locator("[data-add-project]");
     await expect(dialog.locator('[data-add-project-purpose="bot_start_folder"]')).toBeVisible();
 
-    const folder = path.join(engine.root, "notes");
+    // Inside the fixture's home, so the folder is added with no question about where it lies (review round 1, M7).
+    const folder = path.join(daemon.home, "projects", "notes");
     fs.mkdirSync(folder, { recursive: true });
     await dialog.locator("[data-add-project-browse]").click();
     await dialog.locator("[data-folder-browser-field]").fill(fs.realpathSync.native(folder));
     await dialog.locator("[data-folder-browser-field]").press("Enter");
     await dialog.locator("[data-folder-browser-submit]").click();
-    // A folder outside the fixture's home is asked about once before it is added.
-    const confirm = dialog.locator("[data-registration-confirm-add]");
-    if (await confirm.isVisible().catch(() => false)) await confirm.click();
     await expect(dialog).toHaveCount(0, { timeout: 30_000 }); // wait-ok: the core registers the folder, then the dialog closes
 
     // The project added here is the bot's start folder: 개요 stands it with `시작 폴더`, and the offer is gone.
