@@ -808,10 +808,18 @@ mod tests {
 
     #[test]
     fn an_agent_whose_own_cli_or_node_is_missing_says_which() {
-        let looked = looked(Err(InstallError::NodeMissing), &["omp", "pi"], &[]);
+        let looked = looked(Err(InstallError::NodeMissing), &["codex", "omp", "pi"], &[]);
+        assert_eq!(
+            looked[0],
+            ("claude", Look::State(DeskAgentState::NodeMissing, None))
+        );
+        // Codex's adapter runs the account's own `codex`, as Pi's runs `pi`.
         assert_eq!(
             looked[1],
-            ("codex", Look::State(DeskAgentState::NodeMissing, None))
+            (
+                "codex",
+                Look::State(DeskAgentState::CliMissing, Some("codex".into()))
+            )
         );
         assert_eq!(
             looked[3],

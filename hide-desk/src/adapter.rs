@@ -106,14 +106,24 @@ impl AdapterId {
     }
 
     /// The agent's own CLI the process starts, which the operator installs:
-    /// the program itself for an agent with its own ACP mode, and Pi's,
-    /// which its adapter starts. Claude's and Codex's adapters carry theirs.
+    /// the program itself for an agent with its own ACP mode, and Codex's
+    /// and Pi's, which their adapters start. Claude's adapter carries its
+    /// own.
     pub fn own_cli(self) -> Option<&'static str> {
-        match (self.route(), self.0) {
-            (Route::Native(_), _) | (Route::Package(_), AgentId::Pi) => {
-                self.catalog().executables.first().copied()
-            }
-            (Route::Package(_), _) => None,
+        match self.route() {
+            Route::Package(_) if self.cli_variable().is_none() => None,
+            _ => self.catalog().executables.first().copied(),
+        }
+    }
+
+    /// The variable that names to a vendor's adapter the CLI it starts.
+    /// Without it codex-acp runs the Codex it carries, which can be older
+    /// than the operator's and refuse a model theirs answers with (#3618).
+    fn cli_variable(self) -> Option<&'static str> {
+        match self.0 {
+            AgentId::Codex => Some("CODEX_PATH"),
+            AgentId::Pi => Some("PI_ACP_PI_COMMAND"),
+            _ => None,
         }
     }
 
@@ -285,9 +295,9 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
             .own_cli
             .ok_or_else(|| format!("{} is not given", adapter.own_cli().unwrap_or("the CLI")))
     };
-    if adapter.key() == AgentId::Pi {
-        // The Pi Hide found on the account's `PATH`, which pi-acp starts.
-        env.push(("PI_ACP_PI_COMMAND".into(), own_cli()?.into()));
+    if let Some(variable) = adapter.cli_variable() {
+        // The CLI Hide found on the account's `PATH`, as a pane runs.
+        env.push((variable.into(), own_cli()?.into()));
     }
     if adapter.key() == AgentId::Codex {
         // codex-acp starts in a preset of its own, never in what the
@@ -474,6 +484,7 @@ mod tests {
         let codex = launch(
             AdapterId::CODEX,
             &Paths {
+                own_cli: Some(Path::new("/opt/bin/codex")),
                 package: Some((
                     Path::new("/a/node_modules/@agentclientprotocol/codex-acp"),
                     Path::new("/usr/local/bin/node"),
@@ -494,5 +505,44 @@ mod tests {
 
         // Without its CLI the agent does not start.
         assert!(launch(AdapterId::ANTIGRAVITY, &paths(desk, None)).is_err());
+    }
+
+    /// The adapter carries a Codex CLI of its own, older than the operator's
+    /// may be, which refuses models theirs answers with (#3618).
+    #[test]
+    fn desk_s_codex_runs_the_account_s_own_codex_never_the_adapter_s_bundled_one() {
+        let desk = Path::new("/state/desk");
+        let account = [(
+            OsString::from("CODEX_PATH"),
+            OsString::from("/elsewhere/codex"),
+        )];
+        let paths = || Paths {
+            package: Some((
+                Path::new("/a/node_modules/@agentclientprotocol/codex-acp"),
+                Path::new("/usr/local/bin/node"),
+            )),
+            account: Some(&account),
+            ..paths(desk, None)
+        };
+        assert_eq!(AdapterId::CODEX.own_cli(), Some("codex"));
+        let launched = launch(
+            AdapterId::CODEX,
+            &Paths {
+                own_cli: Some(Path::new("/opt/bin/codex")),
+                ..paths()
+            },
+        )
+        .unwrap();
+        // The one Hide found, which is the one a pane runs.
+        assert_eq!(
+            value(&launched, "CODEX_PATH").unwrap(),
+            OsString::from("/opt/bin/codex")
+        );
+
+        // Without it the agent does not start, rather than run another.
+        assert_eq!(
+            launch(AdapterId::CODEX, &paths()),
+            Err("codex is not given".to_owned())
+        );
     }
 }

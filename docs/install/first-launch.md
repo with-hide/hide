@@ -99,7 +99,8 @@ Each of the six runs the hooks, plugin or extension Hide installed for it as it 
 
 Desk's npm adapters need Node 22 or later on your login shell's `PATH`.
 Hide does not install Node: without it, or with an older one, the agent selector says the agent needs Node 22 or later, and installing Node from [nodejs.org](https://nodejs.org) or your package manager makes it choosable.
-Pi's adapter also runs your own `pi`, and omp, Antigravity and Grok are their own CLIs, so each is choosable only once it is on that `PATH`.
+Codex's and Pi's adapters also run your own `codex` and `pi`, and omp, Antigravity and Grok are their own CLIs, so each is choosable only once it is on that `PATH`; the selector says `CLI 없음` until then.
+Desk's Codex is the `codex` your terminal runs, not the one the adapter carries, so a model your Codex knows is one Desk's answers with, and Hide checks no version of it.
 Every agent uses your own sign-in, the one Settings › Agents shows: you sign in with the agent's own CLI (`claude /login`, `codex login`, `pi /login`, `omp login`, `grok login`, or by starting `agy`), and Desk never asks for a key or a sign-in of its own.
 Desk's agent runs with your account's environment as a new terminal gets it, so a key or setting your agent reads from a variable (`ANTHROPIC_API_KEY`, a provider key your agent's own configuration names) reaches it whether Hide was opened from the Dock or a terminal: on macOS and Linux every variable your login shell exports (read once with the `PATH`, and again when a startup file changes), on Windows the variables System Properties or `setx` keep for your account.
 A variable set only with `launchctl setenv` and in no startup file does not reach it, except the language and proxy variables; nothing named `HERDR_*` or `HIDE_*` does.

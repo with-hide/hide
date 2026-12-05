@@ -419,7 +419,7 @@ fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
                 &root.path().join("adapter"),
                 &std::env::current_exe().unwrap(),
             )),
-            own_cli: None,
+            own_cli: Some(&std::env::current_exe().unwrap()),
             hide_dir: desk_hide.parent().unwrap(),
             search: Some(&account.clone().into_os_string()),
             account: None,
