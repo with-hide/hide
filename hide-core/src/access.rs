@@ -443,12 +443,13 @@ pub struct Stored {
     pub schema_version: u32,
     #[serde(default)]
     pub connections: Vec<Connection>,
-    /// Never written: the key hashes of schema 1's View only connections and
-    /// schema 2's own-work ones, which [`Access::restored`] ends as
-    /// [`Ended::Reapprove`] (mission-87 D4, PRD external-connections D-14).
-    /// The file keeps them until its next save, so a restart before that
-    /// tells the tool the same.
-    #[serde(skip)]
+    /// The key hashes of schema 1's View only connections and schema 2's
+    /// own-work ones, each ended as [`Ended::Reapprove`] (mission-87 D4, PRD
+    /// external-connections D-14), kept through every save so the tool's
+    /// next command after any restart is told to request again. No key
+    /// joins it after the move, so it holds at most what the move left out,
+    /// [`MAX_CONNECTIONS`] of each earlier file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reapprove: Vec<String>,
 }
 
@@ -602,6 +603,9 @@ pub struct Access {
     /// The keys and records that ended, by the key's hash and the
     /// connection's or request's id, newest last, at most [`MAX_ENDED`].
     ended: VecDeque<Gone>,
+    /// The keys an earlier file's move ended as [`Ended::Reapprove`],
+    /// written back with every save ([`Stored::reapprove`]).
+    reapprove: Vec<String>,
 }
 
 /// A key or record that ended, and why.
@@ -616,21 +620,18 @@ struct Gone {
 
 impl Access {
     pub fn restored(stored: Stored) -> Self {
-        let mut access = Self {
+        Self {
             connections: stored.connections,
+            reapprove: stored.reapprove,
             ..Self::default()
-        };
-        for key_sha256 in stored.reapprove {
-            access.end(key_sha256, None, Ended::Reapprove);
         }
-        access
     }
 
     pub fn stored(&self) -> Stored {
         Stored {
             schema_version: SCHEMA_VERSION,
             connections: self.connections.clone(),
-            reapprove: Vec::new(),
+            reapprove: self.reapprove.clone(),
         }
     }
 
@@ -700,6 +701,14 @@ impl Access {
                 .map(|gone| gone.ended)
         {
             found = Standing::Ended(ended);
+        }
+        if found == Standing::Unknown
+            && self
+                .reapprove
+                .iter()
+                .any(|kept| same_hash(kept, key_sha256))
+        {
+            found = Standing::Ended(Ended::Reapprove);
         }
         found
     }
@@ -1850,12 +1859,14 @@ mod tests {
         assert_eq!((moved.name.as_str(), &moved.mode), ("acts", &Mode::Full));
         assert_eq!(access.standing(&view), Standing::Ended(Ended::Reapprove));
         assert_eq!(access.connections().len(), 1);
-        // Saved, it is schema 3 and names neither level nor the ended key.
+        // Saved, it is schema 3, names no level and keeps the ended key
+        // only as one to request again.
         let saved = encode(&access.stored()).unwrap();
         let text = String::from_utf8_lossy(&saved);
         assert!(text.contains("\"schema_version\": 3"), "{text}");
-        assert!(!text.contains("level") && !text.contains(&view), "{text}");
+        assert!(!text.contains("level") && !text.contains("looks"), "{text}");
         assert_eq!(decode(&saved).unwrap(), access.stored());
+        assert_eq!(decode(&saved).unwrap().reapprove, [view]);
     }
 
     #[test]
@@ -1880,7 +1891,19 @@ mod tests {
         let saved = encode(&access.stored()).unwrap();
         let text = String::from_utf8_lossy(&saved);
         assert!(text.contains("\"schema_version\": 3"), "{text}");
-        assert!(!text.contains("nightly") && !text.contains(&own), "{text}");
+        assert!(!text.contains("nightly"), "{text}");
+
+        // Verify round 1 F1: another connection approved and saved, then a
+        // restart, and the own-work key is still told to request again.
+        let mut access = Access::restored(decode(&saved).unwrap());
+        access
+            .request("hermes", &key(3), None, 0, id(3), Some(Mode::Full))
+            .unwrap();
+        access.approve(&id(3), 0).unwrap();
+        let again = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
+        assert_eq!(again.standing(&own), Standing::Ended(Ended::Reapprove));
+        assert!(matches!(again.standing(&key(3)), Standing::Connected(_)));
+        assert_eq!(again.connections().len(), 2);
     }
 
     #[test]
