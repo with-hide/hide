@@ -162,9 +162,9 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
     <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
+        <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null}
           className={selected ? "[--badge-cutout-tint:var(--color-selected)] group-hover/bar:[--badge-cutout-tint:var(--accent)]" : "group-hover/thread:[--badge-cutout-tint:var(--accent)]"} />
-        <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         {row.replies > 0 ? (
           <span className="flex shrink-0 items-center gap-xxs">
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>

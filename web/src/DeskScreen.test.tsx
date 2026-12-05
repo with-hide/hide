@@ -310,11 +310,12 @@ describe("Hide Bot's room", () => {
     expect(row().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
     expect(row().querySelector("[data-desk-thread-preview]")?.className).not.toContain("font-semibold");
     expect(drawn()).toEqual(["turn", null]);
-    // Operator 2026-12-05: the mark stands before `답글 n` as a sidebar row draws it, off the face, which keeps only the
-    // answering agent's logo.
-    expect(mark()?.previousElementSibling?.matches("[data-bot-face-with-dot='reply']")).toBe(true);
-    expect(mark()?.nextElementSibling?.firstElementChild?.matches("[data-desk-thread-replies]")).toBe(true);
-    expect(mark()?.previousElementSibling?.querySelector("[data-bot-dot]")).toBeNull();
+    // Operator 2026-12-05: the mark leads the bar as it leads a sidebar row (state, who, what), off the face, which keeps
+    // only the answering agent's logo and stands right before `답글 n`.
+    expect(mark()?.previousElementSibling).toBeNull();
+    expect(mark()?.nextElementSibling?.matches("[data-bot-face-with-dot='reply']")).toBe(true);
+    expect(mark()?.nextElementSibling?.nextElementSibling?.firstElementChild?.matches("[data-desk-thread-replies]")).toBe(true);
+    expect(mark()?.nextElementSibling?.querySelector("[data-bot-dot]")).toBeNull();
     expect(row().textContent, "no state word for a question").not.toMatch(/Asking/);
     plain();
 

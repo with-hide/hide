@@ -327,13 +327,15 @@ it("shows a green unread dot alongside an open question and keeps the question's
     const thread = () => q('[data-phone-thread-row="12"]')!;
     const left = () => thread().querySelector('[data-bot-dot="unread"]');
     const face = () => thread().querySelector('[data-bot-face-with-dot="reply"]')!;
-    // The thread's mark stands before its replies as a sidebar row's does, off the face (operator 2026-12-05).
+    // The thread's mark leads the reply line as it leads a sidebar row, then the face, then its replies (operator 2026-12-05).
     const status = () => thread().querySelector("[data-phone-thread-line] > [data-phone-thread-state]");
     expect(left()?.className).toContain("bg-success");
     expect(face().querySelector("[data-bot-face]")).not.toBeNull();
     expect(face().querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
     expect(face().querySelector("[data-bot-dot]")).toBeNull();
     expect(status()?.getAttribute("data-mark")).toBe("turn");
+    expect(status()?.previousElementSibling).toBeNull();
+    expect(status()?.nextElementSibling).toBe(face());
     const replies = thread().querySelector('[data-phone-thread-replies="1"]');
     expect(replies?.textContent).toBe("1 reply");
     const clock = thread().querySelector("[data-phone-thread-line] time");
