@@ -374,6 +374,51 @@ mod tests {
         assert!(talk(&mut runtime, &full, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
 
+    /// Verify round 1 F3, PRD external-connections B14, D-29: a
+    /// connection's post and its reply carry the files hided kept for them
+    /// through `desk_thread_talk`, under the connection's name.
+    #[test]
+    fn a_connections_post_and_reply_carry_their_files_under_its_name() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let tool = bot_connection(&mut runtime, "hide");
+        let id = tool.trim_start_matches("access:").to_owned();
+        let file =
+            |name: &str| json!({"name": name, "bytes": 3, "path": format!("/hide/desk/{name}")});
+        let posted = talk(
+            &mut runtime,
+            &tool,
+            json!({"text": "see the plan", "files": [file("plan.md")]}),
+        )
+        .unwrap();
+        let thread = posted["thread"].as_u64().expect("its thread");
+        let names = |files: &[crate::model::DeskAttachment]| -> Vec<String> {
+            files.iter().map(|file| file.name.clone()).collect()
+        };
+        let body = runtime.desk.threads.body(thread).unwrap();
+        assert_eq!(names(&body.head.attachments), ["plan.md"]);
+        assert_eq!(body.head.attachments[0].path, "/hide/desk/plan.md");
+        assert_eq!(
+            runtime.desk.threads.line(thread).unwrap().opener,
+            hermes(&id)
+        );
+
+        let replied = talk(
+            &mut runtime,
+            &tool,
+            json!({"text": "and the notes", "thread": thread, "files": [file("notes.md")]}),
+        )
+        .unwrap();
+        let body = runtime.desk.threads.body(thread).unwrap();
+        let reply = body
+            .queued
+            .iter()
+            .find(|message| Some(message.id) == replied["item"].as_u64())
+            .expect("the reply waits behind the post");
+        assert_eq!(names(&reply.attachments), ["notes.md"]);
+        assert_eq!(reply.author, hermes(&id));
+    }
+
     /// B10, D-31: a post or a reply sent again with its key answers what the
     /// first made and adds nothing; another connection's same key is its
     /// own.
