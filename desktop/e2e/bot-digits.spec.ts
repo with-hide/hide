@@ -86,7 +86,7 @@ test("⌥ numbers a bot thread's 내 차례 line with the sessions and ⌥1 open
   const page: Page = launched.page;
   await enterWorkspace(page, "fixture");
   const ask = page.locator('[data-desk-ask="1"]');
-  await expect(ask).toBeVisible({ timeout: 30_000 });
+  await expect(ask).toBeVisible({ timeout: 30_000 }); // wait-ok: the restarted core reading the seeded thread as an ask
   const panes = page.locator("nav[data-sidebar] li[data-pane]");
   await expect(panes).toHaveCount(2);
   await page.locator("[data-pane-view] .xterm-helper-textarea").first().focus();

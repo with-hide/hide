@@ -423,7 +423,11 @@ fn bot_handoffs(ledger: &Ledger) -> Vec<BotWork> {
                 intent: agent
                     .parent
                     .is_none()
-                    .then(|| spawned.get(agent.id.as_str()).map(|intent| (*intent).to_owned()))
+                    .then(|| {
+                        spawned
+                            .get(agent.id.as_str())
+                            .map(|intent| (*intent).to_owned())
+                    })
                     .flatten(),
             })
         })

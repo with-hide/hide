@@ -245,7 +245,7 @@ test("a bot group's thread tab folds its sessions, and a sleeping thread folds i
   await enterWorkspace(page, "fixture");
   const group = page.locator('[data-sidebar-bot-group="b1"]');
   const heads = group.locator("[data-sidebar-thread-tab]");
-  await expect(heads).toHaveCount(2, { timeout: 60_000 });
+  await expect(heads).toHaveCount(2, { timeout: 60_000 }); // wait-ok: the core placing each thread's session in its thread tab
   await expect(group.locator(`[data-agent-open="${thirteen!.pane}"]`)).toBeVisible();
 
   // ⑤: the head's chevron folds its sessions under it, and unfolds them.
@@ -262,7 +262,7 @@ test("a bot group's thread tab folds its sessions, and a sleeping thread folds i
   await page.locator(`[data-agent-open="${mine}"]`).click();
   await sendEvent(page, daemon, "agent_sleep", { pane_id: thirteen!.pane });
   const asleep = group.locator("[data-sidebar-asleep-threads]");
-  await expect(asleep).toHaveAttribute("data-sidebar-asleep-threads", "1", { timeout: 30_000 });
+  await expect(asleep).toHaveAttribute("data-sidebar-asleep-threads", "1", { timeout: 30_000 }); // wait-ok: the engine ending the agent
   await expect(asleep).toContainText("잠든 스레드 1");
   await expect(group.locator('[data-sidebar-thread-tab="13"]')).toHaveCount(0);
   await expect(group.locator(`[data-agent-open="${thirteen!.pane}"]`)).toHaveCount(0);
@@ -279,7 +279,7 @@ test("a bot group's thread tab folds its sessions, and a sleeping thread folds i
   await expect(sleeping).toBeVisible();
   await screenshot(page, "bot-group-asleep-open");
   await sleeping.click();
-  await expect(asleep).toHaveCount(0, { timeout: 60_000 });
+  await expect(asleep).toHaveCount(0, { timeout: 60_000 }); // wait-ok: the engine restarting the agent on its session
   await expect(heads).toHaveCount(2);
   expect(await heads.evaluateAll((items) => items.map((item) => item.getAttribute("data-sidebar-thread-tab")))).toEqual(["12", "13"]);
   await expect(page.locator(`[data-tab="${started[1]!.tab}"][aria-selected="true"]`)).toHaveCount(1);

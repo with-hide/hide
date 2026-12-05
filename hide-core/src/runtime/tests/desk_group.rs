@@ -44,7 +44,13 @@ fn started_in(runtime: &mut Runtime, thread: u64, before: &[&str], tabs: &[&str]
 
 /// `started_in`, with the sessions in the panes of `handoffs` handed off by
 /// the thread (no `--parent`), as it hands a mission to its Conductor.
-fn started_as(runtime: &mut Runtime, thread: u64, before: &[&str], tabs: &[&str], handoffs: &[&str]) {
+fn started_as(
+    runtime: &mut Runtime,
+    thread: u64,
+    before: &[&str],
+    tabs: &[&str],
+    handoffs: &[&str],
+) {
     let mut ledger = Ledger::default();
     let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
     let origin = register(&mut ledger, &actor);
