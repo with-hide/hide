@@ -200,14 +200,19 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
   const [whole, setWhole] = useState(false);
   const [full, setFull] = useState<string | null>(null);
   const long = useOverflowing(block, !whole, text) || cut;
-  const unfold = () => {
-    setWhole(!whole);
-    if (whole || !cut || full !== null) return;
+  const open = () => {
+    setWhole(true);
+    if (!cut || full !== null) return;
     void callDeskThreads({ read: { thread } }).then((page) => {
       if (page.ok) setFull(page.value.head.text);
       else useShellStore.getState().noteDiagnostic(`desk thread post: ${page.code}`);
     });
   };
+  const unfold = () => (whole ? setWhole(false) : open());
+  // A find's hit on a post longer than its row shows it whole, as 더 보기 does, so the term is lit where it stands.
+  useEffect(() => {
+    if (found !== null && long) open();
+  }, [found, long]);
   return (
     <>
       <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead leading-relaxed text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>

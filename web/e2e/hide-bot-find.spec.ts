@@ -5,15 +5,20 @@ import { screenshot } from "./wire";
 
 // mission-132 `find` on an isolated engine and hided: ⌘F in a Hide Bot thread's replies opens the find bar a session's
 // conversation opens, searches the thread's whole saved record, and brings a reply on a page the window has not read
-// yet into view, lit; ⌘F in the room finds a post older than the listed ones the same way. No Hide Bot agent runs:
+// yet into view, lit; ⌘F in the room finds a post older than the listed ones the same way, by a word past what its row
+// holds, and shows the post whole with the word lit. No Hide Bot agent runs:
 // the threads are written into the stack's state before it starts, as the core keeps them.
 
 /** Threads past the room's newest 50, so its oldest post is not listed, and replies past a page's 100. */
 const THREADS = 60;
 const REPLIES = 150;
+/** The oldest post, whose word stands past the 1 KiB its row holds. */
+const LONG = `오래된 점검 글 ${"x".repeat(1100)} PORT`;
 
 function files(): ThreadFiles {
-  const made = Array.from({ length: THREADS }, (_, at) => threadOf(at + 1, at === 0 ? "오래된 PORT 점검 글" : `글 ${at + 1}`, "답", [], []));
+  const made = Array.from({ length: THREADS }, (_, at) => threadOf(at + 1, at === 0 ? LONG : `글 ${at + 1}`, "답", [], []));
+  // The row holds the post's first 1 KiB, as the core cuts it (`LINE_TEXT_BYTES`); the thread's file holds it whole.
+  Object.assign(made[0]!.line as object, { text: Buffer.from(LONG).subarray(0, 1024).toString(), text_cut: true });
   // The newest thread's replies: its oldest names the port, past the newest page the window reads first.
   const newest = made.at(-1)!;
   const body = newest.body as { conversation: { next_id: number; items: unknown[] } };
@@ -69,8 +74,9 @@ test("⌘F in a bot thread finds a reply the window has not read and brings it i
     await page.keyboard.press("Enter");
     await expect(roomBar.locator("[data-find-count]")).toHaveText("1/1");
     const post = room.locator("[data-desk-thread-row='1'][data-desk-found]");
-    await expect(post.locator("[data-markdown-lit]")).toHaveText("PORT");
     await expect(post).toBeInViewport();
+    await expect(post.locator("[data-desk-thread-text]")).toHaveAttribute("data-desk-thread-text", "whole");
+    await expect(post.locator("[data-markdown-lit]")).toHaveText("PORT");
     await screenshot(page, "hide-bot-find-room");
   } finally {
     daemon.stop();

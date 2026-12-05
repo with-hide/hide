@@ -27,6 +27,8 @@
 use super::*;
 use crate::model::{BotConversation, SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot};
 use crate::node_access::NodeLink;
+use crate::runtime::desk::{DeskFindRecord, RoomPost};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Hits a search keeps; past it the record's older part is not counted.
@@ -215,6 +217,49 @@ impl Walked<u64> {
             unavailable: None,
         }
     }
+}
+
+/// A room's posts searched whole off the lock, newest first: a post its
+/// row held whole was judged under it, and one cut there is read from its
+/// thread's file, at most [`MAX_PAGES`] files, past which, or past
+/// [`MAX_HITS`] hits, the room's older posts are not counted.
+fn walk_room_posts(
+    posts: Vec<RoomPost>,
+    dir: &Path,
+    needle: &str,
+    cancel: &AtomicBool,
+) -> Walked<u64> {
+    let mut walked = Walked::default();
+    let mut reads = 0;
+    for post in posts {
+        let number = match post {
+            RoomPost::Hit(number) => number,
+            RoomPost::Read(number) => {
+                if cancel.load(Ordering::SeqCst) {
+                    return Walked::default();
+                }
+                if reads == MAX_PAGES {
+                    walked.truncated = true;
+                    break;
+                }
+                reads += 1;
+                match crate::desk::thread_store::read_body(dir, number) {
+                    Ok(Some(body)) if body.head.text.to_lowercase().contains(needle) => number,
+                    Ok(Some(_)) => continue,
+                    Ok(None) | Err(_) => {
+                        walked.unavailable = Some("unavailable");
+                        break;
+                    }
+                }
+            }
+        };
+        if walked.hits.len() == MAX_HITS {
+            walked.truncated = true;
+            break;
+        }
+        walked.hits.push(number);
+    }
+    walked
 }
 
 impl Runtime {
@@ -518,11 +563,11 @@ impl Runtime {
             filter,
             find,
         });
-        let (thread, dir) = match record {
-            crate::runtime::desk::DeskFindRecord::Hits(hits) => {
+        let search: Box<dyn FnOnce() -> Walked<u64> + Send> = match record {
+            DeskFindRecord::Hits(hits) => {
                 return self.ingest_bot_find(&cancel, Walked::capped(hits));
             }
-            crate::runtime::desk::DeskFindRecord::Missing => {
+            DeskFindRecord::Missing => {
                 return self.ingest_bot_find(
                     &cancel,
                     Walked {
@@ -531,14 +576,23 @@ impl Runtime {
                     },
                 );
             }
-            crate::runtime::desk::DeskFindRecord::File { thread, dir } => (thread, dir),
-        };
-        let search = move || match crate::desk::thread_store::read_body(&dir, thread) {
-            Ok(Some(body)) => Walked::capped(crate::runtime::desk::desk_body_hits(&body, &needle)),
-            Ok(None) | Err(_) => Walked {
-                unavailable: Some("unavailable"),
-                ..Walked::default()
-            },
+            DeskFindRecord::File { thread, dir } => {
+                Box::new(
+                    move || match crate::desk::thread_store::read_body(&dir, thread) {
+                        Ok(Some(body)) => {
+                            Walked::capped(crate::runtime::desk::desk_body_hits(&body, &needle))
+                        }
+                        Ok(None) | Err(_) => Walked {
+                            unavailable: Some("unavailable"),
+                            ..Walked::default()
+                        },
+                    },
+                )
+            }
+            DeskFindRecord::Posts { posts, dir } => {
+                let cancel = Arc::clone(&cancel);
+                Box::new(move || walk_room_posts(posts, &dir, &needle, &cancel))
+            }
         };
         let changed = self.publish_thread_find();
         let Some(context) = self.worker_context.clone() else {
@@ -549,10 +603,14 @@ impl Runtime {
             .name("hide-bot-find".to_owned())
             .spawn(move || {
                 let walked = search();
-                apply_in(&context, move |runtime| runtime.ingest_bot_find(&walked_by, walked));
+                apply_in(&context, move |runtime| {
+                    runtime.ingest_bot_find(&walked_by, walked)
+                });
             });
         if spawned.is_err() {
-            crate::diagnostic!(serde_json::json!({"kind": "session_thread.bot_find_worker_failed"}));
+            crate::diagnostic!(
+                serde_json::json!({"kind": "session_thread.bot_find_worker_failed"})
+            );
             return self.ingest_bot_find(
                 &cancel,
                 Walked {
