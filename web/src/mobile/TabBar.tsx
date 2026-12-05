@@ -11,8 +11,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { ownCount } from "./protocol";
-import { openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
+import { attentionBadge, openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
 
 type BarTab = Exclude<PhoneTab, "automations">;
 
@@ -30,8 +29,7 @@ export const PHONE_TABS: readonly { id: BarTab; icon: ComponentType<{ className?
  * desktop's 내 차례 says. No other place carries one (mission-131: a bot tile's dot and a mission row's mark say theirs).
  */
 function useAttentionCount(): number {
-  const own = ownCount(useOwnLines(), "needs_you");
-  return usePhone((s) => s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + own;
+  return attentionBadge(usePhone((s) => s.groups), useOwnLines());
 }
 
 /** The top of each list's way to Settings, which left the bottom bar for the bot tab (PRD Hide Bot 2 B35, D-32). */

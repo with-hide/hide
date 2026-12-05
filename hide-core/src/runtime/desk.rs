@@ -4093,6 +4093,17 @@ impl Runtime {
         self.compose_desk_threads();
     }
 
+    /// `thread` has a post waiting for its seat, as its row reads it: work
+    /// in progress.
+    pub(in crate::runtime) fn test_thread_waits(&mut self, thread: u64) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .line_since_ms = Some(1);
+        self.compose_desk_threads();
+    }
+
     /// Whether `thread`'s row is published unread.
     pub(in crate::runtime) fn test_thread_unread(&self, thread: u64) -> bool {
         self.snapshot
