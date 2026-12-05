@@ -21,6 +21,8 @@ import { Hint } from "./ui/tooltip";
  * `menu` is the same inside a menu's item, which pads itself.
  * `record` is the session record's child, a medium caption title over a micro
  * line, its mark set down to the title's first line.
+ * `phone` is the phone list's row (mission-131): the same marks and lines at the phone's text sizes, the title line in
+ * `text-title` and the lines under it in `text-body`, each as tall as its own text, and the row at least a touch target tall.
  */
 export function SessionRowBody({
   mark,
@@ -43,25 +45,59 @@ export function SessionRowBody({
   foot?: ReactNode;
   /** What stands under the lines: the buttons a row's ask offers. */
   children?: ReactNode;
-  size?: "row" | "menu" | "record";
+  size?: SessionRowSize;
   /** The row's own name already says what the marks say. */
   markHidden?: boolean;
   className?: string;
   markClassName?: string;
 }) {
-  const record = size === "record";
+  const look = SIZE[size];
   return (
-    <span className={cn("flex min-w-0 flex-1 items-start", record ? "gap-sm" : "gap-xs", size === "row" && "py-xxs", className)} data-session-row-body={size}>
-      <span className={cn("flex shrink-0", record ? "mt-xs" : "min-h-(--size-sidebar-line) items-center gap-xs", markClassName)} aria-hidden={markHidden || undefined}>{mark}</span>
-      <span className={cn("min-w-0 flex-1", !record && "flex flex-col")}>
-        <span className={record ? "block min-w-0" : "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs"} data-session-row-head="true">{head}</span>
-        {detail ? <span className="flex min-w-0 text-caption leading-(--size-sidebar-line-detail)" data-session-row-detail="true">{detail}</span> : null}
-        {foot ? <span className="mt-px flex min-h-(--size-sidebar-line-detail) min-w-0 items-center gap-xs text-caption leading-(--size-sidebar-line-detail) text-muted-foreground" data-session-row-foot="true">{foot}</span> : null}
+    <span className={cn("flex min-w-0 flex-1 items-start", look.body, className)} data-session-row-body={size}>
+      <span className={cn("flex shrink-0", look.mark, markClassName)} aria-hidden={markHidden || undefined}>{mark}</span>
+      <span className={cn("min-w-0 flex-1", size !== "record" && "flex flex-col")}>
+        <span className={look.head} data-session-row-head="true">{head}</span>
+        {detail ? <span className={cn("flex min-w-0", look.detail)} data-session-row-detail="true">{detail}</span> : null}
+        {foot ? <span className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", look.foot)} data-session-row-foot="true">{foot}</span> : null}
         {children}
       </span>
     </span>
   );
 }
+
+export type SessionRowSize = "row" | "menu" | "record" | "phone";
+
+/** Each size's classes for the row's parts; the lines, their order and what decides them are the same in every size. */
+const SIZE: Record<SessionRowSize, { body: string; mark: string; head: string; detail: string; foot: string }> = {
+  row: {
+    body: "gap-xs py-xxs",
+    mark: "min-h-(--size-sidebar-line) items-center gap-xs",
+    head: "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs",
+    detail: "text-caption leading-(--size-sidebar-line-detail)",
+    foot: "mt-px min-h-(--size-sidebar-line-detail) text-caption leading-(--size-sidebar-line-detail)",
+  },
+  menu: {
+    body: "gap-xs",
+    mark: "min-h-(--size-sidebar-line) items-center gap-xs",
+    head: "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs",
+    detail: "text-caption leading-(--size-sidebar-line-detail)",
+    foot: "mt-px min-h-(--size-sidebar-line-detail) text-caption leading-(--size-sidebar-line-detail)",
+  },
+  record: {
+    body: "gap-sm",
+    mark: "mt-xs",
+    head: "block min-w-0",
+    detail: "text-caption leading-(--size-sidebar-line-detail)",
+    foot: "mt-px min-h-(--size-sidebar-line-detail) text-caption leading-(--size-sidebar-line-detail)",
+  },
+  phone: {
+    body: "min-h-(--size-touch-target) gap-xs py-md",
+    mark: "min-h-lh items-center gap-xs text-title",
+    head: "flex min-h-lh min-w-0 items-center gap-xs text-title",
+    detail: "mt-xxs text-body",
+    foot: "mt-xxs min-h-lh text-body",
+  },
+};
 
 /** A row's project, bot or tool name at the head of its third line: muted, cut first, never wider than it needs. */
 export function RowPlace({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string | undefined>) {

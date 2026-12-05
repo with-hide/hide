@@ -16,6 +16,7 @@ import { doneLast } from "../automationGroups";
 import { LookLine } from "../automationMarks";
 import { isOnce, nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
 import { AutomationMark } from "../components/automation-mark";
+import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -169,22 +170,11 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
       {asking.map(({ automation, paused }) => (
         <li key={automation.id} className="relative" data-phone-automation-ask={automation.id}>
           <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => openAutomation(automation.id)} />
-          {/* One line of 내 차례 (Doop 01): the turn mark, the automation mark and the name, then `자동화 <why> · 고치고` and [다시 켜기]. */}
-          <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-            <span className="flex min-w-0 flex-1">
-              <TwoLineRow
-                lead={<StatusMark mark="turn" />}
-                head={<><AutomationMark kind={isOnce(automation) ? "once" : "repeat"} className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
-                line={
-                  <span className="min-w-0 break-keep wrap-anywhere">
-                    <span className="text-muted-foreground">{t("mobile.tab.automations")} </span>
-                    <span className="text-warning" data-phone-automation-ask-line={paused.reason}>{t("mobile.automations.ask", { reason: pauseReasonText(paused.reason, t) })}</span>
-                  </span>
-                }
-                foot={computer ? <DeviceTag label={computer} computer /> : undefined}
-              />
-            </span>
-            <ResumeButton automation={automation} connected={connected} />
+          {/* One line of 내 차례 on the desktop's row (`SidebarAutomationAskRow`): the turn mark and the automation's mark, the name,
+              then `자동화 <why> · 고치고`, the computer's letters, and [다시 켜기] at the right. */}
+          <div className="pointer-events-none relative flex items-start gap-sm">
+            <AutomationAskBody name={automation.name} once={isOnce(automation)} reason={paused.reason} computer={computer} />
+            <span className="my-xxs flex shrink-0"><ResumeButton automation={automation} connected={connected} /></span>
           </div>
           <RowNotice id={automation.id} />
         </li>
@@ -209,19 +199,8 @@ export function AutomationLookRows({ computer, group = "done" }: { computer?: st
       {looking.map((automation) => (
         <li key={automation.id} className="relative" data-phone-automation-look={automation.id}>
           <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => { if (automation.look_run !== undefined) seeAutomationLook(automation.id, automation.look_run); openAutomation(automation.id); }} />
-          <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-            <span className="flex min-w-0 flex-1">
-              <TwoLineRow
-                lead={<StatusMark mark={ownMark(group)} />}
-                head={<><AutomationMark kind="once" className="size-(--size-icon)" /><span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span></>}
-                line={
-                  <span className="min-w-0 break-keep wrap-anywhere">
-                    <PhoneLookLine automation={automation} />
-                  </span>
-                }
-                foot={computer ? <DeviceTag label={computer} computer /> : undefined}
-              />
-            </span>
+          <div className="pointer-events-none relative flex">
+            <AutomationLookBody name={automation.name} group={group} automation={automation} computer={computer} />
           </div>
         </li>
       ))}
@@ -235,16 +214,45 @@ export function PhoneLookLine({ automation }: { automation: Pick<PhoneAutomation
   return <LookLine run={run?.kind === "run" ? run : null} size="body" className="inline-flex" />;
 }
 
-/** An automation's name and why it stopped for a person, as one line of 내 차례; the gathered view draws other computers' with it. */
-export function AskLine({ name, reason, grow = false }: { name: string; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; grow?: boolean }) {
+/**
+ * An automation that stopped for a person, on the desktop's row part (`SessionRowBody`, as `SidebarAutomationAskRow`): the turn
+ * mark and the automation's mark, its name, `자동화 <why> · 고치고` on line two, and the computer's letters on line three while the
+ * list mixes computers; the gathered view draws other computers' with it.
+ */
+export function AutomationAskBody({ name, once, reason, computer }: { name: string; once: boolean; reason: NonNullable<PhoneAutomation["paused"]>["reason"]; computer?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <span className={cn("break-keep text-body wrap-anywhere", grow && "min-w-0 flex-1")}>
-      <span className="font-medium text-foreground">{name}</span>
-      <span className="text-warning">{" · "}</span>
-      {/* `<why> · 고치고` wraps as one piece, so 고치고 never stands alone on a line. */}
-      <span className="inline-block text-warning" data-phone-automation-ask-line={reason}>{t("mobile.automations.ask", { reason: pauseReasonText(reason, t) })}</span>
-    </span>
+    <SessionRowBody
+      size="phone"
+      mark={<><StatusMark mark="turn" /><AutomationMark kind={once ? "once" : "repeat"} /></>}
+      head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
+      detail={
+        <span className="min-w-0 break-keep wrap-anywhere">
+          <span className="text-muted-foreground">{t("mobile.tab.automations")} </span>
+          {/* `<why> · 고치고` wraps as one piece, so 고치고 never stands alone on a line. */}
+          <span className="inline-block text-warning" data-phone-automation-ask-line={reason}>{t("mobile.automations.ask", { reason: pauseReasonText(reason, t) })}</span>
+        </span>
+      }
+      foot={computer ? <DeviceTag label={computer} computer /> : null}
+    />
+  );
+}
+
+/**
+ * A once automation whose run ended, on the desktop's row part (as `SidebarAutomationLookRow`): the group's mark and the clock,
+ * its name, and how the run ended where a session's project stands, after the computer's letters.
+ */
+export function AutomationLookBody({ name, group, automation, computer }: { name: string; group: GroupId; automation: Pick<PhoneAutomation, "look_run" | "records">; computer?: string }) {
+  return (
+    <SessionRowBody
+      size="phone"
+      mark={<><StatusMark mark={ownMark(group)} /><AutomationMark kind="once" /></>}
+      head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
+      foot={<>
+        {computer ? <DeviceTag label={computer} computer /> : null}
+        <span className="flex min-w-0 shrink"><PhoneLookLine automation={automation} /></span>
+      </>}
+    />
   );
 }
 

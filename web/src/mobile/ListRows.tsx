@@ -19,18 +19,19 @@ import { SubagentLine, SubagentMoreLine, subagentsOf } from "../components/subag
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import { agentProductName } from "../agentAdapters";
-import { lineText, markWords, rowDimmed } from "../agentRow";
+import { detailLine, lineText, markWords, rowDimmed } from "../agentRow";
+import { AgentMark } from "../AgentMark";
+import { SessionRowBody } from "../components/session-row";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
 import { actOnSleepingSession, openAddress, openDetail } from "./connection";
 import type { GatheredRow } from "./gather";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
-import { AgentStatusMark, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
+import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
-import { ROW_INSET, TwoLineRow } from "./layout";
 import { TreeChipFace } from "../components/tree-chip";
-import { agentSince, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
+import { agentSince, agentWorking, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, setChildrenOpen, usePhone } from "./store";
 
 /** A group's rows: the first few, then the folded ones once "더 보기" opened them (B7). */
@@ -92,7 +93,6 @@ function AgentItem({ agent, nested = false }: { agent: PhoneAgent; nested?: bool
       {/* Only the row itself dims: its children keep their own state. */}
       <div className={rowDimmed(agent) ? "opacity-(--opacity-dimmed)" : undefined} data-phone-row={tag}>
         <AgentRow agent={agent} nested={nested} chip={<TreeChip agent={agent} open={open} onPress={opens ? () => setChildrenOpen(agent, !open) : null} />} />
-        <PhoneHumanTurn agent={agent} inset={`${ROW_INSET} pb-md`} />
       </div>
       {opens && open ? <ChildrenList agent={agent} rail /> : null}
     </li>
@@ -248,9 +248,12 @@ function RowMissions({ links }: { links: AgentLinks }) {
 }
 
 /**
- * The row (Doop 01): its mark, title, the desktop row's marks and the time on the first line; the request or news on the second;
- * the children chip, the project, the SSH device and the mission chip on the third. The row's press opens the agent; the chip, in
- * front of it, only opens its children (B2).
+ * An agent's row on the desktop's row part (`SessionRowBody`, mission-131), so it reads as the sidebar's row: the status mark and
+ * the agent's logo, then the title, the desktop row's marks and the time on line one; the question or the result on line two, by
+ * the desktop's rule (`detailLine`), so a working row has none; and on line three the computer's letters in a list that mixes
+ * computers, the children chip, the project, the SSH device and the mission chip. A person's turn says itself under the lines,
+ * with Done (PRD ask-human B19), in place of line two. The row's press opens the agent; the chip, in front of it, only opens its
+ * children (B2).
  */
 function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean; chip: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -264,8 +267,6 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
     ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`),
   ];
   const label = [words, agent.title, ...marks, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
-  // A person's turn says itself under the row, with Done (PRD ask-human B19).
-  const line = agent.line && !agent.human_turn ? agent.line : null;
   return (
     <div className="relative">
       <RowOverlayButton
@@ -276,17 +277,13 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
         // A `look` row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11).
         onClick={() => openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation")}
       />
-      <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center py-md">
-        <TwoLineRow
-          lead={<AgentStatusMark agent={agent} />}
-          head={<><AgentTitle agent={agent} /><RowMarks links={links} /></>}
-          end={elapsed}
-          line={line ? (
-            <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[line.tone])} data-phone-line={line.mode}>
-              {/* A Mac that predates wait counts sends no `wait_count`; its working descendants are the children count. */}
-              {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, line)}
-            </span>
-          ) : undefined}
+      <div className="pointer-events-none relative flex">
+        <AgentRowBody
+          agent={agent}
+          links={links}
+          elapsed={elapsed}
+          // A person's turn says itself under the lines, with Done (PRD ask-human B19).
+          detail={agent.human_turn ? null : <AgentDetail agent={agent} />}
           foot={
             <>
               {chip}
@@ -294,9 +291,46 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
               <RowMissions links={links} />
             </>
           }
-        />
+        >
+          <PhoneHumanTurn agent={agent} inset="pointer-events-auto mt-xs" />
+        </AgentRowBody>
       </div>
     </div>
+  );
+}
+
+/** The phone's agent row on `SessionRowBody`: the marks and the first line, which the list's and the gathered view's rows share. */
+function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent: PhoneAgent; links: AgentLinks; elapsed: string | null; detail: ReactNode; foot: ReactNode; children?: ReactNode }) {
+  return (
+    <SessionRowBody
+      size="phone"
+      mark={<AgentLead agent={agent} />}
+      head={<>
+        <span className="flex min-w-0 flex-1 items-center gap-xs"><AgentTitle agent={agent} /></span>
+        <RowMarks links={links} />
+        {elapsed ? <span className="shrink-0 font-mono text-body text-muted-foreground" data-phone-row-time="">{elapsed}</span> : null}
+      </>}
+      detail={detail}
+      foot={foot}
+    >
+      {children}
+    </SessionRowBody>
+  );
+}
+
+/**
+ * An agent row's line two, by the desktop row's rule (`detailLine`): the question while it asks, the result while it waits to be
+ * read and works no more, its state's line while it wakes or failed to; nothing otherwise, what it works on being its detail's.
+ */
+function AgentDetail({ agent }: { agent: PhoneAgent }) {
+  const { t } = useInterfaceTranslation();
+  const line = detailLine({ status_code: agent.status_code, mark: agent.mark, state: { working: agentWorking(agent) } }, agent.line);
+  if (!line) return null;
+  return (
+    <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[line.tone])} data-phone-line={line.mode}>
+      {/* A Mac that predates wait counts sends no `wait_count`; its working descendants are the children count. */}
+      {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, line)}
+    </span>
   );
 }
 
@@ -311,29 +345,31 @@ export function SleepingRow({ session, computer }: { session: PhoneSleepingSessi
   const caption = t(sleepingCaption(session));
   const lineShown = failed || session.phase !== "sleeping" || session.checking;
   return (
-    <li className="flex min-h-(--size-touch-target) flex-col gap-xs py-md" data-phone-sleeping={session.sleep_id}>
-      <div className="flex min-w-0 items-center gap-sm">
-        {/* A grey moon at full strength; sleeping says itself there, waking or failing on the line below (status-marks D-21, B31). */}
-        <span className="flex size-(--size-agent-mark) shrink-0 items-center justify-center"><StatusMark mark="asleep" data-phone-mark="asleep" /></span>
-        <span className="min-w-0 flex-1 truncate text-title text-subtle-foreground">{session.title}<span className="sr-only">, {agentProductName(session.agent_kind)}{lineShown ? null : `, ${caption}`}</span></span>
-      </div>
-      <div className={`flex min-w-0 items-center justify-between gap-sm ${ROW_INSET}`}>
-        <span className="min-w-0 break-words text-subhead text-muted-foreground" role={failed ? "status" : undefined}>
-          {failed ? t("panes.sleep.requestFailed") : lineShown ? caption : null}
-        </span>
-        {session.wake_available || uncertain ? (
-          <Button
-            variant="ghost"
-            className="min-h-(--size-touch-target) shrink-0 text-body"
-            disabled={!connected || !!action?.requestId || session.checking}
-            data-phone-sleep-action={session.wake_available ? "wake" : "check"}
-            onClick={() => actOnSleepingSession(session.sleep_id, session.wake_available ? "wake_sleeping_session" : "check_sleeping_session")}
-          >
-            {session.checking ? t("agents.checking") : pending ? t(session.wake_available ? "panes.sleep.waking" : "agents.checking") : session.wake_available ? t("panes.sleep.wake") : t("workspace.checkStatus")}
-          </Button>
+    <li className="flex min-w-0 items-start gap-sm" data-phone-sleeping={session.sleep_id}>
+      {/* A grey moon at full strength beside the agent's logo, as the desktop's sleeping row (status-marks D-21, B31); sleeping says
+          itself there, waking or failing on line two. */}
+      <SessionRowBody
+        size="phone"
+        mark={<><StatusMark mark="asleep" data-phone-mark="asleep" /><AgentMark kind={session.agent_kind} /></>}
+        head={<span className="min-w-0 flex-1 truncate text-title text-subtle-foreground">{session.title}<span className="sr-only">, {agentProductName(session.agent_kind)}{lineShown ? null : `, ${caption}`}</span></span>}
+        detail={lineShown ? (
+          <span className="min-w-0 break-words text-muted-foreground" role={failed ? "status" : undefined} data-phone-sleeping-line="">
+            {failed ? t("panes.sleep.requestFailed") : caption}
+          </span>
         ) : null}
-      </div>
-      {computer ? <span className={ROW_INSET}><DeviceTag label={computer} computer /></span> : null}
+        foot={computer ? <DeviceTag label={computer} computer /> : null}
+      />
+      {session.wake_available || uncertain ? (
+        <Button
+          variant="ghost"
+          className="my-xxs min-h-(--size-touch-target) shrink-0 text-body"
+          disabled={!connected || !!action?.requestId || session.checking}
+          data-phone-sleep-action={session.wake_available ? "wake" : "check"}
+          onClick={() => actOnSleepingSession(session.sleep_id, session.wake_available ? "wake_sleeping_session" : "check_sleeping_session")}
+        >
+          {session.checking ? t("agents.checking") : pending ? t(session.wake_available ? "panes.sleep.waking" : "agents.checking") : session.wake_available ? t("panes.sleep.wake") : t("workspace.checkStatus")}
+        </Button>
+      ) : null}
     </li>
   );
 }
@@ -375,22 +411,16 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
     <RowButton
       aria-label={label}
       data-phone-agent={`${agent.device_id}|${agent.pane_id}`}
-      className={cn("min-h-(--size-touch-target) rounded-none px-none py-md hover:bg-transparent active:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
+      className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
       onClick={open}
     >
-      <TwoLineRow
-        lead={<AgentStatusMark agent={agent} />}
-        head={<><AgentTitle agent={agent} /><RowMarks links={links} /></>}
-        end={elapsed}
-        line={
+      <AgentRowBody
+        agent={agent}
+        links={links}
+        elapsed={elapsed}
+        detail={
           /* A person's turn says what it waits on; its Done is on the row's own computer. */
-          turn ? (
-            <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span>
-          ) : agent.line ? (
-            <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[agent.line.tone])} data-phone-line={agent.line.mode}>
-              {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, agent.line)}
-            </span>
-          ) : undefined
+          turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : <AgentDetail agent={agent} />
         }
         foot={
           <>
@@ -410,14 +440,16 @@ function GatheredSleepingRow({ session, item, computer }: { session: PhoneSleepi
   return (
     <RowButton
       aria-label={[session.title, item.host.name, agentProductName(session.agent_kind), caption].join(", ")}
-      className="min-h-(--size-touch-target) rounded-none px-none py-md hover:bg-transparent active:bg-accent"
+      className="rounded-none px-none py-none hover:bg-transparent active:bg-accent"
       onClick={() => openAddress(hostLink(item.host, undefined, true))}
     >
-      <TwoLineRow
-        lead={<StatusMark mark="asleep" data-phone-mark="asleep" />}
+      <SessionRowBody
+        size="phone"
+        mark={<><StatusMark mark="asleep" data-phone-mark="asleep" /><AgentMark kind={session.agent_kind} /></>}
         head={<span className="min-w-0 flex-1 truncate text-title text-subtle-foreground">{session.title}</span>}
-        line={<span className="min-w-0 truncate text-muted-foreground">{caption}</span>}
-        foot={computer ? <DeviceTag label={computer} computer /> : undefined}
+        // Sleeping says itself in the moon, as on the desktop's row; waking or failing says so here.
+        detail={session.phase !== "sleeping" || session.checking ? <span className="min-w-0 truncate text-muted-foreground">{caption}</span> : null}
+        foot={computer ? <DeviceTag label={computer} computer /> : null}
       />
     </RowButton>
   );
