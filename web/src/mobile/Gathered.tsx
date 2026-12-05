@@ -80,7 +80,7 @@ export function DeviceFold({ hosts, activeRoom, needs }: { hosts: readonly Gathe
     <div className="mt-xs" data-phone-device-fold={open ? "open" : "closed"}>
       <Button variant="secondary" size="sm" aria-expanded={open} aria-label={t("mobile.gather.computers")} className="max-w-full gap-xs font-normal text-subtle-foreground" data-phone-device-fold-toggle={chosen} onClick={() => setOpen(!open)}>
         <span className="min-w-0 truncate text-foreground">{chosen === "all" ? t("mobile.gather.all") : hosts.find((host) => host.room === activeRoom)?.name}</span>
-        {chosen === "all" ? <span className="shrink-0 font-mono">· {hosts.length}</span> : null}
+        {chosen === "all" ? <span className="shrink-0">· {hosts.length}</span> : null}
         <ChevronDownIcon aria-hidden="true" className={cn("size-(--size-icon) shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
       </Button>
       {open ? (

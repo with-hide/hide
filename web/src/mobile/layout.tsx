@@ -19,21 +19,24 @@ export const ROW_INSET = "pl-[calc(var(--size-agent-mark)+var(--spacing-sm))]";
 
 type DataProps = Record<`data-${string}`, string | number | boolean | undefined>;
 
-/** A list screen's head (Doop 01, 13, 15): the big title, one line under it, and its action at the right. */
+/**
+ * A list screen's head (Doop 01, 13, 15): the big title with its action at the right, and one line under them the head's width, so
+ * what folds open there (the device line, mission-131) spans the screen.
+ */
 export function ScreenHead({ title, line, action, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode } & DataProps) {
   return (
-    <header className="phone-safe-top flex min-w-0 items-start gap-md px-xl pb-sm" {...data}>
-      <div className="min-w-0 flex-1 pt-lg">
-        <h1 className="min-w-0 break-keep text-headline font-semibold text-foreground wrap-anywhere">{title}</h1>
-        {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
+    <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
+      <div className="flex min-w-0 items-start gap-md">
+        <h1 className="min-w-0 flex-1 break-keep pt-lg text-headline font-semibold text-foreground wrap-anywhere">{title}</h1>
+        {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
       </div>
-      {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
+      {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
     </header>
   );
 }
 
 /** Where a page head's second line starts: under the marks, past the back button that leads the first. */
-const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)+var(--spacing-xs))]";
+const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)-var(--spacing-sm)+var(--spacing-xs))]";
 
 /**
  * A page's head, in the desktop pane head's order (mission-131, docs/ui-behavior/agent-panes.md): on the first line back, the marks
@@ -46,7 +49,7 @@ export function PageHead({ back, lead, title, titleEnd, line, action, children, 
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
       <div className="flex min-w-0 items-center gap-xs pt-sm">
-        <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
+        <Button variant="ghost" size="icon" aria-label={back.label} className="-mr-sm -ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
         {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
