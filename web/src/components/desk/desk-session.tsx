@@ -1,12 +1,12 @@
 import { ArrowUpRightIcon, EllipsisIcon, FolderIcon, MoonIcon, SquareTerminalIcon, WaypointsIcon } from "lucide-react";
 import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import type { Actions } from "../../actions";
-import type { DeskJob, DeskOutput, DeskPullRequest } from "../../desk";
+import type { DeskJob, DeskPullRequest } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionNumber, missionWorkedIn } from "../../missions";
 import { PaneHeadChildren } from "../../PaneHeaderBand";
-import { PaneMissionCard, PaneWorkChip, usePaneMission } from "../../PaneMissionChip";
+import { PaneMissionCard, usePaneMission } from "../../PaneMissionChip";
 import { PanePlanChip } from "../../PanePlanChip";
 import { planOfPane } from "../../plans";
 import { useShellStore } from "../../store";
@@ -14,9 +14,7 @@ import { DeviceChip } from "../device-chip";
 import { Elapsed } from "../elapsed";
 import { AncestorPath, usePaneMenu } from "../../PaneRelations";
 import { useNoticeFloor } from "../../noticeFloor";
-import type { AgentRow, PaneRow, SessionPull } from "../../snapshot";
-import { rowPulls } from "../../prMark";
-import { ShelfChips } from "./output-shelf";
+import type { AgentRow, PaneRow } from "../../snapshot";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PrMark } from "../pr-mark";
@@ -122,53 +120,6 @@ export function SessionHead({ job, row, machine, disconnected, ended = null, ...
     </header>
   );
 }
-
-/**
- * The head of a Hide Bot thread's session tab (PRD hide-bot-threads B13; Doop page `봇 스레드 위쪽 정리 (12-04)`,
- * frame ⑦): one row of the pane head's own parts in the pane head's order, leaving out what the tab already shows (its
- * status, its agent, its name) and what only a pane has (zoom, close, the conversation toggle, ◧). At its left what the
- * session made, `뷰 N`, the work chip (`PaneWorkChip`: the mission it conducts by its number, cells and count, or its
- * plan) and its pull requests (`ShelfChips`); at its right the machine when it is another device, said in the warning
- * colour while that device is not connected, then its tools (`SessionHeadTools`). The row stands with its tools alone
- * when the session made nothing yet, as a pane head does. A session whose pane is gone, opened from its record (`ended`),
- * keeps its pull requests and `끝남`, with no tools.
- */
-export function SessionTabHead({ job, row, machine, disconnected, ended = null, onOutput, onPull, ...tools }: SessionTools & {
-  /** The core's card of the session, whose outputs `뷰 N` lists; absent before it arrives and once its row is gone. */
-  job: DeskJob | null;
-  row: AgentRow | null;
-  /** The machine's name when the session runs on another device; null on this machine. */
-  machine: string | null;
-  disconnected: boolean;
-  /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
-  ended?: { pulls: readonly DeskPullRequest[] } | null;
-  onOutput: (output: DeskOutput) => void;
-  /** Opens one of the session's pull requests; `external` (⌘-press) on its host. */
-  onPull: (pull: SessionPull, external: boolean) => void;
-}) {
-  const { t } = useInterfaceTranslation();
-  const { paneId, sleeping, deskActions } = tools;
-  const pulls = useMemo(() => (row ? rowPulls(row) : []), [row]);
-  return (
-    <header className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")} data-desk-session-tab-head="true">
-      <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-session-made="true">
-        {ended ? (
-          <>
-            {ended.pulls.map((pull) => <EndedPull key={pull.number} pull={pull} />)}
-            <span className="shrink-0 text-muted-foreground" data-desk-session-ended="true">{t("desk.job.done")}</span>
-          </>
-        ) : (
-          <ShelfChips outputs={job?.outputs ?? NO_OUTPUTS} more={job?.outputs_more ?? false} pulls={pulls} row={row} size="head" work={<PaneWorkChip paneId={paneId} actions={deskActions} />} onOpen={onOutput} onPull={onPull} />
-        )}
-      </div>
-      {machine ? <DeviceChip label={disconnected ? `${machine} · ${t("desk.room.disconnected")}` : machine} className={cn("shrink-0", disconnected && "border-warning/60 text-warning")} /> : null}
-      {!machine && disconnected ? <span className="shrink-0 text-warning" data-desk-session-disconnected="true">{t("desk.room.disconnected")}</span> : null}
-      {ended ? null : <SessionHeadTools {...tools} />}
-    </header>
-  );
-}
-
-const NO_OUTPUTS: readonly DeskOutput[] = [];
 
 /** A pull request of a session opened from its record, as its record keeps it: its number and state. */
 function EndedPull({ pull }: { pull: DeskPullRequest }) {

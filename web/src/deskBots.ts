@@ -44,20 +44,14 @@ export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection,
  * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
  * conversation opens, beside Desk and over its pane: its card in the snapshot's newest cards (`desk_jobs.jobs`); else
  * the card the core sends for the open conversation's session (`desk_jobs.named`) when it names the thread that
- * started it, which the core reads from that thread's line past every cap; else its thread page's card; else, in a
- * thread's session tab, that thread's row. None when nothing names one, never a bot by default: a named card of an
- * ordinary session names no thread, and a record's card the app draws for an ended session is never asked.
+ * started it, which the core reads from that thread's line past every cap. None when nothing names one, never a bot by
+ * default: a named card of an ordinary session names no thread, and a record's card the app draws for an ended session
+ * is never asked.
  */
-export function handingCard(
-  paneId: string | null,
-  jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined,
-  thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null,
-): Pick<DeskJob, "bot"> | null {
+export function handingCard(paneId: string | null, jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined): Pick<DeskJob, "bot" | "thread"> | null {
   if (paneId === null) return null;
   return jobs?.jobs.find((one) => one.pane_id === paneId)
     ?? jobs?.named.find((one) => one.pane_id === paneId && one.thread != null)
-    ?? thread?.cards.find((one) => one.pane_id === paneId)
-    ?? thread?.row
     ?? null;
 }
 

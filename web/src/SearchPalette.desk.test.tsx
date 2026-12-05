@@ -200,10 +200,11 @@ describe("⌘K on Desk", () => {
       system(platform);
       await open("login");
       await highlight("agents");
+      const focused = () => sent.filter((event) => event.kind === "focus_pane").map((event) => (event.payload as { pane_id: string }).pane_id);
       await press({ ...held, isComposing: true });
-      expect(useUiStore.getState().deskReturn).toBeNull();
+      expect(focused()).toEqual([]);
       await press(held);
-      expect(useUiStore.getState().deskReturn).toBe("p1");
+      expect(focused()).toEqual(["p1"]);
       expect(useUiStore.getState().deskRoom.session).toBeNull();
       expect(threadCalls()).toHaveLength(0);
     },

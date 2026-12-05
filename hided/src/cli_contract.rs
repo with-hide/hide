@@ -3385,7 +3385,11 @@ pub const COMMANDS: &[Spec] = &[
             required: true,
             value_with: None,
         }],
-        &[optional("--before", Unsigned), switch("--json")],
+        &[
+            optional("--before", Unsigned),
+            optional("--device", Text),
+            switch("--json"),
+        ],
         &[],
     ),
     // A Hide Bot thread's agent asks the operator in its own thread: a card

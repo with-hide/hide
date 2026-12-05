@@ -1,29 +1,26 @@
 // A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16,
-// B21, B31, B52; Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦): a tab strip
-// of its replies and of each session it started, in the order they started,
-// the session tabs sliding past the panel's width and its `✕` at the strip's
-// end, and under it the replies with the thread's own box or the session
-// tab's panel. The thread's body is read by
+// B21, B31, B52; final.html ⑥⑦, operator 2026-12-05): its two-row head, which
+// leads to the Workspace where its sessions live, and under it the replies with
+// the thread's own box. The thread's body is read by
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
-import { EntryContextMenu, type MenuEntry } from "../entry-menu";
-import { commandLabel } from "../../shortcutLabels";
-import { ArrowUpRightIcon, FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { TabMark } from "../../TabMark";
+import { ArrowUpRightIcon, FolderIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
-import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskItem, DeskJob, DeskThreadPage } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { useUiStore } from "../../ui";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { FilesButton } from "./desk-session";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
-import { Hint } from "../ui/tooltip";
+import { RowButton } from "../ui/row-button";
+import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { Elapsed } from "../elapsed";
+import { threadTabName } from "../../threadTabs";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
@@ -179,77 +176,23 @@ function goneOf(held: { gone_threads: readonly number[] }, read: { gone_threads:
   return [...new Set([...held.gone_threads, ...read.gone_threads])];
 }
 
-/** A session tab of the thread (B13): its card, its pane once it has one, ended or not. */
-export type ThreadSessionTab = { job: string; pane: string | null; card: DeskJob | null };
+/** A session the thread started (D-15, D-28): its card, its pane once it has one, ended or not. */
+export type ThreadSession = { job: string; pane: string | null; card: DeskJob | null };
 
 const ENDED: ReadonlySet<string> = new Set(["failed", "cancelled", "closed", "archived", "moved_out"]);
 
 /** Every session the thread started, in the order it started them (D-15, D-28). */
-export function sessionTabs(page: DeskThreadPage | null, cards: Readonly<Record<string, DeskJob>>): ThreadSessionTab[] {
+export function threadSessions(page: DeskThreadPage | null, cards: Readonly<Record<string, DeskJob>>): ThreadSession[] {
   return (page?.spawned ?? []).map((one) => ({ job: one.job_id, pane: cards[one.job_id]?.pane_id ?? one.pane_id, card: cards[one.job_id] ?? one.card }));
 }
 
-/** What a session tab's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ⑥). */
-export type SessionTabAction = "go" | "terminal" | "mention" | "copy_name";
-
-function sessionTabMenu(tab: ThreadSessionTab, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<SessionTabAction>[] {
-  const gone = tab.pane === null ? t("deskBots.tab.gone") : null;
-  return [
-    { id: "go", label: t("deskBots.tab.go"), unavailable: gone },
-    { id: "terminal", label: t("deskBots.tab.terminal"), unavailable: gone, shortcut: commandLabel("desk_terminal") || undefined },
-    { id: "mention", label: t("deskBots.row.mention"), unavailable: gone },
-    { id: "copy_name", label: t("deskBots.tab.copyName"), unavailable: null },
-  ];
+/** The sessions of the thread still standing somewhere, awake or asleep, each of which `작업공간 ↗` wears a status mark for. */
+export function standingSessions(sessions: readonly ThreadSession[]): ThreadSession[] {
+  return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED.has(one.card.state));
 }
 
-/**
- * A session tab's face: its agent, or the mission mark for a Conductor (PRD Hide Bot 2 D-44, B48), its name, its mark,
- * and a dot while its card is unread (B14).
- */
-function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
-  const card = tab.card;
-  return (
-    <>
-      {/* The unread dot first, as a thread row's at its left edge; then a Workspace tab's mark (`TabMark`), its status and the
-          mission mark or the agent's, then the title, with nothing after it (operator 2026-12-04). */}
-      {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
-      {card ? (
-        <TabMark
-          status={card.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
-          kind={card.agent_kind}
-          lead={card.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} /> : null}
-        />
-      ) : null}
-      <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
-    </>
-  );
-}
-
-/**
- * The status marks before `작업공간 ↗`: one per session standing in the thread's tab, the mark its session tab wears,
- * so how many run there and whose move is next read at a glance (Doop `Bot group tab 12-04` ④, the drawing's `●●○`).
- * One name says them all, the count and how many work, since a row of dots has no words of its own.
- */
-function WorkspaceMarks({ sessions }: { sessions: readonly ThreadSessionTab[] }) {
-  const { t } = useInterfaceTranslation();
-  if (sessions.length === 0) return null;
-  const working = sessions.filter((tab) => tab.card?.mark === "going").length;
-  return (
-    <span role="img" aria-label={t("desk.panel.workspaceSessions", { count: sessions.length, working })} className="inline-flex shrink-0 items-center pr-xxs" data-desk-thread-workspace-marks={sessions.length}>
-      {sessions.map((tab) => <StatusMark key={tab.job} mark={tab.card?.mark ?? null} read={tab.card?.mark_read ?? false} data-desk-thread-workspace-mark={tab.job} />)}
-    </span>
-  );
-}
-
-/** The session tabs' edges faded where a tab is hidden past them, as a code block's are. */
-const SLIDE_FADE: Record<string, string | undefined> = {
-  "true-false": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl))]",
-  "false-true": "[mask-image:linear-gradient(to_left,transparent,currentColor_var(--spacing-xl))]",
-  "true-true": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl),currentColor_calc(100%-var(--spacing-xl)),transparent)]",
-};
-
-/** How far one wheel notch slides the session tabs, past which the browser's own wheel step would jump a whole page. */
-const WHEEL_LINE = 40;
+/** A session in the list under the workspace marks: its mark, its name and its state in the words its sidebar row says. */
+export type ThreadSessionLine = { session: ThreadSession; name: string; words: string };
 
 /** A project the thread's sessions went to, as the replies tab's `파일` lists it: its name and its home checkout's folder. */
 export type ThreadFolder = { id: string; label: string; path: string };
@@ -313,98 +256,109 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
 }
 
 /**
- * The thread's top (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html; Doop page `봇 스레드 위쪽 정리 (12-04)`,
- * frame ⑦): one tab strip, `답글 n` at the left and a tab per session the thread started after it, then, while the
- * thread has a tab in the Workspace, `작업공간 ↗` led by a status mark per session standing in that tab (Doop `Bot group
- * tab 12-04` ④, `WorkspaceButton`), and the thread's `✕`, which goes
- * back to 개요, at its right end. No line above it names the bot, its agent or its model: the reply box's agent
- * bar and a session's own name them. Past the strip's width the session tabs slide under `답글 n`, by two fingers or
- * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
- * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
+ * The thread's head (final.html ⑥⑦, operator 2026-12-05): two rows, as a pane's head is, with no session tabs, since a
+ * session the thread started lives in the Workspace alone. The first row says which thread this is: its bot's face,
+ * `#n <its first post's title>`, `파일` for the projects it worked in, and `✕`, which goes back to 개요. The second
+ * starts with the way to the Workspace (`작업공간 ↗`, `WorkspaceChip`), then what the thread's sessions made in the pane
+ * head's order (`뷰 N`, missions, pull requests), and at its right `답글 n · <time since its newest reply>`. A session's
+ * pane head starts its second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
  */
-export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose, workspace }: {
-  /** The thread's number. */
+export function ThreadHead({ thread, title, face, replies, at, workspace, made, files, onClose }: {
   thread: number;
+  /** The first line of its first post. */
+  title: string;
+  face: ReactNode;
   replies: number;
-  tabs: readonly ThreadSessionTab[];
-  active: string | null;
-  onReplies: () => void;
-  onSession: (tab: ThreadSessionTab) => void;
-  /**
-   * `작업공간 ↗` at the strip's right end, which opens the thread's tab (Doop `Bot group tab 12-04` ④), and the sessions
-   * standing in that tab, in the order the thread started them; absent while the thread has none.
-   */
-  workspace?: { sessions: readonly ThreadSessionTab[]; onOpen: () => void };
-  /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
-  onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
+  /** When its newest reply came, else its post; the time the second row ends with. */
+  at: number;
+  /** `작업공간 ↗` and the sessions it marks; null while the thread has no session standing anywhere and no tab. */
+  workspace: WorkspaceChipProps | null;
+  /** `뷰 N`, the missions and the pull requests its sessions made; null when they made none. */
+  made: ReactNode;
+  /** `파일`; null for a thread with no project listed. */
+  files: ReactNode;
   onClose: () => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const slide = useRef<HTMLDivElement>(null);
-  // Which ends hide a tab, each faded where it does.
-  const [hidden, setHidden] = useState({ start: false, end: false });
-  const edges = useCallback(() => {
-    const box = slide.current;
-    if (!box) return;
-    const start = box.scrollLeft > 0;
-    const end = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
-    setHidden((now) => (now.start === start && now.end === end ? now : { start, end }));
-  }, []);
-  useLayoutEffect(() => {
-    const box = slide.current;
-    if (!box) return;
-    const reveal = () => {
-      const tab = active === null ? null : [...box.querySelectorAll<HTMLElement>("[data-desk-thread-tab]")].find((one) => one.dataset.deskThreadTab === active);
-      if (tab) box.scrollLeft = revealedScroll(box.scrollLeft, box.clientWidth, tab.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft, tab.offsetWidth);
-      edges();
-    };
-    reveal();
-    const resized = new ResizeObserver(reveal);
-    resized.observe(box);
-    return () => resized.disconnect();
-  }, [active, tabs.length, edges]);
-  useEffect(() => {
-    const box = slide.current;
-    if (!box) return;
-    // A wheel turned up or down slides the tabs sideways while they overflow; React's own wheel cannot keep the panel from scrolling too.
-    const wheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || box.scrollWidth <= box.clientWidth) return;
-      event.preventDefault();
-      box.scrollLeft += event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * WHEEL_LINE;
-    };
-    box.addEventListener("wheel", wheel, { passive: false });
-    return () => box.removeEventListener("wheel", wheel);
-  }, []);
   return (
-    <Tabs value={active ?? "replies"} className="min-w-0 shrink-0 flex-row items-center gap-xs border-b border-border bg-sidebar px-sm" data-desk-thread-top={thread} data-desk-thread-tabs={tabs.length}>
-      <TabsList variant="folder" className="min-w-0 flex-1 self-end" aria-label={t("desk.panel.title")}>
-        <TabsTrigger value="replies" data-desk-thread-tab="replies" onClick={onReplies}>{t("desk.panel.replies", { count: replies })}</TabsTrigger>
-        <div ref={slide} className={cn("flex min-w-0 flex-1 items-end gap-xxs overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden", SLIDE_FADE[`${hidden.start}-${hidden.end}`])} data-desk-thread-slide={hidden.start || hidden.end ? "overflow" : "fits"} onScroll={edges}>
-          {tabs.map((tab) => {
-            const ended = tab.card === null || ENDED.has(tab.card.state);
-            const trigger = (
-              <TabsTrigger key={tab.job} value={tab.job} disabled={tab.pane === null} className={cn("shrink-0", ended && "opacity-(--opacity-secondary)")} data-desk-thread-tab={tab.job} data-desk-thread-tab-ended={ended ? "true" : undefined} onClick={() => onSession(tab)}>
-                <SessionTabFace tab={tab} />
-              </TabsTrigger>
-            );
-            return onAction ? (
-              <EntryContextMenu key={tab.job} label={t("deskBots.tab.menu")} title={tab.card?.title ?? undefined} items={() => sessionTabMenu(tab, t)} onSelect={(action) => onAction(tab, action)} data-desk-tab-menu={tab.job}>
-                {trigger}
-              </EntryContextMenu>
-            ) : trigger;
-          })}
-        </div>
-      </TabsList>
-      {workspace ? (
-        <Button variant="secondary" size="sm" className="shrink-0 gap-xxs px-sm text-caption" data-desk-thread-workspace="true" onClick={workspace.onOpen}>
-          <WorkspaceMarks sessions={workspace.sessions} />
-          {t("desk.panel.workspace")}
-          <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-        </Button>
+    <header className="flex shrink-0 flex-col border-b border-border bg-sidebar text-caption" data-desk-thread-top={thread}>
+      <div className="flex h-(--size-tab-strip) min-w-0 items-center gap-xs pl-md pr-xs" data-desk-thread-head-row="1">
+        {face}
+        <h2 className="min-w-0 flex-1 truncate font-semibold text-foreground" title={threadTabName(thread, title)} data-desk-thread-title={thread}>{threadTabName(thread, title)}</h2>
+        {files}
+        <Hint label={t("desk.panel.close")}>
+          <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
+        </Hint>
+      </div>
+      <div className="@container/pane flex h-(--size-pane-header) min-w-0 items-center gap-xs border-t border-border pl-md pr-sm text-muted-foreground" data-desk-thread-head-row="2">
+        {workspace ? <WorkspaceChip {...workspace} /> : null}
+        {/* What the sessions made gives way at a narrow width, the pane head's container, so a mission chip takes its narrow forms. */}
+        <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">{made}</div>
+        <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={replies}>
+          {t("desk.panel.replies", { count: replies })}
+          <span aria-hidden="true">·</span>
+          <Elapsed since={at} />
+        </span>
+      </div>
+    </header>
+  );
+}
+
+type WorkspaceChipProps = {
+  /** The sessions standing somewhere, in the order the thread started them, each with its name and state. */
+  lines: readonly ThreadSessionLine[];
+  /** `작업공간 ↗`: the thread's tab in front, else its first session's pane. */
+  onOpen: () => void;
+  /** A session's mark or its line pressed: that session's pane. */
+  onSession: (session: ThreadSession) => void;
+};
+
+/**
+ * `작업공간 ↗`, led by one status mark per session of the thread standing somewhere (final.html ⑦), the mark its sidebar
+ * row wears (`StatusMark`), so how many run and whose move is next read at a glance. The marks under the pointer list
+ * each session's name and state in its sidebar row's words, a line pressed going to that session's pane, and a press
+ * on the marks themselves goes to the one session there is, or opens that list. The words go to the Workspace.
+ */
+function WorkspaceChip({ lines, onOpen, onSession }: WorkspaceChipProps) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    return useUiStore.getState().pushTooltip(() => setOpen(false));
+  }, [open]);
+  const working = lines.filter((line) => line.session.card?.mark === "going").length;
+  const names = lines.map((line) => (line.words ? `${line.name} · ${line.words}` : line.name)).join(", ");
+  return (
+    <span className="flex h-(--size-sidebar-line) shrink-0 items-center rounded-sm bg-secondary" data-desk-thread-workspace="true">
+      {lines.length > 0 ? (
+        <Tooltip open={open} onOpenChange={setOpen} disableHoverableContent={false}>
+          <TooltipTrigger asChild>
+            <Button
+              variant="text"
+              size="inline"
+              aria-label={`${t("desk.panel.workspaceSessions", { count: lines.length, working })}: ${names}`}
+              className="h-full shrink-0 gap-xxs rounded-none rounded-l-sm pl-xs hover:fill-hovered"
+              data-desk-thread-workspace-marks={lines.length}
+              onClick={() => (lines.length === 1 ? onSession(lines[0]!.session) : setOpen(true))}
+            >
+              {lines.map((line) => <StatusMark key={line.session.job} mark={line.session.card?.mark ?? null} read={line.session.card?.mark_read ?? false} className="size-(--size-status-mark)" data-desk-thread-workspace-mark={line.session.job} />)}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start" className="pointer-events-auto w-(--size-pr-popover) max-w-(--size-pr-popover) p-xxs text-left" data-desk-thread-sessions={lines.length}>
+            {lines.map((line) => (
+              <RowButton key={line.session.job} className="gap-sm text-caption" data-desk-thread-session={line.session.job} onClick={() => { setOpen(false); onSession(line.session); }}>
+                <StatusMark mark={line.session.card?.mark ?? null} read={line.session.card?.mark_read ?? false} />
+                <span className="min-w-0 flex-1 truncate text-foreground">{line.name}</span>
+                {line.words ? <span className="shrink-0 text-muted-foreground">{line.words}</span> : null}
+              </RowButton>
+            ))}
+          </TooltipContent>
+        </Tooltip>
       ) : null}
-      <Hint label={t("desk.panel.close")}>
-        <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
-      </Hint>
-    </Tabs>
+      <Button variant="text" size="inline" className={cn("h-full gap-xxs pr-xs text-caption text-foreground", lines.length > 0 ? "pl-xxs" : "pl-xs")} data-desk-thread-workspace-open="true" onClick={onOpen}>
+        {t("desk.panel.workspace")}
+        <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+      </Button>
+    </span>
   );
 }

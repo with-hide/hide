@@ -2506,7 +2506,15 @@ pub enum DeskThreadCommand {
     List { limit: Option<u32> },
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given.
-    Read { thread: u64, before: Option<u64> },
+    /// A `device` names the machine whose core keeps the thread, as a
+    /// thread's copied reference does: a core that is not that machine's
+    /// refuses rather than read its own thread of the same number.
+    Read {
+        thread: u64,
+        before: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+    },
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
     /// the card's choices, about one of its own sessions when it names its

@@ -6,10 +6,11 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { Actions } from "../../actions";
-import { rowBot } from "../../deskBots";
+import { rowBot, rowBotFace } from "../../deskBots";
+import { threadReference } from "../../agentReference";
 import { chipTitle } from "../../deskComposer";
 import { callDeskThreads } from "../../deskThreadCall";
-import type { DeskThreadRow } from "../../snapshot";
+import { localDeviceId, type DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
 import type { MenuEntry } from "../entry-menu";
@@ -18,7 +19,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useInterfaceTranslation } from "../../i18n/client";
 
 /** What a thread's menu offers. */
-export type ThreadRowAction = "open" | "read" | "unread" | "mention" | "copy" | "stop" | "cancel" | "delete";
+export type ThreadRowAction = "open" | "read" | "unread" | "mention" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
   & Partial<Pick<DeskThreadRow, "text" | "text_cut">>;
@@ -33,6 +34,8 @@ export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterf
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },
     { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread && !row.mark_read ? t("deskBots.row.unreadAlready") : null },
     { id: "mention", label: t("deskBots.row.mention"), unavailable: null, separated: true },
+    // The words a session row's `이름·ID 복사` copies, in a thread's shape, which an agent reads with `hide thread read`.
+    { id: "reference", label: t("panes.menu.copyReference"), unavailable: null },
     { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
     { id: "stop", label: t("deskBots.row.stop"), unavailable: row.state === "thinking" ? null : t("deskBots.row.stopNone"), separated: true },
     { id: "cancel", label: t("deskBots.row.cancel"), unavailable: row.state === "waiting" ? null : t("deskBots.row.cancelNone") },
@@ -77,6 +80,13 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         return actions.deskThreadUnread(row.number);
       case "mention":
         return actions.deskMentionInBox({ kind: "thread", id: String(row.number), name: chipTitle(row.title) });
+      case "reference": {
+        const state = useShellStore.getState();
+        const device = localDeviceId(state.rest);
+        // With no machine to name, the address could read another machine's thread of the same number.
+        if (device === "") return state.noteDiagnostic("thread reference: this machine's id is not known yet");
+        return void actions.copyText(threadReference(rowBotFace(row, state.desk).name, row.number, row.title, device), "thread reference");
+      }
       case "copy":
         return void copyFirstPost(actions, row);
       case "stop":

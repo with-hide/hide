@@ -16,7 +16,7 @@ use crate::env::Env;
 use crate::session_cli::{age, one_line};
 
 pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
-     hide thread read <n> [--before <item>] [--json]\n\
+     hide thread read <n> [--before <item>] [--device <device id>] [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -38,12 +38,12 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
             }
-            name @ ("--limit" | "--before" | "--pane") => {
+            name @ ("--limit" | "--before" | "--pane" | "--device") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
                 let value = args.next().ok_or(USAGE)?;
-                if name == "--pane" && !text(value) {
+                if matches!(name, "--pane" | "--device") && !text(value) {
                     return Err(USAGE.to_owned());
                 }
                 options.push((name, value.as_str()));
@@ -75,11 +75,12 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .map(|value| value.parse::<u32>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
         },
-        ("read", [number]) if allowed(&["--before"]) => DeskThreadCommand::Read {
+        ("read", [number]) if allowed(&["--before", "--device"]) => DeskThreadCommand::Read {
             thread: thread_number(number).ok_or(USAGE)?,
             before: option("--before")
                 .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
+            device: option("--device").map(str::to_owned),
         },
         _ => return Err(USAGE.to_owned()),
     };
@@ -159,6 +160,9 @@ pub fn next_action(code: &str) -> &'static str {
         "thread_not_found" => "Run hide thread list for the threads there are",
         "item_not_found" => "Run hide thread read <n> without --before",
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
+        "thread_on_another_device" => {
+            "The thread is kept on another machine than this one; tell the operator, who can open it in Hide Bot there"
+        }
         _ => "Retry; the reason is in Hide's diagnostic log",
     }
 }
@@ -421,12 +425,24 @@ mod tests {
                 Cli {
                     command: DeskThreadCommand::Read {
                         thread: 12,
-                        before: Some(40)
+                        before: Some(40),
+                        device: None,
                     },
                     json: true
                 }
             );
         }
+        // A thread's copied reference names the machine whose core keeps it.
+        assert_eq!(
+            parse(args(&["read", "11", "--device", "14ad0319"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Read {
+                thread: 11,
+                before: None,
+                device: Some("14ad0319".into()),
+            }
+        );
         assert_eq!(
             parse(args(&["list"]).iter()).unwrap().command,
             DeskThreadCommand::List { limit: None }
@@ -464,6 +480,9 @@ mod tests {
             &["read", "#"],
             &["read", "x12"],
             &["read", "12", "--limit", "3"],
+            &["read", "12", "--device"],
+            &["read", "12", "--device", "--json"],
+            &["list", "--device", "mac"],
             &["list", "--before", "3"],
             &["list", "--limit", "-1"],
             &["start"],
