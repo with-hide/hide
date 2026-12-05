@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::env::Env;
 
-pub const USAGE: &str = "hide bot join <code> [--json]\nhide bot request --name <name> [--no-wait] [--json]\nhide bot status [--json]\nhide bot leave [--json]\nhide bot list [--json]";
+pub const USAGE: &str = "hide bot join <code> [--json]\nhide bot request --name <name> (--bot <id|name> | --full) [--no-wait] [--json]\nhide bot status [--json]\nhide bot leave [--json]\nhide bot list [--json]";
 
 const KEY_SCHEMA_VERSION: u32 = 1;
 /// A key file holds a name and a key: anything longer is not one.
@@ -53,14 +53,24 @@ pub enum Verb {
         code: String,
     },
     /// `wait`: stays until the operator answers, up to [`ANSWER_WAIT`];
-    /// `--no-wait` answers at once.
+    /// `--no-wait` answers at once. `asks` is what the tool asks for, one
+    /// bot or the full Hide (PRD external-connections D-13).
     Request {
         name: String,
+        asks: Asks,
         wait: bool,
     },
     Status,
     Leave,
     List,
+}
+
+/// What a request asks for: one Hide Bot bot, by its id or name as Hide
+/// Bot's rooms list it, or the full Hide.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Asks {
+    Bot(String),
+    Full,
 }
 
 pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli, String> {
@@ -69,6 +79,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli
     let mut name = None;
     let mut code = None;
     let mut wait = true;
+    let mut bot = None;
+    let mut full = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
@@ -80,12 +92,34 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli
                 Some(value) if reservable_name(value) => name = Some(value.clone()),
                 _ => return Err(USAGE.to_owned()),
             },
+            "--bot" if verb == Some("request") && bot.is_none() => match args.next() {
+                Some(value)
+                    if !value.trim().is_empty()
+                        && !value.starts_with("--")
+                        && !value.chars().any(char::is_control) =>
+                {
+                    bot = Some(value.clone());
+                }
+                _ => return Err(USAGE.to_owned()),
+            },
+            "--full" if verb == Some("request") && !full => full = true,
             _ => return Err(USAGE.to_owned()),
         }
     }
+    // A request names one bot or the full Hide, never both or neither
+    // (B19).
+    let asks = match (bot, full) {
+        (Some(bot), false) => Some(Asks::Bot(bot)),
+        (None, true) => Some(Asks::Full),
+        _ => None,
+    };
     let verb = match (verb, name, code) {
-        (Some("join"), None, Some(code)) => Verb::Join { code },
-        (Some("request"), Some(name), None) => Verb::Request { name, wait },
+        (Some("join"), None, Some(code)) if asks.is_none() => Verb::Join { code },
+        (Some("request"), Some(name), None) => Verb::Request {
+            name,
+            asks: asks.ok_or(USAGE)?,
+            wait,
+        },
         (Some("status"), None, None) => Verb::Status,
         (Some("leave"), None, None) => Verb::Leave,
         (Some("list"), None, None) => Verb::List,
@@ -164,7 +198,7 @@ impl Refusal {
 pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
     let answer = match &cli.verb {
         Verb::Join { code } => join(env, code),
-        Verb::Request { name, wait } => request(env, name, *wait),
+        Verb::Request { name, asks, wait } => request(env, name, asks, *wait),
         Verb::Status => status(env),
         Verb::Leave => leave(env),
         Verb::List => list(env),
@@ -345,11 +379,12 @@ fn remove_join(folder: &Path, key: &str) {
     }
 }
 
-/// `hide bot request --name <name>`: puts the tool up for the operator,
-/// or, asked again, answers where that request stands (B1, B5, B7, B9), and
-/// unless `wait` is false stays until the operator answers (D-56).
-fn request(env: &Env, name: &str, wait: bool) -> Result<Value, Refusal> {
-    let answer = put_up(env, name)?;
+/// `hide bot request --name <name> (--bot <id|name> | --full)`: puts the
+/// tool up for the operator, asking for `asks`, or, asked again, answers
+/// where that request stands (B1, B5, B7, B9), and unless `wait` is false
+/// stays until the operator answers (D-56).
+fn request(env: &Env, name: &str, asks: &Asks, wait: bool) -> Result<Value, Refusal> {
+    let answer = put_up(env, name, asks)?;
     if !wait || answer["state"] != "pending" {
         return Ok(answer);
     }
@@ -384,7 +419,7 @@ fn wait_for_answer(env: &Env, name: &str, mut answer: Value) -> Result<Value, Re
 }
 
 /// Puts the tool up, or answers where its kept request or key stands.
-fn put_up(env: &Env, name: &str) -> Result<Value, Refusal> {
+fn put_up(env: &Env, name: &str, asks: &Asks) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let folder = hide_kit::layout::access_keys(&env.home);
     let kept = match kept(&folder, name) {
@@ -404,11 +439,17 @@ fn put_up(env: &Env, name: &str) -> Result<Value, Refusal> {
         None => {
             let key = fresh_key()?;
             write_key(&folder, name, &key, Kept::Requested)?;
+            let (bot, full) = match asks {
+                Asks::Bot(bot) => (Some(bot.clone()), false),
+                Asks::Full => (None, true),
+            };
             let answer = ask(
                 env,
                 AccessAsk::Request {
                     name: name.to_owned(),
                     key: key.clone(),
+                    bot,
+                    full,
                 },
             );
             match answer {
@@ -454,6 +495,8 @@ fn settle(env: &Env, folder: &Path, key: Key) -> Result<Value, Refusal> {
                     AccessAsk::Request {
                         name: key.name.clone(),
                         key: key.key.clone(),
+                        bot: None,
+                        full: false,
                     },
                 )?;
                 write_key(folder, &key.name, &key.key, Kept::Connected)?;
@@ -586,7 +629,11 @@ pub(crate) fn state_dir(env: &Env) -> PathBuf {
 fn ended(code: &str) -> bool {
     matches!(
         code,
-        "access_refused" | "access_request_expired" | "access_revoked" | "access_reapprove"
+        "access_refused"
+            | "access_request_expired"
+            | "access_revoked"
+            | "access_reapprove"
+            | "access_bot_deleted"
     )
 }
 
@@ -750,8 +797,8 @@ fn fresh_key() -> Result<String, Refusal> {
 /// The mode a bot runs in, in words.
 fn mode_words(value: &Value) -> &'static str {
     match value["mode"]["kind"].as_str() {
-        Some("own") => "own space",
-        _ => "Full",
+        Some("bot") => "bot connection",
+        _ => "full connection",
     }
 }
 
@@ -832,23 +879,32 @@ mod tests {
 
     #[test]
     fn parse_reads_each_verb_and_refuses_what_is_not_one() {
-        let request = args(&["request", "--name", "nightly-bot", "--json"]);
+        let request = args(&["request", "--name", "nightly-bot", "--full", "--json"]);
         assert_eq!(
             parse(request.iter()),
             Ok(AccessCli {
                 verb: Verb::Request {
                     name: "nightly-bot".to_owned(),
+                    asks: Asks::Full,
                     wait: true
                 },
                 json: true
             })
         );
-        let no_wait = args(&["request", "--no-wait", "--name", "nightly-bot"]);
+        let no_wait = args(&[
+            "request",
+            "--no-wait",
+            "--bot",
+            "강의준비",
+            "--name",
+            "nightly-bot",
+        ]);
         assert_eq!(
             parse(no_wait.iter()),
             Ok(AccessCli {
                 verb: Verb::Request {
                     name: "nightly-bot".to_owned(),
+                    asks: Asks::Bot("강의준비".to_owned()),
                     wait: false
                 },
                 json: false
@@ -870,15 +926,22 @@ mod tests {
             &["join"][..],
             &["join", "A", "B"],
             &["join", "A", "--name", "x"],
-            &["request", "--name", "con"],
+            &["request", "--name", "con", "--full"],
             &["request"],
-            &["request", "--name", "-x"],
-            &["request", "--name", "a b"],
+            &["request", "--name", "-x", "--full"],
+            &["request", "--name", "a b", "--full"],
+            // B19: one bot or the full Hide, never both or neither.
+            &["request", "--name", "x"],
+            &["request", "--name", "x", "--bot", "b", "--full"],
+            &["request", "--name", "x", "--bot", "--full"],
+            &["request", "--name", "x", "--bot", "a", "--bot", "b"],
+            &["join", "A", "--full"],
+            &["status", "--full"],
             &["status", "--name", "x"],
             &["approve", "x"],
             &["list", "--json", "--json"],
             &["status", "--no-wait"],
-            &["request", "--name", "x", "--no-wait", "--no-wait"],
+            &["request", "--name", "x", "--full", "--no-wait", "--no-wait"],
         ] {
             assert!(parse(args(wrong).iter()).is_err(), "{wrong:?}");
         }

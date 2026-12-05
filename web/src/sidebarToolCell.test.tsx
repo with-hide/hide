@@ -148,12 +148,12 @@ async function render(rest: SnapshotRest, tool: string | null, screen: Screen = 
   await clientI18n.changeLanguage("ko");
   const shell = useShellStore.getState();
   const ui = useUiStore.getState();
-  // The rail draws a bot's tile from the core's access section: this one works in its own space, and a 전체 bot beside it has no tile.
+  // The rail draws a tile for each tool cell the core lays, never from the access section: a full connection beside it has none.
   const access = {
     machine: "local", limit: 16, pending: [], invites: [],
     connections: [
-      { id: TOOL.connection, name: TOOL.name, mode: { kind: "own" as const }, program: "/bin/hoyeon", created_ms: 0, last_used_ms: 0, agent_count: 2, mission_count: 0 },
-      { id: FULL_BOT, name: "operator-twin", mode: { kind: "all" as const }, program: "/bin/twin", created_ms: 0, last_used_ms: 0, agent_count: 0, mission_count: 0 },
+      { id: TOOL.connection, name: TOOL.name, mode: { kind: "bot" as const, bot: "b1" }, program: "/bin/hoyeon", created_ms: 0, last_used_ms: 0, post_count: 0, agent_count: 2, mission_count: 0 },
+      { id: FULL_BOT, name: "operator-twin", mode: { kind: "full" as const }, program: "/bin/twin", created_ms: 0, last_used_ms: 0, post_count: 0, agent_count: 0, mission_count: 0 },
     ],
   };
   useShellStore.setState({ rest, agents: rest.navigator?.agents ?? AGENTS, access, connection: "live", focusedPaneId: null });

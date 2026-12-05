@@ -2111,11 +2111,11 @@ impl ScopedRequest {
         )
     }
 
-    /// What a bot's mode must allow for this command (PRD
-    /// hide-external-control B20-B23, mission-87). A command family the core
-    /// also runs for a bot takes its need from the core's one table
-    /// (`hide_core::access`), which the core judges again with what the
-    /// command names; the rest are this boundary's alone
+    /// What a connection's kind must allow for this command (PRD
+    /// hide-external-control B20-B23, PRD external-connections B16). A
+    /// command family the core also runs for a connection takes its need
+    /// from the core's one table (`hide_core::access`), which the core judges
+    /// again with what the command names; the rest are this boundary's alone
     /// (`docs/ARCHITECTURE.md`, Bots, has every row).
     fn access_need(&self) -> hide_core::access::Need {
         use hide_core::access::{self, Need};
@@ -2124,38 +2124,42 @@ impl ScopedRequest {
             Self::Pane(command) => access::pane_need(command),
             Self::Mission(command) => access::mission_need(command),
             Self::Device(command) => access::device_need(command),
-            // The core lists an own-mode bot's own work only, and holds the
-            // agent the rest name to it.
-            Self::Ps { .. } | Self::AgentSleep { .. } | Self::AgentArchive { .. } => Need::Work,
-            // Which agents and models a machine offers is no one's work,
-            // and a spawn into any project on any device takes it.
-            Self::AgentCatalog(..) => Need::Work,
-            // The operator's screen and the project's records (Views, files,
-            // pages, links, sessions, worktrees), the bots and requests, the
-            // skills and MCP servers, the agents' profiles, the automations
-            // book and a new project are no one bot's work.
-            Self::Query(..)
+            // A talk with a Hide Bot bot, which every connection has; the
+            // core holds a bot connection to its own bot (PRD
+            // external-connections B6-B9).
+            Self::Thread(..) => Need::Talk,
+            // The agents, which agents and models a machine offers, the
+            // operator's screen and the project's records (Views, files,
+            // pages, links, sessions, worktrees), the connections and
+            // requests, the skills and MCP servers, the agents' profiles,
+            // the automations book and a new project are a full
+            // connection's.
+            Self::Ps { .. }
+            | Self::AgentSleep { .. }
+            | Self::AgentArchive { .. }
+            | Self::AgentCatalog(..)
+            | Self::Query(..)
             | Self::Action(..)
             | Self::BrowserConnect(..)
             | Self::BrowserRelay(..)
             | Self::Links(..)
             | Self::Session(..)
-            | Self::Thread(..)
             | Self::WorktreeRemove(..)
             | Self::AccessList
             | Self::Store(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
-            | Self::ProjectOpen(..) => Need::All,
+            | Self::ProjectOpen(..) => Need::Full,
             Self::Memory(command) => access::memory_need(command),
             Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
     }
 }
 
-/// Judges `command` by the mode its caller runs in: a bot's own, and the
-/// whole Hide for Desk (`Capability::reach`); a pane's or checkout's has none
-/// and is judged by the core where the command names its caller.
+/// Judges `command` by the kind its caller runs as: a connection's own, and
+/// a full connection's for Desk (`Capability::reach`); a pane's or
+/// checkout's has none and is judged by the core where the command names its
+/// caller.
 fn admit_command(
     cap: &crate::pane_auth::Capability,
     command: &ScopedRequest,
@@ -2167,7 +2171,7 @@ fn admit_command(
         hide_core::access::admit_seat(need)
     } else {
         match cap.reach() {
-            Some(mode) => hide_core::access::admit(mode, need),
+            Some(mode) => hide_core::access::admit(&mode, need),
             None => Ok(()),
         }
     };
@@ -6896,7 +6900,7 @@ mod tests {
         );
         assert_eq!(admit_command(&desk, &under), Ok(()));
         assert_eq!(
-            hide_core::access::admit(hide_core::access::Mode::All, under.access_need()),
+            hide_core::access::admit(&hide_core::access::Mode::Full, under.access_need()),
             Err(hide_core::access::SPAWN_PARENT)
         );
     }

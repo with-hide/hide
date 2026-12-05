@@ -63,13 +63,23 @@ pub enum Event {
     FeatureUsed {
         feature: Feature,
     },
-    /// A bot was connected: the operator made it and its AI joined with the
-    /// code, or it asked and the operator approved it; with the mode it
-    /// works in. A join run again after a lost answer adds none.
+    /// An outside program was connected: the operator made the connection
+    /// and its AI joined with the code, or it asked and the operator
+    /// approved it; with its kind, a bot connection or a full one (PRD
+    /// external-connections D-23). A join run again after a lost answer
+    /// adds none.
     BotConnected {
         way: BotWay,
-        mode: crate::access::Mode,
+        kind: ConnectionKind,
     },
+    /// A bot connection sent a post or a reply to its bot that the thread
+    /// took (PRD external-connections D-23, B39): a count, and nothing of
+    /// the words, the connection or the bot.
+    BotConnectionPosted,
+    /// A full connection ran a command, at most once a minute per
+    /// connection, as its last use moves (B34, D-23): a count of the
+    /// minutes it was used, and nothing of the commands or the connection.
+    FullConnectionUsed,
     /// Another machine's settings were copied onto this one (mission-121):
     /// how many chosen items were copied and how many failed, and nothing
     /// of what they were.
@@ -157,12 +167,29 @@ pub enum MissionFrom {
     Other,
 }
 
-/// How a bot came in: made in Settings › Bots and joined with its code, or
-/// asked with `hide bot request` and approved.
+/// How a connection came in: made by the operator and joined with its
+/// code, or asked with `hide bot request` and approved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BotWay {
     Made,
     Asked,
+}
+
+/// A connection's kind as the usage statistics name it, without the bot a
+/// bot connection talks with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionKind {
+    Bot,
+    Full,
+}
+
+impl ConnectionKind {
+    pub(crate) fn of(mode: &crate::access::Mode) -> Self {
+        match mode {
+            crate::access::Mode::Bot { .. } => Self::Bot,
+            crate::access::Mode::Full => Self::Full,
+        }
+    }
 }
 
 /// The example an automation's form started from; `Own` for one written
@@ -265,6 +292,8 @@ pub fn measures() -> Vec<String> {
         "hide_automation_created",
         "hide_automation_run_ended",
         "hide_bot_connected",
+        "hide_bot_connection_posted",
+        "hide_full_connection_used",
         "hide_desk_bot_created",
         "hide_desk_thread_started",
         "hide_desk_ask_answered",
@@ -560,6 +589,8 @@ impl Event {
             Self::AutomationRunEnded { .. } => "hide_automation_run_ended",
             Self::FeatureUsed { .. } => "hide_feature_used",
             Self::BotConnected { .. } => "hide_bot_connected",
+            Self::BotConnectionPosted => "hide_bot_connection_posted",
+            Self::FullConnectionUsed => "hide_full_connection_used",
             Self::SettingsCopied { .. } => "hide_settings_copied",
             Self::DeskBotCreated { .. } => "hide_desk_bot_created",
             Self::DeskThreadStarted { .. } => "hide_desk_thread_started",
@@ -740,7 +771,7 @@ impl Event {
                 ("runner", runner_name(runner)),
             ],
             Self::FeatureUsed { feature } => vec![("feature", feature.name())],
-            Self::BotConnected { way, mode } => vec![
+            Self::BotConnected { way, kind } => vec![
                 (
                     "way",
                     match way {
@@ -750,12 +781,13 @@ impl Event {
                 ),
                 (
                     "mode",
-                    match mode {
-                        crate::access::Mode::Own => "own",
-                        crate::access::Mode::All => "all",
+                    match kind {
+                        ConnectionKind::Bot => "bot",
+                        ConnectionKind::Full => "full",
                     },
                 ),
             ],
+            Self::BotConnectionPosted | Self::FullConnectionUsed => Vec::new(),
             Self::SettingsCopied { copied, failed } => {
                 vec![("copied", count(copied)), ("failed", count(failed))]
             }
@@ -948,20 +980,35 @@ mod tests {
         assert!(days.first_of_day(desktop, midnight - 1));
     }
 
-    /// The wire spells how a bot came in and its mode, and nothing else of
-    /// the bot.
+    /// The wire spells how a connection came in and its kind, and nothing
+    /// else of it: no bot id, which is the operator's own name for a bot.
     #[test]
-    fn a_connected_bot_names_how_it_came_in_and_its_mode_only() {
+    fn a_connection_names_how_it_came_in_and_its_kind_only() {
         use crate::access::Mode;
-        let event = |way, mode| Event::BotConnected { way, mode }.properties();
+        let event = |way, mode: Mode| {
+            Event::BotConnected {
+                way,
+                kind: ConnectionKind::of(&mode),
+            }
+            .properties()
+        };
         assert_eq!(
-            event(BotWay::Made, Mode::Own),
-            [("way", "made"), ("mode", "own")]
+            event(
+                BotWay::Made,
+                Mode::Bot {
+                    bot: "bot-2".into()
+                }
+            ),
+            [("way", "made"), ("mode", "bot")]
         );
         assert_eq!(
-            event(BotWay::Asked, Mode::All),
-            [("way", "asked"), ("mode", "all")]
+            event(BotWay::Asked, Mode::Full),
+            [("way", "asked"), ("mode", "full")]
         );
+        // The two uses are counts alone (D-23).
+        for used in [Event::BotConnectionPosted, Event::FullConnectionUsed] {
+            assert!(used.properties().is_empty(), "{}", used.name());
+        }
     }
 
     /// PRD Hide Bot 2 D-48: the bot events spell their closed values and

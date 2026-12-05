@@ -62,13 +62,13 @@ test("a tool outside Hide's panes is approved at Act, starts an agent, writes to
     const tool = toolRunner(live, home);
 
     // B1-B4, D-56: a request put up without waiting is pending, the window approves it, and the tool's next command holds the key.
-    const asked = ok(tool(["access", "request", "--name", "nightly", "--no-wait", "--json"]), "request");
+    const asked = ok(tool(["access", "request", "--name", "nightly", "--full", "--no-wait", "--json"]), "request");
     expect(asked.state).toBe("pending");
     await useControl(await connectControl({ origin: live.origin, token: live.token, clientKind: "web" }), async (window) => {
-      window.send("access_approve", { id: asked.id as string, mode: { kind: "all" } });
+      window.send("access_approve", { id: asked.id as string });
       await expect.poll(() => tool(["access", "status", "--json"]).value?.state, { message: "the tool connected", timeout: 20_000 }).toBe("connected"); // wait-ok: the window's approval reached the core; the tool's next status reads it
     });
-    expect(ok(tool(["access", "status", "--json"]), "status")).toMatchObject({ state: "connected", mode: { kind: "all" } });
+    expect(ok(tool(["access", "status", "--json"]), "status")).toMatchObject({ state: "connected", mode: { kind: "full" } });
 
     // B21: an agent with no parent, its pane in the fixture's checkout, on a session the stand-in resumes.
     const repo = fs.realpathSync(path.join(fixture.root, "fixture"));

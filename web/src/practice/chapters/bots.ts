@@ -1,11 +1,10 @@
-// Flow 8: bots. The learner makes a bot in Settings › 봇: its name, and the
-// mode, its own space kept. The core answers with the sentence for the AI that
-// will use it, carrying a one-time code; the learner copies it and the bot
-// waits for its AI, which joins a few seconds later (staged: a practice screen
-// cannot run an outside AI, `../worlds/bots.ts`). Beside it a 전체 bot already
-// connected wears a person in its owl's corner and has no rail tile; the made
-// bot in its own space lands on the rail, and the 전체 bot's agent then asks
-// the learner in 내 차례, wearing that bot's owl.
+// Flow 8: bots. The learner makes a connection in Settings › 봇 by its name.
+// The core answers with the sentence for the AI that will use it, carrying a
+// one-time code; the learner copies it and the connection waits for its AI,
+// which joins a few seconds later (staged: a practice screen cannot run an
+// outside AI, `../worlds/bots.ts`). Beside it a full connection already
+// connected wears a person in its owl's corner, and its agent then asks the
+// learner in 내 차례, wearing that connection's owl.
 
 import { chapter } from "../chapter";
 import { BOT_PANE, BOTS_WORLD, botAsks, copied, FULL, joined, MADE, made, SENT, type BotsModel } from "../worlds/bots";
@@ -28,8 +27,6 @@ export default chapter<BotsModel>({
     { id: "create", quest: true, target: CREATE, side: "left", gesture: { click: true }, shown: "[data-access-create-dialog]" },
     // The name the AI will use in Hide, and the owl it gets from it; Esc closed the dialog, ⏎ opens it again.
     { id: "name", quest: true, target: NAME, side: "bottom", gesture: { type: { input: NAME, text: "nightly", open: CREATE } }, shown: "[data-access-create-submit]:not(:disabled)" },
-    // The two modes: its own space is chosen, the narrower.
-    { id: "modes", target: "[data-access-create-dialog] [data-access-choice]", side: "bottom" },
     { id: "make", quest: true, target: "[data-access-create-submit]", side: "left", gesture: { click: true }, done: made },
     { id: "sentence", target: "[data-access-sentence-text]", side: "bottom" },
     { id: "copy", quest: true, target: "[data-access-sentence-copy]", side: "left", gesture: { click: true }, done: copied },

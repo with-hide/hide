@@ -55,8 +55,8 @@ type BotFaceProps = {
  * looks the same wherever it is drawn; a Hide Bot (`bot`) wears Hide's own
  * icon when it is the default bot, else the picture it was given, else the
  * animal and colour picked or read from its name (`deskBotFace`). Given a
- * mode, a bot in `all` mode, which works as the operator, wears a person in
- * the face's lower corner; a bot in its own space none. Decorative: its name
+ * kind, a full connection, which works as the operator, wears a person in
+ * the face's lower corner; a bot connection none. Decorative: its name
  * is always beside it or in the control's accessible name.
  */
 /**
@@ -92,15 +92,15 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   const face = bot ? deskBotFace(bot) : { kind: "look" as const, look: botLook(name) };
   const drawn =
     face.kind === "hide" ? (
-      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "all" && className)}>
+      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "full" && className)}>
         <HideBotFace className="size-full rounded-none" />
       </span>
     ) : face.kind === "photo" ? (
-      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "all" ? className : undefined} />
+      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "full" ? className : undefined} />
     ) : (
-      <LookFace look={face.look} size={size} className={mode !== "all" ? className : undefined} />
+      <LookFace look={face.look} size={size} className={mode !== "full" ? className : undefined} />
     );
-  if (mode !== "all") return drawn;
+  if (mode !== "full") return drawn;
   return (
     <span aria-hidden="true" className={cn("relative flex shrink-0", CORNER.person, className)}>
       <span className="flex badge-hole-bottom" data-bot-face-hole="person">{drawn}</span>

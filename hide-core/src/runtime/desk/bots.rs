@@ -908,6 +908,9 @@ impl Runtime {
         // The automations that write to it stop in the same event (PRD
         // bot-automation D-14).
         self.automations_bot_deleted(&delete.id);
+        // Its connections end in the same event (PRD external-connections
+        // D-22, B29).
+        self.access_bot_deleted(&delete.id);
         // Its group dissolves: the sessions it started stay in their tabs
         // as the operator's (D-16).
         self.desk_follow_bots();

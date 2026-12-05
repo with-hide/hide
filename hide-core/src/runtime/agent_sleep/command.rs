@@ -30,17 +30,13 @@ impl Runtime {
         acting: Option<&str>,
         desk_may_act: bool,
     ) -> Result<Actor, String> {
-        // Desk, and a bot, which does what the operator does (PRD
-        // hide-external-control D-27), act as their own identity on any live
-        // registration, an own-mode bot on one of its own work (mission-87).
+        // Desk, and a full connection, which does what the operator does
+        // (PRD hide-external-control D-27), act as their own identity on any
+        // live registration.
         let desk_authority = match Caller::parse(caller) {
             Caller::Access { connection, .. } => {
                 let (actor, _) =
-                    self.access_authority(device, connection, crate::access::Need::Work)?;
-                // The id is the registration's exact id, which is what runs.
-                if let Some(own) = self.own_work(caller) {
-                    super::super::access::hold(own.agents.contains(id))?;
-                }
+                    self.access_authority(device, connection, crate::access::Need::Full)?;
                 Some((expected.clone(), actor))
             }
             Caller::Desk { grant } if desk_may_act => Some(self.desk_authority(device, grant)?),

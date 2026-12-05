@@ -4855,25 +4855,29 @@
         ],
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
-            "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code in Settings > Bots and run hide bot join with it",
+            "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
+            "bot_deleted": "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
             "bot_from_pane": "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
-            "bot_key_unreadable": "This tool's key file cannot be read; run hide bot request --name <name>, which replaces it and asks the operator again",
-            "bot_limit": "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide bot request again",
-            "bot_name_taken": "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide bot request again",
+            "bot_key_unreadable": "This tool's key file cannot be read; run hide bot request --name <name> (--bot <id|name> | --full), which replaces it and asks the operator again",
+            "bot_limit": "16 tools are connected; ask the operator to disconnect one in Settings > External connections, then run hide bot request again",
+            "bot_mode_required": "Run hide bot request --name <name> --bot <id|name> to talk with one Hide Bot bot, or --full to run every command as the operator does",
+            "bot_name_taken": "A connection, or one the operator made, has this name; ask the operator to disconnect it in Settings > External connections, or choose another --name, then run hide bot request again",
             "bot_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send",
-            "bot_not_connected": "Run hide bot request --name <name> first",
-            "bot_not_own_work": "This bot acts on its own work only: the agents it started, the agents under them and the missions they conduct; start an agent with hide agent spawn and ask it, or ask the operator to give the bot the whole Hide in Settings",
+            "bot_not_connected": "Run hide bot request --name <name> (--bot <id|name> | --full) first",
+            "bot_off": "Hide Bot is off on this machine; ask the operator to turn it on in Settings > Bots, then run the same command again",
             "bot_operator_only": "Only the operator adds or removes a device, in Settings > Devices; ask the operator",
-            "bot_pending": "Wait until the operator approves the request in Settings > Bots; the next hide command then runs as the tool",
-            "bot_reapprove": "External tools became bots with two modes, and a tool that was View only is approved again before it runs anything; run hide bot request --name <name> to ask the operator",
-            "bot_refused": "The operator refused this tool; run hide bot request --name <name> to ask again",
-            "bot_request_expired": "The request was dropped; run hide bot request --name <name> to ask again",
-            "bot_revoked": "The operator disconnected this tool; run hide bot request --name <name> to ask again",
+            "bot_pending": "Wait until the operator approves the request in Settings > External connections; the next hide command then runs as the tool",
+            "bot_reapprove": "A connection is now a bot connection or a full one, and this one was neither; request again with hide bot request --name <name> --bot <id|name> to talk with one bot, or --full to run every command",
+            "bot_refused": "The operator refused this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
+            "bot_request_expired": "The request was dropped; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
+            "bot_revoked": "The operator disconnected this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
             "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
+            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>; for anything else ask the operator for a full connection",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
+            "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
             "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
         }
     },
@@ -7080,6 +7084,10 @@
             ],
             "arguments": [],
             "command": "bot request",
+            "needs_one_of": [
+                "--bot",
+                "--full"
+            ],
             "options": [
                 {
                     "name": "--name",
@@ -7088,6 +7096,26 @@
                     "value": {
                         "type": "key"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--full"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--full",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--no-wait",
@@ -7109,7 +7137,10 @@
                 "bot_revoked",
                 "bot_limit",
                 "bot_name_taken",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_mode_required",
+                "bot_unknown",
+                "bot_off"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7120,6 +7151,10 @@
             ],
             "arguments": [],
             "command": "access request",
+            "needs_one_of": [
+                "--bot",
+                "--full"
+            ],
             "options": [
                 {
                     "name": "--name",
@@ -7128,6 +7163,26 @@
                     "value": {
                         "type": "key"
                     }
+                },
+                {
+                    "conflicts": [
+                        "--full"
+                    ],
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--bot"
+                    ],
+                    "name": "--full",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--no-wait",
@@ -7149,7 +7204,10 @@
                 "bot_revoked",
                 "bot_limit",
                 "bot_name_taken",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_mode_required",
+                "bot_unknown",
+                "bot_off"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -12919,7 +12977,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:e8295645af34f176bb61e1d877c58ddd3234f5ded211a7ffb3a46bfb3fcc9335",
+    "digest": "sha256:9e9ca27174359705c54d21e0412e945dd62696e796712cabf5959bd14691d403",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -13061,6 +13119,10 @@
         },
         "codes": {
             "access_ambiguous": "bot_ambiguous",
+            "access_bot_deleted": "bot_deleted",
+            "access_bot_off": "bot_off",
+            "access_bot_talk_only": "bot_talk_only",
+            "access_bot_unknown": "bot_unknown",
             "access_code_invalid": "bot_code_invalid",
             "access_core_only": "bot_core_only",
             "access_from_pane": "bot_from_pane",
@@ -13068,10 +13130,10 @@
             "access_key_exists": "bot_key_exists",
             "access_key_unreadable": "bot_key_unreadable",
             "access_limit": "bot_limit",
+            "access_mode_required": "bot_mode_required",
             "access_name_taken": "bot_name_taken",
             "access_needs_agent": "bot_needs_agent",
             "access_not_connected": "bot_not_connected",
-            "access_not_own_work": "bot_not_own_work",
             "access_operator_only": "bot_operator_only",
             "access_pending": "bot_pending",
             "access_reapprove": "bot_reapprove",

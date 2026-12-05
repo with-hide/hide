@@ -4,7 +4,7 @@
 //! Another core's agent enters this core where an external tool does: as a
 //! code-owned identity of its own (`Actor::core`), one per sending agent,
 //! whose commands `access::core_admit` and `access::core_call_admit` judge
-//! by the bot table for the whole Hide (`Mode::All`) and by how its machine stands, read from the
+//! by the connection table for a full connection (`Mode::Full`) and by how its machine stands, read from the
 //! paired machines the daemon told the core (`crate::peer_machines`). The
 //! daemon carries the messages and decides nothing.
 //!
@@ -687,7 +687,6 @@ impl Runtime {
                     crate::address::Reader::Core(&node),
                     "",
                     &context,
-                    None,
                     command,
                 )
                 .map(|prepared| Call::Pane(Box::new(prepared))),

@@ -1161,12 +1161,11 @@ pub struct ToolWorkSnapshot {
     pub connection: String,
     /// The name the tool connected with, which the pane head writes.
     pub name: String,
-    /// The bot keeps the work now: its connection stands in own mode. A bot
-    /// of the whole Hide works as the operator, so its work is the
-    /// operator's and this names it as the starter only. Read from the
-    /// connection list on every projection, never stored, so all mode, a
-    /// disconnect or a leave hands the work to the operator at once and own
-    /// mode takes it back (D-14, D-40, mission-87).
+    /// Always false: every connection's work is the operator's since the
+    /// own-work mode went (PRD external-connections D-12), and this names
+    /// the connection as the starter only. The screens that still read it,
+    /// the rail's tool tile and cell, go with the same release's screens
+    /// change, which takes the field away.
     pub owns: bool,
 }
 

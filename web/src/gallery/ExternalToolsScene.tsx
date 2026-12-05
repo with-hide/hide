@@ -7,7 +7,6 @@
 import { useLayoutEffect, useMemo } from "react";
 import { configureAccessCalls, receiveAccessResult, type AccessCall } from "../accessCall";
 import { createActions } from "../actions";
-import type { BotModeKind } from "../bots";
 import { BotTileView, RailTileView } from "../components/device-rail";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
@@ -18,11 +17,12 @@ import { useShellStore } from "../store";
 
 const MINUTE = 60_000;
 
-const OWN: AccessMode = { kind: "own" };
+const FULL: AccessMode = { kind: "full" };
+const BOT: AccessMode = { kind: "bot", bot: "b1" };
 
 function connection(id: string, name: string, mode: AccessMode, agents: number, missions: number, lastUsedMinutes: number): AccessConnection {
   const now = Date.now();
-  return { id, name, mode, program: `/usr/local/bin/${name}`, created_ms: now - 2 * 86_400_000, last_used_ms: now - lastUsedMinutes * MINUTE, agent_count: agents, mission_count: missions };
+  return { id, name, mode, program: `/usr/local/bin/${name}`, created_ms: now - 2 * 86_400_000, last_used_ms: now - lastUsedMinutes * MINUTE, post_count: 0, agent_count: agents, mission_count: missions };
 }
 
 const CODE_MINUTES = 10;
@@ -58,17 +58,17 @@ function fixture(state: string): AccessSection {
   const now = Date.now();
   return {
     machine: "gallery", limit: 16,
-    pending: state === "pending" ? [{ id: "gallery-req-1", name: "orca-bot", program: "/Applications/Orca.app/Contents/MacOS/orca", requested_ms: now - 20_000 }] : [],
-    invites: state === "invites" ? [invite("gallery-inv-1", "hermes", OWN, now - MINUTE), invite("gallery-inv-2", "nightly-report", OWN, now - 12 * MINUTE)] : [],
+    pending: state === "pending" ? [{ id: "gallery-req-1", name: "orca-bot", mode: FULL, program: "/Applications/Orca.app/Contents/MacOS/orca", requested_ms: now - 20_000 }] : [],
+    invites: state === "invites" ? [invite("gallery-inv-1", "hermes", FULL, now - MINUTE), invite("gallery-inv-2", "nightly-report", FULL, now - 12 * MINUTE)] : [],
     connections: state === "empty" ? [] : [
-      connection("gallery-conn-1", "hermes-ctong", { kind: "all" }, 4, 1, 3),
-      connection("gallery-conn-2", "nightly", OWN, 0, 0, 26 * 60),
-      connection("gallery-conn-3", "slack-relay", OWN, 2, 0, 0),
+      connection("gallery-conn-1", "hermes-ctong", FULL, 4, 1, 3),
+      connection("gallery-conn-2", "nightly", BOT, 0, 0, 26 * 60),
+      connection("gallery-conn-3", "slack-relay", BOT, 2, 0, 0),
     ],
   };
 }
 
-/** The rail's bots, after This Mac and a short line: bots in their own space only, one waiting on two answers. */
+/** The rail's tool cells, after This Mac and a short line, one waiting on two answers. */
 const RAIL: { name: string; turn: number }[] = [
   { name: "nightly", turn: 2 },
   { name: "slack-relay", turn: 0 },
@@ -95,16 +95,12 @@ export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   const actions = useMemo(() => createActions((event) => {
     const current = useShellStore.getState().access;
     if (!current) return true;
-    const payload = event.payload as { id?: string; mode?: { kind: BotModeKind } };
-    const wire = (kind: BotModeKind): AccessMode => ({ kind });
-    const id = payload.id;
+    const id = (event.payload as { id?: string }).id;
     if (event.kind === "access_refuse") useShellStore.setState({ access: { ...current, pending: current.pending.filter((one) => one.id !== id) } });
-    if (event.kind === "access_approve" && payload.mode) {
+    if (event.kind === "access_approve") {
       const request = current.pending.find((one) => one.id === id);
-      if (request) useShellStore.setState({ access: { ...current, pending: current.pending.filter((one) => one.id !== id), connections: [...current.connections, { ...connection(request.id, request.name, wire(payload.mode.kind), 0, 0, 0), program: request.program }] } });
+      if (request) useShellStore.setState({ access: { ...current, pending: current.pending.filter((one) => one.id !== id), connections: [...current.connections, { ...connection(request.id, request.name, request.mode, 0, 0, 0), program: request.program }] } });
     }
-    const mode = payload.mode ? wire(payload.mode.kind) : null;
-    if (event.kind === "access_mode" && mode) useShellStore.setState({ access: { ...current, connections: current.connections.map((one) => one.id === id ? { ...one, mode } : one) } });
     if (event.kind === "access_revoke") useShellStore.setState({ access: { ...current, connections: current.connections.filter((one) => one.id !== id) } });
     if (event.kind === "access_invite_cancel") useShellStore.setState({ access: { ...current, invites: current.invites.filter((one) => one.id !== id) } });
     return true;
