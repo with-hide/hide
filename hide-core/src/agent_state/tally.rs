@@ -1267,8 +1267,12 @@ pub mod phone {
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
-                request_since_unix_ms: agent.pointer("/state/request_since").and_then(Value::as_u64),
-                revisit_since_unix_ms: agent.pointer("/revisit/since_unix_ms").and_then(Value::as_u64),
+                request_since_unix_ms: agent
+                    .pointer("/state/request_since")
+                    .and_then(Value::as_u64),
+                revisit_since_unix_ms: agent
+                    .pointer("/revisit/since_unix_ms")
+                    .and_then(Value::as_u64),
                 turn: agent
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),

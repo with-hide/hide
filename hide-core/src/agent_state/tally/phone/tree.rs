@@ -827,16 +827,35 @@ mod tests {
     #[test]
     fn a_row_carries_the_times_its_task_row_counts_from() {
         let projection = projected(vec![
-            agent("asks", "needs_you", 900, json!({"state": {"tree_rank": 2, "request_since": 40}})),
-            agent("star", "seen", 900, json!({"task": ["revisit", "revisit"],
-                "revisit": {"starred": true, "read_ask": false, "since_unix_ms": 70}})),
+            agent(
+                "asks",
+                "needs_you",
+                900,
+                json!({"state": {"tree_rank": 2, "request_since": 40}}),
+            ),
+            agent(
+                "star",
+                "seen",
+                900,
+                json!({"task": ["revisit", "revisit"],
+                "revisit": {"starred": true, "read_ask": false, "since_unix_ms": 70}}),
+            ),
             agent("works", "working", 100, json!({})),
         ]);
         let asks = top(&projection, "needs_you", "asks");
-        assert_eq!((asks.request_since_unix_ms, asks.revisit_since_unix_ms), (Some(40), None));
-        assert_eq!(top(&projection, "revisit", "star").revisit_since_unix_ms, Some(70));
+        assert_eq!(
+            (asks.request_since_unix_ms, asks.revisit_since_unix_ms),
+            (Some(40), None)
+        );
+        assert_eq!(
+            top(&projection, "revisit", "star").revisit_since_unix_ms,
+            Some(70)
+        );
         let works = top(&projection, "working", "works");
-        assert_eq!((works.request_since_unix_ms, works.revisit_since_unix_ms), (None, None));
+        assert_eq!(
+            (works.request_since_unix_ms, works.revisit_since_unix_ms),
+            (None, None)
+        );
     }
 
     /// B5, B7: as the desktop's 태스크 list, an open group lists every row
