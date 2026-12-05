@@ -410,7 +410,10 @@ pub(super) struct SeenPayload {
 
 /// A thread's question folded with `×` (무시하기) or opened again with
 /// `되돌리기`, by its name (`DeskThreadAsk::id`), as a session's question is
-/// (`session_missed_status`).
+/// (`session_missed_status`), in its words. Not `MissedStatus` itself: a
+/// session's missed item is a ledger record with seven statuses written
+/// through the links client, while a thread's question is a fact of the
+/// thread index that is only open or folded.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AskFoldPayload {
@@ -1044,7 +1047,8 @@ impl Runtime {
     /// `되돌리기` on one folded: the question leaves 내 차례, 쉬는 중, the
     /// thread's tray and its agent's list, or comes back, as a session's does
     /// (final.html 4). Only the question the thread holds now folds, never a
-    /// card that waits, which its allow or refuse answers.
+    /// card that waits or a session's call, which their answer ends; past
+    /// the cap a fold makes room as [`ThreadLine::fold`] says.
     fn desk_ask_fold(&mut self, payload: &AskFoldPayload) -> bool {
         let Some((thread, item)) = threads::ask_of(&payload.id) else {
             return refused("invalid_request");
@@ -1066,10 +1070,19 @@ impl Runtime {
                 return refused("ask_not_open");
             }
         }
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let standing: Vec<u64> = line
+            .folded
+            .iter()
+            .copied()
+            .filter(|folded| self.desk_thread_question_stands(line, *folded))
+            .collect();
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
-        line.fold(item, open);
+        line.fold(item, open, |folded| standing.contains(&folded));
         self.desk.threads.line_changed(thread);
         self.compose_desk_threads();
         true
@@ -1509,6 +1522,7 @@ impl Runtime {
         {
             return Err("desk_ask_not_waiting");
         }
+        let folded = line.ask.as_ref().is_some_and(|own| line.folds(own.item));
         let files = match again {
             Some(again) if files.is_empty() => body.conversation.attachments_of(again),
             _ => files,
@@ -1524,9 +1538,11 @@ impl Runtime {
         }
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
         // A reply pressed on the question card is its answer whatever its
-        // words; one from the box answers the waiting question only when it
-        // is words, so an agent's command still runs as one (B18).
-        let answers = ask.is_some() || kind == hide_desk::commands::Kind::Message;
+        // words, folded or not; one from the box answers the waiting
+        // question only when it is words, so an agent's command still runs
+        // as one (B18), and never one the operator folded, which they put
+        // away rather than answer: that message goes as it is.
+        let answers = ask.is_some() || (kind == hide_desk::commands::Kind::Message && !folded);
         let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");

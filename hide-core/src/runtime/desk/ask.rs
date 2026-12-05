@@ -83,7 +83,11 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
         };
-        if let Some(waiting) = line.ask.take()
+        let waiting = line.ask.take();
+        if let Some(waiting) = &waiting {
+            line.unfold(waiting.item);
+        }
+        if let Some(waiting) = waiting
             && let Some(DeskItem::Ask { replaced, .. }) = body
                 .conversation
                 .items
@@ -129,6 +133,7 @@ impl Runtime {
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
+        line.unfold(ask.item);
         let bot = line.bot.clone();
         // Written with the answer, before the index lets the question go.
         body.settled_ask = body.settled_ask.max(ask.item);
@@ -841,5 +846,130 @@ mod tests {
             json!({"id": card, "option": "allow-once"})
         ));
         assert!(bot.asks().is_empty());
+    }
+
+    /// A sign-in the thread's session waits on, a person's step (B17).
+    fn sign_in(row: &mut crate::model::SidebarAgentSnapshot) {
+        row.set_activity("working");
+        row.human_turn = Some(crate::model::HumanTurnLead {
+            id: "h1".into(),
+            kind: crate::coordination::human_turn::HumanKind::Auth,
+            place: "github.com/login".into(),
+            pane_id: CHILD_PANE.into(),
+            title: "child-fix".into(),
+            device_id: None,
+            since_unix_ms: Some(3),
+            own: true,
+        });
+    }
+
+    fn signing_in(bot: &Bot) -> bool {
+        matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { line, .. }] if line == "github.com/login"
+        )
+    }
+
+    /// The operator reads thread 1 through its newest item.
+    fn seen(bot: &mut Bot) {
+        super::super::tests::event(&mut bot.runtime, "desk_thread_seen", json!({"thread": 1}));
+        let line = bot.runtime.desk.threads.line(1).unwrap();
+        let newest = line.newest_read();
+        assert!(
+            newest.is_none() || line.question_read(newest),
+            "read through"
+        );
+    }
+
+    /// Review round 1, S1: neither a question of the bot's own the operator
+    /// read nor one they folded hides what its session waits on a person
+    /// for: the sign-in stands in 내 차례 while the read question stays in
+    /// the tray, and under a folded one a reply Hide AI reads as a question
+    /// comes too.
+    #[test]
+    fn a_read_or_folded_own_question_never_hides_a_step_its_session_waits_on() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = asked(&mut bot);
+        seen(&mut bot);
+        bot.row(sign_in);
+        assert!(signing_in(&bot), "{:?}", bot.asks());
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let shown = super::super::tests::page(&bot.runtime).question;
+        assert_eq!(shown.map(|ask| ask.id), Some(id.clone()));
+
+        assert!(fold(&mut bot, &id, "dismissed"));
+        assert!(signing_in(&bot), "{:?}", bot.asks());
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+
+        bot.row(|_| {});
+        assert!(bot.asks().is_empty());
+        bot.runtime.test_thread_reply(1, 50);
+        bot.runtime.desk.threads.line_mut(1).unwrap().verdict =
+            Some(crate::desk::thread_store::ThreadVerdict {
+                reply: 50,
+                line: "Ship it?".into(),
+                question: true,
+            });
+        bot.runtime.compose_desk_threads();
+        let verdict = DeskThreadAskKind::Question {
+            line: "Ship it?".into(),
+        };
+        assert!(
+            bot.asks().contains(&verdict) || bot.resting().contains(&verdict),
+            "{:?} {:?}",
+            bot.asks(),
+            bot.resting()
+        );
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+    }
+
+    /// Review round 1, O1: what a session waits on a person for is a call,
+    /// no question: it stays in 내 차례, read or not, is neither in the
+    /// tray nor on the bot's list, and does not fold.
+    #[test]
+    fn a_step_its_session_waits_on_is_no_question_to_fold() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(sign_in);
+        assert!(signing_in(&bot));
+        seen(&mut bot);
+        assert!(signing_in(&bot), "read, it stays");
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert_eq!(given(&bot), None);
+        assert!(!fold(&mut bot, "desk:1:3", "dismissed"));
+        assert!(signing_in(&bot));
+    }
+
+    /// Review round 1 (`desk_answer_ask`), decided: a folded question is
+    /// put away, not answered: a message from the box goes as it is and
+    /// leaves it folded, and a press on its card still answers it, its fold
+    /// going with it.
+    #[test]
+    fn a_folded_question_is_answered_from_its_card_only() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = asked(&mut bot);
+        assert!(fold(&mut bot, &id, "dismissed"));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Something else"})
+        ));
+        let (tag, text) = bot.sends().pop().expect("it went");
+        assert!(!text.contains("answered your question"), "{text}");
+        ended(&mut bot.runtime, 0, tag);
+        let card = card_of(&bot.items(), QUESTION);
+        assert!(bot.runtime.desk.threads.line(1).unwrap().folds(card));
+
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Merge", "ask": card})
+        ));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(text.contains("answered your question"), "{text}");
+        let line = bot.runtime.desk.threads.line(1).unwrap();
+        assert!(line.ask.is_none() && !line.folds(card));
     }
 }

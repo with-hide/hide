@@ -771,8 +771,9 @@ pub(super) struct Facts {
     pub(super) sessions_owed: bool,
     /// Its sessions owe it a read it can take now, which wakes it.
     pub(super) owes: bool,
-    /// Its own Needs You line for its sessions stands (B17, B19, B45).
-    pub(super) calls: bool,
+    /// It puts up a 내 차례 line ([`Runtime::desk_thread_ask`]), read once
+    /// every other fact is in: the one answer its state reads too.
+    pub(super) asks: bool,
     /// Its sessions that still run (`Runtime::desk_running_by_thread`).
     pub(super) running: u32,
 }
@@ -791,7 +792,7 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.line_since_ms.is_some()
         || line.queued > 0
         || line.stopped.is_some()
-        || line.ask.is_some()
+        || line.open_ask().is_some()
 }
 
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
@@ -810,15 +811,12 @@ pub(super) fn thread_mark(state: DeskThreadState) -> crate::agent_state::RowMark
 }
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
-/// stopped, working, done. A question the operator folded asks nothing, and
-/// a seat still opening waits: its agent thinks once it took the message.
+/// stopped, working, done. It asks while it puts up a 내 차례 line, read
+/// from that line's own pick (`Facts::asks`), or a session it started asks
+/// on its own row; a seat still opening waits: its agent thinks once it
+/// took the message.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
-    if facts.approval
-        || facts.spawned_asking
-        || facts.calls
-        || line.open_ask().is_some()
-        || line.open_verdict().is_some()
-    {
+    if facts.asks || facts.spawned_asking {
         DeskThreadState::Asking
     } else if facts.turn && !facts.loading {
         DeskThreadState::Thinking
@@ -891,9 +889,22 @@ impl Runtime {
             let entry = facts.entry(number).or_default();
             entry.sessions_owed = true;
             entry.owes = self.desk_owes(line) && self.desk_thread_can_move(line);
-            entry.calls = self
-                .desk_session_call(line, entry)
-                .is_some_and(|call| !line.folds(call.since_ms));
+        }
+        // Whether it asks is read off the one pick of its 내 차례 line, once
+        // every other fact is in, so its state and its line never disagree
+        // (review round 1, O2). Only a thread with a question of its own or
+        // a fact above can ask.
+        for line in self.desk.threads.lines() {
+            let known = facts.get(&line.number).copied();
+            if known.is_none() && line.ask.is_none() && line.verdict.is_none() {
+                continue;
+            }
+            if self
+                .desk_thread_ask(line, &known.unwrap_or_default())
+                .is_some()
+            {
+                facts.entry(line.number).or_default().asks = true;
+            }
         }
         facts
     }
@@ -1466,22 +1477,106 @@ impl Runtime {
     }
 
     /// The 내 차례 line thread `line` puts up (D-29), and the item the
-    /// operator read if it rests: its agent's own question, a card that
-    /// waits, its sessions' call, else a reply Hide AI read as a question.
-    /// A question comes read, as a session's does (`agent_group_for`), once
-    /// the operator read the thread through it (`ThreadLine::question_read`):
-    /// its agent's own once read through its card, one Hide AI read, the
-    /// thread's own or a session's the thread left open at rest, once read
-    /// through the reply it stands on. Read, it has left Needs You and rests
-    /// in the 태스크 list's 쉬는 중 until answered; a card that waits stays
-    /// until allowed or refused, ahead of a read question, and so does a
-    /// session's prompt. A question the operator folded puts up nothing.
+    /// operator read if it rests. Its agent's own question first while the
+    /// operator has not read it; then a card that waits, until allowed or
+    /// refused; then its sessions' call that waits on a person now (a
+    /// person's step, a prompt or a letter while the thread cannot move);
+    /// then its own question read, under which what its turns left open of
+    /// its sessions is its agent's to take up (B18); then its sessions' call
+    /// left open at rest; then the question it holds
+    /// ([`Self::desk_thread_held_question`]). A call stays until answered,
+    /// read or not; a question is in Needs You until read and rests in the
+    /// 태스크 list's 쉬는 중 once read, as a session's does
+    /// (`agent_group_for`). A question the operator folded is none of these.
     pub(super) fn desk_thread_ask(
         &self,
         line: &ThreadLine,
         facts: &Facts,
     ) -> Option<(DeskThreadAsk, Option<u64>)> {
-        let ask = |item: u64, since_unix_ms: u64, ask: DeskThreadAskKind| DeskThreadAsk {
+        let question = self.desk_thread_held_question(line, facts);
+        let own = line.open_ask().is_some();
+        if own && question.as_ref().is_some_and(|(_, read)| read.is_none()) {
+            return question;
+        }
+        if facts.approval {
+            let seat = self.desk.seats.of(line.number)?;
+            let approval = self.desk.seats.get(seat)?.approvals.first()?;
+            let kind = DeskThreadAskKind::Approval {
+                card: approval.card,
+            };
+            return Some((
+                self.desk_thread_ask_line(line, facts, approval.item, approval.since_ms, kind),
+                None,
+            ));
+        }
+        if let Some(call) = self
+            .desk_session_call(line, facts)
+            .filter(|call| call.now || !own)
+        {
+            let kind = self.desk_session_call_kind(call.of);
+            let ask = self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
+            return Some((ask, None));
+        }
+        question
+    }
+
+    /// The question thread `line` holds for the operator, read or not, and
+    /// the item a read goes through once read (final.html 4): its agent's
+    /// own while it waits, else a session's ask Hide AI read, else a reply
+    /// Hide AI read as one, an unread one before a read one; never one the
+    /// operator folded, nor a card that waits or a session's call, which
+    /// their answer ends. The one pick its 내 차례 line, its `확인할 것`, a
+    /// fold and its agent's list read.
+    fn desk_thread_held_question(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<(DeskThreadAsk, Option<u64>)> {
+        if let Some(own) = line.open_ask() {
+            let kind = DeskThreadAskKind::Bot { line: own.line() };
+            let read = Some(own.item).filter(|item| line.question_read(Some(*item)));
+            return Some((
+                self.desk_thread_ask_line(line, facts, own.item, own.at_ms, kind),
+                read,
+            ));
+        }
+        let session = self
+            .desk_session_question(line, facts)
+            .map(|(call, reply)| {
+                let kind = self.desk_session_call_kind(call.of);
+                let ask =
+                    self.desk_thread_ask_line(line, facts, call.since_ms, call.since_ms, kind);
+                (ask, reply.filter(|_| line.question_read(reply)))
+            });
+        let verdict = line.open_verdict().map(|verdict| {
+            let kind = DeskThreadAskKind::Question {
+                line: verdict.line.clone(),
+            };
+            let ask = self.desk_thread_ask_line(line, facts, verdict.reply, line.last_at_ms, kind);
+            (
+                ask,
+                Some(verdict.reply).filter(|reply| line.question_read(Some(*reply))),
+            )
+        });
+        match (session, verdict) {
+            (Some(session), Some(verdict)) if session.1.is_some() && verdict.1.is_none() => {
+                Some(verdict)
+            }
+            (Some(session), _) => Some(session),
+            (None, verdict) => verdict,
+        }
+    }
+
+    /// The line of thread `line` an ask named after `item` stands as.
+    fn desk_thread_ask_line(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+        item: u64,
+        since_unix_ms: u64,
+        ask: DeskThreadAskKind,
+    ) -> DeskThreadAsk {
+        DeskThreadAsk {
             id: ask_id(line.number, item),
             thread: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
@@ -1493,66 +1588,32 @@ impl Runtime {
                 unread: line.unread(),
                 running: facts.running,
             },
-        };
-        // Its agent's own question first while the operator has not read it;
-        // a session's ask under it is the bot's to take up (B18), folded or
-        // not, and only a card that waits comes before it once read.
-        let own = line.open_ask().map(|own| {
-            let kind = DeskThreadAskKind::Bot { line: own.line() };
-            let read = Some(own.item).filter(|item| line.question_read(Some(*item)));
-            (ask(own.item, own.at_ms, kind), read)
-        });
-        if own.as_ref().is_some_and(|(_, read)| read.is_none()) {
-            return own;
         }
-        if facts.approval {
-            let seat = self.desk.seats.of(line.number)?;
-            let approval = self.desk.seats.get(seat)?.approvals.first()?;
-            let kind = DeskThreadAskKind::Approval {
-                card: approval.card,
-            };
-            return Some((ask(approval.item, approval.since_ms, kind), None));
-        }
-        if line.ask.is_some() {
-            return own;
-        }
-        let call = self
-            .desk_session_call(line, facts)
-            .filter(|call| !line.folds(call.since_ms));
-        let verdict = line.open_verdict();
-        if let Some(call) = call.filter(|call| {
-            call.read_reply.is_none()
-                || verdict.is_none_or(|verdict| line.question_read(Some(verdict.reply)))
-        }) {
-            let kind = self.desk_session_call_kind(call.of);
-            return Some((ask(call.since_ms, call.since_ms, kind), call.read_reply));
-        }
-        let verdict = verdict?;
-        let kind = DeskThreadAskKind::Question {
-            line: verdict.line.clone(),
-        };
-        Some((
-            ask(verdict.reply, line.last_at_ms, kind),
-            Some(verdict.reply).filter(|reply| line.question_read(Some(*reply))),
-        ))
     }
 
-    /// The question thread `line` holds for the operator, read or not, as
-    /// its `확인할 것` and its agent's list read it (final.html 4): its
-    /// agent's own while it waits, else its 내 차례 line when that is a
-    /// question, a session's it passed on or a reply Hide AI read as one.
-    /// Never a card that waits, which its allow or refuse answers, and none
-    /// once the operator folded it.
+    /// The question thread `line` holds for the operator, read or not
+    /// ([`Self::desk_thread_held_question`]): what its `확인할 것` shows, a
+    /// fold takes and its agent's list reads.
     pub(super) fn desk_thread_question(
         &self,
         line: &ThreadLine,
         facts: &Facts,
     ) -> Option<DeskThreadAsk> {
-        let questions = Facts {
-            approval: false,
-            ..*facts
-        };
-        self.desk_thread_ask(line, &questions).map(|(ask, _)| ask)
+        self.desk_thread_held_question(line, facts)
+            .map(|(ask, _)| ask)
+    }
+
+    /// Whether the question thread `line` named after `item` still stands:
+    /// its agent's own, a reply Hide AI read as one, or a session's ask. A
+    /// fold of one that no longer does is finished, and goes first at the
+    /// cap.
+    pub(super) fn desk_thread_question_stands(&self, line: &ThreadLine, item: u64) -> bool {
+        line.ask.as_ref().is_some_and(|own| own.item == item)
+            || line
+                .verdict
+                .as_ref()
+                .is_some_and(|verdict| verdict.question && verdict.reply == item)
+            || self.desk_session_ask_stands(line.number, item)
     }
 
     /// The one place that decides what goes to an agent next, read after
@@ -2207,12 +2268,9 @@ mod tests {
             ..working
         };
         assert_eq!(desk_thread_state(&thread, &turn), DeskThreadState::Thinking);
-        thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
-            reply: 3,
-            line: "어느 쪽으로 할까요?".into(),
-            question: true,
-        });
-        assert_eq!(desk_thread_state(&thread, &turn), DeskThreadState::Asking);
+        // Its 내 차례 line's pick (`Facts::asks`) comes before everything.
+        let asks = Facts { asks: true, ..turn };
+        assert_eq!(desk_thread_state(&thread, &asks), DeskThreadState::Asking);
 
         let counts = desk_thread_counts(
             [
@@ -2240,6 +2298,31 @@ mod tests {
         let line = line(3);
         assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
         assert!(runtime.desk_thread_ask(&line, &facts).is_none());
+    }
+
+    /// Review round 1: a thread whose only fact is the question it holds
+    /// has no facts of the runtime, and still reads asking.
+    #[test]
+    fn a_thread_whose_only_fact_is_its_question_reads_asking() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = super::super::tests::runtime(root.path());
+        let mut thread = line(1);
+        thread.replies = 1;
+        thread.last_reply = Some(2);
+        thread.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+            reply: 2,
+            line: "Which build?".into(),
+            question: true,
+        });
+        runtime.desk.threads.lines.insert(1, thread);
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        let row = section.rows.iter().find(|row| row.number == 1).unwrap();
+        assert_eq!(
+            (row.state, row.mark),
+            (DeskThreadState::Asking, crate::agent_state::RowMark::Turn)
+        );
+        assert_eq!(section.asks.len(), 1);
     }
 
     #[test]

@@ -1072,3 +1072,24 @@ fn an_older_line_s_session_projects_fold_through_the_one_record_and_its_cap() {
     assert!(line.projects_cut);
     assert!(line.spawned.iter().all(|spawned| spawned.project.is_none()));
 }
+
+/// Review round 1, O3: at the cap a fold makes room by the oldest fold
+/// whose question was answered or replaced, and only while every one still
+/// stands by the oldest, whose question then comes back to be seen.
+#[test]
+fn a_fold_past_the_cap_lets_go_of_a_finished_one_first_then_the_oldest() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    let every = |_: u64| true;
+    for item in 1..=FOLDED_ASKS as u64 {
+        assert!(line.fold(item, false, every));
+    }
+    assert!(!line.fold(3, false, every), "folded already");
+    assert!(line.fold(100, false, |item| item != 3 && item != 5));
+    assert!(!line.folds(3) && line.folds(5) && line.folds(1));
+    assert!(line.fold(101, false, every));
+    assert!(!line.folds(1), "every one stands: the oldest goes");
+    assert_eq!(line.folded.len(), FOLDED_ASKS);
+    assert!(line.fold(5, true, every) && !line.folds(5));
+    line.unfold(100);
+    assert!(!line.folds(100));
+}

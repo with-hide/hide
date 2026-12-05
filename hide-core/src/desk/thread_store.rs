@@ -266,8 +266,10 @@ pub(crate) struct ThreadLine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
     /// The questions of its line the operator folded with `×` (무시하기),
-    /// by the item its 내 차례 line is named after (`DeskThreadAsk::id`),
-    /// newest last, at most [`FOLDED_ASKS`]: a folded question leaves
+    /// by the item its 내 차례 line is named after (`DeskThreadAsk::id`):
+    /// its agent's card's or the reply Hide AI read as one, an item id, or
+    /// a session's ask's `since_ms`, the name that ask's line has. Newest
+    /// last, at most [`FOLDED_ASKS`]: a folded question leaves
     /// 내 차례, 쉬는 중, its thread's `확인할 것` and its agent's list, as a
     /// session's folded question does, and `되돌리기` opens it again. A new
     /// question is a new item, so a fold never hides one asked after it.
@@ -482,10 +484,13 @@ impl ThreadLine {
     }
 
     /// Folds the question named after `item` (`open` false), or opens it
-    /// again; whether the record changed. Past [`FOLDED_ASKS`] the oldest
-    /// fold goes, logged: its question is long answered or replaced, since
-    /// a thread holds one question at a time.
-    pub(crate) fn fold(&mut self, item: u64, open: bool) -> bool {
+    /// again; whether the record changed. At [`FOLDED_ASKS`] the oldest
+    /// fold whose question no longer `stands` (answered, replaced or gone)
+    /// makes room; while every one still stands, the oldest goes and its
+    /// question comes back open where the operator sees it, to fold again,
+    /// since a refusal would reach only the log while the tray shows the
+    /// fold. Either is logged.
+    pub(crate) fn fold(&mut self, item: u64, open: bool, stands: impl Fn(u64) -> bool) -> bool {
         let at = self.folded.iter().position(|folded| *folded == item);
         match (at, open) {
             (Some(at), true) => {
@@ -494,12 +499,14 @@ impl ThreadLine {
             }
             (None, false) => {
                 if self.folded.len() >= FOLDED_ASKS {
-                    let dropped = self.folded.remove(0);
+                    let finished = self.folded.iter().position(|folded| !stands(*folded));
+                    let dropped = self.folded.remove(finished.unwrap_or(0));
                     crate::diagnostic!(serde_json::json!({
                         "component": "desk",
                         "kind": "desk.fold_dropped",
                         "thread": self.number,
                         "item": dropped,
+                        "standing": finished.is_none(),
                         "cap": FOLDED_ASKS,
                     }));
                 }
@@ -508,6 +515,12 @@ impl ThreadLine {
             }
             _ => false,
         }
+    }
+
+    /// The fold of the question named after `item` goes with its question
+    /// (answered or replaced), so it holds no room under the cap.
+    pub(crate) fn unfold(&mut self, item: u64) {
+        self.folded.retain(|folded| *folded != item);
     }
 
     /// Its agent's own question (`hide thread ask`) while it waits and the
@@ -521,7 +534,7 @@ impl ThreadLine {
     pub(crate) fn open_verdict(&self) -> Option<&ThreadVerdict> {
         self.verdict
             .as_ref()
-            .filter(|_| self.ask.is_none() && self.asks())
+            .filter(|_| self.open_ask().is_none() && self.asks())
             .filter(|verdict| !self.folds(verdict.reply))
     }
 

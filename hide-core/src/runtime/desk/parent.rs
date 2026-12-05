@@ -931,14 +931,21 @@ impl Runtime {
             .collect()
     }
 
-    /// The thread's own Needs You line for its sessions (B17, B19, B45):
-    /// a person's step one of them waits on, at once; any of their asks or
-    /// unread letters while the thread cannot move; and, at rest, what its
-    /// turns read and left open: an ask still standing, a letter still
-    /// unanswered. None while a turn runs, the thread waits for a seat or
-    /// owes a read, since it will answer then. An ask left open at rest that
-    /// is a question Hide AI read comes last if the operator already read
-    /// the reply that covered it.
+    /// Whether thread `line` rests for its sessions: no turn runs, nothing
+    /// waits in its line and they owe it nothing to read, so what its turns
+    /// read and left open is the operator's.
+    fn desk_rests_for_sessions(&self, line: &ThreadLine, facts: &Facts) -> bool {
+        !facts.turn && line.line_since_ms.is_none() && !line.can_go() && !self.desk_owes(line)
+    }
+
+    /// The call of thread `line`'s sessions that stands in its 내 차례 until
+    /// answered, read or not (B17, B19, B45): a person's step one of them
+    /// waits on, at once; any of their asks or a letter that wakes it while
+    /// the thread cannot move; and, at rest, an ask its turns read that Hide
+    /// AI did not read as a question, or a letter still unanswered. None
+    /// while a turn runs, the thread waits for a seat or owes a read, since
+    /// it will answer then. A question Hide AI read is the thread's to hold
+    /// ([`Self::desk_session_question`]).
     pub(super) fn desk_session_call(
         &self,
         line: &ThreadLine,
@@ -948,7 +955,7 @@ impl Runtime {
         let number = line.number;
         let asks = parent.asks.get(&number).map(Vec::as_slice).unwrap_or(&[]);
         if let Some(ask) = asks.iter().find(|ask| ask.human) {
-            return Some(SessionCall::ask(ask, None));
+            return Some(SessionCall::ask(ask, true));
         }
         let letters = parent
             .letters
@@ -957,30 +964,21 @@ impl Runtime {
             .unwrap_or(&[]);
         if !self.desk_thread_can_move(line) {
             if let Some(ask) = asks.first() {
-                return Some(SessionCall::ask(ask, None));
+                return Some(SessionCall::ask(ask, true));
             }
             return letters
                 .iter()
                 .find(|owed| owed.wakes())
-                .map(SessionCall::letter);
+                .map(|owed| SessionCall::letter(owed, true));
         }
-        let rests =
-            !facts.turn && line.line_since_ms.is_none() && !line.can_go() && !self.desk_owes(line);
-        if !rests {
+        if !self.desk_rests_for_sessions(line, facts) {
             return None;
         }
         let told = parent.told.get(&number);
-        let mut read = None;
-        for ask in asks {
-            let Some(&reply) = told.and_then(|told| told.asks.get(&ask.key)) else {
-                continue;
-            };
-            if !ask.read_by_ai || !line.question_read(reply) {
-                return Some(SessionCall::ask(ask, None));
-            }
-            if read.is_none() {
-                read = Some((ask, reply));
-            }
+        if let Some(ask) = asks.iter().find(|ask| {
+            !ask.read_by_ai && told.is_some_and(|told| told.asks.contains_key(&ask.key))
+        }) {
+            return Some(SessionCall::ask(ask, false));
         }
         // A letter handed to a turn is unanswered whether or not the ledger
         // took its confirmation yet, so a confirmation that failed never
@@ -995,8 +993,49 @@ impl Runtime {
             .flatten()
             .chain(handed)
             .min_by_key(|owed| owed.at_ms)
-            .map(SessionCall::letter)
-            .or_else(|| read.map(|(ask, reply)| SessionCall::ask(ask, reply)))
+            .map(|owed| SessionCall::letter(owed, false))
+    }
+
+    /// The question of thread `line`'s sessions it holds at rest (B45,
+    /// final.html 4): an ask its turns read that Hide AI read as a question,
+    /// with the reply that told the operator of it, the first one unread,
+    /// else the first; never one the operator folded. Read, it leaves
+    /// Needs You and stays in the thread's `확인할 것` until answered.
+    pub(super) fn desk_session_question(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> Option<(SessionCall, Option<u64>)> {
+        if !self.desk_thread_can_move(line) || !self.desk_rests_for_sessions(line, facts) {
+            return None;
+        }
+        let parent = &self.desk.parent;
+        let told = parent.told.get(&line.number)?;
+        let asks = parent.asks.get(&line.number)?;
+        let mut first = None;
+        for ask in asks
+            .iter()
+            .filter(|ask| ask.read_by_ai && !ask.human && !line.folds(ask.since_ms))
+        {
+            let Some(&reply) = told.asks.get(&ask.key) else {
+                continue;
+            };
+            if !line.question_read(reply) {
+                return Some((SessionCall::ask(ask, false), reply));
+            }
+            first.get_or_insert((SessionCall::ask(ask, false), reply));
+        }
+        first
+    }
+
+    /// Whether an ask of thread `number`'s sessions named after `since_ms`
+    /// still stands, so a fold of it is no finished one.
+    pub(super) fn desk_session_ask_stands(&self, number: u64, since_ms: u64) -> bool {
+        self.desk
+            .parent
+            .asks
+            .get(&number)
+            .is_some_and(|asks| asks.iter().any(|ask| ask.since_ms == since_ms))
     }
 
     /// The line `call` gives the thread's Needs You row: who asks and what.
@@ -1370,23 +1409,26 @@ impl Runtime {
 pub(super) struct SessionCall {
     pub(super) of: SessionCallOf,
     pub(super) since_ms: u64,
-    pub(super) read_reply: Option<u64>,
+    /// It waits on a person now: a person's step, or a prompt or a letter
+    /// while the thread cannot move, which no turn of the thread takes up.
+    /// Otherwise it is what the thread's turns left open at rest.
+    pub(super) now: bool,
 }
 
 impl SessionCall {
-    fn ask(ask: &SessionAsk, read_reply: Option<u64>) -> Self {
+    fn ask(ask: &SessionAsk, now: bool) -> Self {
         Self {
             of: SessionCallOf::Ask(ask.clone()),
             since_ms: ask.since_ms,
-            read_reply,
+            now,
         }
     }
 
-    fn letter(owed: &Owed) -> Self {
+    fn letter(owed: &Owed, now: bool) -> Self {
         Self {
             of: SessionCallOf::Letter(owed.from.clone()),
             since_ms: owed.at_ms,
-            read_reply: None,
+            now,
         }
     }
 }
