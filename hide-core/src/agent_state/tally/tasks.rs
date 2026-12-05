@@ -595,9 +595,29 @@ mod tests {
     /// keys alone stands its rows as each core's own list does.
     #[test]
     fn standing_keys_sort_as_standings_order() {
-        let states = [TaskState::NeedsYou, TaskState::Blocked, TaskState::Working, TaskState::Waiting, TaskState::Done, TaskState::Revisit, TaskState::Resting, TaskState::Cleanup];
-        let times = [None, Some(5), Some(1_796_000_000_000), Some(1_796_000_000_001)];
-        let recencies = ["", "0000000042", "1796000000000", "1796000000001", "17960000000001"];
+        let states = [
+            TaskState::NeedsYou,
+            TaskState::Blocked,
+            TaskState::Working,
+            TaskState::Waiting,
+            TaskState::Done,
+            TaskState::Revisit,
+            TaskState::Resting,
+            TaskState::Cleanup,
+        ];
+        let times = [
+            None,
+            Some(5),
+            Some(1_796_000_000_000),
+            Some(1_796_000_000_001),
+        ];
+        let recencies = [
+            "",
+            "0000000042",
+            "1796000000000",
+            "1796000000001",
+            "17960000000001",
+        ];
         let mut all = Vec::new();
         for state in states {
             for since in times {
