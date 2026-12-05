@@ -23,22 +23,32 @@ export type GatheredRow = { host: GatheredHost; here: boolean; row: GroupRow };
 
 /**
  * A gathered group: `count` is every computer's own count added (folded rows too), `rows` every computer's shown rows and `more`
- * every computer's folded rows, each computer's in its own order and interleaved across computers newest first, so no computer's
- * own order or fold is decided twice.
+ * every computer's folded rows, each computer's in its own order and merged across computers by where each row stands
+ * (`standing`), so no computer's own order or fold is decided twice.
  */
 export type GatheredGroup = { group: GroupId; count: number; rows: GatheredRow[]; more: GatheredRow[]; moreAsleep: number };
 
 /** Why another computer's rows are not in the view: still connecting, not connected, or a phone protocol this bundle does not speak. */
 export type HostLine = "connecting" | "offline" | "update";
 
-/** When a row last moved, for the order across computers: an agent's state change, a sleeping conversation's sleep. */
+/**
+ * Whether `left` stands before `right` in their group: by the keys each row's core wrote (`standing`), which compare as text the
+ * way the 태스크 list orders its tasks, so the phone keeps no order of its own. A row from a Mac that predates the key falls back
+ * to when it last moved, newest first.
+ */
+function standsBefore(left: GroupRow, right: GroupRow): boolean {
+  if (left.standing !== undefined && right.standing !== undefined) return left.standing < right.standing;
+  return movedAt(left) > movedAt(right);
+}
+
+/** When a row last moved, the order a Mac that predates `standing` leaves: an agent's state change, a sleeping conversation's sleep. */
 function movedAt(row: GroupRow): number {
   return row.kind === "agent" ? (row.changed_at_unix_ms ?? 0) : row.since_unix_ms;
 }
 
 /**
- * Every computer's rows, each computer's in the order its core stood them, interleaved by taking the computer whose next row moved
- * last; rows that moved at the same instant take the earlier computer's first, the open computer's.
+ * Every computer's rows, each computer's in the order its core stood them, merged by taking the computer whose next row stands
+ * first; rows that stand alike take the earlier computer's first, the open computer's.
  */
 function interleave(lists: readonly GatheredRow[][]): GatheredRow[] {
   const next = lists.map(() => 0);
@@ -47,7 +57,7 @@ function interleave(lists: readonly GatheredRow[][]): GatheredRow[] {
     let pick = -1;
     for (let at = 0; at < lists.length; at++) {
       const head = lists[at]![next[at]!];
-      if (head && (pick === -1 || movedAt(head.row) > movedAt(lists[pick]![next[pick]!]!.row))) pick = at;
+      if (head && (pick === -1 || standsBefore(head.row, lists[pick]![next[pick]!]!.row))) pick = at;
     }
     if (pick === -1) return out;
     out.push(lists[pick]![next[pick]!++]!);

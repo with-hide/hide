@@ -538,6 +538,12 @@ pub mod phone {
         /// both screens; absent when it has none.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub revisit_since_unix_ms: Option<u64>,
+        /// Where a top row's task stands in its group, as one key that sorts
+        /// the way the 태스크 list's order does (`tasks::Standing::key`), so a
+        /// phone mixing two computers' rows stands them by it alone; absent on
+        /// a child's row.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub standing: Option<String>,
         /// The agent's turn, the desktop row's own (`AgentTurnSnapshot`): the
         /// phone's working line and its time read it as the desktop's do. A
         /// phone reading a Mac that predates it finds none and reads
@@ -710,6 +716,9 @@ pub mod phone {
         pub checking: bool,
         #[serde(rename(deserialize = "reason"), deserialize_with = "has_sleep_reason")]
         pub attention: bool,
+        /// Where it stands in 쉬는 중, as an agent row's `standing` says it.
+        #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+        pub standing: Option<String>,
     }
 
     fn has_sleep_reason<'de, D: serde::Deserializer<'de>>(
@@ -1273,6 +1282,7 @@ pub mod phone {
                 revisit_since_unix_ms: agent
                     .pointer("/revisit/since_unix_ms")
                     .and_then(Value::as_u64),
+                standing: None,
                 turn: agent
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
