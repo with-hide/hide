@@ -2349,7 +2349,9 @@ pub enum DeskAnswerWay {
 }
 
 /// A page of a thread, by number or by a pane one of its sessions runs in
-/// (B15); `before` an item id reads the page before it.
+/// (B15); `before` an item id reads the page before it, and `through` an
+/// item id reaches back at least to that item whatever the page's bounds,
+/// so a find's hit on an older page comes in one read.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadRead {
@@ -2359,6 +2361,8 @@ pub struct DeskThreadRead {
     pub pane: Option<String>,
     #[serde(default)]
     pub before: Option<u64>,
+    #[serde(default)]
+    pub through: Option<u64>,
 }
 
 /// The threads older than `before` (D-18, B46).
@@ -2372,6 +2376,10 @@ pub struct DeskThreadListCall {
     /// Only this bot's threads (B7); none lists every bot's.
     #[serde(default)]
     pub bot: Option<String>,
+    /// Reaches back at least to this thread number, whatever the page's
+    /// bound, so a find's hit on an older post comes in one read.
+    #[serde(default)]
+    pub through: Option<u64>,
 }
 
 /// A post that still waits for a seat, taken back (B24).

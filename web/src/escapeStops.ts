@@ -2,7 +2,8 @@
 // the keyboard. A ■ answers for a place, the room's right side (`ESCAPE_PLACE`, a thread or the session beside the
 // bot) or else its own composer box; the keyboard in a place answers only that place's ■, and in a composer box with
 // no ■ running (the bot's box at rest) nothing. With the keyboard in no place, Escape stops the one turn running on
-// screen, and does nothing while two or more run, since it cannot tell which the operator means.
+// screen, and does nothing while two or more run, since it cannot tell which the operator means. ⌘F reads the same place
+// (`focusedPlace`): the right side finds in its thread or session, the room anywhere else in its posts (`deskFindPlace`).
 
 /** A ■ standing on Hide Bot's screen: its press, and the place whose keyboard it answers. */
 export type EscapeStop = { stop: () => void; place: () => Element | null };
@@ -20,4 +21,9 @@ export function escapeStopFor(stops: readonly EscapeStop[], focus: Element | nul
   }
   const [only, ...more] = stops;
   return only && more.length === 0 ? only.stop : null;
+}
+
+/** The place of Hide Bot's room the keyboard at `focus` stands in (`ESCAPE_PLACE`, the room's right side), or null in the room itself. */
+export function focusedPlace(focus: Element | null): Element | null {
+  return focus?.closest(`[${ESCAPE_PLACE}]`) ?? null;
 }

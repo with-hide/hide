@@ -4384,11 +4384,14 @@ export type SessionThreadSection = {
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };
 /** Where a find's hit stands: its page, named as a page is (`record`, `start`), and its update's place there. */
 export type ThreadFindHit = { record: string; start: number; update: number };
+/** A Hide Bot conversation a find reads in place of the open session's: one thread's replies, or one bot's room of posts. */
+export type BotConversation = { thread: number } | { room: string };
 /**
- * A find over the open thread's whole record (`session_thread_find`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
+ * A find over the open thread's whole record (`session_thread_find`), or over a Hide Bot conversation's (`bot`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
  * `truncated`: the record holds more than was searched, so the count is of its newer part. `unavailable_reason` (`unavailable`, `record_changed`) says why the search stopped short.
+ * A bot conversation's hit is `item`: a thread's item id (its first post's too), or a room's thread number.
  */
-export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit };
+export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit; bot?: BotConversation; item?: number };
 export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
 export type SessionSearchCursor = { at_unix_ms: number; device_id: string; agent: string; session_id: string };
 export type SessionSearchOptions = { request_id?: string | null; device_id?: string | null; project_root?: string | null; agent?: string | null; since_unix_ms?: number | null; until_unix_ms?: number | null; status?: SessionSearchStatus | null; include_titles?: boolean; include_flows?: boolean; cursor?: SessionSearchCursor | null };
