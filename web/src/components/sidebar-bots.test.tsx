@@ -55,6 +55,8 @@ it("draws a tile per bot, Hide first, with its name and its dot alone, and opens
   expect(tile("b2").dataset.sidebarBotDot).toBe("turn");
   // One dot by priority (operator 2026-12-04): b1 and b2 work too, and their unread and turn dots stand over it.
   expect(tile("b1").querySelector('[data-bot-dot="unread"]')?.className).toContain("bg-success");
+  // The dot is cut out of the face as a hole, so the tile's own fill, hovered or selected, shows round it (operator 2026-12-05).
+  expect(tile("b1").querySelector('[data-bot-face-hole="dot"]')?.className).toContain("badge-hole-top");
   expect(tile("b3").dataset.sidebarBotDot).toBe("working");
   expect(tile("b3").getAttribute("aria-label")).toBe("고객 문의 정리 · working");
   const working = tile("b3").querySelectorAll("[data-bot-dot]");

@@ -411,21 +411,55 @@ html[data-view-drag="row-resize"] * {
 }
 
 /* A badge on a bot face's corner (its dot, the answering agent's logo, the
-   person of a bot that works as the operator) is cut out of the face in the
-   colour of the surface it stands on, so the face only looks notched and no
-   line of another colour shows (operator 2026-12-05). The place sets
-   `--badge-cutout` to its own surface, the app's ground where none does, and
-   `--badge-cutout-tint` to a see-through hover or selection, laid over it as
-   that place's own fill is; `--badge-cutout-size` is the cutout's width.
-   `badge-ground` fills a badge's own ground the same way. */
-@utility badge-cutout {
-  box-shadow:
-    0 0 0 var(--badge-cutout-size, var(--spacing-xxs)) var(--badge-cutout-tint, transparent),
-    0 0 0 var(--badge-cutout-size, var(--spacing-xxs)) var(--badge-cutout, var(--background));
+   person of a bot that works as the operator) is cut out of the face: the face
+   is masked with a hole of the badge's own shape grown by the cutout's width,
+   so whatever lies under the face shows through around the badge, on every
+   surface, hover and selection, and no colour is painted (operator
+   2026-12-05). The face sets its corner's badge once (`CORNER` in
+   `web/src/components/bot-mark.tsx`): `--badge-top-*` for a dot on the
+   upper-right corner, `--badge-bottom-*` for a badge on the lower-right one,
+   each its size, how far it stands out past the face's edges, the cutout's
+   width and its corner radius (round by default); the badge is placed and
+   sized from the same variables, so the hole cannot drift from it. The hole
+   is the union of two crossed bars and four corner circles, taken out of the
+   whole face. */
+@utility badge-hole {
+  --badge-hole-c: var(--badge-hole-cut);
+  --badge-hole-w: calc(var(--badge-hole-size) + 2 * var(--badge-hole-c));
+  --badge-hole-r: calc(var(--badge-hole-radius, calc(var(--badge-hole-size) / 2)) + var(--badge-hole-c));
+  --badge-hole-o: calc(-1 * (var(--badge-hole-out) + var(--badge-hole-c)));
+  --badge-hole-i: calc(var(--badge-hole-o) + var(--badge-hole-r));
+  --badge-hole-f: calc(var(--badge-hole-o) + var(--badge-hole-w) - 2 * var(--badge-hole-r));
+  --badge-hole-dot: radial-gradient(closest-side, black calc(100% - var(--size-hairline) / 2), transparent);
+  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0), linear-gradient(black 0 0),
+    var(--badge-hole-dot), var(--badge-hole-dot), var(--badge-hole-dot), var(--badge-hole-dot);
+  mask-size: 100% 100%,
+    var(--badge-hole-w) calc(var(--badge-hole-w) - 2 * var(--badge-hole-r)),
+    calc(var(--badge-hole-w) - 2 * var(--badge-hole-r)) var(--badge-hole-w),
+    calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r)), calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r)),
+    calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r)), calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r));
+  mask-repeat: no-repeat;
+  mask-composite: subtract, add, add, add, add, add, add;
 }
-@utility badge-ground {
-  background-color: var(--badge-cutout, var(--background));
-  background-image: linear-gradient(var(--badge-cutout-tint, transparent), var(--badge-cutout-tint, transparent));
+@utility badge-hole-top {
+  --badge-hole-size: var(--badge-top-size);
+  --badge-hole-out: var(--badge-top-out);
+  --badge-hole-cut: var(--badge-top-cut);
+  --badge-hole-radius: var(--badge-top-radius, calc(var(--badge-top-size) / 2));
+  @apply badge-hole;
+  mask-position: 0 0, right var(--badge-hole-o) top var(--badge-hole-i), right var(--badge-hole-i) top var(--badge-hole-o),
+    right var(--badge-hole-o) top var(--badge-hole-o), right var(--badge-hole-f) top var(--badge-hole-o),
+    right var(--badge-hole-o) top var(--badge-hole-f), right var(--badge-hole-f) top var(--badge-hole-f);
+}
+@utility badge-hole-bottom {
+  --badge-hole-size: var(--badge-bottom-size);
+  --badge-hole-out: var(--badge-bottom-out);
+  --badge-hole-cut: var(--badge-bottom-cut);
+  --badge-hole-radius: var(--badge-bottom-radius, calc(var(--badge-bottom-size) / 2));
+  @apply badge-hole;
+  mask-position: 0 0, right var(--badge-hole-o) bottom var(--badge-hole-i), right var(--badge-hole-i) bottom var(--badge-hole-o),
+    right var(--badge-hole-o) bottom var(--badge-hole-o), right var(--badge-hole-f) bottom var(--badge-hole-o),
+    right var(--badge-hole-o) bottom var(--badge-hole-f), right var(--badge-hole-f) bottom var(--badge-hole-f);
 }
 
 /* A filled control's hover: --secondary and --accent both see through, so the

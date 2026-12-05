@@ -104,7 +104,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}
     >
-      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
+      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
       ) : automation ? <AutomationFace /> : <MyFace />}
@@ -163,8 +163,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null}
-          className={selected ? "[--badge-cutout-tint:var(--color-selected)] group-hover/bar:[--badge-cutout-tint:var(--accent)]" : "group-hover/thread:[--badge-cutout-tint:var(--accent)]"} />
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
         {row.replies > 0 ? (
           <span className="flex shrink-0 items-center gap-xxs">
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>

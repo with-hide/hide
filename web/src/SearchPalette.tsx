@@ -305,7 +305,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
   if (entry.bot) {
     const dot = entry.botDot;
-    return <BotFaceWithDot size="reply" className="[--badge-cutout:var(--popover)] group-data-[selected=true]/palette-row:[--badge-cutout-tint:var(--accent)]"
+    return <BotFaceWithDot size="reply"
       face={<BotFace bot={entry.bot} size="row" className={chip ? undefined : "size-(--size-search-bot-face)"} />}
       badge={dot ? { dot } : null} />;
   }

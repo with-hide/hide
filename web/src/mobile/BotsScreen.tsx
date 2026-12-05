@@ -211,7 +211,7 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
   return (
     <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
-      {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2 ring-0" /> : null}
+      {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2" /> : null}
       {row.automation !== undefined
         ? <AutomationFace className="pointer-events-none relative size-(--size-icon-button-standard)" />
         : <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />}
