@@ -1,10 +1,11 @@
 // The sidebar's 태스크 list as data (PRD sidebar-task-lens B4-B9): the rail's
 // device's tasks in the core's order (`agent_scope.tasks` of the device),
-// cut into the groups the list draws. The core decides each task's state and
-// order for open tasks; this places a task under its state or its project,
-// orders resting rows by the request age they display, and folds them.
+// cut into the groups the list draws. The core decides each task's group and
+// its order inside the group (`tasks::TaskGroup`, `tasks::Standing`), the
+// phone's list included; this places a task under its group or its project
+// and folds the resting ones.
 
-import type { ProjectTasksScope, TaskCardScope, TaskState } from "./agentScope";
+import type { ProjectTasksScope, TaskCardScope } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
 import { ownAskGroup, ownAskProject, ownAskSince, standOwnAsks, type OwnAsk } from "./ownAsks";
@@ -75,15 +76,9 @@ export type TaskList = {
   archived: ArchivedEntry[];
 };
 
-/** Which open group a state stands in: a block is the operator's turn (B32), and a wait is work in progress. */
-export function groupOf(state: TaskState): TaskGroupState | "resting" | "cleanup" {
-  return state === "blocked" ? "needs_you" : state === "waiting" ? "working" : state;
-}
-
-/** A group's open rows in the core's order, a working agent's above a waiting one's. */
+/** A group's open rows in the core's order, which stands a working agent's above a waiting one's. */
 function inGroup(open: readonly TaskEntry[], state: TaskGroupState): TaskEntry[] {
-  const entries = open.filter(({ card }) => groupOf(card.state) === state);
-  return state === "working" ? [...entries.filter(({ card }) => card.state !== "waiting"), ...entries.filter(({ card }) => card.state === "waiting")] : entries;
+  return open.filter(({ card }) => card.group === state);
 }
 
 /** A band of `state`, holding the `asks` the core counts in it: 내 차례's, and 읽을 것's once automation results (`ownAskGroup`). */
@@ -122,11 +117,11 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
     if (!agent) continue;
     entries.push({ card, agent, device, deviceId: from, project: card.checkouts.map((id) => byCheckout.get(id)).find((row) => row !== undefined) ?? null });
   }
-  const open = entries.filter(({ card }) => card.state !== "resting" && card.state !== "cleanup");
-  const resting = entries.filter(({ card }) => card.state === "resting").sort(restingOrder);
-  const cleanup = entries.filter(({ card }) => card.state === "cleanup");
+  const open = entries.filter(({ card }) => card.group !== "resting" && card.group !== "cleanup");
+  const resting = entries.filter(({ card }) => card.group === "resting");
+  const cleanup = entries.filter(({ card }) => card.group === "cleanup");
   const archived = archivedRows.map((row) => ({ row, project: archivedProject(row, projects) }));
-  const inTurn = new Set([...open.filter(({ card }) => groupOf(card.state) === "needs_you").map(({ agent }) => runAutomationId(agent)), ...asks.map(automationOf)]);
+  const inTurn = new Set([...open.filter(({ card }) => card.group === "needs_you").map(({ agent }) => runAutomationId(agent)), ...asks.map(automationOf)]);
   const restingItems = rests.filter((own) => {
     const automation = automationOf(own);
     return automation === null || !inTurn.has(automation);
@@ -145,7 +140,7 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
   for (const own of [...asks, ...restingItems]) if (!order.includes(askProject(own))) order.push(askProject(own));
   // A project whose sessions are all archived still stands, after the ones with work.
   for (const { project } of archived) if (!order.includes(project)) order.push(project);
-  const asking = (project: Workspace | null) => asks.some((own) => ownAskGroup(own) === "needs_you" && askProject(own) === project) || open.some((entry) => entry.project === project && groupOf(entry.card.state) === "needs_you");
+  const asking = (project: Workspace | null) => asks.some((own) => ownAskGroup(own) === "needs_you" && askProject(own) === project) || open.some((entry) => entry.project === project && entry.card.group === "needs_you");
   const sorted = [...order.filter(asking), ...order.filter((project) => !asking(project))];
   const groups = sorted.map((project) => {
     const mine = (list: TaskEntry[]) => list.filter((entry) => entry.project === project);
@@ -164,7 +159,7 @@ function automationOf(own: OwnAsk): string | null {
 }
 
 /**
- * The rows of 쉬는 중 in the order drawn: its tasks in `restingOrder`, and
+ * The rows of 쉬는 중 in the order drawn: its tasks in the core's order, by the time each shows (`restingSince`), and
  * each item among them by when its run ended, newest first, as the tasks stand
  * by the time they show, so the ages read in order down the fold; an item
  * stands before a row with no known time.
@@ -184,23 +179,10 @@ export function restingRows(entries: readonly TaskEntry[], items: readonly OwnAs
 /**
  * The time a resting row shows and stands by: a read ask's since its ask
  * (operator decision 2026-11-14), every other row's its latest actual prompt.
+ * The core orders the resting tasks by the same time (`tasks::Standing`).
  */
 export function restingSince({ agent, card }: TaskEntry): number | null | undefined {
   return card.read === true ? (agent.revisit?.since_unix_ms ?? agent.last_prompt_at_unix_ms) : agent.last_prompt_at_unix_ms;
-}
-
-/**
- * The order of 쉬는 중: newest first by the time each row shows, a read ask
- * among the rest rather than above them (operator decision 2026-11-26,
- * replacing the read asks first of 2026-11-23), so the order matches the age
- * on each row; unknown times stand last and equal times keep their order.
- */
-function restingOrder(a: TaskEntry, b: TaskEntry): number {
-  const at = restingSince(a);
-  const bt = restingSince(b);
-  if (at == null) return bt == null ? 0 : 1;
-  if (bt == null) return -1;
-  return bt - at;
 }
 
 /** A fold's key in the page's open set (B5): `rest:`, `cleanup:` or `archived:` and the group it belongs to, the empty group being the 상태별 view's folds under every group. */
@@ -265,5 +247,5 @@ export function drawnTasks(drawn: TaskSections): TaskEntry[] {
  * is in front, and nothing while any other device is.
  */
 export function elsewhereTasks(devices: readonly Device[], frontId: string, name: (deviceId: string) => string): ElsewhereTask[] {
-  return devices.flatMap((device) => device.id === frontId ? [] : (device.agent_scope.tasks?.cards ?? []).filter((card) => groupOf(card.state) === "needs_you").map((card) => ({ card, device: name(device.id), deviceId: device.id })));
+  return devices.flatMap((device) => device.id === frontId ? [] : (device.agent_scope.tasks?.cards ?? []).filter((card) => card.group === "needs_you").map((card) => ({ card, device: name(device.id), deviceId: device.id })));
 }

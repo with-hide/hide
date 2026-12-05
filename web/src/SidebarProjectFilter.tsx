@@ -16,7 +16,7 @@ import { prListModel, type PrListModel } from "./prWork";
 import { machineName } from "./screenMachine";
 import { catalogWorkspaces, listedCatalog, type AgentRow, type SidebarProject, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
-import { groupOf, taskList, type TaskList } from "./taskList";
+import { taskList, type TaskList } from "./taskList";
 import { toolProjects, toolSidebarProjects, toolTaskList } from "./toolCells";
 
 // The project chip over the sidebar's 태스크 and PR lists: one choice the core
@@ -55,7 +55,7 @@ export function projectCounts(tasks: TaskList, prs: PrListModel, prTurn = true):
     if (needsYou) count.needsYou += 1;
     counts.set(id, count);
   };
-  for (const group of tasks.groups) for (const entry of group.entries) add(entry.project?.id, groupOf(entry.card.state) === "needs_you");
+  for (const group of tasks.groups) for (const entry of group.entries) add(entry.project?.id, entry.card.group === "needs_you");
   for (const group of tasks.groups) for (const band of group.bands) for (const own of band.asks) add(ownAskProject(own) ?? undefined, true);
   for (const group of prs.groups) {
     if (group.group === "merged") continue;
