@@ -150,21 +150,27 @@ it("is the phone's failure line by its kind and result alone, with no chevron", 
   expect(line.textContent).toBe("Background command failed");
 });
 
-// The screen's chip stands for the session's name when it hands one in.
-it("draws a session's end as its mark, the session, how it ended and when", async () => {
+// The screen's chip stands for the session's name when it hands one in. Only a program that ended is red; a turn cut
+// short, by the operator's stop or an error, is a grey dot of a session that lives on (operator 2026-12-05).
+it("draws a session's end as its mark, the session, how it ended and when, red only for a program that ended", async () => {
   const session = { name: "fix-login", mark: null, agent_kind: null, pane_id: "w1:p2" };
   const host = await render(
     <>
       <SessionEndLine end={{ session, stopped: false, reason: null, atMs: Date.UTC(2026, 11, 3, 12, 27) }} />
+      <SessionEndLine end={{ session, stopped: true, reason: "interrupted", atMs: null }} />
       <SessionEndLine end={{ session, stopped: true, reason: "error", atMs: null }} name={<b>deploy</b>} />
       <SessionEndLine end={{ session, stopped: true, reason: "exited", atMs: null }} />
     </>,
   );
   const lines = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
-  expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "stopped", "exited"]);
+  expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "cut", "cut", "exited"]);
   expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
-  expect(lines[1]?.textContent).toBe("■deployStopped · error");
-  expect(lines[2]?.textContent).toBe("■fix-loginExited");
+  expect(lines[1]?.textContent).toBe("•fix-loginTurn cut off");
+  expect(lines[2]?.textContent).toBe("•deployTurn cut off · error");
+  expect(lines[3]?.textContent).toBe("■fix-loginExited");
+  const tones = lines.map((line) => line.querySelector("[aria-hidden].text-center")?.className ?? "");
+  expect(tones.map((tone) => tone.includes("text-destructive"))).toEqual([false, false, false, true]);
+  expect(tones[1]).toContain("text-muted-foreground");
 });
 
 // Every letter line draws the other session after its direction's arrow (operator 2026-12-04), the session record's

@@ -7,7 +7,7 @@ import type { SnapshotRest } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
 import { DeskReply } from "./desk-chat";
-import { SessionCard, SessionChipProvider } from "./session-chip";
+import { SessionCard, SessionChip, SessionChipProvider } from "./session-chip";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
@@ -235,4 +235,21 @@ it("draws an automation a bot's reply names as its chip of name, schedule and ne
   } finally {
     useShellStore.setState(saved, true);
   }
+});
+
+// Verify round 1 of mission-132 letters: centred in its line, the name stood 0.72 px under the words beside it on a
+// letter's, an end's and a new session's rail node and in a reply's words. It stands on their baseline, its mark centred.
+it("stands its name on the baseline of the words around it in every look, its agent mark centred on the name", async () => {
+  const session: DeskSessionRef = { name: "release-check", mark: null, agent_kind: "codex", pane_id: "w1:p2" };
+  const host = await render(<>{(["line", "plain", "marked"] as const).map((look) => <p key={look}>words <SessionChip session={session} look={look} card={false} onPress={vi.fn()} /> words</p>)}</>);
+  const chips = Array.from(host.querySelectorAll<HTMLElement>("[data-desk-session-chip]"));
+  expect(chips).toHaveLength(3);
+  for (const chip of chips) {
+    expect(chip.className.split(" ")).toEqual(expect.arrayContaining(["align-baseline", "items-baseline"]));
+    expect(chip.className).not.toMatch(/\b(align-middle|items-center)\b/);
+  }
+  const marks = chips.map((chip) => chip.querySelector("svg, img")?.getAttribute("class") ?? null);
+  expect(marks[0]).toContain("self-center");
+  expect(marks[1]).toBeNull();
+  expect(marks[2]).toContain("self-center");
 });

@@ -107,11 +107,12 @@ export function SessionChip({ session, onPress, card: carded = true, look: drawn
   const agent = known ? facts.agent_kind : gone ? null : session.agent_kind;
   // A listed session is called what its sidebar row calls it, an ended one what its record does, whatever name the words that named it wrote.
   const name = (known ? facts.name : null) ?? session.name;
-  const lead = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={drawn === "marked" ? "size-(--size-icon-sm)!" : ""} />;
+  // The name stands on the baseline of the words around it, as the text after it does, and the mark is centred on it.
+  const lead = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={cn("self-center", drawn === "marked" && "size-(--size-icon-sm)!")} />;
   const plain = drawn !== "line";
   // The name of the session open beside Desk stays underlined, as a hovered one is (B16, frame J).
   const shown = !dimmed && source?.open != null && source.open === sessionTarget(session, facts);
-  const look = cn("inline-flex max-w-full min-w-0 items-center gap-xxs align-middle decoration-1 underline-offset-2", plain ? "text-inherit [font-weight:inherit]" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
+  const look = cn("inline-flex max-w-full min-w-0 items-baseline gap-xxs align-baseline decoration-1 underline-offset-2", plain ? "text-inherit [font-weight:inherit]" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
   const marks = { "data-desk-session-chip": name, "data-desk-session-gone": dimmed ? "true" : undefined, "data-desk-session-ended": ended ? "true" : undefined, "data-desk-session-open": shown ? "true" : undefined };
   // A session no longer listed and not recorded has nothing left to open.
   const press = dimmed ? undefined : onPress;

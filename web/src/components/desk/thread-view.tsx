@@ -32,7 +32,7 @@ import { PostTools, type PostAction } from "./post-menu";
 import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, type RailLink } from "../conversation/rail";
+import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
@@ -844,7 +844,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     // their own in the face column (`MessageWriter.message`, review of mission-124 polish round 2).
     const grouped = messageGroups(built, (row) => { const writer = rowWriter(row, bots); return writer && { ...writer, message: row.turn }; });
     // The steps that follow one another in one message share one rail (option B); words and anything else off it break it.
-    const links = railLinks(built.map((row, index) => ({ rail: onRail(row), joins: grouped[index]!.grouped })));
+    const links = railLinks(built.map((row, index) => ({ rail: onRail(row), joins: grouped[index]!.grouped, apart: standsApart(row) })));
     return { rows: built, groups: grouped, links };
   }, [listed, turns, working, open, bots, ask !== null]);
   useLayoutEffect(() => {

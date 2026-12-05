@@ -186,6 +186,10 @@ function rowsPage(): ThreadPage {
       said("presentation/ 에 두었어요."),
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "🦉 Hide 진행: ■ 1a-desk-room (error) · hide inbox" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "■ 1a-desk-room (error)", notice: { name: "1a-desk-room", stopped: true, reason: "error" } } } },
       said("1a-desk-room이 오류로 멈췄어요. 화면을 볼게요."),
+      // A turn cut short is a grey step (operator 2026-12-05); only a program that ended is the red square.
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "🦉 Hide 진행: ■ 1a-desk-room (interrupted) · hide inbox" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "■ 1a-desk-room (interrupted)", notice: { name: "1a-desk-room", stopped: true, reason: "interrupted" } } } },
+      said("1a-desk-room을 다시 볼게요."),
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "🦉 Hide 진행: ■ 1a-desk-room (exited) · hide inbox" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "■ 1a-desk-room (exited)", notice: { name: "1a-desk-room", stopped: true, reason: "exited" } } } },
     ],
     parts: {
       l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
