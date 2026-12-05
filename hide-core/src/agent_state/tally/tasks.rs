@@ -84,58 +84,52 @@ impl TaskState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Standing<'a> {
     pub state: TaskState,
-    /// When the root's ask began (`RowState::request_since`).
-    asked: Option<u64>,
-    /// Since when the root waits in 다시 볼 것 (`Revisit::since_unix_ms`).
-    starred: Option<u64>,
-    /// The time a resting row shows and stands by.
-    rested: Option<u64>,
+    /// The time the task stands by in its group (`Card::since_unix_ms`).
+    since: Option<u64>,
     /// The latest activity of any member (`Card::recency`).
     recency: Cow<'a, str>,
 }
 
 impl<'a> Standing<'a> {
-    /// A task's standing from its root's facts: `read` is the card's read ask,
-    /// `revisit` its root's `Revisit::since_unix_ms` and `prompted` its
-    /// root's latest actual prompt (`last_prompt_at_unix_ms`). A read ask
-    /// rests by when it was asked (operator decision 2026-11-14), every other
-    /// resting task by its latest prompt.
-    pub fn new(
-        state: TaskState,
-        read: bool,
-        asked: Option<u64>,
-        revisit: Option<u64>,
-        prompted: Option<u64>,
-        recency: Cow<'a, str>,
-    ) -> Self {
+    /// A task's standing from what its card publishes, its state, the time it
+    /// stands by and its recency, so every list orders by the card alone.
+    pub fn new(state: TaskState, since: Option<u64>, recency: Cow<'a, str>) -> Self {
         Self {
             state,
-            asked,
-            starred: revisit,
-            rested: if read { revisit.or(prompted) } else { prompted },
+            since,
             recency,
         }
     }
 
-    fn of(card: &'a Card, agent: &SidebarAgentSnapshot) -> Self {
-        Self::new(
-            card.state,
-            card.read,
-            agent.state.request_since,
-            agent.revisit.map(|revisit| revisit.since_unix_ms),
-            agent.last_prompt_at_unix_ms,
-            Cow::Borrowed(&card.recency),
-        )
+    fn of(card: &'a Card) -> Self {
+        Self::new(card.state, card.since_unix_ms, Cow::Borrowed(&card.recency))
     }
 
     pub fn order(&self, other: &Self) -> Ordering {
         self.state.cmp(&other.state).then_with(|| match self.state {
-            TaskState::NeedsYou => other.asked.cmp(&self.asked),
-            TaskState::Revisit => self.starred.cmp(&other.starred),
-            TaskState::Resting => newest_first(self.rested, other.rested)
-                .then_with(|| other.recency.cmp(&self.recency)),
+            TaskState::NeedsYou => other.since.cmp(&self.since),
+            TaskState::Revisit => self.since.cmp(&other.since),
+            TaskState::Resting => {
+                newest_first(self.since, other.since).then_with(|| other.recency.cmp(&self.recency))
+            }
             _ => other.recency.cmp(&self.recency),
         })
+    }
+}
+
+/// The time a task stands by in its group (B9): in 내 차례 when its ask
+/// began (`RowState::request_since`), in 다시 볼 것 since when it waits there
+/// (`Revisit::since_unix_ms`), and in 쉬는 중 the time its row shows, a read
+/// ask's since it was asked (operator decision 2026-11-14) and every other
+/// its latest actual prompt; none where the latest activity orders.
+fn since(state: TaskState, read: bool, agent: &SidebarAgentSnapshot) -> Option<u64> {
+    let revisit = agent.revisit.map(|revisit| revisit.since_unix_ms);
+    match state {
+        TaskState::NeedsYou => agent.state.request_since,
+        TaskState::Revisit => revisit,
+        TaskState::Resting if read => revisit.or(agent.last_prompt_at_unix_ms),
+        TaskState::Resting => agent.last_prompt_at_unix_ms,
+        _ => None,
     }
 }
 
@@ -179,6 +173,10 @@ pub struct Card {
     /// replacing needs-you-cleanup D-04 and D-10).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read: bool,
+    /// The time the task stands by in its group (`since`), which every list
+    /// of tasks orders it by (`Standing`); absent where its recency orders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since_unix_ms: Option<u64>,
     /// `작업 → PR → 검토 → 머지` filled up to here (1 to 4); absent for a
     /// task that is only a conversation, with no worktree and no PR (B9).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -344,10 +342,9 @@ impl<'a> Forest<'a> {
 
     /// The order inside each group (`Standing`) and the totals.
     fn settle(&self, tasks: &mut Tasks) {
-        tasks.cards.sort_by(|a, b| {
-            Standing::of(a, self.places[a.root.as_str()].agent)
-                .order(&Standing::of(b, self.places[b.root.as_str()].agent))
-        });
+        tasks
+            .cards
+            .sort_by(|a, b| Standing::of(a).order(&Standing::of(b)));
         tasks.needs_you = tasks
             .cards
             .iter()
@@ -397,11 +394,13 @@ impl<'a> Forest<'a> {
         }
         let stage = stage(&rows);
         let state = state(root, stage, &rows);
+        let read = state == TaskState::Resting && read_ask(root.agent);
         Card {
             root: root.agent.pane_id.clone(),
             state,
             group: state.group(),
-            read: state == TaskState::Resting && read_ask(root.agent),
+            read,
+            since_unix_ms: since(state, read, root.agent),
             stage,
             members: members.iter().map(|id| (*id).to_owned()).collect(),
             checkouts,
