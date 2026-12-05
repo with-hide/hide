@@ -69,9 +69,11 @@ describe("a session row's second line (mission-132 ②)", () => {
     expect(detailLine(working, null)).toBeNull();
   });
 
-  it("says why on a row of unknown state, which draws no mark", () => {
-    const lost = row("lost", { mark: "unknown", status_code: "unknown", activity: "unknown" } as Partial<AgentRow>);
-    expect(detailLine(lost, sidebarLine(lost))).toMatchObject({ mode: "kept" });
+  it("keeps the line a row's own state decides, waking, a failed sleep or unknown, which its mark cannot say alone", () => {
+    for (const status_code of ["unknown", "waking", "sleep_failed"] as const) {
+      const own = row("own", { mark: status_code === "unknown" ? "unknown" : "asleep", status_code, activity: "stopped" } as Partial<AgentRow>);
+      expect(detailLine(own, sidebarLine(own))).toMatchObject({ mode: "kept" });
+    }
   });
 });
 

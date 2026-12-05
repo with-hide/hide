@@ -56,7 +56,7 @@ export function SessionRowBody({
       <span className={cn("min-w-0 flex-1", !record && "flex flex-col")}>
         <span className={record ? "block min-w-0" : "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs"} data-session-row-head="true">{head}</span>
         {detail ? <span className="flex min-w-0 text-caption leading-(--size-sidebar-line-detail)" data-session-row-detail="true">{detail}</span> : null}
-        {foot ? <span className="flex min-h-(--size-sidebar-line-detail) min-w-0 items-center gap-xs text-caption leading-(--size-sidebar-line-detail) text-muted-foreground" data-session-row-foot="true">{foot}</span> : null}
+        {foot ? <span className="mt-px flex min-h-(--size-sidebar-line-detail) min-w-0 items-center gap-xs text-caption leading-(--size-sidebar-line-detail) text-muted-foreground" data-session-row-foot="true">{foot}</span> : null}
         {children}
       </span>
     </span>

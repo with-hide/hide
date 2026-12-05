@@ -112,11 +112,12 @@ export function treeLine(agent: Pick<AgentRow, "state" | "status_code" | "mark">
  * The line a session row draws as its second line, in every list of the sidebar (mission-132 ②): the
  * question while the row asks the operator (`request`, which stays until it is answered and dims once read),
  * the result while it waits to be read (`news`, the end of the checks it waited on, the work that vanished),
- * and nothing otherwise; what it works on, waits for or left is its hover's. A row of unknown state draws no
- * mark, so its line is the one thing that says why (status-marks B16).
+ * and nothing otherwise; what it works on, waits for or left is its hover's. A row whose own state decides its
+ * line (`stateLine`: waking, a sleep that failed, starting, unknown) keeps it, since its mark alone cannot say
+ * it, as a sleeping session's row says its wake (status-marks B16, B31).
  */
-export function detailLine(agent: Pick<AgentRow, "status_code">, line: RowLine | null): RowLine | null {
-  return line && (DETAIL_MODES.has(line.mode) || agent.status_code === "unknown") ? line : null;
+export function detailLine(agent: Pick<AgentRow, "status_code" | "mark">, line: RowLine | null): RowLine | null {
+  return line && (DETAIL_MODES.has(line.mode) || Boolean(stateLine(agent))) ? line : null;
 }
 
 const DETAIL_MODES: ReadonlySet<LineMode> = new Set<LineMode>(["request", "news", "checks_passed", "checks_failed", "vanished"]);

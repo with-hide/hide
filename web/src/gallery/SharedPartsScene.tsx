@@ -7,6 +7,7 @@ import { pullLabel } from "../codeHost";
 import { HouseIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import { AgentMark, ProfileBadge } from "../AgentMark";
+import { DeviceChip } from "../components/device-chip";
 import { LetterTag, PaneLetterButton, RowLetterMark } from "../components/letter-mark";
 import { LookChip } from "../components/linked-view";
 import { MentionChip } from "../components/mention-chip";
@@ -14,7 +15,7 @@ import { MissionChip } from "../components/mission-chip";
 import { MissionNodeMark } from "../components/mission-node-mark";
 import { PlanChecklist } from "../components/plan-checklist";
 import { PrMark } from "../components/pr-mark";
-import { MilestoneMark, SessionRow, SessionRowBody } from "../components/session-row";
+import { MilestoneMark, RowPlace, SessionRow, SessionRowBody } from "../components/session-row";
 import { LookButton, StatusMark } from "../components/status-mark";
 import { AutomationMark } from "../components/automation-mark";
 import { HumanTurnDone, HumanTurnLine } from "../components/human-turn";
@@ -82,6 +83,16 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
   return (
     <TooltipProvider>
       <div style={{ width }} className="flex min-h-full min-w-0 flex-col gap-md bg-background p-lg text-body text-foreground" data-gallery-scene="shared-parts">
+        <Part name="Sidebar row · SessionRowBody, three lines">
+          {/* mission-132 ②: title and time; the question in 내 차례 or the result in 읽을 것, else nothing; the project (a bot thread's bot) and chips. */}
+          <ul className="flex min-w-0 flex-col bg-sidebar p-xs">
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="내 차례"><SessionRowBody mark={marks("turn")} head={<><span className="min-w-0 flex-1 truncate text-foreground">봇 스레드 정리·hook 적용 미션</span>{time("44분")}</>} detail={<span className="min-w-0 truncate text-warning">릴리스 페이지를 확인하고 릴리스를 시작하세요</span>} foot={<><RowPlace>herdr-ide</RowPlace><DeviceChip label="mini" className="max-w-2/5" /></>} /></li>
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="읽을 것"><SessionRowBody mark={marks("done")} head={<><span className="min-w-0 flex-1 truncate text-foreground">release 노트 초안</span>{time("1시간")}</>} detail={<span className="min-w-0 truncate text-foreground">끝남 · PR #41 올림</span>} foot={<RowPlace>herdr-ide</RowPlace>} /></li>
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="작업 중"><SessionRowBody mark={marks("going")} head={<><span className="min-w-0 flex-1 truncate text-subtle-foreground">mention 버튼 정리</span>{time("12분")}</>} foot={<RowPlace>herdr-ide</RowPlace>} /></li>
+            <li className="flex rounded-sm pr-xs pl-lg" data-shared-part-state="트리 안"><SessionRowBody mark={marks("quiet")} head={<><span className="min-w-0 flex-1 truncate text-subtle-foreground">갤러리 캡처 비교</span>{time("3시간")}</>} /></li>
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="봇 스레드"><SessionRowBody mark={<StatusMark mark="turn" />} head={<><span className="min-w-0 flex-1 truncate text-foreground">먼저 볼 이슈</span>{time("16시간")}</>} detail={<span className="min-w-0 truncate text-warning">CI 플레이크 이슈를 비공개 저장소로 옮길지 결정</span>} foot={<RowPlace>Hide</RowPlace>} /></li>
+          </ul>
+        </Part>
         <Part name="Task row · SessionRow">
           <div className="flex min-w-0 flex-col gap-xs">
             <State name="Working"><ol><SessionRow mark={marks("going")} title="mention 버튼 정리" chips={<PrMark state="pending" label={pullLabel({ number: 1903 })} />} right={time("12m")} line={{ text: "desk/mention-button · 테스트 돌리는 중 · 6/14" }} /></ol></State>
