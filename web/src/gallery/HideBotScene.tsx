@@ -18,7 +18,7 @@ import { openBot, openSession, openSettings, openThread, DESK_ROOM_CLOSED } from
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
-import type { AgentRow, DeskBot, DeskBotPart, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -28,7 +28,8 @@ import { galleryAgentState } from "./agentStates";
 
 export const HIDE_BOT_SCENES = [
   { state: "list", label: "① Hide Bot: posts oldest first, each with Hide AI's summary after its agent, one state and its counts, an unread dot and a post's files; the head's counts (B5-B10, D-30, D-31)" },
-  { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
+  { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14); its reply box shows its session's context, 5%, the amounts on hover" },
+  { state: "context-near", label: "A thread whose session context is past 80%: its reply box's ring and percent in the warning colour (operator 2026-12-05, A1)" },
   { state: "compaction", label: "A bot reply split by the compaction divider, with its own message head on each side" },
   { state: "tabs", label: "③ A thread whose sessions overflow the strip: they slide under 답글 n, its ✕ at the strip's end, a Conductor's tab wears the mission mark, and the replies tab gathers their 뷰, missions and PRs in one row (PRD Hide Bot 2 B39, B47, B48; Doop ⑦ 12-04)" },
   { state: "workspace", label: "③ A thread whose sessions stand in its tab in the Workspace: 작업공간 ↗ led by one mark per session there, working, the operator's turn, at rest, while a session on a tab of its own adds none (Doop Bot group tab 12-04 ④)" },
@@ -116,6 +117,7 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null,
     spawned: state === "waiting" ? [] : cards.map((card) => ({ job_id: card.id, pane_id: card.pane_id, card })),
     cards: state === "waiting" ? [] : cards, records: [], gone_threads: [],
+    ...(CONTEXT[state] ? { context: CONTEXT[state] } : {}),
   };
 }
 
@@ -219,7 +221,10 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, compaction: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "context-near": 41, compaction: 42, tabs: 42, conductor: 42, asking: 43, waiting: 46, blocked: 45 };
+
+/** How full the open thread's session context is, as its page carries it: Claude Code's 1M window, early and near full; the other states' agents have told none. */
+const CONTEXT: Partial<Record<SceneState, DeskContextUsage>> = { thread: { used: 45_210, size: 1_000_000 }, "context-near": { used: 862_400, size: 1_000_000 } };
 
 /** The thread the workspace scene opens: the one the tabs scenes open, its sessions now in a tab of its own. */
 const WORKSPACE_THREAD = 42;

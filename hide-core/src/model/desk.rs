@@ -2198,6 +2198,10 @@ pub struct DeskLiveTurn {
     pub missions: Vec<DeskMissionMention>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<DeskAutomationMention>,
+    /// How full the thread's session context is, as its agent last told
+    /// it, newer than its page's while the turn runs; absent while unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<DeskContextUsage>,
 }
 
 /// A call on Hide Bot's threads (`desk_thread_call` from a window, `hide
@@ -2455,6 +2459,27 @@ pub struct DeskThreadPage {
     /// that waits, which allow or refuse answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<DeskThreadAsk>,
+    /// How full the thread's session context is, as its agent last told
+    /// it, which its reply box draws; absent while unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<DeskContextUsage>,
+}
+
+/// How full a Hide Bot thread's session context is: `used` tokens of its
+/// model's window, `size`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskContextUsage {
+    pub used: u64,
+    pub size: u64,
+}
+
+impl From<hide_desk::context::Usage> for DeskContextUsage {
+    fn from(usage: hide_desk::context::Usage) -> Self {
+        Self {
+            used: usage.used,
+            size: usage.size,
+        }
+    }
 }
 
 /// Items a page carries at most.
