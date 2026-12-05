@@ -241,10 +241,9 @@ impl TurnList {
 /// Whether a root agent waits on the operator's answer: it stands in Needs
 /// You by the group notices follow (`notice_group`: a raised descendant
 /// already moved it there) and its ask is unread. A read ask is read: it
-/// clears a notice and never rings again (needs-you-cleanup D-10, B12), and
-/// a task the operator put away (해결) asks nothing.
+/// clears a notice and never rings again (needs-you-cleanup D-10, B12).
 fn waits(agent: &PhoneAgent) -> bool {
-    agent.notice_group == "needs_you" && !agent.read && !agent.resolved
+    agent.notice_group == "needs_you" && !agent.read
 }
 
 /// The notice a root agent's line says, worded from its row as it is now.

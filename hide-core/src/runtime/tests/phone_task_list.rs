@@ -348,11 +348,90 @@ fn a_task_put_away_rests_on_the_phone_and_asks_nothing() {
         .agents()
         .find(|row| row.pane_id == "resolved")
         .expect("a resolved task is listed in 쉬는 중");
-    assert_eq!(row.notice_group, "needs_you", "its own ask is still there");
-    assert!(row.resolved && !row.holds_notification);
+    // Its row still asks, but the row says the group its task rests in and
+    // draws as a resting one.
+    assert_eq!(
+        (
+            row.group.as_str(),
+            row.emphasized,
+            row.notice_group.as_str()
+        ),
+        ("seen", false, "seen")
+    );
+    assert!(!row.holds_notification);
     let list =
         crate::agent_state::push::TurnList::of(&phone, &Default::default(), &Default::default());
     let key = row.key();
     assert!(list.lists_root(&key));
     assert!(list.get(&key).is_none(), "no notice says it");
+}
+
+#[test]
+fn a_starred_task_put_away_waits_in_revisit_wearing_its_star() {
+    // Its row still stands in 내 차례, but the task waits in 다시 볼 것, so the
+    // phone draws the ★ in the mark's place as the desktop does.
+    let mut runtime = every_state();
+    let row = runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter_mut()
+        .find(|row| row.pane_id == "resolved")
+        .unwrap();
+    row.revisit = Some(Revisit {
+        starred: true,
+        read_ask: false,
+        since_unix_ms: 5,
+    });
+    assert!(runtime.refresh_agent_scopes());
+    let phone = phone_of(&runtime);
+    let revisit = phone
+        .groups
+        .iter()
+        .find(|group| group.group == "revisit")
+        .unwrap();
+    let rows: Vec<_> = revisit
+        .rows
+        .iter()
+        .map(|row| match row {
+            GroupRow::Agent(agent) => (agent.pane_id.as_str(), agent.group.as_str(), agent.starred),
+            GroupRow::Sleeping(_) => panic!("no sleeping task"),
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [("resolved", "revisit", true), ("starred", "revisit", true)],
+        "longest waiting first"
+    );
+}
+
+#[test]
+fn a_starred_task_that_waits_stays_at_work_with_its_star_after_the_title() {
+    // The current state wins over the mark (operator decision 2026-11-11):
+    // the ★ lifts a task into 다시 볼 것 only from rest, on both lists.
+    let mut runtime = every_state();
+    let row = runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter_mut()
+        .find(|row| row.pane_id == "waits")
+        .unwrap();
+    row.revisit = Some(Revisit {
+        starred: true,
+        read_ask: false,
+        since_unix_ms: 1,
+    });
+    runtime.refresh_agent_scopes();
+    let card = runtime.snapshot.navigator.devices[0]
+        .agent_scope
+        .tasks
+        .cards
+        .iter()
+        .find(|card| card.root == "waits")
+        .unwrap();
+    assert_eq!(card.group, TaskGroup::Working);
+    let phone = phone_of(&runtime);
+    let row = phone.agents().find(|row| row.pane_id == "waits").unwrap();
+    assert_eq!((row.group.as_str(), row.starred), ("working", true));
 }

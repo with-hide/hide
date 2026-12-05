@@ -429,13 +429,16 @@ pub mod phone {
         pub pane_id: String,
         /// The pane id of this agent's lineage root on the same device; itself for a root.
         pub root_pane_id: String,
-        /// Where the list puts the row: the desktop's own group, so a row with
-        /// a View to look at stands in Needs You as it does there (PRD
-        /// unseen-agent-views D-05; mobile-companion-ui B24).
+        /// The group the row stands in: a top row's is its task's, the group
+        /// the list draws it under and the 태스크 list's (`tree::groups`), so
+        /// a task with a View to look at stands in 읽을 것 or 내 차례 as it does
+        /// there (PRD unseen-agent-views D-05; mobile-companion-ui B24) and a
+        /// starred one waiting in 다시 볼 것 wears its ★ in the mark's place; a
+        /// child's is its own row's.
         pub group: String,
         /// Where the row would stand with nothing to look at, which says
-        /// whether it asks something of its own. Equal to `group` for every
-        /// row without a View to look at.
+        /// whether it asks something of its own: the row's own group, or for
+        /// a task the operator put away (해결) `seen`, since it asks nothing.
         #[serde(skip)]
         pub notice_group: String,
         /// The newest View the operator has not looked at, for a row that has
@@ -443,8 +446,8 @@ pub mod phone {
         /// Used only by notice transport.
         #[serde(skip)]
         pub look: Option<String>,
-        /// An ask the operator read and has not answered: listed in the
-        /// row's own group, drawn read, and never announced (needs-you-cleanup
+        /// An ask the operator read and has not answered: its task rests in
+        /// 쉬는 중, the row is drawn read and never announced (needs-you-cleanup
         /// D-10; operator decision 2026-11-23).
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub read: bool,
@@ -453,11 +456,6 @@ pub mod phone {
         /// row carries none, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub starred: bool,
-        /// The operator put the row's task away (해결): it rests in 쉬는 중,
-        /// or 다시 볼 것 while starred, and asks nothing, so no notice says it
-        /// and no notification is held for it.
-        #[serde(skip)]
-        pub resolved: bool,
         /// The external tool whose work the row is, by its name, which the
         /// phone leads the row's second line with as the desktop's sidebar
         /// row does: the phone has no tool's cell, so a tool's person's turn
@@ -583,7 +581,9 @@ pub mod phone {
         /// bare shell; nothing may be typed into the pane then.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sleep: Option<PhoneSleep>,
-        /// Whether the compact title is emphasized, independent of the detail view.
+        /// Whether the compact title is emphasized, independent of the detail
+        /// view: a top row's while its task is the operator's turn or to read,
+        /// a child's while its own row is.
         pub emphasized: bool,
         /// Whether opening the phone keeps this root notification. A read root
         /// question deliberately holds it even when the server clears its push.
@@ -1165,18 +1165,11 @@ pub mod phone {
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or(str_of(agent, "agent_kind"));
             let starred = agent.pointer("/revisit/starred").and_then(Value::as_bool) == Some(true);
-            let resolved = agent.get("resolved").is_some_and(|value| !value.is_null());
             let read_ask = !starred
                 && agent.pointer("/revisit/read_ask").and_then(Value::as_bool) == Some(true);
-            // A resting row the operator starred stands in 다시 볼 것 (PRD
-            // revisit-group D-10), one that works or waits keeps its group
-            // (operator decision 2026-11-11); an ask read and left unanswered
-            // rests with its group like every list's, drawn read (operator
-            // decision 2026-11-23, replacing needs-you-cleanup B11).
-            let listed = |group: &str| match group {
-                "seen" if starred => "revisit".to_owned(),
-                group => group.to_owned(),
-            };
+            // A task the operator put away (해결) asks nothing, whatever its
+            // row still says: no notice follows it and none is held for it.
+            let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
             out.push(PhoneAgent {
                 whose,
                 device_id: device_id.to_owned(),
@@ -1185,16 +1178,20 @@ pub mod phone {
                     .get(pane_id)
                     .cloned()
                     .unwrap_or_else(|| pane_id.to_owned()),
-                // The list follows the desktop's group; notices tell a View
-                // to look at from the row's own ask by the group the row would
+                // The row's own group; a top row's is its task's, set where
+                // the list places it (`tree::groups`). Notices tell a View to
+                // look at from the row's own ask by the group the row would
                 // have without it (status-model.md, A View to look at).
-                group: listed(str_of(agent, "group")),
-                notice_group: listed(
+                group: str_of(agent, "group").to_owned(),
+                notice_group: if put_away {
+                    "seen".to_owned()
+                } else {
                     agent
                         .pointer("/look/group")
                         .and_then(Value::as_str)
-                        .unwrap_or_else(|| str_of(agent, "group")),
-                ),
+                        .unwrap_or_else(|| str_of(agent, "group"))
+                        .to_owned()
+                },
                 // The phone has no tool's cell, where a tool's View is drawn
                 // (PRD hide-external-control D-52), so a row the tool keeps
                 // carries no View to look at.
@@ -1205,7 +1202,6 @@ pub mod phone {
                     .and_then(crate::agent_state::first_line_cut),
                 read: read_ask,
                 starred,
-                resolved,
                 tool: agent
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
@@ -1252,7 +1248,7 @@ pub mod phone {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 emphasized: matches!(str_of(agent, "group"), "needs_you" | "done"),
-                holds_notification: !resolved
+                holds_notification: !put_away
                     && (matches!(str_of(agent, "group"), "needs_you" | "done")
                         || matches!(str_of(agent, "demand"), "question" | "approval" | "error")),
                 agent_kind: str_of(agent, "agent_kind").to_owned(),
@@ -1362,14 +1358,6 @@ pub mod phone {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let local_places = places(rest.pointer("/navigator/workspaces"));
-        // Every listed machine's rows by pane, whose task roots give the
-        // tasks their standing.
-        let mut by_pane: HashMap<&str, &Value> = HashMap::new();
-        by_pane.extend(
-            local
-                .iter()
-                .filter_map(|agent| Some((agent.get("pane_id")?.as_str()?, agent))),
-        );
         // Every row the navigator and a device's session list is work this
         // core answers for: the panes of another core's work on this machine
         // are in neither (`navigator.guest_panes`).
@@ -1427,11 +1415,6 @@ pub mod phone {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let remote_places = places(session.and_then(|session| session.get("workspaces")));
-            by_pane.extend(
-                remote_agents
-                    .iter()
-                    .filter_map(|agent| Some((agent.get("pane_id")?.as_str()?, agent))),
-            );
             rows(
                 remote_agents,
                 crate::whose_work::judge(node, node, target),
@@ -1459,7 +1442,7 @@ pub mod phone {
                 }
             })
             .collect();
-        let (groups, off_list) = tree::groups(agents, sleeping, &tree::Tasks::of(rest, &by_pane));
+        let (groups, off_list) = tree::groups(agents, sleeping, &tree::Tasks::of(rest));
         for group in &groups {
             for row in group.rows.iter().chain(&group.more) {
                 let GroupRow::Agent(agent) = row else {

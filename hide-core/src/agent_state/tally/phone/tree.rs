@@ -38,17 +38,40 @@ fn on_phone(group: TaskGroup) -> TaskGroup {
     }
 }
 
+/// A task card as the core's scope publishes it (`tasks::Card`), the part
+/// the phone reads: where the task stands, and the panes it holds.
+#[derive(Deserialize)]
+struct Card<'a> {
+    #[serde(borrow)]
+    root: &'a str,
+    group: TaskGroup,
+    state: TaskState,
+    #[serde(default)]
+    since_unix_ms: Option<u64>,
+    #[serde(borrow)]
+    recency: Cow<'a, str>,
+    #[serde(borrow)]
+    members: Vec<&'a str>,
+}
+
+/// Where one task stands: its group, its place in it and its root, the one
+/// row of it a list draws on top.
+struct Placed<'a> {
+    group: TaskGroup,
+    standing: Standing<'a>,
+    root: &'a str,
+}
+
 /// The tasks the core published for every device (`agent_scope.tasks`), by
 /// every pane each one holds, its root and its members.
 pub(super) struct Tasks<'a> {
-    placed: Vec<(TaskGroup, Standing<'a>)>,
+    placed: Vec<Placed<'a>>,
     panes: HashMap<&'a str, usize>,
 }
 
 impl<'a> Tasks<'a> {
-    /// Every device's cards, read off the navigator's devices; `rows` are the
-    /// agent rows by pane, whose root's facts give a task its standing.
-    pub(super) fn of(rest: &'a Value, rows: &HashMap<&'a str, &'a Value>) -> Self {
+    /// Every device's cards, read off the navigator's devices.
+    pub(super) fn of(rest: &'a Value) -> Self {
         let mut tasks = Self {
             placed: Vec::new(),
             panes: HashMap::new(),
@@ -61,60 +84,40 @@ impl<'a> Tasks<'a> {
             .filter_map(|device| device.pointer("/agent_scope/tasks/cards")?.as_array())
             .flatten();
         for card in cards {
-            let Some((placed, panes)) = card_of(card, rows) else {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "mobile_phone", "kind": "task.card_invalid",
-                    "root": card.get("root"),
-                }));
-                continue;
+            let card = match Card::deserialize(card) {
+                Ok(card) => card,
+                Err(error) => {
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "mobile_phone", "kind": "task.card_invalid",
+                        "root": card.get("root"), "error": error.to_string(),
+                    }));
+                    continue;
+                }
             };
-            for pane in panes {
+            for pane in std::iter::once(card.root).chain(card.members) {
                 tasks.panes.entry(pane).or_insert(tasks.placed.len());
             }
-            tasks.placed.push(placed);
+            tasks.placed.push(Placed {
+                group: card.group,
+                standing: Standing::new(card.state, card.since_unix_ms, card.recency),
+                root: card.root,
+            });
         }
         tasks
     }
 
-    /// The group and the standing of the task that holds `pane`.
-    fn of_pane(&self, pane: &str) -> Option<&(TaskGroup, Standing<'a>)> {
+    /// Where the task that holds `pane` stands.
+    fn of_pane(&self, pane: &str) -> Option<&Placed<'a>> {
         self.panes.get(pane).map(|at| &self.placed[*at])
     }
 }
 
-/// One card's group and standing, and the panes it holds, root first.
-fn card_of<'a>(
-    card: &'a Value,
-    rows: &HashMap<&'a str, &'a Value>,
-) -> Option<((TaskGroup, Standing<'a>), Vec<&'a str>)> {
-    let group = TaskGroup::deserialize(card.get("group")?).ok()?;
-    let state = TaskState::deserialize(card.get("state")?).ok()?;
-    let root = card.get("root")?.as_str()?;
-    let row = rows.get(root);
-    let fact = |pointer: &str| row.and_then(|row| row.pointer(pointer)?.as_u64());
-    let standing = Standing::new(
-        state,
-        card.get("read").and_then(Value::as_bool) == Some(true),
-        fact("/state/request_since"),
-        fact("/revisit/since_unix_ms"),
-        fact("/last_prompt_at_unix_ms"),
-        Cow::Borrowed(card.get("recency")?.as_str()?),
-    );
-    let panes = std::iter::once(root)
-        .chain(
-            card.get("members")?
-                .as_array()?
-                .iter()
-                .filter_map(Value::as_str),
-        )
-        .collect();
-    Some(((group, standing), panes))
-}
-
 /// The groups in the 태스크 list's order, each with its top rows in the
 /// task order, every row's children attached and a folded group's rows all
-/// behind its count; and the rows no task holds, which the list leaves out
-/// as the desktop's does, kept so a notice or a detail still finds them.
+/// behind its count; and the rows the desktop's list draws on top of no
+/// task, which this one leaves out too (no task holds them, or they are not
+/// their task's root, whose machine the phone does not reach), kept so a
+/// notice or a detail still finds them.
 pub(super) fn groups(
     agents: Vec<PhoneAgent>,
     sleeping: Vec<PhoneSleepingSession>,
@@ -141,34 +144,41 @@ pub(super) fn groups(
     let mut sections: BTreeMap<TaskGroup, Vec<(GroupRow, Standing<'_>)>> = BTreeMap::new();
     let mut off_list = Vec::new();
     // The roots first, then every row again: a lineage that loops claims all
-    // of its rows, so none is a root, and placing what is left keeps it listed.
+    // of its rows, so none is a root, and no task holds them; placing what is
+    // left puts them off the list, as the desktop's draws them nowhere.
     // A row already placed answers `None`.
     for at in (0..slots.len())
         .filter(|&at| !claimed[at])
         .chain(0..slots.len())
     {
-        let Some(agent) = attach(&mut slots, &index, at, 0) else {
+        let Some(mut agent) = attach(&mut slots, &index, at, 0) else {
             continue;
         };
         match tasks.of_pane(&agent.pane_id) {
-            Some((group, standing)) => sections
-                .entry(on_phone(*group))
-                .or_default()
-                .push((GroupRow::Agent(Box::new(agent)), standing.clone())),
-            None => off_list.push(agent),
+            Some(placed) if placed.root == agent.pane_id => {
+                // The row says the group its task stands in, which is the
+                // one the page draws it by (the ★ of 다시 볼 것, a bright
+                // title only where the operator still has to deal with it).
+                let group = on_phone(placed.group);
+                agent.group = wire_id(group).to_owned();
+                agent.emphasized = matches!(group, TaskGroup::NeedsYou | TaskGroup::Done);
+                sections
+                    .entry(group)
+                    .or_default()
+                    .push((GroupRow::Agent(Box::new(agent)), placed.standing.clone()));
+            }
+            _ => off_list.push(agent),
         }
     }
     // A sleeping conversation is a task at rest, standing by when it slept.
-    for session in sleeping {
+    for mut session in sleeping {
         let since = session.since_unix_ms;
         let standing = Standing::new(
             TaskState::Resting,
-            false,
-            None,
-            None,
             Some(since),
             Cow::Owned(format!("{since:013}")),
         );
+        session.group = wire_id(TaskGroup::Resting).to_owned();
         sections
             .entry(TaskGroup::Resting)
             .or_default()
@@ -339,7 +349,10 @@ pub(crate) mod fixture {
                 let mut at = 0;
                 while let Some(id) = members.get(at).cloned() {
                     at += 1;
-                    for kid in agents.iter().filter(|kid| parent(kid).as_deref() == Some(&id)) {
+                    for kid in agents
+                        .iter()
+                        .filter(|kid| parent(kid).as_deref() == Some(&id))
+                    {
                         if !members.contains(&pane(kid)) {
                             members.push(pane(kid));
                         }
@@ -355,9 +368,23 @@ pub(crate) mod fixture {
                         (json!(group), json!(group))
                     }
                 };
+                // The time it stands by, as `tasks::since` takes it.
+                let fact = |pointer: &str| row.pointer(pointer).and_then(Value::as_u64);
+                let read = row.pointer("/revisit/read_ask") == Some(&json!(true))
+                    && row.pointer("/revisit/starred") != Some(&json!(true));
+                let since = match state.as_str() {
+                    Some("needs_you") => fact("/state/request_since"),
+                    Some("revisit") => fact("/revisit/since_unix_ms"),
+                    Some("resting") if read => {
+                        fact("/revisit/since_unix_ms").or_else(|| fact("/last_prompt_at_unix_ms"))
+                    }
+                    Some("resting") => fact("/last_prompt_at_unix_ms"),
+                    _ => None,
+                };
                 json!({
                     "root": root, "state": state, "group": group, "members": members,
-                    "checkouts": [], "recency": row.get("last_activity").cloned().unwrap_or(json!("")),
+                    "checkouts": [], "since_unix_ms": since,
+                    "recency": row.get("last_activity").cloned().unwrap_or(json!("")),
                 })
             })
             .collect();
@@ -573,20 +600,63 @@ mod tests {
         );
     }
 
-    /// A lineage that loops names every row as another's child; none of them
-    /// is lost for it.
+    /// A lineage that loops has no root, so no task holds it and the
+    /// desktop's 태스크 list draws none of it: the phone leaves it out too,
+    /// and still finds each row for its notice and its detail.
     #[test]
-    fn a_looping_lineage_keeps_every_row_listed() {
+    fn a_looping_lineage_is_left_off_the_list_and_still_found() {
         let projection = projected(vec![
             child("a", "b", 9, json!({})),
             child("b", "a", 8, json!({})),
         ]);
-        let listed: Vec<_> = projection
+        assert!(projection.groups.is_empty());
+        let mut found: Vec<_> = projection
             .agents()
-            .map(|row| row.pane_id.as_str())
+            .map(|row| {
+                assert!(projection.find(&row.key()).is_some());
+                row.pane_id.as_str()
+            })
             .collect();
-        assert_eq!(listed.len(), 2);
-        assert!(listed.contains(&"a") && listed.contains(&"b"));
+        found.sort_unstable();
+        assert_eq!(found, ["a", "b"]);
+    }
+
+    /// A row no task holds is in no group, as on the desktop, and an ask of
+    /// its own still rings: the list leaves it out, 내 차례 does not.
+    #[test]
+    fn a_row_no_task_holds_is_off_the_list_and_its_ask_still_rings() {
+        let mut rest = with_tasks(json!({"navigator": {"agents": [
+            agent("ask", "needs_you", 5, json!({"demand": "question", "unread": true})),
+        ]}}));
+        rest["navigator"]["devices"][0]["agent_scope"]["tasks"]["cards"] = json!([]);
+        let projection = project(&rest, "local");
+        assert!(projection.groups.is_empty());
+        let row = projection.agents().next().expect("the row is still found");
+        assert_eq!(row.pane_id, "ask");
+        assert!(projection.find(&row.key()).is_some());
+        let turn = crate::agent_state::push::TurnList::of(
+            &projection,
+            &Default::default(),
+            &Default::default(),
+        );
+        assert!(turn.get(&row.key()).is_some());
+    }
+
+    /// A task's other row stands under its root, never on top: where the
+    /// phone does not reach the root's machine, the desktop draws the task
+    /// with no row of it and the phone leaves the row out too.
+    #[test]
+    fn a_member_whose_root_the_phone_does_not_reach_is_left_off_the_list() {
+        let rest = json!({"navigator": {
+            "agents": [child("kid", "gone", 5, json!({}))],
+            "devices": [{"id": "tasks", "agent_scope": {"tasks": {"cards": [
+                {"root": "gone", "state": "working", "group": "working",
+                 "members": ["gone", "kid"], "checkouts": [], "recency": "5"},
+            ]}}}],
+        }});
+        let projection = project(&rest, "local");
+        assert!(projection.groups.is_empty());
+        assert_eq!(ids(&projection.off_list), ["kid"]);
     }
 
     /// B4, D-02: siblings stand as the sidebar stands them, most urgent
