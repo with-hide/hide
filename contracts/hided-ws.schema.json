@@ -1497,7 +1497,8 @@
               "properties": {
                 "thread": { "type": "integer", "minimum": 1 },
                 "pane": { "type": "string" },
-                "before": { "type": "integer", "minimum": 0 }
+                "before": { "type": "integer", "minimum": 0 },
+                "through": { "type": "integer", "minimum": 0 }
               }
             },
             "list": {
@@ -1506,7 +1507,8 @@
               "required": ["before"],
               "properties": {
                 "before": { "type": "integer", "minimum": 1 },
-                "bot": { "type": ["string", "null"] }
+                "bot": { "type": ["string", "null"] },
+                "through": { "type": "integer", "minimum": 1 }
               }
             },
             "cancel": {
