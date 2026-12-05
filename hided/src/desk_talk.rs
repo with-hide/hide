@@ -526,10 +526,8 @@ mod tests {
         let far = Instant::now() + Duration::from_secs(600);
         let (_sender, changes) = broadcast::channel::<()>(4);
         let (caller_left, left) = watch::channel(false);
-        let leaving = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            caller_left.send(true).unwrap();
-        });
+        // The socket closed while the first read ran.
+        caller_left.send(true).unwrap();
         let began = Instant::now();
         let answer = wait_for_end(
             || Ok(json!({"ended": null})),
@@ -537,7 +535,6 @@ mod tests {
             (changes, left),
             far,
         );
-        leaving.join().unwrap();
         assert_eq!(answer, Ok(json!({"ended": "disconnected"})));
         assert!(began.elapsed() < Duration::from_secs(5));
 

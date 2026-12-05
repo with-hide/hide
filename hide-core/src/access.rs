@@ -1879,7 +1879,10 @@ mod tests {
         assert!(text.contains("\"schema_version\": 3"), "{text}");
         assert!(!text.contains("level") && !text.contains("looks"), "{text}");
         assert_eq!(decode(&saved).unwrap(), access.stored());
-        assert_eq!(decode(&saved).unwrap().reapprove, [view.clone()]);
+        assert_eq!(
+            decode(&saved).unwrap().reapprove,
+            std::slice::from_ref(&view)
+        );
         // Verify round 1 F1: another connection approved and saved, then a
         // restart, and the View only key is still told to request again.
         let mut access = Access::restored(decode(&saved).unwrap());
