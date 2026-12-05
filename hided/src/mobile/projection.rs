@@ -118,9 +118,10 @@ mod tests {
     use hide_core::agent_state::phone::{Group, GroupRow, Line};
     use serde_json::json;
 
-    /// The agent at the top of a group at `at`, which is never a sleeping row.
+    /// The agent at `at` among a group's top rows, shown then folded,
+    /// which is never a sleeping row.
     fn top(group: &Group, at: usize) -> &PhoneAgent {
-        match &group.rows[at] {
+        match group.rows.iter().chain(&group.more).nth(at).unwrap() {
             GroupRow::Agent(agent) => agent,
             GroupRow::Sleeping(_) => panic!("row {at} sleeps"),
         }
@@ -173,6 +174,12 @@ mod tests {
         json!({"text": text, "mode": mode, "tone": {"kind": tone, "read": false}})
     }
 
+    /// A task card as the core publishes it: its root, its state and the
+    /// group the state stands in, and its members.
+    fn card(root: &str, state: &str, group: &str, members: &[&str]) -> Value {
+        json!({"root": root, "state": state, "group": group, "members": members, "checkouts": [], "recency": ""})
+    }
+
     fn rest() -> Value {
         json!({
             "navigator": {
@@ -190,7 +197,17 @@ mod tests {
                         {"label": "notes", "branch": null, "tabs": [{"panes": [{"id": "w1:p4"}]}]},
                     ]},
                 ],
-                "devices": [{"id": "local", "label": null}, {"id": "mini", "label": "mini"}],
+                // Each machine's tasks as the core's scope publishes them (`tasks::Card`).
+                "devices": [
+                    {"id": "local", "label": null, "agent_scope": {"tasks": {"cards": [
+                        card("w1:p2", "needs_you", "needs_you", &["w1:p2"]),
+                        card("w1:p1", "working", "working", &["w1:p1", "w1:p3"]),
+                        card("w1:p4", "resting", "resting", &["w1:p4"]),
+                    ]}}},
+                    {"id": "mini", "label": "mini", "agent_scope": {"tasks": {"cards": [
+                        card("remote:mini:pane:w2:p1", "done", "done", &["remote:mini:pane:w2:p1"]),
+                    ]}}},
+                ],
             },
             "status": {"remote": [
                 {"target_id": "mini", "state": "connected", "session": {
@@ -217,10 +234,10 @@ mod tests {
         }]}});
         let projection = project(&input, "local");
         assert_eq!(projection.groups.len(), 1);
-        assert_eq!(projection.groups[0].group, "seen");
+        assert_eq!(projection.groups[0].group, "seen", "it rests in 쉬는 중");
         assert_eq!(projection.groups[0].count, 1);
         assert_eq!(projection.agents().count(), 0);
-        let GroupRow::Sleeping(session) = &projection.groups[0].rows[0] else {
+        let GroupRow::Sleeping(session) = &projection.groups[0].more[0] else {
             panic!("the group's one row is the sleeping conversation");
         };
         assert_eq!(session.title, "Review parser");
@@ -298,7 +315,13 @@ mod tests {
                 "state": {"line": line("tests left", "kept", "subtle")}})),
             agent("unknown", "seen", json!({"mark": "unknown",
                 "state": {"line": line("quiet", "quiet", "subtle")}})),
-        ]}});
+        ], "devices": [{"id": "local", "agent_scope": {"tasks": {"cards": [
+            card("stopped", "done", "done", &["stopped"]),
+            card("root", "waiting", "working", &["root", "child"]),
+            {"root": "read-question", "state": "resting", "group": "resting", "members": ["read-question"], "checkouts": [], "recency": "3"},
+            {"root": "kept", "state": "resting", "group": "resting", "members": ["kept"], "checkouts": [], "recency": "2"},
+            {"root": "unknown", "state": "resting", "group": "resting", "members": ["unknown"], "checkouts": [], "recency": "1"},
+        ]}}}]}});
         let projection = project(&input, "local");
         let rows: Vec<_> = projection
             .agents()

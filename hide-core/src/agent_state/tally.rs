@@ -336,6 +336,8 @@ pub mod phone {
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,
     };
+    #[cfg(test)]
+    pub(crate) use tree::fixture::with_tasks;
 
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -352,9 +354,6 @@ pub mod phone {
     pub fn listed_project(workspace: &Value) -> bool {
         workspace.get("unlisted").and_then(Value::as_bool) != Some(true)
     }
-
-    /// The groups in the order the phone draws them.
-    pub const GROUP_ORDER: [&str; 5] = ["needs_you", "done", "revisit", "working", "seen"];
 
     /// The most bytes one application message to a phone may hold: the
     /// relay's `noise::MAX_MESSAGE`, which refuses a longer one and closes the
@@ -454,6 +453,11 @@ pub mod phone {
         /// row carries none, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub starred: bool,
+        /// The operator put the row's task away (해결): it rests in 쉬는 중,
+        /// or 다시 볼 것 while starred, and asks nothing, so no notice says it
+        /// and no notification is held for it.
+        #[serde(skip)]
+        pub resolved: bool,
         /// The external tool whose work the row is, by its name, which the
         /// phone leads the row's second line with as the desktop's sidebar
         /// row does: the phone has no tool's cell, so a tool's person's turn
@@ -609,9 +613,6 @@ pub mod phone {
         /// Where the row stands among its siblings (`RowState::tree_rank`).
         #[serde(skip)]
         tree_rank: u8,
-        /// The ordering key `sort_agents` orders by (`last_activity`).
-        #[serde(skip)]
-        activity: String,
     }
 
     /// What a parent's descendants are doing, counted as its pills draw them.
@@ -717,15 +718,6 @@ pub mod phone {
     }
 
     impl GroupRow {
-        /// The ordering key the group sorts by: an agent's `last_activity`,
-        /// a sleeping conversation's time written as thirteen digits.
-        fn activity(&self) -> Cow<'_, str> {
-            match self {
-                Self::Agent(agent) => Cow::Borrowed(&agent.activity),
-                Self::Sleeping(session) => Cow::Owned(format!("{:013}", session.since_unix_ms)),
-            }
-        }
-
         /// The agents the row stands for: an agent and its tree, or one
         /// sleeping conversation.
         fn agents(&self) -> usize {
@@ -820,6 +812,11 @@ pub mod phone {
     #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
     pub struct Projection {
         pub groups: Vec<Group>,
+        /// The rows no task of the core holds, so neither the desktop's
+        /// 태스크 list nor the phone's lists them; kept, with their children,
+        /// so a notice or a detail still finds them.
+        #[serde(skip)]
+        pub off_list: Vec<PhoneAgent>,
         pub devices: Vec<PhoneDevice>,
         /// The core's explicit interface language (`ui_state.interface_language`)
         /// as stored, or `None` when the operator follows the system. The phone
@@ -845,6 +842,9 @@ pub mod phone {
                 if let GroupRow::Agent(agent) = row {
                     agent.visit(&mut all);
                 }
+            }
+            for agent in &self.off_list {
+                agent.visit(&mut all);
             }
             all.into_iter()
         }
@@ -1148,12 +1148,6 @@ pub mod phone {
         }
         let roots = roots(agents);
         for agent in agents {
-            // A starred task still waits in 다시 볼 것 after it resolved itself.
-            if agent.get("resolved").is_some_and(|value| !value.is_null())
-                && agent.pointer("/revisit/starred").and_then(Value::as_bool) != Some(true)
-            {
-                continue;
-            }
             let pane_id = str_of(agent, "pane_id");
             if pane_id.is_empty() {
                 continue;
@@ -1171,6 +1165,7 @@ pub mod phone {
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or(str_of(agent, "agent_kind"));
             let starred = agent.pointer("/revisit/starred").and_then(Value::as_bool) == Some(true);
+            let resolved = agent.get("resolved").is_some_and(|value| !value.is_null());
             let read_ask = !starred
                 && agent.pointer("/revisit/read_ask").and_then(Value::as_bool) == Some(true);
             // A resting row the operator starred stands in 다시 볼 것 (PRD
@@ -1210,6 +1205,7 @@ pub mod phone {
                     .and_then(crate::agent_state::first_line_cut),
                 read: read_ask,
                 starred,
+                resolved,
                 tool: agent
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
@@ -1256,8 +1252,9 @@ pub mod phone {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 emphasized: matches!(str_of(agent, "group"), "needs_you" | "done"),
-                holds_notification: matches!(str_of(agent, "group"), "needs_you" | "done")
-                    || matches!(str_of(agent, "demand"), "question" | "approval" | "error"),
+                holds_notification: !resolved
+                    && (matches!(str_of(agent, "group"), "needs_you" | "done")
+                        || matches!(str_of(agent, "demand"), "question" | "approval" | "error")),
                 agent_kind: str_of(agent, "agent_kind").to_owned(),
                 title: title.to_owned(),
                 place: places.get(pane_id).map(|place| place.place.clone()),
@@ -1351,21 +1348,7 @@ pub mod phone {
                     .and_then(Value::as_u64)
                     .and_then(|rank| u8::try_from(rank).ok())
                     .unwrap_or(u8::MAX),
-                activity: activity_key(agent),
             });
-        }
-    }
-
-    /// The row's ordering key (`SidebarAgentSnapshot::last_activity`), or the
-    /// thirteen digits of its change time when an older core sent none.
-    fn activity_key(agent: &Value) -> String {
-        match agent.get("last_activity").and_then(Value::as_str) {
-            Some(key) if !key.is_empty() => key.to_owned(),
-            _ => agent
-                .get("changed_at_unix_ms")
-                .and_then(Value::as_u64)
-                .map(|ms| format!("{ms:013}"))
-                .unwrap_or_default(),
         }
     }
 
@@ -1379,6 +1362,14 @@ pub mod phone {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let local_places = places(rest.pointer("/navigator/workspaces"));
+        // Every listed machine's rows by pane, whose task roots give the
+        // tasks their standing.
+        let mut by_pane: HashMap<&str, &Value> = HashMap::new();
+        by_pane.extend(
+            local
+                .iter()
+                .filter_map(|agent| Some((agent.get("pane_id")?.as_str()?, agent))),
+        );
         // Every row the navigator and a device's session list is work this
         // core answers for: the panes of another core's work on this machine
         // are in neither (`navigator.guest_panes`).
@@ -1436,6 +1427,11 @@ pub mod phone {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let remote_places = places(session.and_then(|session| session.get("workspaces")));
+            by_pane.extend(
+                remote_agents
+                    .iter()
+                    .filter_map(|agent| Some((agent.get("pane_id")?.as_str()?, agent))),
+            );
             rows(
                 remote_agents,
                 crate::whose_work::judge(node, node, target),
@@ -1463,7 +1459,7 @@ pub mod phone {
                 }
             })
             .collect();
-        let groups = tree::groups(agents, sleeping, &GROUP_ORDER);
+        let (groups, off_list) = tree::groups(agents, sleeping, &tree::Tasks::of(rest, &by_pane));
         for group in &groups {
             for row in group.rows.iter().chain(&group.more) {
                 let GroupRow::Agent(agent) = row else {
@@ -1492,6 +1488,7 @@ pub mod phone {
             .map(str::to_owned);
         Projection {
             groups,
+            off_list,
             devices: machines,
             interface_language,
             color_theme,
@@ -1610,7 +1607,7 @@ pub mod phone {
 
         #[test]
         fn a_crowded_list_fits_one_relay_message_and_counts_every_agent_it_leaves_out() {
-            let projection = project(&crowded(), "local");
+            let projection = project(&tree::fixture::with_tasks(crowded()), "local");
             let total = rows_of(&projection.groups);
             assert_eq!(total, 40 + 61 + 140 + 160 + SLEEPING);
             assert!(
@@ -1656,7 +1653,7 @@ pub mod phone {
         }
 
         #[test]
-        fn every_other_row_goes_before_a_folded_row_that_waits_on_the_operator() {
+        fn every_other_row_goes_before_a_row_that_waits_on_the_operator() {
             // 300 asking roots, short enough to fit alone, and one working
             // root whose 200 resting children push the list over.
             let mut agents: Vec<Value> = (0..300)
@@ -1677,7 +1674,10 @@ pub mod phone {
             for (at, kid) in kids.iter().enumerate() {
                 agents.push(agent(kid, "seen", 1_000 + at as u64, json!({"delegated": true, "lineage_parent_pane_id": "w1:root", "lineage_child_pane_ids": []})));
             }
-            let projection = project(&json!({"navigator": {"agents": agents}}), "local");
+            let projection = project(
+                &tree::fixture::with_tasks(json!({"navigator": {"agents": agents}})),
+                "local",
+            );
             assert!(
                 wire_len(&projection.groups) > LIST_BUDGET,
                 "the fixture must overflow"
@@ -1738,9 +1738,12 @@ pub mod phone {
         #[test]
         fn a_list_within_the_budget_is_sent_as_it_is() {
             let projection = project(
-                &json!({"navigator": {"agents": [agent("w1:p1", "working", 1, json!({}))]}}),
+                &tree::fixture::with_tasks(
+                    json!({"navigator": {"agents": [agent("w1:p1", "working", 1, json!({}))]}}),
+                ),
                 "local",
             );
+            assert_eq!(projection.groups.len(), 1);
             let wire = projection.wire();
             assert!(matches!(wire.groups, Cow::Borrowed(_)));
             assert_eq!(wire.omitted, 0);

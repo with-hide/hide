@@ -1,44 +1,125 @@
 //! The phone list's tree, order and folds. The phone only draws what this
 //! decides (PRD mobile-companion-ui D-01 to D-04): children stand under their
 //! parent as the sidebar's tree stands them (`lineage::TREE_LEVELS`,
-//! `SIBLINGS_SHOWN`, `children_in_order`), rows of this Mac and of every connected
-//! device are mixed in one most-recent-first order (`recent_first`, the order
-//! `sort_agents` gives every surface), and a group lists only its first rows
-//! before its "N more".
+//! `SIBLINGS_SHOWN`, `children_in_order`), and each top row stands in the
+//! group of the task the core holds it in, in the task's order and fold,
+//! the desktop 태스크 list's own (`tasks::TaskGroup`, `tasks::Standing`), the
+//! rows of this Mac and of every connected device mixed in that one order.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::{Descendants, Group, GroupRow, PhoneAgent, PhoneSleepingSession};
-use crate::agent_state::recent_first;
 use crate::agent_state::tally::lineage::{SIBLINGS_SHOWN, TREE_LEVELS, children_in_order};
-use crate::agent_state::tally::scope::RAISED_SHOWN;
+use crate::agent_state::tally::tasks::{Standing, TaskGroup, TaskState};
 
-/// How many rows 작업 중 and 확인함 list before their "N more" (PRD
-/// mobile-companion-ui D-04); 내 차례 and 읽을 것 stop where the sidebar's
-/// raised sections do (`RAISED_SHOWN`). 다시 볼 것 is the operator's own
-/// starred list and never folds.
-const WORKING_SHOWN: usize = 5;
-const SEEN_SHOWN: usize = 3;
-
-/// The rows a group lists before its "N more", or all of them.
-fn shown_in(group: &str) -> usize {
+/// The group's id on the phone's wire. 쉬는 중 keeps the id phone protocol 5
+/// gave the resting rows (`seen`), so a phone bundle from before it draws
+/// the same rows under its own title, and 정리할 것, which the phone does not
+/// draw, rests there too (docs/ui-behavior/phone-app.md, The list).
+fn wire_id(group: TaskGroup) -> &'static str {
     match group {
-        "working" => WORKING_SHOWN,
-        "seen" => SEEN_SHOWN,
-        group => RAISED_SHOWN
-            .iter()
-            .find(|(raised, _)| *raised == group)
-            .map_or(usize::MAX, |(_, shown)| *shown),
+        TaskGroup::NeedsYou => "needs_you",
+        TaskGroup::Done => "done",
+        TaskGroup::Revisit => "revisit",
+        TaskGroup::Working => "working",
+        TaskGroup::Resting | TaskGroup::Cleanup => "seen",
     }
 }
 
-/// The groups in `order` first, then any other group a row names, each with
-/// its top rows mixed and folded and every row's children attached.
+/// The group the phone lists a task in: its own, but 정리할 것's in 쉬는 중.
+fn on_phone(group: TaskGroup) -> TaskGroup {
+    match group {
+        TaskGroup::Cleanup => TaskGroup::Resting,
+        group => group,
+    }
+}
+
+/// The tasks the core published for every device (`agent_scope.tasks`), by
+/// every pane each one holds, its root and its members.
+pub(super) struct Tasks<'a> {
+    placed: Vec<(TaskGroup, Standing<'a>)>,
+    panes: HashMap<&'a str, usize>,
+}
+
+impl<'a> Tasks<'a> {
+    /// Every device's cards, read off the navigator's devices; `rows` are the
+    /// agent rows by pane, whose root's facts give a task its standing.
+    pub(super) fn of(rest: &'a Value, rows: &HashMap<&'a str, &'a Value>) -> Self {
+        let mut tasks = Self {
+            placed: Vec::new(),
+            panes: HashMap::new(),
+        };
+        let cards = rest
+            .pointer("/navigator/devices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|device| device.pointer("/agent_scope/tasks/cards")?.as_array())
+            .flatten();
+        for card in cards {
+            let Some((placed, panes)) = card_of(card, rows) else {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "mobile_phone", "kind": "task.card_invalid",
+                    "root": card.get("root"),
+                }));
+                continue;
+            };
+            for pane in panes {
+                tasks.panes.entry(pane).or_insert(tasks.placed.len());
+            }
+            tasks.placed.push(placed);
+        }
+        tasks
+    }
+
+    /// The group and the standing of the task that holds `pane`.
+    fn of_pane(&self, pane: &str) -> Option<&(TaskGroup, Standing<'a>)> {
+        self.panes.get(pane).map(|at| &self.placed[*at])
+    }
+}
+
+/// One card's group and standing, and the panes it holds, root first.
+fn card_of<'a>(
+    card: &'a Value,
+    rows: &HashMap<&'a str, &'a Value>,
+) -> Option<((TaskGroup, Standing<'a>), Vec<&'a str>)> {
+    let group = TaskGroup::deserialize(card.get("group")?).ok()?;
+    let state = TaskState::deserialize(card.get("state")?).ok()?;
+    let root = card.get("root")?.as_str()?;
+    let row = rows.get(root);
+    let fact = |pointer: &str| row.and_then(|row| row.pointer(pointer)?.as_u64());
+    let standing = Standing::new(
+        state,
+        card.get("read").and_then(Value::as_bool) == Some(true),
+        fact("/state/request_since"),
+        fact("/revisit/since_unix_ms"),
+        fact("/last_prompt_at_unix_ms"),
+        Cow::Borrowed(card.get("recency")?.as_str()?),
+    );
+    let panes = std::iter::once(root)
+        .chain(
+            card.get("members")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str),
+        )
+        .collect();
+    Some(((group, standing), panes))
+}
+
+/// The groups in the 태스크 list's order, each with its top rows in the
+/// task order, every row's children attached and a folded group's rows all
+/// behind its count; and the rows no task holds, which the list leaves out
+/// as the desktop's does, kept so a notice or a detail still finds them.
 pub(super) fn groups(
     agents: Vec<PhoneAgent>,
     sleeping: Vec<PhoneSleepingSession>,
-    order: &[&str],
-) -> Vec<Group> {
+    tasks: &Tasks<'_>,
+) -> (Vec<Group>, Vec<PhoneAgent>) {
     let mut slots: Vec<Option<PhoneAgent>> = agents.into_iter().map(Some).collect();
     let index: HashMap<String, usize> = slots
         .iter()
@@ -57,10 +138,8 @@ pub(super) fn groups(
             }
         }
     }
-    let mut top: Vec<(String, Vec<GroupRow>)> = order
-        .iter()
-        .map(|group| ((*group).to_owned(), Vec::new()))
-        .collect();
+    let mut sections: BTreeMap<TaskGroup, Vec<(GroupRow, Standing<'_>)>> = BTreeMap::new();
+    let mut off_list = Vec::new();
     // The roots first, then every row again: a lineage that loops claims all
     // of its rows, so none is a root, and placing what is left keeps it listed.
     // A row already placed answers `None`.
@@ -71,40 +150,53 @@ pub(super) fn groups(
         let Some(agent) = attach(&mut slots, &index, at, 0) else {
             continue;
         };
-        let rows = match top.iter_mut().find(|(group, _)| *group == agent.group) {
-            Some((_, rows)) => rows,
-            None => {
-                top.push((agent.group.clone(), Vec::new()));
-                &mut top.last_mut().expect("a group was just added").1
-            }
-        };
-        rows.push(GroupRow::Agent(Box::new(agent)));
-    }
-    for session in sleeping {
-        match top.iter_mut().find(|(group, _)| *group == session.group) {
-            Some((_, rows)) => rows.push(GroupRow::Sleeping(session)),
-            None => crate::diagnostic!(serde_json::json!({
-                "component": "mobile_phone", "kind": "sleep.group_invalid", "sleep_id": session.sleep_id,
-            })),
+        match tasks.of_pane(&agent.pane_id) {
+            Some((group, standing)) => sections
+                .entry(on_phone(*group))
+                .or_default()
+                .push((GroupRow::Agent(Box::new(agent)), standing.clone())),
+            None => off_list.push(agent),
         }
     }
-    top.into_iter()
-        .filter(|(_, rows)| !rows.is_empty())
+    // A sleeping conversation is a task at rest, standing by when it slept.
+    for session in sleeping {
+        let since = session.since_unix_ms;
+        let standing = Standing::new(
+            TaskState::Resting,
+            false,
+            None,
+            None,
+            Some(since),
+            Cow::Owned(format!("{since:013}")),
+        );
+        sections
+            .entry(TaskGroup::Resting)
+            .or_default()
+            .push((GroupRow::Sleeping(session), standing));
+    }
+    let groups = sections
+        .into_iter()
         .map(|(group, mut rows)| {
-            // Stable: rows with one key keep the order they were listed in,
-            // this Mac's before a device's.
-            rows.sort_by(|left, right| recent_first(&left.activity(), &right.activity()));
+            // Stable: rows that stand alike keep the order they were listed
+            // in, this Mac's before a device's.
+            rows.sort_by(|(_, left), (_, right)| left.order(right));
+            let mut rows: Vec<GroupRow> = rows.into_iter().map(|(row, _)| row).collect();
             let count = rows.len();
-            let more = rows.split_off(shown_in(&group).min(count));
+            let more = if group.folded() {
+                std::mem::take(&mut rows)
+            } else {
+                Vec::new()
+            };
             Group {
                 more_asleep: more.iter().filter(|row| row.asleep()).count(),
-                group,
+                group: wire_id(group).to_owned(),
                 count,
                 rows,
                 more,
             }
         })
-        .collect()
+        .collect();
+    (groups, off_list)
 }
 
 /// The row at `at` with its children and grandchildren hung under it, the
@@ -201,9 +293,87 @@ impl Descendants {
     }
 }
 
+/// Tasks for the phone's tests, laid on a `rest` as the core's scope lays
+/// them; what makes a card is `tasks`' rule, proven by its own tests and the
+/// runtime's scope tests, so these prove only the tree, the order and the
+/// folds on top of it.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use std::collections::HashSet;
+
+    use serde_json::{Value, json};
+
+    /// `rest` with one task for every root its machines list: in the group
+    /// its row stands in, a quiet row's (`seen`) resting, unless the row
+    /// names one under `task` as `[group, state]`; the root's descendants are
+    /// its members and its `last_activity` the task's recency.
+    pub(crate) fn with_tasks(mut rest: Value) -> Value {
+        let mut agents: Vec<Value> = rest
+            .pointer("/navigator/agents")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for status in rest
+            .pointer("/status/remote")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(remote) = status.pointer("/session/agents").and_then(Value::as_array) {
+                agents.extend(remote.iter().cloned());
+            }
+        }
+        let pane = |row: &Value| row["pane_id"].as_str().unwrap_or_default().to_owned();
+        let parent = |row: &Value| {
+            row.get("lineage_parent_pane_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let listed: HashSet<String> = agents.iter().map(pane).collect();
+        let cards: Vec<Value> = agents
+            .iter()
+            .filter(|row| parent(row).is_none_or(|parent| !listed.contains(&parent)))
+            .map(|row| {
+                let root = pane(row);
+                let mut members = vec![root.clone()];
+                let mut at = 0;
+                while let Some(id) = members.get(at).cloned() {
+                    at += 1;
+                    for kid in agents.iter().filter(|kid| parent(kid).as_deref() == Some(&id)) {
+                        if !members.contains(&pane(kid)) {
+                            members.push(pane(kid));
+                        }
+                    }
+                }
+                let (group, state) = match row.get("task") {
+                    Some(task) => (task[0].clone(), task[1].clone()),
+                    None => {
+                        let group = match row["group"].as_str() {
+                            Some("seen") | None => "resting",
+                            Some(group) => group,
+                        };
+                        (json!(group), json!(group))
+                    }
+                };
+                json!({
+                    "root": root, "state": state, "group": group, "members": members,
+                    "checkouts": [], "recency": row.get("last_activity").cloned().unwrap_or(json!("")),
+                })
+            })
+            .collect();
+        let device = json!({"id": "tasks", "agent_scope": {"tasks": {"cards": cards}}});
+        match rest["navigator"]["devices"].as_array_mut() {
+            Some(devices) => devices.push(device),
+            None => rest["navigator"]["devices"] = json!([device]),
+        }
+        rest
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{DeviceLink, Group, GroupRow, PhoneAgent, Projection, project};
+    use super::fixture::with_tasks;
     use serde_json::{Value, json};
 
     fn agent(pane: &str, group: &str, activity: u64, extra: Value) -> Value {
@@ -256,7 +426,10 @@ mod tests {
                 .collect();
             row["lineage_child_pane_ids"] = json!(kids);
         }
-        project(&json!({"navigator": {"agents": agents}}), "local")
+        project(
+            &with_tasks(json!({"navigator": {"agents": agents}})),
+            "local",
+        )
     }
 
     fn panes(rows: &[GroupRow]) -> Vec<&str> {
@@ -276,10 +449,13 @@ mod tests {
             .unwrap_or_else(|| panic!("no group {name}"))
     }
 
+    /// The top row `pane` of the group, shown or folded.
     fn top<'a>(projection: &'a Projection, name: &str, pane: &str) -> &'a PhoneAgent {
-        group(projection, name)
+        let group = group(projection, name);
+        group
             .rows
             .iter()
+            .chain(&group.more)
             .find_map(|row| match row {
                 GroupRow::Agent(agent) if agent.pane_id == pane => Some(agent),
                 _ => None,
@@ -513,30 +689,73 @@ mod tests {
         assert_eq!(top(&projection, "working", "asked").descendants.asking, 1);
     }
 
-    /// B6: rows of this Mac and of a connected device stand in one most
-    /// recent first order, so a device's fresh row is above an older local one.
+    /// B6: rows of this Mac and of a connected device stand in one task
+    /// order (`tasks::Standing`, 작업 중 most recent first), so a device's
+    /// fresh row is above an older local one.
     #[test]
-    fn rows_of_every_machine_stand_in_one_recency_order() {
+    fn rows_of_every_machine_stand_in_one_task_order() {
         let rest = json!({
             "navigator": {"agents": [
-                agent("local-new", "seen", 5_000, json!({})),
-                agent("local-old", "seen", 1_000, json!({})),
+                agent("local-new", "working", 5_000, json!({})),
+                agent("local-old", "working", 1_000, json!({})),
             ], "devices": [{"id": "mini", "label": "Mac mini"}]},
             "status": {"remote": [{"target_id": "mini", "state": "connected", "session": {"agents": [
-                agent("remote:mini:pane:w1:p1", "seen", 3_000, json!({})),
+                agent("remote:mini:pane:w1:p1", "working", 3_000, json!({})),
             ]}}]},
         });
-        let projection = project(&rest, "local");
+        let projection = project(&with_tasks(rest), "local");
         assert_eq!(
-            panes(&group(&projection, "seen").rows),
+            panes(&group(&projection, "working").rows),
             ["local-new", "remote:mini:pane:w1:p1", "local-old"]
         );
     }
 
-    /// B5, B7: each group lists its first rows (내 차례 5, 읽을 것 3, 작업 중
-    /// 5, 확인함 3), the rest wait behind "더 보기", and the count is every top row.
+    /// The task order inside a group is the desktop's: 내 차례 newest ask
+    /// first, 다시 볼 것 longest waiting first, 작업 중 a working task above a
+    /// waiting one, whatever their activity.
     #[test]
-    fn a_group_lists_its_first_rows_and_counts_the_folded_ones() {
+    fn each_group_stands_in_the_task_order() {
+        let asked = |pane: &str, since: u64, activity: u64| {
+            agent(
+                pane,
+                "needs_you",
+                activity,
+                json!({"state": {"tree_rank": 2, "request_since": since}}),
+            )
+        };
+        let starred = |pane: &str, since: u64, activity: u64| {
+            agent(
+                pane,
+                "seen",
+                activity,
+                json!({"task": ["revisit", "revisit"],
+                "revisit": {"starred": true, "read_ask": false, "since_unix_ms": since}}),
+            )
+        };
+        let projection = projected(vec![
+            asked("ask-old", 10, 900),
+            asked("ask-new", 50, 100),
+            starred("star-new", 70, 900),
+            starred("star-old", 20, 100),
+            agent(
+                "waits",
+                "working",
+                900,
+                json!({"task": ["working", "waiting"]}),
+            ),
+            agent("works", "working", 100, json!({})),
+        ]);
+        let order = |name: &str| panes(&group(&projection, name).rows);
+        assert_eq!(order("needs_you"), ["ask-new", "ask-old"]);
+        assert_eq!(order("revisit"), ["star-old", "star-new"]);
+        assert_eq!(order("working"), ["works", "waits"]);
+    }
+
+    /// B5, B7: as the desktop's 태스크 list, an open group lists every row
+    /// and 쉬는 중 (wire id `seen`) folds them all behind its count; a cleanup
+    /// task, which only the desktop folds apart, rests there too.
+    #[test]
+    fn an_open_group_lists_every_row_and_the_resting_fold_counts_them() {
         let mut rows = Vec::new();
         for (group, total) in [("needs_you", 7), ("done", 4), ("working", 6), ("seen", 9)] {
             for at in 0..total {
@@ -548,6 +767,12 @@ mod tests {
                 ));
             }
         }
+        rows.push(agent(
+            "clean",
+            "seen",
+            500,
+            json!({"task": ["cleanup", "cleanup"]}),
+        ));
         let projection = projected(rows);
         let shown: Vec<_> = projection
             .groups
@@ -557,21 +782,23 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("needs_you", 5, 2, 7),
-                ("done", 3, 1, 4),
-                ("working", 5, 1, 6),
-                ("seen", 3, 6, 9)
+                ("needs_you", 7, 0, 7),
+                ("done", 4, 0, 4),
+                ("working", 6, 0, 6),
+                ("seen", 0, 10, 10)
             ]
         );
         assert_eq!(
-            panes(&group(&projection, "seen").rows),
+            panes(&group(&projection, "seen").more)[..3],
             ["seen-8", "seen-7", "seen-6"],
-            "the most recent three are listed"
+            "the resting tasks before the cleanup one, most recent first"
         );
+        assert_eq!(panes(&group(&projection, "seen").more)[9], "clean");
     }
 
-    /// B7: sleeping conversations stand in the same order and fold, and a
-    /// fold says how many of its rows sleep.
+    /// B7: sleeping conversations rest in 쉬는 중 by when they slept, among
+    /// the resting tasks by the time each shows, and the fold says how many
+    /// of its rows sleep.
     #[test]
     fn sleeping_conversations_follow_the_order_and_the_fold() {
         let sleeping = |id: &str, since: u64| {
@@ -583,16 +810,19 @@ mod tests {
         };
         let rest = json!({"navigator": {
             "agents": [
-                agent("a1", "seen", 9_000, json!({})),
-                agent("a2", "seen", 2_000, json!({})),
+                agent("a1", "seen", 9_000, json!({"last_prompt_at_unix_ms": 9_000})),
+                agent("a2", "seen", 2_000, json!({"last_prompt_at_unix_ms": 2_000})),
             ],
             "sleeping_sessions": [sleeping("sleep-a-1", 8_000), sleeping("sleep-a-2", 1_000), sleeping("sleep-a-3", 500)],
         }});
-        let projection = project(&rest, "local");
+        let projection = project(&with_tasks(rest), "local");
         let seen = group(&projection, "seen");
-        assert_eq!(panes(&seen.rows), ["a1", "sleep-a-1", "a2"]);
-        assert_eq!(panes(&seen.more), ["sleep-a-2", "sleep-a-3"]);
-        assert_eq!((seen.count, seen.more_asleep), (5, 2));
+        assert!(seen.rows.is_empty());
+        assert_eq!(
+            panes(&seen.more),
+            ["a1", "sleep-a-1", "a2", "sleep-a-2", "sleep-a-3"]
+        );
+        assert_eq!((seen.count, seen.more_asleep), (5, 3));
     }
 
     /// B8, B9: the paired Mac and every device it reaches, each with its
@@ -615,7 +845,7 @@ mod tests {
                 ]}},
             ]},
         });
-        let projection = project(&rest, "local");
+        let projection = project(&with_tasks(rest), "local");
         let summary: Vec<_> = projection
             .devices
             .iter()

@@ -784,10 +784,6 @@ fn the_phone_rests_a_read_question_read_and_lists_a_starred_one_in_revisit() {
         crate::agent_state::phone::project(&json!({"navigator": {"agents": [waiting]}}), "local");
     let listed = phone.agents().next().unwrap();
     assert_eq!((listed.group.as_str(), listed.starred), ("working", true));
-    assert_eq!(
-        crate::agent_state::phone::GROUP_ORDER,
-        ["needs_you", "done", "revisit", "working", "seen"]
-    );
 }
 
 #[test]
