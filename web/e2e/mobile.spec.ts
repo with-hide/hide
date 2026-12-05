@@ -619,6 +619,9 @@ test("the phone caches group and row status words in the desktop language", asyn
     const phone = await context.newPage();
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
+    // The 에이전트 tab's empty line (mission-131): 알림 says nothing waits.
+    await expect(phone.locator('[data-phone-empty="attention"]')).toHaveText("Nothing waits on you", { timeout: 20_000 });
+    await phone.locator('[data-phone-tab="agents"]').tap();
     await expect(phone.locator("[data-phone-empty]")).toHaveText("No agents are running", { timeout: 20_000 });
 
     // The core's explicit language reaches the phone and gives way to the phone's own once unset.
@@ -702,8 +705,10 @@ test("an empty list, the unreachable line, the phone limit and the seven-day rev
     await phone.goto(await shownPairingUrl(page, relay));
     await connectButton(phone).tap();
 
-    // B22: no agents, one line.
-    await expect(phone.locator('[data-phone-empty="true"]')).toHaveText("No agents are running", { timeout: 20_000 });
+    // B22: no agents, one line on each list tab (mission-131).
+    await expect(phone.locator('[data-phone-empty="attention"]')).toHaveText("Nothing waits on you", { timeout: 20_000 });
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(phone.locator('[data-phone-empty="agents"]')).toHaveText("No agents are running");
     await screenshot(phone, "mobile-phone-empty");
     // B38: the phone's own light or dark setting decides the theme.
     await expect(phone.locator("html")).toHaveClass(/dark/);
@@ -1223,7 +1228,8 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await answered("automation_call", { request_id: "e2e-bot-automation", call: { call: "add", name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } } }, "automation_result");
     const botRow = phone.locator("[data-phone-automation]").filter({ hasText: "Triage issues" });
     await expect(botRow).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the automation reaches the phone's frame
-    // The phone draws a bot it lists, which its bot tab asks for.
+    // The phone draws a bot it lists, which its bot tab asks for; the automations screen is a page, left by its back to 에이전트.
+    await phone.locator('[data-phone-back="agents"]').tap();
     await phone.locator('[data-phone-tab="bots"]').tap();
     await expect(phone.locator('[data-phone-bot="b1"]').first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
     await phone.locator('[data-phone-tab="agents"]').tap();

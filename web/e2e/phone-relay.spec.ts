@@ -353,9 +353,10 @@ test("the device list marks a device that refuses its status check as disconnect
     relay.state.refusal = "revoked";
     await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toContainText("Disconnected");
-    // The root list watches the live device to its counts and never dials the revoked one.
+    // The list of computers, asked for (`list`) since the app opens straight on the one it can reach (mission-131), watches the
+    // live device to its counts and never dials the revoked one.
     relay.plaintext.length = 0;
-    await page.goto(relay.origin + "/");
+    await page.goto(relay.origin + "/?list=1");
     await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toBeVisible();
     expect(relay.plaintext).toEqual([]);
