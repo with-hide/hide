@@ -175,7 +175,12 @@ export function sendBot(box: BotBox, text: string): boolean {
   return sent;
 }
 
-/** A thread's replies shown up to item `through`: read here and on the desktop. */
+/** The thread whose page this phone shows, or none: the computer reads it while it is open. */
+export function viewThread(thread: number | null): void {
+  sendMessage({ type: "bot_viewing", thread });
+}
+
+/** To a computer that reads no open thread: a thread's replies shown up to item `through`, read here and on the desktop. */
 export function seeThread(thread: number, through: number): void {
   sendMessage({ type: "bot_seen", thread, through });
 }

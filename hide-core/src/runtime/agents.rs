@@ -18,6 +18,8 @@ const MAX_PHONE_VIEWED_PANES: usize = 16;
 pub(super) struct OperatorLook {
     local: Vec<String>,
     devices: BTreeMap<String, Vec<String>>,
+    /// The Hide Bot threads looked at (`LookInputs::looked_threads`).
+    threads: BTreeSet<u64>,
 }
 
 /// Which of this machine's panes the lineage pass saw, and how each one's
@@ -1534,6 +1536,15 @@ impl Runtime {
         }
     }
 
+    /// The same for Hide Bot's threads.
+    pub(super) fn reading_threads(&self) -> BTreeSet<u64> {
+        if self.look.selecting() {
+            self.read_look.threads.clone()
+        } else {
+            self.look.looked_threads()
+        }
+    }
+
     /// The same for every machine's rows.
     fn reading_look(&self) -> OperatorLook {
         if self.look.selecting() {
@@ -1553,6 +1564,7 @@ impl Runtime {
     pub(super) fn operator_look(&self) -> OperatorLook {
         OperatorLook {
             local: self.local_look(),
+            threads: self.look.looked_threads(),
             devices: self
                 .snapshot
                 .status
@@ -1646,8 +1658,9 @@ impl Runtime {
         // read what a device's agents send up their lineage now, and the
         // groups, presence and request rows follow every machine's rows.
         let local = self.refresh_pane_read_state();
+        let threads = self.refresh_thread_read_state();
         self.read_look = look;
-        changed | local
+        changed | local | threads
     }
 
     /// Reads the device's kept session (`device_raw_sessions`) with the look
@@ -1713,28 +1726,30 @@ impl Runtime {
     /// last read with. Nothing else moves: the desktop's focus, its tabs, a
     /// sleeping agent (a look from the phone does not wake it) and every
     /// attach stay as they are.
-    pub(super) fn set_phone_viewing(&mut self, pane_ids: Vec<String>) -> bool {
-        if pane_ids.len() > MAX_PHONE_VIEWED_PANES {
+    pub(super) fn set_phone_viewing(&mut self, pane_ids: Vec<String>, threads: Vec<u64>) -> bool {
+        let named = pane_ids.len().max(threads.len());
+        if named > MAX_PHONE_VIEWED_PANES {
             self.push_diagnostic(
                 "pane.phone_viewing.refused",
                 format!(
-                    "A phone look named {} agents; at most {MAX_PHONE_VIEWED_PANES} are open at once",
-                    pane_ids.len()
+                    "A phone look named {named} agents or threads; at most {MAX_PHONE_VIEWED_PANES} of each are open at once"
                 ),
             );
             return false;
         }
         let viewed = pane_ids.into_iter().collect::<BTreeSet<_>>();
-        if &viewed == self.look.phones() {
+        let threads = threads.into_iter().collect::<BTreeSet<_>>();
+        if &viewed == self.look.phones() && &threads == self.look.phone_threads() {
             return false;
         }
         crate::diagnostic!(serde_json::json!({
             "component": "runtime", "kind": "pane.phone_viewing",
             "pane_ids": viewed,
+            "threads": threads,
         }));
         // The phone's look moved; it is read when the selection that carried
         // it completes (`look.rs`).
-        self.set_phone_look(viewed)
+        self.set_phone_look(viewed, threads)
     }
 
     /// Applies the read axis to one remote target's agent rows.

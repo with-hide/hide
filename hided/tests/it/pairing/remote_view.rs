@@ -1219,6 +1219,34 @@ async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
     assert_eq!(told, ["computer", "own", "computer", "own"]);
 }
 
+/// The thread a window shows reaches the core on the wire, and goes with the
+/// window's connection, so a reply that lands after the window closed is news.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn this_machine_s_core_hears_the_thread_a_window_shows_until_it_goes() {
+    let root = crate::fixtures::fixture_root("wt");
+    let running = hided::start_daemon(host_env(root.path())).await.unwrap();
+    let state = root.path().join("host-state");
+    let told = |state: &std::path::Path| -> Vec<Value> {
+        logged(state, "look.window_thread")
+            .iter()
+            .map(|record| record["threads"].clone())
+            .collect()
+    };
+
+    let mut desktop = Window::open(&running, "desktop").await;
+    desktop
+        .frame("the desktop's snapshot", |frame| {
+            frame["type"] == "snapshot"
+        })
+        .await;
+    desktop.send("window_thread", json!({"thread": 3})).await;
+    ends_with(&state, told, &json!([3])).await;
+
+    drop(desktop);
+    let heard = ends_with(&state, told, &json!([])).await;
+    assert_eq!(heard, [json!([3]), json!([])]);
+}
+
 /// What the host's core was told of each view's keyboard with the views, in
 /// order (`look.remote_views` `keyboards`: each viewing machine by the
 /// start of its key, with the screen it draws).

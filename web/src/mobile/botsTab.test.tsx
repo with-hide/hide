@@ -100,6 +100,22 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
   }
 });
 
+it("tells a computer that reads open threads which one its page shows, and marks none itself", async () => {
+  const { serve, click, answer, unmount } = await connect(false, { thread_look: true });
+  const told = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "bot_viewing" || message.type === "bot_seen");
+  try {
+    await serve({ ...BOTS, rows: [row(12, { unread: true })] });
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), row: row(12, { unread: true }) } satisfies PhoneThreadPage });
+    expect(told()).toEqual([{ type: "bot_viewing", thread: 12 }]);
+    await click('[data-phone-back="bot"]');
+    expect(told().at(-1)).toEqual({ type: "bot_viewing", thread: null });
+    expect(told()).toHaveLength(2);
+  } finally {
+    await unmount();
+  }
+});
+
 it("refreshes a thread outside the bots frame and updates its older room row after reading", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {
@@ -210,7 +226,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false) {
+async function connect(fakeTimers = false, hello: { thread_look?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.useFakeTimers({ toFake: fakeTimers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"], now: NOW });
@@ -234,7 +250,7 @@ async function connect(fakeTimers = false) {
     socket = FakeSocket.instances[before]!;
     opened.push(socket);
     await act(async () => socket.onopen?.());
-    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" });
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...hello });
     await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
   };
   await open();

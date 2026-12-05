@@ -892,8 +892,8 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
 /**
  * A thread's replies tab (B12, B14, B16, B21, B31-B33): the conversation drawn as Hide Bot's conversation always was
  * (`DeskChat`), the reply being written under it, the replies waiting for it as dimmed bubbles (or the `멈춤` line ■
- * left), and the thread's own box, whose words and files stay with the thread. Showing the replies while this window
- * holds the keyboard reads them (D-16).
+ * left), and the thread's own box, whose words and files stay with the thread. The core reads the replies while this
+ * window shows them (`windowThread.ts`).
  */
 function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; tabs: readonly ThreadSessionTab[]; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
   // The queued posts are one message of mine, lit as one.
@@ -919,7 +919,6 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   const stick = useConversationFoot(scroller, `desk:thread:${thread}`, page === null);
   const threadJobs = useMemo(() => tabs.flatMap((tab) => (tab.card ? [tab.card] : [])), [tabs]);
   useReadShownCards(scroller, threadJobs, actions.deskJobRead);
-  useThreadSeen(thread, row.unread, items.at(-1)?.id ?? null, actions);
   // Opened from 내 차례 to answer it (operator 2026-12-03): the reply box takes the keyboard once it stands, a waiting
   // card staying above it, and the press is spent.
   const wantsReply = useUiStore((s) => s.deskRoom.reply === thread && s.deskRoom.session === null);
@@ -1097,26 +1096,6 @@ function usePostMenu(thread: number, bot: string, actions: Actions, box: RefObje
       bridge.openPath(file.path);
     },
   }), [thread, bot, actions, box, device, devices]);
-}
-
-/**
- * Marks a thread's replies read while this window shows its replies tab and holds the keyboard (D-16, B10): once
- * when it opens or a reply arrives, and again when the window comes back to the front.
- */
-function useThreadSeen(thread: number, unread: boolean, through: number | null, actions: Actions) {
-  useEffect(() => {
-    if (!unread || through === null) return;
-    const look = () => {
-      if (pageLooked()) actions.deskThreadSeen(thread, through);
-    };
-    look();
-    window.addEventListener("focus", look);
-    document.addEventListener("visibilitychange", look);
-    return () => {
-      window.removeEventListener("focus", look);
-      document.removeEventListener("visibilitychange", look);
-    };
-  }, [thread, unread, through, actions]);
 }
 
 const NO_ITEMS: readonly DeskItem[] = [];
