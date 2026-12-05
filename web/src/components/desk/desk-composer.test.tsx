@@ -125,6 +125,30 @@ it("draws no `esc` in a box with the keyboard while no turn runs", async () => {
   expect(room.esc("thread")).toBeNull();
 });
 
+// mission-132 seats: while the agent the next message goes to opens ahead, the box says so beside send, and keeps
+// saying it to a screen reader and on hover when the row has room for its spinner alone (operator 2026-12-06).
+it("names 준비 중 beside send while the agent opens ahead, whether its words show or not", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const draw = (preparing: boolean) => root.render(
+    <TooltipProvider>
+      <DeskComposer value="다음 주" label="box" placeholder="" preparing={preparing} onChange={noop} onSend={noop} />
+    </TooltipProvider>,
+  );
+  await act(async () => draw(true));
+  const mark = container.querySelector<HTMLElement>("[data-desk-composer-preparing]")!;
+  expect(mark.getAttribute("role")).toBe("status");
+  expect(mark.getAttribute("aria-label")).toBe(mark.textContent);
+  expect(mark.textContent).not.toBe("");
+  await act(async () => draw(false));
+  expect(container.querySelector("[data-desk-composer-preparing]")).toBeNull();
+});
+
 // mission-132: a bot's box lists each agent with its profiles on this machine, one line each with its account's usage
 // left, as the new-agent picker does; a profile a bot cannot take is dim with its reason and cannot be picked.
 

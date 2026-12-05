@@ -260,8 +260,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
-              <span className="flex min-w-0 flex-1 items-center justify-end">{children}</span>
-              {preparing ? <AgentWord word="preparing" data-desk-composer-preparing="true" /> : null}
+              {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first. */}
+              <span className="flex min-w-0 flex-auto items-center justify-end">{children}</span>
+              {preparing ? <PreparingWord /> : null}
               {context ? <ContextMeter usage={context} /> : null}
               {answering ? (
                 <span className="flex shrink-0 items-center gap-xs">
@@ -325,6 +326,26 @@ const PROFILE_REFUSED: Record<DeskProfileRefusal, { word: MessageKey; hint: Mess
   signed_out: { word: "desk.profileRefused.signed_out", hint: "desk.profileRefusedHint.signed_out" },
   program: { word: "desk.profileRefused.program", hint: "desk.profileRefusedHint.program" },
 };
+
+/**
+ * `준비 중` beside send while the agent the next message goes to opens ahead of it (mission-132): its spinner and words
+ * where the row has room, else the spinner alone, the words its hint and its name, so the agent bar before it never
+ * gives way for it (operator decision 2026-12-06). It is the first to shrink, down to its spinner, and once narrower
+ * than its words they wrap onto a second line its one-line height hides.
+ */
+function PreparingWord() {
+  const { t } = useInterfaceTranslation();
+  const word = t(AGENT_WORD.preparing);
+  return (
+    <Hint label={word}>
+      <span role="status" aria-label={word} className="flex h-lh min-w-(--size-icon-sm) shrink-[999] flex-wrap content-start items-center justify-end gap-x-xxs overflow-hidden text-micro text-muted-foreground" data-desk-composer-preparing="true">
+        {/* Each a full line high, so the words wrapped under the spinner sit wholly below what the box shows. */}
+        <span aria-hidden="true" className="flex h-lh shrink-0 items-center"><LoaderCircleIcon className="size-(--size-icon-sm) motion-safe:animate-spin" /></span>
+        <span aria-hidden="true" className="h-lh whitespace-nowrap">{word}</span>
+      </span>
+    </Hint>
+  );
+}
 
 /** A word that asks the operator to act is in the warning color; one that is passing or settled is quiet. */
 const QUIET_WORDS: ReadonlySet<DeskAgentWord> = new Set(["signed_in", "checking", "preparing", "off"]);
