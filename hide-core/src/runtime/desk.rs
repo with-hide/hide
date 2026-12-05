@@ -2847,6 +2847,9 @@ impl Runtime {
         if finished_command
             || !closing.trim().is_empty()
             || keep_activity && (turn.answer.written() > 0 || turn.lines.worked())
+            // The files it opened ride on a reply, words or none (PRD
+            // external-connections B15).
+            || !turn.files.is_empty()
         {
             let text = closing.to_owned();
             let answered = state == DeskReplyState::Done
@@ -4100,6 +4103,47 @@ impl Runtime {
         seat.host.open = true;
         seat.grant = Some(TEST_DESK_GRANT);
         self.desk.stored.settings.cap = cap;
+    }
+
+    /// A turn under way in seat 0, in its thread, that no message started.
+    pub(in crate::runtime) fn test_turn_start(&mut self) {
+        let thread = self.test_thread();
+        self.desk.test_seat_mut().turn = Some(Turn {
+            tag: 1,
+            thread,
+            agent: AdapterId::CLAUDE,
+            message: None,
+            to_agent: None,
+            answer: hide_desk::Answer::default(),
+            cut: false,
+            started_at_ms: 0,
+            first_text_at_ms: None,
+            lines: Default::default(),
+            now: None,
+            kind: hide_desk::commands::Kind::Message,
+            read: parent::Read::default(),
+            files: Vec::new(),
+        });
+    }
+
+    /// Seat 0's turn ends done: the files its newest reply carries.
+    pub(in crate::runtime) fn test_turn_end(&mut self) -> Vec<crate::model::DeskReplyFile> {
+        let thread = self.test_thread();
+        self.finish_turn(0, DeskReplyState::Done);
+        self.desk
+            .threads
+            .body(thread)
+            .and_then(|body| {
+                body.conversation
+                    .items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        DeskItem::Reply { files, .. } => Some(files.clone()),
+                        _ => None,
+                    })
+            })
+            .unwrap_or_default()
     }
 
     /// The newest thread, made empty on Claude when there is none.
