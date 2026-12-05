@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use hide_core::{DESK_CONNECTION_IN_FLIGHT, DESK_WAIT_MS, DeskThreadCommand, DeskWaitEnd};
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::attachments::Attachments;
 use crate::core::CoreHandle;
@@ -69,11 +69,14 @@ const WAIT_READ_EVERY: Duration = Duration::from_millis(250);
 /// `hide thread|bot read --wait` by `caller`: the read, once the thread
 /// says why the wait ends, the connection or its bot ended, Hide Bot was
 /// switched off, or [`DESK_WAIT_MS`] passed (D-31); `ended` says which.
+/// The caller's socket owns it: `left` turning true, as that socket closes,
+/// ends it and gives its slot back (review round 1, O1).
 fn read_waiting(
     core: &CoreHandle,
     waits: &Waits,
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
+    left: watch::Receiver<bool>,
 ) -> Result<Value, String> {
     let _held = waits.take(caller)?;
     let changes = core.notify.subscribe();
@@ -84,18 +87,20 @@ fn read_waiting(
     wait_for_end(
         || core.desk_thread_command(device, caller, command.clone()),
         || core.desk_thread_command(device, caller, last),
-        changes,
+        (changes, left),
         Instant::now() + Duration::from_millis(DESK_WAIT_MS),
     )
 }
 
 /// The wait itself: `read` again on each change Hide announces, until its
 /// page says why the wait ends or a refusal ends the connection, and at
-/// `deadline` the thread as `last` reads it, marked as timed out.
+/// `deadline` the thread as `last` reads it, marked as timed out. The first
+/// read's refusal is the command's own; once it waits, a refusal that ends
+/// the connection ends the wait instead, and so does its caller leaving.
 fn wait_for_end(
     mut read: impl FnMut() -> Result<Value, String>,
     last: impl FnOnce() -> Result<Value, String>,
-    mut changes: broadcast::Receiver<()>,
+    (mut changes, mut left): (broadcast::Receiver<()>, watch::Receiver<bool>),
     deadline: Instant,
 ) -> Result<Value, String> {
     // Its own timer, made and awaited on this runtime, so the wait needs no
@@ -104,27 +109,38 @@ fn wait_for_end(
         .enable_all()
         .build()
         .map_err(|_| "desk_thread_unavailable".to_owned())?;
+    let mut waited = false;
     loop {
         let read_at = Instant::now();
         let page = match read() {
             Ok(page) => page,
-            Err(code) => {
+            Err(code) if waited => {
                 return ended_by(&code)
                     .map(|ended| json!({ "ended": ended }))
                     .ok_or(code);
             }
+            Err(code) => return Err(code),
         };
+        waited = true;
         if !page["ended"].is_null() {
             return Ok(page);
         }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        let left_for = deadline.saturating_duration_since(Instant::now());
+        if left_for.is_zero() {
             return timed_out(last);
         }
-        match runtime.block_on(async { tokio::time::timeout(left, changes.recv()).await }) {
-            Err(_) => return timed_out(last),
-            Ok(Ok(()) | Err(broadcast::error::RecvError::Lagged(_))) => {}
-            Ok(Err(broadcast::error::RecvError::Closed)) => {
+        let changed = runtime.block_on(async {
+            tokio::select! {
+                changed = tokio::time::timeout(left_for, changes.recv()) => Some(changed),
+                // A sender gone is a caller gone too.
+                _ = left.wait_for(|left| *left) => None,
+            }
+        });
+        match changed {
+            None => return Ok(json!({ "ended": DeskWaitEnd::Disconnected })),
+            Some(Err(_)) => return timed_out(last),
+            Some(Ok(Ok(()) | Err(broadcast::error::RecvError::Lagged(_)))) => {}
+            Some(Ok(Err(broadcast::error::RecvError::Closed))) => {
                 return Err("desk_thread_unavailable".to_owned());
             }
         }
@@ -227,10 +243,11 @@ pub fn read(
     (attachments, waits): (&Attachments, &Waits),
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
+    left: watch::Receiver<bool>,
 ) -> Result<Value, String> {
     let mut page = match command {
         DeskThreadCommand::Read { wait: true, .. } => {
-            read_waiting(core, waits, (device, caller), command)?
+            read_waiting(core, waits, (device, caller), command, left)?
         }
         command => core.desk_thread_command(device, caller, command)?,
     };
@@ -452,12 +469,13 @@ mod tests {
 
     /// PRD external-connections D-31, B27, B29, B30: a wait whose
     /// connection ends while it waits, by a revoke, its bot's delete or Hide
-    /// Bot switched off, ends saying which; a refusal that ends nothing is
-    /// answered as it is; and at its deadline it answers the thread as it
-    /// is then, timed out.
+    /// Bot switched off, ends saying which; a refusal that ends nothing, or
+    /// any refusal before it waited, is answered as it is; and at its
+    /// deadline it answers the thread as it is then, timed out.
     #[test]
     fn a_wait_ends_when_its_connection_ends_and_when_its_time_runs_out() {
         let far = || Instant::now() + Duration::from_secs(30);
+        let (_stays, left) = watch::channel(false);
         for (code, ended) in [
             ("access_revoked", Some("disconnected")),
             ("access_reapprove", Some("disconnected")),
@@ -472,23 +490,67 @@ mod tests {
             let answer = wait_for_end(
                 || reads.next().expect("a read per change"),
                 || panic!("no deadline"),
-                changes,
+                (changes, left.clone()),
                 far(),
             );
             match ended {
                 Some(ended) => assert_eq!(answer, Ok(json!({"ended": ended})), "{code}"),
                 None => assert_eq!(answer, Err(code.to_owned())),
             }
+            // Refused before it waited, the command is refused.
+            let (_sender, changes) = broadcast::channel(4);
+            let answer = wait_for_end(
+                || Err(code.to_owned()),
+                || panic!("no deadline"),
+                (changes, left.clone()),
+                far(),
+            );
+            assert_eq!(answer, Err(code.to_owned()));
         }
 
         let (_sender, changes) = broadcast::channel(4);
         let answer = wait_for_end(
             || Ok(json!({"ended": null})),
             || Ok(json!({"items": [], "ended": null})),
-            changes,
+            (changes, left.clone()),
             Instant::now() + Duration::from_millis(50),
         );
         assert_eq!(answer, Ok(json!({"items": [], "ended": "timeout"})));
+    }
+
+    /// Review round 1, O1: the caller's socket owns its wait; once it is
+    /// gone the wait ends at once, not at its deadline, and so does a wait
+    /// whose socket's side was dropped.
+    #[test]
+    fn a_wait_ends_when_its_caller_leaves() {
+        let far = Instant::now() + Duration::from_secs(600);
+        let (_sender, changes) = broadcast::channel::<()>(4);
+        let (caller_left, left) = watch::channel(false);
+        let leaving = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            caller_left.send(true).unwrap();
+        });
+        let began = Instant::now();
+        let answer = wait_for_end(
+            || Ok(json!({"ended": null})),
+            || panic!("no deadline"),
+            (changes, left),
+            far,
+        );
+        leaving.join().unwrap();
+        assert_eq!(answer, Ok(json!({"ended": "disconnected"})));
+        assert!(began.elapsed() < Duration::from_secs(5));
+
+        let (_sender, changes) = broadcast::channel::<()>(4);
+        let (dropped, left) = watch::channel(false);
+        drop(dropped);
+        let answer = wait_for_end(
+            || Ok(json!({"ended": null})),
+            || panic!("no deadline"),
+            (changes, left),
+            far,
+        );
+        assert_eq!(answer, Ok(json!({"ended": "disconnected"})));
     }
 
     /// PRD external-connections B15: a reply's file on another device comes
