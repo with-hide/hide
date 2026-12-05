@@ -590,6 +590,19 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .connections
         .retain(|connection| valid_name(&connection.name) && connection.key_sha256.len() == 64);
     stored.connections.truncate(MAX_CONNECTIONS);
+    // The keys to ask again, read back as a move leaves them: each a key's
+    // hash, once, none a standing connection's, at most MAX_CONNECTIONS
+    // (verify round 1, F1).
+    let mut seen = std::collections::BTreeSet::new();
+    stored.reapprove.retain(|hash| {
+        hash.len() == 64
+            && !stored
+                .connections
+                .iter()
+                .any(|connection| same_hash(&connection.key_sha256, hash))
+            && seen.insert(hash.clone())
+    });
+    stored.reapprove.truncate(MAX_CONNECTIONS);
     Ok(stored)
 }
 
@@ -1866,7 +1879,16 @@ mod tests {
         assert!(text.contains("\"schema_version\": 3"), "{text}");
         assert!(!text.contains("level") && !text.contains("looks"), "{text}");
         assert_eq!(decode(&saved).unwrap(), access.stored());
-        assert_eq!(decode(&saved).unwrap().reapprove, [view]);
+        assert_eq!(decode(&saved).unwrap().reapprove, [view.clone()]);
+        // Verify round 1 F1: another connection approved and saved, then a
+        // restart, and the View only key is still told to request again.
+        let mut access = Access::restored(decode(&saved).unwrap());
+        access
+            .request("hermes", &key(3), None, 0, id(3), Some(Mode::Full))
+            .unwrap();
+        access.approve(&id(3), 0).unwrap();
+        let again = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
+        assert_eq!(again.standing(&view), Standing::Ended(Ended::Reapprove));
     }
 
     #[test]
@@ -1904,6 +1926,43 @@ mod tests {
         assert_eq!(again.standing(&own), Standing::Ended(Ended::Reapprove));
         assert!(matches!(again.standing(&key(3)), Standing::Connected(_)));
         assert_eq!(again.connections().len(), 2);
+    }
+
+    /// Verify round 1, F1: a schema 3 file's keys to ask again are read
+    /// back as a move leaves them, so no file grows them past what an
+    /// earlier file could hold: a bad hash, a repeat and a standing
+    /// connection's key leave, and at most MAX_CONNECTIONS stay.
+    #[test]
+    fn a_schema_three_stores_keys_to_ask_again_are_read_back_held_to_their_cap() {
+        let standing = key(1);
+        let mut reapprove = vec![key(2), key(2), "short".to_owned(), standing.clone()];
+        reapprove.extend((10..10 + MAX_CONNECTIONS as u8 + 4).map(key));
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_version": 3,
+            "connections": [
+                {"id": id(1), "name": "hoyeon", "mode": {"kind": "full"}, "created_ms": 1,
+                 "last_used_ms": 2, "key_sha256": standing},
+            ],
+            "reapprove": reapprove,
+        }))
+        .unwrap();
+        let read = decode(&bytes).unwrap().reapprove;
+        assert_eq!(read.len(), MAX_CONNECTIONS);
+        assert_eq!(read[0], key(2));
+        assert_eq!(read.iter().filter(|hash| **hash == key(2)).count(), 1);
+        assert!(
+            read.iter()
+                .all(|hash| hash.len() == 64 && *hash != standing)
+        );
+        let mut access = Access::restored(decode(&bytes).unwrap());
+        assert!(matches!(access.standing(&standing), Standing::Connected(_)));
+        assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
+        // More ends than the recent ones kept push none of them out.
+        for n in 0..=MAX_ENDED as u8 {
+            access.end(key(100 + n), None, Ended::Revoked);
+        }
+        assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
+        assert_eq!(access.stored().reapprove.len(), MAX_CONNECTIONS);
     }
 
     #[test]
