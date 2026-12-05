@@ -7618,7 +7618,7 @@ fn a_question_turn_is_said_in_its_questions_own_sentence_everywhere() {
                    "addressed_to": "operator"}], "resolved": []}}),
         );
         crate::agent_state::derive_from_axes(&mut row);
-        let mut transitions = push::Transitions::default();
+        let mut transitions = push::Rings::default();
         transitions.observe(&phone::project(
             &json!({"navigator": {"agents": []}}),
             LOCAL_TARGET,
