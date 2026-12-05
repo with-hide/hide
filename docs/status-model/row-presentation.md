@@ -1,7 +1,13 @@
 # How rows are drawn and what reaches the phone
 
-- Code: `hided/src/notifier.rs`, `hided/src/desktop_notices.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `hide-core/src/agent_state/push.rs`, `hide-core/src/agent_state/turn.rs`
+- Code: `hide-core/src/agent_state/notice_table.rs`, `hide-core/src/runtime/tests/notice_table.rs`, `web/src/noticeSurfaces.test.ts`, `hided/src/notifier.rs`, `hided/src/desktop_notices.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `hide-core/src/agent_state/push.rs`, `hide-core/src/agent_state/turn.rs`
 - Index: [status-model.md](../status-model.md)
+
+## The notice table
+
+Where each kind of item shows is decided once, in the notice table (`hide-core/src/agent_state/notice_table.rs`, written to `contracts/notice-surfaces.json`, [contracts/README.md](../../contracts/README.md#notice-surfaces)): every kind of item the operator can be shown against every surface, the sidebar's 내 차례 and 읽을 것, the task list's groups with 쉬는 중, a row's mark, a bot's tile, the automation line's number, the Missions screen with the phone's Missions tab, the phone's lists and agents tab, a notice, the app's number and the device tile.
+A new kind of item, or a new place one shows, is a new row or column there before it is drawn anywhere; `runtime::tests::notice_table` holds the core's lists to it and `web/src/noticeSurfaces.test.ts` the screens' own derivations.
+The cells a surface does not keep yet are its known gaps, each with its number on the notice map of 2026-12-05 and the reason; they close as the screens move onto one core list, and none is added.
 
 ## Row presentation and phone notifications
 

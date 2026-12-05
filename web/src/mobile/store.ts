@@ -8,9 +8,9 @@ import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
-import type { NoticeStanding, OwnGroups, OwnKnown, OwnLines } from "./protocol";
+import type { NoticeStanding, OwnGroups, OwnKnown, OwnLineKind, OwnLines } from "./protocol";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
+import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, OWN_LINE_KINDS, ownCount, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
@@ -813,10 +813,15 @@ export function useOwnLines(): OwnLines[] {
   const asks = usePhone((s) => s.automationAsks.length);
   const missions = usePhone((s) => s.missionAsks.length);
   const looks = usePhone((s) => s.automationLooks.length);
-  return [
-    { kind: "desk_asks", group: groups.desk_asks, count: desk },
-    { kind: "automation_asks", group: groups.automation_asks, count: asks },
-    { kind: "mission_asks", group: groups.mission_asks, count: missions },
-    { kind: "automation_looks", group: groups.automation_looks, count: looks },
-  ];
+  return ownLines(groups, { desk_asks: desk, automation_asks: asks, mission_asks: missions, automation_looks: looks });
+}
+
+/** Each own kind's lines in the group `groups` names, `counts` of them: the lines its frame named (`useOwnLines`). */
+export function ownLines(groups: OwnGroups, counts: Record<OwnLineKind, number>): OwnLines[] {
+  return OWN_LINE_KINDS.map((kind) => ({ kind, group: groups[kind], count: counts[kind] }));
+}
+
+/** The agents tab's number: the agent list's 내 차례 rows and the own lines its core puts there. */
+export function agentsBadge(groups: readonly AgentGroup[] | null, lines: readonly OwnLines[]): number {
+  return (groups?.find((group) => group.group === "needs_you")?.count ?? 0) + ownCount(lines, "needs_you");
 }

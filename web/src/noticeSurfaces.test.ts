@@ -1,0 +1,233 @@
+import { describe, expect, it } from "vitest";
+import table from "../../contracts/notice-surfaces.json";
+import { botGroupTurn } from "./threadTabs";
+import { botTileDot, botTiles } from "./deskBots";
+import { tileCounts } from "./devices";
+import { peerRows } from "./guestWork";
+import { missionEntry, turnCount } from "./missionList";
+import { turnItems } from "./missions";
+import { missionEntries } from "./mobile/missionModel";
+import { asksOf, looksOf } from "./mobile/gather";
+import { needsYouTotal, withOwnFrame, type OwnGroups as PhoneOwnGroups, type OwnKnown, type PhoneAutomation, type PhoneMission, type ServerFrame } from "./mobile/protocol";
+import { agentsBadge, ownLines } from "./mobile/store";
+import { automationRests, deskRests, ownAskGroup } from "./ownAsks";
+import type { AgentGroup as PhoneAgentGroup } from "./mobile/protocol";
+import type { Automation, DeskThreadsSection, Mission, SnapshotRest } from "./snapshot";
+import { taskList } from "./taskList";
+import { frontOwnAsks } from "./useSidebarAsks";
+
+// The screens' own derivations against the notice table the core writes (`contracts/notice-surfaces.json`, mission-132):
+// for every kind of item, the raw sections the core sends today with one item of that kind, and where the screen's own
+// functions put it, as the table says or as its known gap says. What the screen only draws from a list of the core's is
+// `hide-core/src/runtime/tests/notice_table.rs`'s; a surface a kind's item has no screen derivation on is left out here.
+
+type Place = "needs_you" | "done" | "working" | "seen" | "counted";
+type Cell = Place | null;
+type Gap = { number: number; kind: string; surface: string; today: Cell; decider: "core" | "screen"; reason: string };
+const contract = table as unknown as { surfaces: { surface: string }[]; kinds: { kind: string; shows: Record<string, Cell> }[]; known_gaps: Gap[] };
+
+const LOCAL = "local";
+const PEER = "other";
+const OWN = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" } as const;
+
+/** What the core sends with one item in it: this Mac's scope, its sections, a paired machine's work and the phone's frames. */
+type World = {
+  scope?: { groups?: { needs_you: number; done: number }; mission_asks?: string[]; automation_asks?: string[]; automation_looks?: string[]; desk_asks?: number[] };
+  missions?: Mission[];
+  automations?: Automation[];
+  desk?: Partial<DeskThreadsSection>;
+  /** Hide Bot's group of thread tabs in the checkout, by thread. */
+  threadTabs?: number[];
+  peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[] };
+  phone?: { groups?: { group: string; count: number }[]; missions?: Mission[]; missionAsks?: string[]; automationAsks?: string[]; automationLooks?: string[]; asksOmitted?: number; deskAsks?: string[] };
+};
+
+/** What the screens of one kind's item are derived from: the item's family, which says the surfaces a screen derives for it. */
+type Fixture = { family: "agent" | "mission" | "automation" | "thread" | "peer"; world: World };
+
+function mission(id: string, status: Mission["status"], asks: Mission["asks"]): Mission {
+  return { id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: LOCAL, status, scope: "pr", cap: 4, exempt: false, strength: null, conductor: null, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: status === "running" ? null : 2, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, asks } as unknown as Mission;
+}
+
+const RAISE: Mission["asks"] = [{ kind: "attention", node: "fix", since_unix_ms: 1 }];
+
+function automation(extra: Partial<Automation> & { once?: boolean } = {}): Automation {
+  const { once = false, ...over } = extra;
+  const schedule = once ? { kind: "once" as const, date: "2026-01-01", time: "09:00" } : { kind: "daily" as const, time: "09:00" };
+  return { id: "item", name: "item", task: "Look", schedule, reads_as: schedule, next_run_at_unix_ms: null, agent: { kind: "claude" }, folder: { path: "/srv/notes", default: true, worktree: false }, running: false, done: once, unseen: 0, records: [], ...over } as Automation;
+}
+
+function run(seen: boolean, extra: Record<string, unknown> = {}): Automation["records"][number] {
+  return { kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 10, ended_at_unix_ms: 10, state: "succeeded", attempt: 1, opened: false, resumable: true, conversation_missing: false, seen, ...extra } as Automation["records"][number];
+}
+
+function threadRow(mark: string, extra: Record<string, unknown> = {}) {
+  return { number: 1, bot: "hide", title: "thread", state: "done", mark, mark_read: false, unread: false, ...extra };
+}
+
+const asking = { id: "ask-1", thread: 1, bot: "hide", title: "thread", since_unix_ms: 1, ask: { kind: "bot", line: "Merge?" } };
+
+/** A mission that asks, as the core sends it: in its scope's list (unless put away), its section and the phone's frames. */
+function missionWorld(status: Mission["status"], listed: boolean): Fixture {
+  const items = [mission("m1", status, RAISE)];
+  const ids = listed ? ["m1"] : [];
+  return { family: "mission", world: { scope: { groups: { needs_you: ids.length, done: 0 }, mission_asks: ids }, missions: items, phone: { missions: items, missionAsks: ids } } };
+}
+
+/** An automation that asks or reads as the core sends it: its scope's lists and the phone's frame naming the same ids. */
+function automationWorld(item: Automation, lists: { asks?: string[]; looks?: string[]; asksOmitted?: number } = {}): Fixture {
+  const asks = lists.asks ?? [];
+  const looks = lists.looks ?? [];
+  const omitted = lists.asksOmitted ?? 0;
+  return {
+    family: "automation",
+    world: { scope: { groups: { needs_you: asks.length + omitted, done: looks.length }, automation_asks: [...asks, ...(omitted ? ["item"] : [])], automation_looks: looks }, automations: [item], phone: { automationAsks: asks, automationLooks: looks, asksOmitted: omitted } },
+  };
+}
+
+function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean): Fixture {
+  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: 0 }, desk_asks: asks ? [1] : [] }, desk, threadTabs: [1], phone: { deskAsks: asks ? ["ask-1"] : [] } } };
+}
+
+function agentWorld(group: "needs_you" | "done" | "working" | "seen"): Fixture {
+  const counted = group === "needs_you" || group === "done";
+  return { family: "agent", world: { scope: { groups: { needs_you: group === "needs_you" ? 1 : 0, done: group === "done" ? 1 : 0 } }, phone: { groups: counted ? [{ group, count: 1 }] : [] } } };
+}
+
+/** One item of each kind as the core sends it today; a kind the table names and this does not fails below. */
+const FIXTURES: Record<string, () => Fixture> = {
+  agent_turn: () => agentWorld("needs_you"),
+  agent_done: () => agentWorld("done"),
+  agent_working: () => agentWorld("working"),
+  agent_resting: () => agentWorld("seen"),
+  mission_ask: () => missionWorld("running", true),
+  finished_mission_ask: () => missionWorld("done", true),
+  put_away_mission_ask: () => missionWorld("running", false),
+  automation_paused: () => automationWorld(automation({ paused: { reason: "login_expired", at_unix_ms: 1 } }), { asks: ["item"] }),
+  // The core never names it; a frame from before the pause still does, and each screen reads that frame by its own filter.
+  automation_paused_by_operator: () => automationWorld(automation({ paused: { reason: "operator", at_unix_ms: 1 } }), { asks: ["item"] }),
+  automation_look: () => automationWorld(automation({ once: true, look_run: 1, unseen: 1, records: [run(false)] }), { looks: ["item"] }),
+  automation_rest: () => automationWorld(automation({ once: true, records: [run(true)] })),
+  automation_unseen_run: () => automationWorld(automation({ unseen: 1, records: [run(false, { has_results: true })] })),
+  automation_past_phone_frame: () => automationWorld(automation({ paused: { reason: "login_expired", at_unix_ms: 1 } }), { asksOmitted: 1 }),
+  bot_automation_posted: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, records: [run(true, { thread: { number: 1, bot: "hide" } })] } as Partial<Automation>)),
+  bot_automation_no_post: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, look_run: 1, unseen: 1, records: [run(false, { state: "failed", reason: "desk_not_started" })] } as Partial<Automation>), { looks: ["item"] }),
+  bot_automation_paused: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, paused: { reason: "bot_deleted", at_unix_ms: 1 } } as Partial<Automation>), { asks: ["item"] }),
+  bot_thread_asks: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, true),
+  bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("quiet", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }] } as unknown as DeskThreadsSection, false),
+  bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
+  bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false),
+  // Off, the core names no ask and sends no bots frame; the section keeps the thread's row and its resting list.
+  bot_thread_asks_while_off: () => ({ ...threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: false }], asks: [asking] } as unknown as DeskThreadsSection, false) }),
+  bot_thread_read_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
+  peer_agent_turn: () => ({ family: "peer", world: { peer: { needs_you: 1, done: 0, rows: [{ id: "w1:p1", group: "needs_you", mark: "turn" }] } } }),
+  // The paired machine tells of its agent rows only (`peer_work::told`), so its mission's line reaches nothing here.
+  peer_own_line: () => ({ family: "peer", world: { peer: { needs_you: 0, done: 0, rows: [] } } }),
+};
+
+function restOf(world: World): SnapshotRest {
+  const scope = { groups: { needs_you: 0, done: 0, working: 0, seen: 0 }, own_groups: OWN, mission_asks: [], automation_asks: [], automation_looks: [], desk_asks: [], ...world.scope };
+  const devices: unknown[] = [{ id: LOCAL, label: "This Mac", kind: "local", state: "local", message: null, agent_scope: { ...scope, groups: { working: 0, seen: 0, ...scope.groups } } }];
+  if (world.peer) devices.push({ id: PEER, label: "Other", kind: "peer", state: "ready", message: null, peer_key: "k1" });
+  const peer_work = world.peer ? [{ key: "k1", device_id: PEER, ...world.peer, rows: world.peer.rows.map((row) => ({ title: row.id, agent_kind: "claude", status_code: "question", ...row })) }] : [];
+  return { navigator: { focused_device_id: LOCAL, devices, peer_work }, missions: { items: world.missions ?? [] } } as unknown as SnapshotRest;
+}
+
+function section(world: World) {
+  return world.automations ? ({ items: world.automations, unseen: 0 } as never) : null;
+}
+
+function desk(world: World): DeskThreadsSection | null {
+  return world.desk ? ({ rows: [], live_rows: [], bots: [], asks: [], resting: [], ...world.desk } as DeskThreadsSection) : null;
+}
+
+function groupOf(groups: readonly (string | null)[]): Cell {
+  for (const group of ["needs_you", "done", "working", "seen"] as const) if (groups.includes(group)) return group;
+  return null;
+}
+
+/** The phone's frames as the computer sends them, folded as the phone keeps what it knows of each own kind. */
+function phoneKnown(world: World): OwnKnown {
+  const phone = world.phone ?? {};
+  const frames = [
+    { type: "missions", asks: phone.missionAsks ?? [], asks_omitted: 0 },
+    { type: "automations", asks: phone.automationAsks ?? [], looks: phone.automationLooks ?? [], asks_omitted: phone.asksOmitted ?? 0, looks_omitted: 0 },
+    { type: "bots", asks: (phone.deskAsks ?? []).map((id) => ({ id })) },
+  ] as unknown as ServerFrame[];
+  return frames.reduce(withOwnFrame, {} as OwnKnown);
+}
+
+/** Where the screens' own functions put the item, on each surface they derive for its family. */
+function observe({ family, world }: Fixture): Record<string, Cell> {
+  const rest = restOf(world);
+  const automations = section(world);
+  const deskThreads = desk(world);
+  const phone = world.phone ?? {};
+  const cells: Record<string, Cell> = {};
+  const asks = frontOwnAsks({ rest, automations, deskThreads }, LOCAL);
+  const rests = [...automationRests(automations, LOCAL), ...deskRests(deskThreads, LOCAL)];
+  const peers = [...peerRows(rest, "needs_you"), ...peerRows(rest, "done")].map(({ row }) => row.group);
+  if (family !== "agent") {
+    const listed = taskList(null, LOCAL, new Map(), [], "status", [], asks, [], rests);
+    cells.sidebar = groupOf([...asks.map(ownAskGroup), ...peers]);
+    cells.tasks = groupOf([...asks.map(ownAskGroup), ...listed.rests.map(() => "seen"), ...peers]);
+  }
+  const missions = world.missions ?? [];
+  const phoneMissions = (phone.missions ?? []) as unknown as PhoneMission[];
+  const turn = missions.some((one) => missionEntry(one, () => null).group === "turn") || turnCount(missionEntries(phoneMissions)) > 0;
+  cells.missions = turn ? "needs_you" : null;
+  if (family === "mission") cells.row_mark = missions.some((one) => turnItems(one, () => null).length > 0) ? "needs_you" : null;
+  if (family === "thread") {
+    const head = botGroupTurn({ threads: (world.threadTabs ?? []).map((thread) => ({ thread, tab_id: `t${thread}` })) }, deskThreads);
+    if (head) cells.row_mark = "needs_you";
+  }
+  const dot = botTileDot(botTiles([{ id: "hide" }], deskThreads)[0]!);
+  cells.bot_tile = dot === "turn" ? "needs_you" : dot === "unread" ? "done" : dot;
+  const tiles = [tileCounts(rest, [], LOCAL), ...(world.peer ? [tileCounts(rest, [], PEER)] : [])];
+  cells.device_tile = tiles.some((tile) => tile.needs_you > 0) ? "needs_you" : tiles.some((tile) => tile.done > 0) ? "done" : null;
+  if (family !== "agent" && family !== "peer") {
+    const phoneAutomations = (world.automations ?? []) as unknown as PhoneAutomation[];
+    cells.phone = groupOf([
+      ...asksOf(phoneAutomations, phone.automationAsks ?? []).map(() => OWN.automation_asks),
+      ...looksOf(phoneAutomations, phone.automationLooks ?? []).map(() => OWN.automation_looks),
+      ...(phone.missionAsks ?? []).map(() => OWN.mission_asks),
+      ...(phone.deskAsks ?? []).map(() => OWN.desk_asks),
+    ]);
+  }
+  const groups = (phone.groups ?? []) as unknown as PhoneAgentGroup[];
+  const lines = ownLines(OWN as PhoneOwnGroups, { desk_asks: phone.deskAsks?.length ?? 0, automation_asks: phone.automationAsks?.length ?? 0, mission_asks: phone.missionAsks?.length ?? 0, automation_looks: phone.automationLooks?.length ?? 0 });
+  cells.phone_tab = agentsBadge(groups, lines) > 0 ? "counted" : null;
+  cells.app_badge = (needsYouTotal(groups, phoneKnown(world), OWN as PhoneOwnGroups) ?? 0) > 0 ? "counted" : null;
+  return cells;
+}
+
+const gapOf = (kind: string, surface: string) => contract.known_gaps.find((gap) => gap.kind === kind && gap.surface === surface);
+
+describe("the notice table on the screens (mission-132)", () => {
+  it("has one fixture for each kind the core's table names", () => {
+    expect(Object.keys(FIXTURES).sort()).toEqual(contract.kinds.map((row) => row.kind).sort());
+  });
+
+  it("puts each kind where the table says, or where its known gap says while that gap stands", () => {
+    const wrong: string[] = [];
+    const checked = new Set<string>();
+    for (const { kind, shows } of contract.kinds) {
+      const fixture = FIXTURES[kind];
+      if (!fixture) continue;
+      for (const [surface, cell] of Object.entries(observe(fixture()))) {
+        const gap = gapOf(kind, surface);
+        const expected = gap ? gap.today : shows[surface];
+        if (cell !== expected) wrong.push(`${kind} on ${surface}: the screen shows ${cell ?? "-"}, ${gap ? "its known gap" : "the table"} says ${expected ?? "-"}`);
+        checked.add(`${kind}/${surface}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    // Every gap a screen decides is one this test still sees.
+    const screenGaps = contract.known_gaps.filter((gap) => gap.decider === "screen").map((gap) => `${gap.kind}/${gap.surface}`);
+    expect(screenGaps.filter((gap) => !checked.has(gap))).toEqual([]);
+  });
+
+  it("knows every surface the table names", () => {
+    expect(contract.surfaces.map((row) => row.surface)).toEqual(["sidebar", "tasks", "row_mark", "bot_tile", "automation_count", "missions", "phone", "phone_tab", "push", "app_badge", "device_tile"]);
+  });
+});

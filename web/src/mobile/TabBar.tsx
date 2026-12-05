@@ -12,8 +12,7 @@ import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { currentHost } from "./connection";
 import { useMissionBadge } from "./missionModel";
-import { ownCount } from "./protocol";
-import { openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
+import { agentsBadge, openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
 
 export const PHONE_TABS: readonly { id: PhoneTab; icon: LucideIcon; label: MessageKey }[] = [
   { id: "agents", icon: ListIcon, label: "mobile.tab.agents" },
@@ -30,8 +29,7 @@ export const PHONE_TABS: readonly { id: PhoneTab; icon: LucideIcon; label: Messa
  * theirs; the bot, automations and PR tabs have no count (B28; Hide Bot 2 D-38: a bot tile's dot says it).
  */
 function useBadges(): Record<PhoneTab, number> {
-  const own = ownCount(useOwnLines(), "needs_you");
-  const agents = usePhone((s) => s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + own;
+  const agents = agentsBadge(usePhone((s) => s.groups), useOwnLines());
   const missions = useMissionBadge();
   return { agents, missions, bots: 0, automations: 0, prs: 0 };
 }

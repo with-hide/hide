@@ -93,6 +93,18 @@ bash scripts/verify-cargo.sh build -p hide-peer-protocol --example export_contra
 target/debug/examples/export_contract > contracts/peer-link.json
 ```
 
+# Notice surfaces
+
+`notice-surfaces.json` is the notice table: every kind of item the operator can be shown (an agent's turn, a mission's ask, an automation stopped for a person, a Hide Bot thread's question, a paired machine's line, and the rest) against every surface that shows one (the sidebar's 내 차례 and 읽을 것, the task list, a row's mark, a bot's tile, the automation line's number, the Missions screen, the phone's lists and agents tab, a notice, the app's number and the device tile), and the cells where a surface does not show an item as its row says yet (`known_gaps`), each with its number on the notice map of 2026-12-05 and whether a list of the core's or a screen's own derivation decides it.
+`hide-core/src/agent_state/notice_table.rs` is the writer: `row` is a `match` over the kinds, so a new kind does not compile until its row says where it shows, and `contract` builds this file, which its test `the_committed_contract_is_what_the_table_says` holds equal.
+`hide-core/src/runtime/tests/notice_table.rs` checks the core's own lists against it, one fixture per kind, and `web/src/noticeSurfaces.test.ts` reads this file to check the screens' own derivations; a known gap is held to what it shows today until it closes and is struck, and a gap not pinned in `notice_table.rs` fails, so the list only shrinks.
+Regenerate it from that crate alone and never edit it by hand:
+
+```sh
+bash scripts/verify-cargo.sh build -p hide-core --example export_notice_surfaces
+target/debug/examples/export_notice_surfaces > contracts/notice-surfaces.json
+```
+
 # App identity
 
 `app-identity.json` states the Mac app's identity as macOS's consent knows it: its bundle identifier, the name a consent window shows, every `NS…UsageDescription` sentence of its `Info.plist`, and the code requirement its consent is kept under (the designated requirement of a program signed with the Developer ID certificate under that identifier).
