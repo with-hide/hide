@@ -302,10 +302,20 @@ describe("agentSince", () => {
   // the agent; never from the last state change, which reads `쉬는 중 0초` right after the turn rests.
   it("counts a resting row from its last turn's start, for every agent alike", () => {
     for (const agent_kind of ["claude", "codex"]) {
-      const resting = { agent_kind, changed_at_unix_ms: 9_000, turn: { phase: "resting" as const, rested_start_unix_ms: 2_000, left } };
+      const resting = { agent_kind, group: "seen" as const, changed_at_unix_ms: 9_000, turn: { phase: "resting" as const, rested_start_unix_ms: 2_000, left } };
       expect(agentSince(resting)).toBe(2_000);
     }
-    expect(agentSince({ changed_at_unix_ms: 9_000, turn: { phase: "working", started_at_unix_ms: 5_000, left } })).toBe(5_000);
-    expect(agentSince({ changed_at_unix_ms: 9_000, turn: { phase: "resting", left } })).toBe(9_000);
+    expect(agentSince({ group: "working", changed_at_unix_ms: 9_000, turn: { phase: "working", started_at_unix_ms: 5_000, left } })).toBe(5_000);
+    expect(agentSince({ group: "seen", changed_at_unix_ms: 9_000, turn: { phase: "resting", left } })).toBe(9_000);
+  });
+
+  // mission-131 (operator 2026-12-05 "맞춰줘"): a row's time is the desktop 태스크 row's. An approval waiting since 100 reads from
+  // then, not from its old turn's start; a read ask from when it was asked; a Mac that sends neither time counts from the turn.
+  it("counts a row from the moment the desktop's task row counts it from", () => {
+    const turn = { phase: "asking" as const, started_at_unix_ms: 5_000, left };
+    expect(agentSince({ group: "needs_you", changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000 })).toBe(8_000);
+    expect(agentSince({ group: "seen", read: true, changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000, revisit_since_unix_ms: 7_000 })).toBe(7_000);
+    expect(agentSince({ group: "working", changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000 })).toBe(5_000);
+    expect(agentSince({ group: "needs_you", changed_at_unix_ms: 9_000, turn })).toBe(5_000);
   });
 });

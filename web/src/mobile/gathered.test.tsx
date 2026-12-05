@@ -47,7 +47,7 @@ function watcher() {
 }
 
 async function render(watch: Watch): Promise<void> {
-  await act(async () => root.render(<ListScreen hosted gathered={{ room: MAC.room, watch }} />));
+  await act(async () => root.render(<ListScreen tab="attention" hosted gathered={{ room: MAC.room, watch }} />));
   // The saved computers are read from storage after the first paint.
   await act(async () => { await Promise.resolve(); });
 }
@@ -176,7 +176,7 @@ it("starts the other computers over when another one is opened, and watches each
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
   expect(rows().map(chip)).toContain("맥미니");
   opened.length = 0;
-  await act(async () => { patch({ room: PC.room }); root.render(<ListScreen hosted gathered={{ room: PC.room, watch }} />); });
+  await act(async () => { patch({ room: PC.room }); root.render(<ListScreen tab="attention" hosted gathered={{ room: PC.room, watch }} />); });
   await act(async () => { await Promise.resolve(); });
   expect(rows().map(chip)).not.toContain("맥미니");
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");

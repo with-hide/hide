@@ -2,10 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { GatheredList } from "./Gathered";
+import { GatheredList, usePresences, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
-import type { PhoneBot, PhoneBotAsk, PhoneMission } from "./protocol";
+import { LIST_TAB_GROUPS, type PhoneBot, type PhoneBotAsk, type PhoneMission } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The sockets the watcher opened, in order; each is a stand-in the test speaks for. */
@@ -37,6 +37,12 @@ function mission(id: string, over: Partial<PhoneMission> = {}): PhoneMission {
 const initial = usePhone.getState();
 const assign = vi.fn();
 let container: HTMLDivElement;
+/** The list as the list screen gives it: the other computers watched while it is on screen, every group of both list tabs. */
+function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; activeRoom: string; watch: Watch }) {
+  const presence = usePresences(hosts, activeRoom, watch);
+  return <GatheredList hosts={hosts} activeRoom={activeRoom} dim={false} presence={presence} shown={[...LIST_TAB_GROUPS.attention, ...LIST_TAB_GROUPS.agents]} empty="mobile.gather.empty" />;
+}
+
 let root: Root;
 
 beforeEach(() => {
@@ -59,7 +65,7 @@ afterEach(async () => {
 // One number (docs/UI_BEHAVIOR.md, the phone's 모두): a mission that is its own 내 차례 item on another computer counts and stands in
 // 모두's 내 차례 as that computer counts it, with its mark, and opens on that computer.
 it("gathers another computer's missions that are their own 내 차례 item from its missions frame", async () => {
-  await act(async () => root.render(<GatheredList hosts={[MAC, MINI]} activeRoom={MAC.room} dim={false} watch={watchHost} />));
+  await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
   expect(sockets).toHaveLength(1);
   const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
   const merge = mission("m-merge", { title: "Merge permission", decision: "Merge?" });
@@ -89,7 +95,7 @@ it("gathers another computer's missions that are their own 내 차례 item from 
 it("gathers this computer's and another computer's Hide Bot questions, and opens another computer's at its card there", async () => {
   const deploy: PhoneBot = { id: "deploy", name: "배포 점검", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: true, counts: { asking: 1, active: 0 }, more: false };
   const ask = (id: string, thread: number): PhoneBotAsk => ({ id, thread, bot: "deploy", title: "1.3.1 서명 확인해 줘", since_unix_ms: 1_000, ask: { kind: "bot", line: "서명 키를 새로 만들까요?" } });
-  await act(async () => root.render(<GatheredList hosts={[MAC, MINI]} activeRoom={MAC.room} dim={false} watch={watchHost} />));
+  await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
   const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
   await send({ type: "hello" });
   await send({ type: "bots", bots: [deploy], rows: [], asks: [ask("desk:12:40", 12)] });
@@ -118,7 +124,7 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
 // the saved name (gathered.test.tsx).
 it("keeps the name another computer's hello gives, an older Mac's host name as it is", async () => {
   patch({ groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", device_id: "mac", pane_id: "p1", root_pane_id: "p1", group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: "p1", place: null, device_label: null, changed_at_unix_ms: 1, line: null, status_code: "waiting", demand: "none", emphasized: true, holds_notification: true }] }] });
-  await act(async () => root.render(<GatheredList hosts={[MAC, MINI]} activeRoom={MAC.room} dim={false} watch={watchHost} />));
+  await act(async () => root.render(<Gathered hosts={[MAC, MINI]} activeRoom={MAC.room} watch={watchHost} />));
   const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
   await send({ type: "hello", mac_name: "old-mini.local" });
   await send({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", device_id: "mini", pane_id: "p2", root_pane_id: "p2", group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: "p2", place: null, device_label: null, changed_at_unix_ms: 2, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false }] }], devices: [] });

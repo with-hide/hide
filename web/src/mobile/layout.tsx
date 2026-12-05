@@ -32,36 +32,34 @@ export function ScreenHead({ title, line, action, ...data }: { title: ReactNode;
   );
 }
 
+/** Where a page head's second line starts: under the marks, past the back button that leads the first. */
+const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)+var(--spacing-xs))]";
+
 /**
- * A page's head (Doop 02, 11, 14, 16): back, the marks that lead the title (`lead`), the title and one line under it, and an
- * action at the right; what the page keeps under its head (tabs, cells, buttons) comes as `children`. `back.tag` marks the back
- * press for tests and names the list it returns to.
+ * A page's head, in the desktop pane head's order (mission-131, docs/ui-behavior/agent-panes.md): on the first line back, the marks
+ * that lead the title (`lead`, an agent's status mark and logo), the title on one line cut with `…`, and an action at the right;
+ * on the second, from under the marks, one line (`line`, an agent's project · branch) and then what never shrinks after it
+ * (`titleEnd`, an agent's chips); what the page keeps under its head (tabs, cells, buttons) comes as `children`, a third line only
+ * where a page has one. `back.tag` marks the back press for tests and names the list it returns to.
  */
-export function PageHead({ back, lead, title, titleEnd, line, lineEnd, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; lineEnd?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
+export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
-      <div className="flex min-w-0 items-center gap-sm pt-sm">
+      <div className="flex min-w-0 items-center gap-xs pt-sm">
         <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-        {/* One title line tall, so the marks sit on the title's first line however the title wraps. */}
-        {lead ? <span className="flex h-lh shrink-0 items-center gap-xs self-start text-title">{lead}</span> : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* What never shrinks after the title (an agent's chips) shares its line only, so the line under it keeps the full width. */}
-          <div className="flex min-w-0 items-start gap-sm">
-            <h1 className="min-w-0 flex-1 break-keep text-title font-semibold text-foreground wrap-anywhere">{title}</h1>
-            {titleEnd ? <div className="flex min-h-lh shrink-0 items-center text-title">{titleEnd}</div> : null}
-          </div>
-          {line || lineEnd ? (
-            // What sits at the right of the line under the title (an agent's tabs) never shrinks; the line gives up its width first.
-            <div className={cn("flex min-w-0 items-center gap-sm", lineEnd && "mt-xs")}>
-              <div className={cn("flex min-w-0 flex-1 items-center gap-x-xs text-body text-muted-foreground", !lineEnd && "flex-wrap")}>{line}</div>
-              {lineEnd ? <div className="shrink-0">{lineEnd}</div> : null}
-            </div>
-          ) : null}
-        </div>
+        {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
+        <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
         {action ? <div className="shrink-0">{action}</div> : null}
       </div>
+      {line || titleEnd ? (
+        // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
+        <div className={cn("flex min-w-0 items-center gap-sm", HEAD_INSET)} data-phone-head-line="">
+          {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
+          {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
+        </div>
+      ) : null}
       {children}
     </header>
   );

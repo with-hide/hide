@@ -33,6 +33,7 @@ import { RowButton } from "./components/ui/row-button";
 import { Keycap } from "./components/ui/keycap";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { RowTimeSlot } from "./components/row-time-slot";
+import { taskRowSince } from "./rowSince";
 import { EntryContextMenu, type MenuEntry } from "./components/entry-menu";
 import { PartsMark } from "./components/pr-mark";
 import { archivedProject, archivedRows } from "./archive";
@@ -55,7 +56,7 @@ import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
 import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
-import { drawnTasks, elsewhereTasks, restingRows, restingSince, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
+import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { InToolCell, ToolLabel } from "./components/tool-mark";
 import type { TaskState, ToolCell } from "./agentScope";
@@ -720,9 +721,8 @@ function RevisitButton({ agent, on, disabled, actions }: { agent: AgentRow; on: 
  * times read in order down the list (operator decisions 2026-11-14,
  * 2026-11-23); elsewhere its latest actual prompt.
  */
-function waitedSince(entry: TaskEntry): number | null | undefined {
-  if (entry.card.read || entry.card.state !== "needs_you") return restingSince(entry);
-  return entry.agent.state.request_since ?? entry.agent.last_prompt_at_unix_ms;
+function waitedSince({ agent, card }: TaskEntry): number | null | undefined {
+  return taskRowSince({ needsYou: card.state === "needs_you", read: card.read === true, request: agent.state.request_since, revisit: agent.revisit?.since_unix_ms, prompt: agent.last_prompt_at_unix_ms });
 }
 
 /**

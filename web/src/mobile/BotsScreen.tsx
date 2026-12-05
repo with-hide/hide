@@ -5,6 +5,7 @@
 // desktop, and a question is counted in 내 차례 only. Everything drawn is the
 // core's (`bots` frame); the words are the desktop's.
 
+import { goBack } from "./connection";
 import { mentionWords } from "../desk";
 import { Fragment, useEffect, useRef } from "react";
 import { AgentMark } from "../AgentMark";
@@ -134,7 +135,7 @@ function BotRoom({ bot }: { bot: PhoneBot }) {
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
-      <PageHead back={{ label: t("common.back"), onClick: closeBot, tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
+      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
       <ConnectionLine dim={dim} waiting={false} />
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain pb-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {refreshFailed && rev !== undefined ? (

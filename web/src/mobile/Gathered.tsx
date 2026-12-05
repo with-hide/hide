@@ -1,15 +1,19 @@
-// The agents tab of a phone paired with two computers or more (PRD
-// device-connect-iroh D-56, D-69, B55, B62): the row of computers, 모두 and
-// each one by name, and under 모두 every computer's groups in one list.
-// Another computer is watched only while 모두 is on screen, each on its own
-// connection, so one that is slow or out of reach shows its own line and never
-// holds the others back. `gather.ts` holds the rules.
+// The list tabs of a phone paired with two computers or more (PRD
+// device-connect-iroh D-56, D-69, B55, B62; mission-131): the device line,
+// `모든 기기 · N ▾`, that folds open in place into 모든 기기, each computer and
+// 기기 추가, and under 모든 기기 every computer's groups of that tab in one list.
+// Another computer is watched only while 모든 기기 is on screen, each on its
+// own connection, so one that is slow or out of reach shows its own line and
+// never holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronRightIcon, Loader2Icon } from "lucide-react";
-import { RowOverlayButton } from "../components/ui/row-button";
-import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, LaptopIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { DeviceTile } from "../components/device-tile";
+import { Button } from "../components/ui/button";
+import { RowButton, RowOverlayButton } from "../components/ui/row-button";
+import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { cn } from "../lib/utils";
 import { AutomationMark } from "../components/automation-mark";
 import { StatusMark } from "../components/status-mark";
 import { AskLine, PhoneLookLine } from "./AutomationsScreen";
@@ -18,7 +22,7 @@ import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
 import { computerChip, gatherGroups, hereLine, hostLine, type GatheredAsk, type GatheredBotAsk, type GatheredGroup, type GatheredHost, type GatheredLook, type HostLine } from "./gather";
 import { openAddress } from "./connection";
-import { automationLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
+import { ADD_DEVICE_LINK, automationLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
@@ -55,37 +59,53 @@ export function useConnectableHosts(): ConnectableHost[] | null {
 }
 
 /**
- * 모두 and each computer by name. 모두 and this computer stay on this page; another computer opens its own list in its place
- * (`openAddress`), or through the start page when it needs another phone protocol's bundle (B55).
+ * The device line of a list tab (mission-131, in place of the sideways chips): `모든 기기 · N ▾`, or the chosen computer's name,
+ * which folds open in place into 모든 기기, each computer with its tile, name and 내 차례 count while it is known, and 기기 추가.
+ * 모든 기기 and this computer stay on this page; another computer opens its own list in its place (`openAddress`), or through the
+ * start page when it needs another phone protocol's bundle (B55).
  */
-export function ComputerChoice({ hosts, activeRoom }: { hosts: readonly GatheredHost[]; activeRoom: string }) {
+export function DeviceFold({ hosts, activeRoom, needs }: { hosts: readonly GatheredHost[]; activeRoom: string; /** Each computer's 내 차례 count, by room, while it is known. */ needs: Readonly<Record<string, number>> }) {
   const { t } = useInterfaceTranslation();
   const scope = usePhone((s) => s.listScope);
+  const [open, setOpen] = useState(false);
+  const chosen = scope === "all" ? "all" : activeRoom;
+  const choose = (value: string) => {
+    setOpen(false);
+    if (value === "all") setListScope("all");
+    else if (value === activeRoom) setListScope("one");
+    else openAddress(hostLink({ room: value }, undefined, true));
+  };
+  const row = "min-h-(--size-touch-target) gap-sm px-sm text-body text-foreground";
   return (
-    // One line that scrolls sideways: a phone paired with many computers keeps its list where it was.
-    <div className="-mx-xl mt-sm overflow-x-auto px-xl pb-xs [scrollbar-width:none]">
-    <ToggleGroup
-      type="single"
-      variant="pill"
-      aria-label={t("mobile.gather.computers")}
-      className="flex-nowrap"
-      value={scope === "all" ? "all" : activeRoom}
-      data-phone-computers={scope}
-      onValueChange={(value) => {
-        // Pressing the chosen chip again unselects it in a toggle group; the list stays where it is.
-        if (!value) return;
-        if (value === "all") setListScope("all");
-        else if (value === activeRoom) setListScope("one");
-        else openAddress(hostLink({ room: value }, undefined, true));
-      }}
-    >
-      <ToggleGroupItem value="all" variant="pill" className="min-h-(--size-touch-target) shrink-0 px-md" data-phone-computer-choice="all">{t("mobile.gather.all")}</ToggleGroupItem>
-      {hosts.map((host) => (
-        <ToggleGroupItem key={host.room} value={host.room} variant="pill" className="min-h-(--size-touch-target) max-w-(--size-mobile-copy) shrink-0 px-md" data-phone-computer-choice={host.room}>
-          <span className="truncate">{host.name}</span>
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <div className="mt-xs" data-phone-device-fold={open ? "open" : "closed"}>
+      <Button variant="secondary" size="sm" aria-expanded={open} aria-label={t("mobile.gather.computers")} className="max-w-full gap-xs font-normal text-subtle-foreground" data-phone-device-fold-toggle={chosen} onClick={() => setOpen(!open)}>
+        <span className="min-w-0 truncate text-foreground">{chosen === "all" ? t("mobile.gather.all") : hosts.find((host) => host.room === activeRoom)?.name}</span>
+        {chosen === "all" ? <span className="shrink-0 font-mono">· {hosts.length}</span> : null}
+        <ChevronDownIcon aria-hidden="true" className={cn("size-(--size-icon) shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
+      </Button>
+      {open ? (
+        <div role="group" aria-label={t("mobile.gather.computers")} className="mt-xs flex flex-col rounded-md bg-secondary px-xs py-xxs" data-phone-computers={scope}>
+          <RowButton className={row} aria-pressed={chosen === "all"} data-phone-computer-choice="all" onClick={() => choose("all")}>
+            <span className="flex size-(--size-control) shrink-0 items-center justify-center">{chosen === "all" ? <CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" /> : null}</span>
+            <span className={cn("min-w-0 flex-1 truncate", chosen === "all" && "font-semibold")}>{t("mobile.gather.all")}</span>
+          </RowButton>
+          {hosts.map((host) => {
+            const here = chosen === host.room;
+            const count = needs[host.room];
+            return (
+              <RowButton key={host.room} className={row} aria-pressed={here} data-phone-computer-choice={host.room} onClick={() => choose(host.room)}>
+                {here ? <span className="flex size-(--size-control) shrink-0 items-center justify-center"><CheckIcon aria-hidden="true" className="size-(--size-icon) text-primary" /></span> : <DeviceTile icon={LaptopIcon} compact />}
+                <span className={cn("min-w-0 flex-1 truncate", here && "font-semibold")}>{host.name}</span>
+                {count ? <span className="shrink-0 font-mono text-caption text-warning" data-phone-computer-needs={count}>{count}</span> : null}
+              </RowButton>
+            );
+          })}
+          <RowButton className={row} data-phone-add="true" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>
+            <span className="flex size-(--size-control) shrink-0 items-center justify-center"><PlusIcon aria-hidden="true" className="size-(--size-icon)" /></span>
+            <span className="min-w-0 flex-1 truncate">{t("mobile.relay.add")}</span>
+          </RowButton>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -104,7 +124,7 @@ const linkOf = (host: ConnectableHost) => JSON.stringify([host.room, host.noiseK
  * refused this phone is dropped from the phone as the device list does, and is not watched again. A computer whose hello gives
  * it another name is saved by that name, which every list on screen then reads (`onHostsChanged`).
  */
-function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, watch: Watch): Record<string, Presence> {
+export function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, watch: Watch = watchHost, enabled = true): Record<string, Presence> {
   const [presence, setPresence] = useState<Record<string, Presence>>({});
   const latest = useRef(hosts);
   useEffect(() => { latest.current = hosts; });
@@ -118,7 +138,7 @@ function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, wat
     const stop = () => { for (const close of stops) close(); stops = []; };
     const follow = () => {
       stop();
-      if (document.hidden) return;
+      if (document.hidden || !enabled) return;
       stops = hosts.filter((host) => host.room !== activeRoom).map((host) => watch(host, (next) => {
         if (next.revoked) {
           void hostStore().revoke(host.room).catch((error: unknown) => console.warn("phone.revoke_failed", { room: host.room, error: String(error) }));
@@ -134,7 +154,7 @@ function usePresences(hosts: readonly ConnectableHost[], activeRoom: string, wat
     follow();
     document.addEventListener("visibilitychange", follow);
     return () => { stop(); document.removeEventListener("visibilitychange", follow); };
-  }, [links, activeRoom, watch]);
+  }, [links, activeRoom, watch, enabled]);
   return presence;
 }
 
@@ -151,41 +171,45 @@ type OtherMission = { host: GatheredHost; mission: PhoneMission };
 type OtherBotAsk = { host: GatheredHost } & GatheredBotAsk;
 
 /**
- * 모두: every group of this computer and of every other one whose list arrived, each row with its computer's mark, then one
- * line for each computer still connecting, out of reach or speaking another phone protocol (B62), this one included, so a page
- * opened on a computer that is off still gathers the others; and one line for each computer whose list left agents out.
+ * 모든 기기: the tab's groups (`shown`) of this computer and of every other one whose list arrived, each row with its computer's
+ * mark, then one line for each computer still connecting, out of reach or speaking another phone protocol (B62), this one included,
+ * so a page opened on a computer that is off still gathers the others; and one line for each computer whose list left agents out.
+ * `presence` is what the other computers last said (`usePresences`), watched by the list screen while this is on screen.
  */
-export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; watch?: Watch }) {
+export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; presence: Readonly<Record<string, Presence>>; shown: readonly GroupId[]; empty: MessageKey }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
   const ownHere = useOwnLines();
   const hereGroups = usePhone((s) => s.ownLineGroups);
   const omittedHere = usePhone((s) => s.agentsOmitted);
   const unreachable = usePhone((s) => s.unreachable);
-  const presence = usePresences(hosts, activeRoom, watch);
   const here = hosts.find((host) => host.room === activeRoom);
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
   const listed = others.filter((host) => presence[host.room]?.gathered);
-  const gathered = gatherGroups([
+  const allGathered = gatherGroups([
     ...(here && groups ? [{ host: here, here: true, groups }] : []),
     ...listed.map((host) => ({ host, here: false, groups: presence[host.room]!.gathered! })),
   ]);
+  const gathered = allGathered.filter((group) => shown.includes(group.group));
   const otherAsks: OtherAsk[] = listed.flatMap((host) => (presence[host.room]?.asks ?? []).map((ask) => ({ host, ask })));
   const otherLooks: OtherLook[] = listed.flatMap((host) => (presence[host.room]?.looks ?? []).map((look) => ({ host, look })));
   const otherMissions: OtherMission[] = listed.flatMap((host) => (presence[host.room]?.missions ?? []).map((mission) => ({ host, mission })));
   const otherBots: OtherBotAsk[] = listed.flatMap((host) => (presence[host.room]?.botAsks ?? []).map((ask) => ({ host, ...ask })));
   // Each computer's own lines stand in the group its own core puts them in (operator decision 2026-12-03).
   const groupsOf = (host: GatheredHost) => presence[host.room]?.ownGroups ?? LEGACY_OWN_GROUPS;
-  const ownLines: OwnLines[] = [
+  const allOwnLines: OwnLines[] = [
     ...ownHere,
     ...otherBots.map(({ host }) => ({ kind: "desk_asks" as const, group: groupsOf(host).desk_asks, count: 1 })),
     ...otherAsks.map(({ host }) => ({ kind: "automation_asks" as const, group: groupsOf(host).automation_asks, count: 1 })),
     ...otherMissions.map(({ host }) => ({ kind: "mission_asks" as const, group: groupsOf(host).mission_asks, count: 1 })),
     ...otherLooks.map(({ host }) => ({ kind: "automation_looks" as const, group: groupsOf(host).automation_looks, count: 1 })),
   ];
+  // Only the lines of the tab's groups: each stands in the tab its group is in.
+  const ownLines = allOwnLines.filter((line) => shown.includes(line.group));
   const inGroup = <T extends { host: GatheredHost }>(items: readonly T[], kind: OwnLineKind, id: GroupId) => items.filter(({ host }) => groupsOf(host)[kind] === id);
+  // Whether rows carry their computer's chip is the whole list's (`computerChip`), whichever tab is on screen.
   const chip = computerChip([
-    ...gathered.flatMap((group) => [...group.rows, ...group.more]),
+    ...allGathered.flatMap((group) => [...group.rows, ...group.more]),
     ...(here && ownHere.some((line) => line.count > 0) ? [{ host: here }] : []),
     ...otherBots, ...otherAsks, ...otherMissions, ...otherLooks,
   ]);
@@ -229,7 +253,7 @@ export function GatheredList({ hosts, activeRoom, dim, watch = watchHost }: { ho
         );
       })}
       {gathered.length === 0 && ownLines.every((line) => line.count === 0) && (groups || listed.length > 0) ? (
-        <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t("mobile.gather.empty")}</p>
+        <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t(empty)}</p>
       ) : null}
       {omitted.map(({ host, count }) => (
         <p key={host.room} className="px-xl pt-md text-body text-muted-foreground" data-phone-gathered-omitted={host.room}>{t("mobile.gather.omitted", { name: host.name, count })}</p>
