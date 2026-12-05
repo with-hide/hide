@@ -263,8 +263,8 @@ describe("Hide Bot's room", () => {
   });
 
   // PRD D-30, B7, B8 (Doop ReplyBar): the bar's line is Hide AI's summary, else the reply's first line without Markdown
-  // marks; at rest it shows no dot, `답글 n` alone counts, and the last reply's time stands before the line.
-  it("draws a bar's summary, else the first line without Markdown marks, with the reply count and no dot at rest", async () => {
+  // marks; at rest it shows the faint ring (final.html 3), `답글 n` alone counts, and the last reply's time stands before the line.
+  it("draws a bar's summary, else the first line without Markdown marks, with the reply count and the faint ring at rest", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const line = () => row().querySelector("[data-desk-thread-preview]")!;
@@ -274,8 +274,8 @@ describe("Hide Bot's room", () => {
     // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
     await show(desk(), thread([answered], { row: { last_reply_at_unix_ms: answered.at_ms, preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
     expect(line().textContent).toBe("let x = 1;");
-    // A thread at rest draws no dot; the sessions it started are not counted on the row.
-    expect(row().querySelector("[data-desk-thread-state]")).toBeNull();
+    // A thread at rest draws the faint ring; the sessions it started are not counted on the row.
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("quiet");
     expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
     expect(row().querySelector("[data-desk-thread-bar] time")).not.toBeNull();
     expect(row().textContent).not.toMatch(/new repl|session/i);
@@ -316,7 +316,7 @@ describe("Hide Bot's room", () => {
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
     expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
-    expect(drawn(), "unread is never in the mark, and rest draws none").toEqual([null, null]);
+    expect(drawn(), "unread is never in the mark, and rest draws the faint ring").toEqual(["quiet", null]);
     plain();
 
     // Read: the dot and bold go; a question Hide AI read that left Needs You is a dimmed turn mark.

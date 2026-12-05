@@ -133,8 +133,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 
 /**
  * A post's reply bar (Doop ReplyBar): the bot's face with the core's status
- * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; working grey and breathing, the
- * operator's turn orange, a seat's wait still and faint, none at rest; operator 2026-12-04), `답글 n` in bold, a seat's
+ * mark as a dot on its upper-right corner, as a sidebar tile wears its dot (`BotDot`; its bot at work grey and
+ * breathing, the operator's turn orange, a wait or a session at work still and faint, the faint ring at rest;
+ * operator 2026-12-04, final.html 3), `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
  * at the face's lower-right corner, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or

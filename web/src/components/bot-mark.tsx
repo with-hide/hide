@@ -152,13 +152,14 @@ export function AutomationFace({ className }: { className?: string }) {
  * 2026-12-04); in a ring of the ground under it so it reads on any face.
  * The sidebar's tile, a room's unread post and the phone's both wear the same one. Given a `mark` instead, the core's status mark of a
  * thread the face stands for (a reply bar's, operator 2026-12-04) in the same place and size, in that mark's own
- * colour and breath (`markLook`), dimmed when `read`; none for a thread at rest, whose mark is no dot.
+ * colour and breath (`markLook`), dimmed when `read`; a thread at rest wears the faint ring a resting row does
+ * (final.html 3).
  */
 type BotDotProps = ({ dot: "turn" | "unread"; mark?: undefined } | { mark: RowMark; dot?: undefined }) & { read?: boolean; className?: string } & Record<`data-${string}`, string | undefined>;
 
 export function BotDot({ dot, mark, read = false, className, ...data }: BotDotProps) {
   const look = mark === undefined ? null : markLook(mark);
-  if (mark !== undefined && (look === null || !look.filled)) return null;
+  if (mark !== undefined && look === null) return null;
   return (
     <span aria-hidden="true" data-bot-dot={dot ?? "mark"} data-mark={mark} data-mark-read={read ? "true" : undefined} {...data}
       className={cn("size-(--size-hide-badge) shrink-0 rounded-full ring-2 ring-background", dot === "turn" ? "bg-warning" : dot === "unread" ? "bg-success" : "bg-background", read && "opacity-(--opacity-read-turn)", className)}>
