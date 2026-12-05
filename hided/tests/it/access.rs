@@ -563,7 +563,9 @@ async fn a_bot_asks_is_approved_for_the_whole_hide_and_runs_what_the_operator_do
             ran.out
         );
     }
-    let list = tool.run(&["access", "list", "--json"]).json();
+    // The connections, which `bot list` listed before it listed bots
+    // (PRD external-connections B33).
+    let list = tool.run(&["bot", "status", "--all", "--json"]).json();
     assert_eq!(list["value"]["connections"][0]["name"], "nightly");
     assert_eq!(
         list["value"]["connections"][0]["mode"],
