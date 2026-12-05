@@ -14,7 +14,10 @@ import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import { PR_LOOK } from "./prMark";
 import { machineName, ownMachineName, windowDeviceId, windowFirst, wslPlace } from "./screenMachine";
-import { listedWorkspaces, type AgentRow, type Checkout, type DeskBot, type DeskThreadAsk, type DeskThreadRow, type DeskThreadsSection, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
+import { isOnce, pauseReasonText, scheduleText } from "./automationWords";
+import type { AutomationBadge } from "./components/automation-mark";
+import type { InterfaceLanguage } from "./i18n/locale";
+import { listedWorkspaces, type AgentRow, type AutomationsSection, type Checkout, type DeskBot, type DeskThreadAsk, type DeskThreadRow, type DeskThreadsSection, type Device, type GithubSearchResult, type PrState, type PullRequest, type SessionWorkSearch, type SnapshotRest, type Task, type WorkSession, type Workspace } from "./snapshot";
 import { deskAskLine } from "./ownAsks";
 import { workKey } from "./sessionWork";
 import { missionCounts } from "./missions";
@@ -37,8 +40,8 @@ const DEVICES_GROUP: SearchGroup = { id: "devices", label: "search.group.devices
 export const COMMANDS_GROUP: SearchGroup = { id: "commands", label: "search.group.commands" };
 export const GITHUB_GROUP: SearchGroup = { id: "github", label: "search.group.github" };
 export const SESSIONS_GROUP: SearchGroup = { id: "sessions", label: "sessionWork.sessions" };
-/** Desk's ⌘K lists the missions beside sessions and pull requests (PRD desk-2-ui B39); no other screen's does. */
 const MISSIONS_GROUP: SearchGroup = { id: "missions", label: "kind.mission" };
+const AUTOMATIONS_GROUP: SearchGroup = { id: "automations", label: "search.group.automations" };
 export const NEEDS_YOU_GROUP: SearchGroup = { id: "needs-you", label: "work.group.needs_you" };
 export const RECENT_GROUP: SearchGroup = { id: "recent", label: "search.group.recent" };
 export const BOTS_GROUP: SearchGroup = { id: "bots", label: "search.group.bots" };
@@ -79,6 +82,8 @@ export type SearchEntry = {
   /** A mission row's mission. */
   missionId?: string;
   automationId?: string;
+  /** A found automation's own mark, repeating or once. */
+  automationMark?: AutomationBadge;
   bot?: Pick<DeskBot, "id" | "default" | "name" | "look" | "photo">;
   botDot?: ReturnType<typeof botTileDot>;
   thread?: { number: number; bot: string; reply?: boolean; row?: DeskThreadRow };
@@ -105,8 +110,8 @@ export type SearchEntry = {
   /** The row of a relation list: how deep it nests and what it is to the thing in front. */
   depth?: number;
   tag?: "parent";
-  /** The commands ⌘K keeps. */
-  command?: "start_agent" | "open_url" | "more_project";
+  /** The commands ⌘K keeps; `more` folds and unfolds the rest of its group. */
+  command?: "start_agent" | "open_url" | "more";
   /** A GitHub search result: its row is opened on GitHub, never in Hide. */
   external?: boolean;
   /** A Recent row of a device that is not connected: drawn dimmed, found by arrows, and ↵ does nothing (PRD cmdk-recent D-11). */
@@ -454,7 +459,7 @@ export function searchEntries(rest: SnapshotRest | null, t: TFunction<"translati
   return entries;
 }
 
-/** The missions the core keeps, as Desk's ⌘K rows (B39): the title, its progress and project. */
+/** The missions the core keeps, as ⌘K rows on every screen: the title, its progress and project. */
 export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
   return (rest?.missions?.items ?? []).map((mission) => {
     const { done, total } = missionCounts(mission);
@@ -468,6 +473,20 @@ export function missionEntries(rest: SnapshotRest | null): SearchEntry[] {
       deviceId: mission.device_id,
     };
   });
+}
+
+/** The automations of this window's core, found by name: its schedule under it, and why it is paused at its end. */
+export function automationEntries(section: AutomationsSection | null, language: InterfaceLanguage, t: TFunction<"translation">): SearchEntry[] {
+  return (section?.items ?? []).map((automation) => ({
+    id: `automation:${automation.id}`,
+    title: automation.name,
+    subtitle: scheduleText(automation.reads_as, language, t),
+    kind: "automation",
+    group: AUTOMATIONS_GROUP,
+    automationId: automation.id,
+    automationMark: isOnce(automation) ? "once" : "repeat",
+    status: automation.paused ? { tone: "muted", label: pauseReasonText(automation.paused.reason, t) } : undefined,
+  }));
 }
 
 export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection | null, t: TFunction<"translation">): SearchEntry[] {
@@ -544,10 +563,7 @@ export function filterEntries(entries: SearchEntry[], query: string, limit = 80)
   const needle = trimmed.toLowerCase();
   if (!needle) return entries.slice(0, limit);
   const number = numberQuery(needle);
-  const exact = [
-    ...(trimmed.includes(":") ? paneIdMatches(entries, trimmed) : []),
-    ...(number === null ? [] : [...entries.filter((entry) => entry.kind === "issue" && entry.number === number), ...entries.filter((entry) => entry.kind === "pr" && entry.number === number), ...entries.filter((entry) => agentHasPr(entry, number)), ...entries.filter((entry) => entry.kind === "thread" && entry.number === number)]),
-  ];
+  const exact = exactMatches(entries, trimmed);
   const taken = new Set(exact);
   const digits = number === null ? null : String(number);
   const scored = entries
@@ -563,7 +579,53 @@ export function filterEntries(entries: SearchEntry[], query: string, limit = 80)
   return [...exact, ...scored.map((row) => row.entry)].slice(0, limit);
 }
 
+/** The rows a pane id or a number names exactly, in the order they lead the results; folding never hides one. */
+export function exactMatches(entries: SearchEntry[], query: string): SearchEntry[] {
+  const trimmed = query.trim();
+  const number = numberQuery(trimmed.toLowerCase());
+  return [
+    ...(trimmed.includes(":") ? paneIdMatches(entries, trimmed) : []),
+    ...(number === null ? [] : [...entries.filter((entry) => entry.kind === "issue" && entry.number === number), ...entries.filter((entry) => entry.kind === "pr" && entry.number === number), ...entries.filter((entry) => agentHasPr(entry, number)), ...entries.filter((entry) => entry.kind === "thread" && entry.number === number)]),
+  ];
+}
+
 export type SearchSection = { group: SearchGroup; entries: SearchEntry[]; heading?: string; caption?: string };
+
+/** How many results of one kind a typed query shows before the rest folds under `N개 더 보기`. */
+export const TYPED_ROWS = 4;
+
+/**
+ * A group's first `shown` rows, then one `N개 더 보기` row that unfolds the
+ * rest below it in place; the same row then reads `접기`. A group that fits
+ * draws no such row.
+ */
+export function foldSection(section: SearchSection, shown: number, expanded: boolean, t: TFunction<"translation">): SearchSection {
+  const more = section.entries.length - shown;
+  if (more <= 0) return section;
+  const row: SearchEntry = {
+    id: `more:${section.group.id}`,
+    kind: "command",
+    group: section.group,
+    command: "more",
+    title: expanded ? t("search.less") : t("search.more", { count: more }),
+    subtitle: "",
+  };
+  return { ...section, entries: [...section.entries.slice(0, shown), row, ...(expanded ? section.entries.slice(shown) : [])] };
+}
+
+/**
+ * A typed query's groups, each cut to its first `TYPED_ROWS` results so every
+ * kind that matched shows on one screen; a row the query names exactly (`exact`)
+ * stays shown however many there are. The commands group is never folded.
+ */
+export function foldTypedSections(sections: SearchSection[], exact: ReadonlySet<string>, expanded: ReadonlySet<string>, t: TFunction<"translation">): SearchSection[] {
+  return sections.map((section) => {
+    if (section.group.id === COMMANDS_GROUP.id) return section;
+    const named = section.entries.findIndex((entry) => !exact.has(entry.id));
+    const leading = named === -1 ? section.entries.length : named;
+    return foldSection(section, Math.max(TYPED_ROWS, leading), expanded.has(section.group.id), t);
+  });
+}
 
 /**
  * The ranked entries under their headers. A group stands where its best entry

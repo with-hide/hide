@@ -3,7 +3,8 @@ import { legacyAgentRow } from "../test/legacyAgentRow";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHILD, PR_260, RICH, requestWith } from "./gallery/cmdkSceneData";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { filterEntries, fuzzyScore, groupEntries, numberQuery, openUrlEntry, recentEntries, searchEntries as drawSearchEntries, type SearchEntry } from "./search";
+import { automationEntries, COMMANDS_GROUP, filterEntries, foldTypedSections, fuzzyScore, groupEntries, numberQuery, openUrlEntry, recentEntries, searchEntries as drawSearchEntries, type SearchEntry, type SearchSection } from "./search";
+import type { AutomationsSection } from "./snapshot";
 import type { SnapshotRest } from "./snapshot";
 
 const { t } = initializeInterfaceI18n("en");
@@ -237,6 +238,71 @@ describe("grouping (issue 154)", () => {
   it("keeps the best match first once grouped", () => {
     const ranked = filterEntries(searchEntries(REST, t), "fixture");
     expect(groupEntries(ranked)[0]?.entries[0]?.id).toBe(ranked[0]?.id);
+  });
+});
+
+describe("a typed query's groups, four rows each", () => {
+  const agents = { id: "agents", label: "overview.agents" } as const;
+  const rows = (count: number, group: SearchEntry["group"] = agents): SearchEntry[] => Array.from({ length: count }, (_, index) => ({ id: `${group.id}:${index}`, title: `row ${index}`, subtitle: "", kind: "agent", group }));
+  const ids = (sections: SearchSection[]) => sections.map((section) => section.entries.map((entry) => entry.id));
+  const fold = (sections: SearchSection[], expanded: string[] = [], exact: string[] = []) => foldTypedSections(sections, new Set(exact), new Set(expanded), t);
+
+  it("shows a group's first four rows and folds the rest under one row that counts them", () => {
+    const [agentsGroup] = fold([{ group: agents, entries: rows(11) }]);
+    expect(agentsGroup!.entries.map((entry) => entry.id)).toEqual(["agents:0", "agents:1", "agents:2", "agents:3", "more:agents"]);
+    expect(agentsGroup!.entries.at(-1)?.title).toBe("Show 7 more");
+  });
+
+  it("unfolds the rest below the row, which then folds them again", () => {
+    const [agentsGroup] = fold([{ group: agents, entries: rows(6) }], ["agents"]);
+    expect(agentsGroup!.entries.map((entry) => entry.id)).toEqual(["agents:0", "agents:1", "agents:2", "agents:3", "more:agents", "agents:4", "agents:5"]);
+    expect(agentsGroup!.entries[4]?.title).toBe("Show fewer");
+  });
+
+  it("leaves a group of four as it is, and every group folds on its own", () => {
+    const sessions = { id: "sessions", label: "sessionWork.sessions" } as const;
+    expect(ids(fold([{ group: agents, entries: rows(4) }, { group: sessions, entries: rows(5, sessions) }]))).toEqual([
+      ["agents:0", "agents:1", "agents:2", "agents:3"],
+      ["sessions:0", "sessions:1", "sessions:2", "sessions:3", "more:sessions"],
+    ]);
+  });
+
+  it("never folds a row the query names exactly, however many lead the group", () => {
+    const exact = rows(6).map((entry) => entry.id);
+    expect(ids(fold([{ group: agents, entries: rows(8) }], [], exact))[0]).toEqual([...exact, "more:agents"]);
+  });
+
+  it("never folds the commands", () => {
+    const commands = { group: COMMANDS_GROUP, entries: rows(5, COMMANDS_GROUP) };
+    expect(fold([commands])[0]).toBe(commands);
+  });
+});
+
+describe("automations", () => {
+  const section = {
+    unseen: 0,
+    items: [
+      { id: "nightly", name: "Nightly digest", task: "Sum up the day", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: 1, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [] },
+      { id: "launch", name: "Launch check", task: "Check the launch", schedule: { kind: "once", date: "2026-12-24", time: "10:00" }, reads_as: { kind: "once", date: "2026-12-24", time: "10:00" }, next_run_at_unix_ms: null, agent: { kind: "codex" }, paused: { reason: "operator", at_unix_ms: 1 }, running: false, done: false, unseen: 0, records: [] },
+    ],
+  } as unknown as AutomationsSection;
+
+  it("finds an automation by its name under its own group, with its schedule and mark", () => {
+    const found = filterEntries(automationEntries(section, "en", t), "nightly");
+    expect(found.map((entry) => [entry.id, entry.group.id, entry.automationId, entry.automationMark])).toEqual([["automation:nightly", "automations", "nightly", "repeat"]]);
+    expect(found[0]?.subtitle).toBe("Every day 09:00");
+    expect(found[0]?.status).toBeUndefined();
+  });
+
+  it("says why a paused one is paused and marks a once automation as once", () => {
+    const [launch] = filterEntries(automationEntries(section, "en", t), "launch");
+    expect(launch?.automationMark).toBe("once");
+    expect(launch?.status?.tone).toBe("muted");
+    expect(launch?.status?.label).not.toBe("");
+  });
+
+  it("lists none before the core restored its book", () => {
+    expect(automationEntries(null, "en", t)).toEqual([]);
   });
 });
 

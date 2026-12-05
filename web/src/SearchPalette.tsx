@@ -13,7 +13,8 @@ import { deskTabOf } from "./deskPalette";
 import { fieldLabel } from "./shortcutLabels";
 import { composingKey } from "./keys";
 import { type Relations } from "./relations";
-import { botSearchEntries, filterEntries, githubEntries, groupEntries, openUrlEntry, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, type SearchEntry, type SearchSection, type Tone } from "./search";
+import { automationEntries, botSearchEntries, exactMatches, filterEntries, foldTypedSections, githubEntries, groupEntries, openUrlEntry, FRONT_PROJECT_GROUP, GITHUB_GROUP, SESSIONS_GROUP, sessionEntries, searchEntries, missionEntries, peerAgentEntry, type SearchEntry, type SearchSection, type Tone } from "./search";
+import { AutomationMark } from "./components/automation-mark";
 import { summariesEnabled } from "./hideAi";
 import { workKey, recordTitle } from "./sessionWork";
 import { Button } from "./components/ui/button";
@@ -80,6 +81,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const jobs = useShellStore((s) => s.deskJobs?.jobs);
   const botsEnabled = deskOn(desk);
   const agents = useShellStore((s) => s.agents);
+  const automations = useShellStore((s) => s.automations);
   const asks = useSidebarAsks(frontDeviceId(rest));
   const linkSummaries = useShellStore((s) => s.linkSummaries);
   const workSearch = useShellStore((s) => s.sessionWorkSearch);
@@ -87,7 +89,8 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const close = useUiStore((s) => s.closeOverlay);
   const [query, setQuery] = useState("");
   const [highlighted, setHighlighted] = useState("");
-  const [projectExpanded, setProjectExpanded] = useState(false);
+  // The groups whose `N개 더 보기` row was opened, while the palette stays open.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [asked, setAsked] = useState<{ requestId: string; query: string } | null>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -127,8 +130,9 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const entries = useMemo(() => [
     ...searchEntries(rest, t),
     ...(botsEnabled && desk ? botSearchEntries(desk, threads, t) : []),
-    ...(front.desk ? missionEntries(rest) : []),
-  ], [rest, t, front.desk, botsEnabled, threads, desk]);
+    ...missionEntries(rest),
+    ...automationEntries(automations, language, t),
+  ], [rest, t, botsEnabled, threads, desk, automations, language]);
   const needsYou = useMemo(() => paletteNeedsYou(rest, agents, asks, [...entries, ...peerNeedsYou.map((peer) => peerAgentEntry(peer, t))], desk, t), [rest, agents, asks, entries, peerNeedsYou, desk, t]);
   const trimmed = query.trim();
   useEffect(() => { actions.searchSessionWork(trimmed); }, [actions, trimmed, summaries]);
@@ -138,7 +142,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
   const showGithub = trimmed.length > 0 && hasGithubProject(rest);
 
   const sections: SearchSection[] = useMemo(() => {
-    if (!trimmed) return emptySearchSections({ rest, entries, visits, needsYou, project: front.project, expanded: projectExpanded, jobs, t });
+    if (!trimmed) return emptySearchSections({ rest, entries, visits, needsYou, project: front.project, expanded: expanded.has(FRONT_PROJECT_GROUP.id), jobs, t });
     const searchable = front.desk ? entries : [...entries, ...[...peerNeedsYou, ...peerDone].map((peer) => peerAgentEntry(peer, t))];
     // A page opens in the desktop app's View area, so a browser tab or a screen without a Workspace in front lists the row with the reason.
     const unavailable = !browserBridge() ? t("search.openUrlDesktopOnly") : !front.checkout ? t("search.openUrlNoWorkspace") : null;
@@ -148,8 +152,9 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     const pending = workSearch?.query === trimmed && (workSearch.loading || workSearch.failure);
     const sessionGroups = records.length > 0 || pending ? [{ group: SESSIONS_GROUP, entries: records }] : [];
     const searched = answer?.phase === "ready" ? githubEntries(answer.results, entries, t) : [];
-    return [...found, ...sessionGroups, ...(searched.length > 0 ? [{ group: GITHUB_GROUP, entries: searched }] : [])];
-  }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, projectExpanded, jobs, peerNeedsYou, peerDone]);
+    const exact = new Set(exactMatches(searchable, trimmed).map((entry) => entry.id));
+    return foldTypedSections([...found, ...sessionGroups, ...(searched.length > 0 ? [{ group: GITHUB_GROUP, entries: searched }] : [])], exact, expanded, t);
+  }, [entries, trimmed, answer, workSearch, front, t, rest, visits, needsYou, expanded, jobs, peerNeedsYou, peerDone]);
 
   const listed = sections.flatMap((section) => section.entries);
   const ids = [...listed.map((entry) => entry.id), ...(showGithub ? [GITHUB_ROW_ID] : [])];
@@ -162,7 +167,14 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 
   const activate = (entry: SearchEntry, tab = false) => {
     if (entry.dimmed) return;
-    if (entry.command === "more_project") return setProjectExpanded((expanded) => !expanded);
+    if (entry.command === "more") {
+      const group = entry.group.id;
+      return setExpanded((open) => {
+        const next = new Set(open);
+        if (!next.delete(group)) next.add(group);
+        return next;
+      });
+    }
     close();
     if (front.desk) {
       // A session opens beside Desk, while PRs and missions open as Desk cards.
@@ -314,6 +326,13 @@ function EntryIcon({ entry, chip }: { entry: SearchEntry; chip?: boolean }) {
     return (
       <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" aria-hidden="true">
         {entry.agent ? <StatusMark mark={entry.agent.mark} human={entry.agent.human_turn !== undefined} className={markTone(entry.agent)} /> : entry.peer ? <StatusMark mark={markOf(entry.peer.row.mark)} read={entry.peer.row.read === true} /> : null}
+      </span>
+    );
+  }
+  if (entry.automationMark) {
+    return (
+      <span className="flex w-(--size-agent-badge-compact) shrink-0 justify-center" aria-hidden="true">
+        <AutomationMark kind={entry.automationMark} />
       </span>
     );
   }
