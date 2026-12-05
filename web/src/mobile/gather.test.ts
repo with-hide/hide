@@ -52,6 +52,16 @@ describe("gatherGroups", () => {
     expect(panes(gathered[0]!.rows)).toEqual(["mini", "asked-last", "asked-first"]);
   });
 
+  // mission-131: each core writes where a row's task stands (`tasks::Standing::key`), so two computers' rows mix in the desktop
+  // 태스크 list's order, a 내 차례 row by when it asked, not by when its state last changed.
+  it("mixes two computers' rows by the standing each core wrote, whenever each last changed", () => {
+    const gathered = gatherGroups([
+      { host: mac, here: true, groups: [{ group: "needs_you", count: 2, rows: [row("mac-asked-later", 100, { standing: "00|1" }), row("mac-asked-earlier", 900, { standing: "00|3" })] }] },
+      { host: mini, here: false, groups: [{ group: "needs_you", count: 1, rows: [row("mini-asked-between", 50, { standing: "00|2" })] }] },
+    ]);
+    expect(panes(gathered[0]!.rows)).toEqual(["mac-asked-later", "mini-asked-between", "mac-asked-earlier"]);
+  });
+
   it("puts a row the core has no time for after every timed one", () => {
     const gathered = gatherGroups([
       { host: mac, here: true, groups: [{ group: "needs_you", count: 1, rows: [row("untimed", null)] }] },

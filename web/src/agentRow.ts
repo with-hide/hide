@@ -117,11 +117,14 @@ export function treeLine(agent: Pick<AgentRow, "state" | "status_code" | "mark">
  * line (`stateLine`: waking, a sleep that failed, starting, unknown) keeps it, since its mark alone cannot say
  * it, as a sleeping session's row says its wake (status-marks B16, B31).
  */
-export function detailLine(agent: Pick<AgentRow, "status_code" | "mark" | "state">, line: RowLine | null): RowLine | null {
+export function detailLine<L extends Pick<RowLine, "mode">>(agent: DetailAgent, line: L | null): L | null {
   if (!line) return null;
   if (line.mode === "request" || stateLine(agent)) return line;
   return RESULT_MODES.has(line.mode) && !agent.state.working ? line : null;
 }
+
+/** What `detailLine` reads of a row: its state's code and mark, and whether it works; the phone's row carries the same facts (`PhoneAgent`, `agentWorking`). */
+export type DetailAgent = Pick<AgentRow, "status_code" | "mark"> & { state: Pick<AgentRow["state"], "working"> };
 
 const RESULT_MODES: ReadonlySet<LineMode> = new Set<LineMode>(["news", "checks_passed", "checks_failed", "vanished"]);
 

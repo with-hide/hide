@@ -102,7 +102,7 @@ describe("a parent's children on the list", () => {
       expect(chip.querySelector("[data-tree-chip-subagents]")?.textContent).toBe("3");
       expect(chip.getAttribute("aria-label")).toBe("Child agents 3 · 1 asking you · 1 working · 1 finished · 3 subagents working");
       // It leads the row's third line, before the project, as the desktop row's foot leads with where the row belongs (mission-131).
-      const foot = container.querySelector('[data-phone-row="local|p"] [data-phone-row-foot]')!;
+      const foot = container.querySelector('[data-phone-row="local|p"] [data-session-row-foot]')!;
       expect(foot.firstElementChild).toBe(chip);
     } finally {
       await unmount();
