@@ -17,8 +17,11 @@ use crate::frame::{self, FrameError};
 pub const ID_CHARS: usize = 16;
 /// The most files a build has.
 pub const MAX_FILES: usize = 64;
-/// The most bytes a build's files have together: the size limit of a
-/// release's device kit (`hide-node/src/ssh/kit/manifest.rs`, `MAX_KIT`).
+/// The most bytes a build's files have together when a host takes it,
+/// from a guest's upload or its own programs ([`check`]): the size limit
+/// of a release's device kit (`hide-node/src/ssh/kit/manifest.rs`,
+/// `MAX_KIT`). A build a host already holds is not held to it
+/// ([`check_list`]).
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// The most bytes of a file's path.
 pub const MAX_PATH: usize = 255;
@@ -109,15 +112,32 @@ fn path_stays_below(path: &str) -> bool {
 }
 
 /// Why a host does not take the build a message names; `Ok` when it may
-/// read the bytes.
+/// read the bytes: the list is the build's ([`check_list`]) and its files
+/// come to at most [`MAX_BYTES`].
 pub fn check(id: &str, files: &[BuildFile]) -> Result<(), &'static str> {
+    check_list(id, files)?;
+    let total = files
+        .iter()
+        .fold(0u64, |total, file| total.saturating_add(file.size));
+    if total > MAX_BYTES {
+        return Err("the build is larger than a build may be");
+    }
+    Ok(())
+}
+
+/// Why `files` are not a list of the build `id` that a host may place
+/// under its name: the name is 16 hex characters and the digest of the
+/// list, the list has at least one file and at most [`MAX_FILES`], and each
+/// file's path stays below the build's folder, is named once and has a
+/// SHA-256. A host holds a build it already placed to this alone: the cap
+/// on its size bounds what a host takes ([`check`]), not a folder it holds.
+pub fn check_list(id: &str, files: &[BuildFile]) -> Result<(), &'static str> {
     if !is_id(id) {
         return Err("the build's name is not 16 hex characters");
     }
     if files.is_empty() || files.len() > MAX_FILES {
         return Err("the build has no file, or more than a build may");
     }
-    let mut total = 0u64;
     let mut seen = std::collections::BTreeSet::new();
     for file in files {
         if !path_stays_below(&file.path) {
@@ -129,10 +149,6 @@ pub fn check(id: &str, files: &[BuildFile]) -> Result<(), &'static str> {
         if file.sha256.len() != 64 || !file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("a file's digest is not a SHA-256");
         }
-        total = total.saturating_add(file.size);
-    }
-    if total > MAX_BYTES {
-        return Err("the build is larger than a build may be");
     }
     if id_of(files) != id {
         return Err("the build's name is not the digest of its files");
@@ -190,7 +206,16 @@ mod tests {
         assert!(check(&id_of(&twice), &twice).is_err());
         let mut large = file("hided", true);
         large.size = MAX_BYTES + 1;
-        assert!(check(&id_of(std::slice::from_ref(&large)), &[large]).is_err());
+        let large_id = id_of(std::slice::from_ref(&large));
+        assert_eq!(
+            check(&large_id, std::slice::from_ref(&large)),
+            Err("the build is larger than a build may be")
+        );
+        assert_eq!(
+            check_list(&large_id, &[large]),
+            Ok(()),
+            "a list is the build's whatever its size"
+        );
     }
 
     #[test]
