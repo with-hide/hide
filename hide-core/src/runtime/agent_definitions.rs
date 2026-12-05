@@ -77,10 +77,12 @@ impl Runtime {
             copies: catalog
                 .definitions
                 .iter()
-                .filter(|definition| definition.based_on.is_some())
-                .map(|definition| CopiedDefinitionSnapshot {
-                    id: definition.id.clone(),
-                    name: definition.name.clone(),
+                .filter_map(|definition| {
+                    Some(CopiedDefinitionSnapshot {
+                        id: definition.id.clone(),
+                        name: definition.name.clone(),
+                        based_on: definition.based_on.clone()?,
+                    })
                 })
                 .collect(),
         });

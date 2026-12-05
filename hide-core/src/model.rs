@@ -8829,10 +8829,15 @@ pub struct AgentDefinitionsSnapshot {
     pub copies: Vec<CopiedDefinitionSnapshot>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
+/// `agents` frame carry it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CopiedDefinitionSnapshot {
     pub id: String,
     pub name: String,
+    /// The built-in agent it copies, whose runtime it speaks: its mark, its
+    /// model switch and its session reader (ADR 0018).
+    pub based_on: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

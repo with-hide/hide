@@ -1,7 +1,7 @@
 import { UnlinkIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { agentAdapter, agentProductName } from "./agentAdapters";
+import { agentProductName, builtinAgentAdapter } from "./agentAdapters";
 import { AgentUpdateCommand } from "./AgentUpdate";
 import {
   AlertDialog,
@@ -146,7 +146,7 @@ function ConnectionPopover({
           {update ? t(copy.reason, { agent, installed: update.installed, minimum: update.minimum }) : t(copy.reason)}
         </p>
         {update ? (
-          <AgentUpdateCommand agentId={agentAdapter(agentKind ?? "")?.id ?? agentKind ?? ""} label={agent} update={update} actions={actions} />
+          <AgentUpdateCommand agentId={builtinAgentAdapter(agentKind ?? "")?.id ?? agentKind ?? ""} label={agent} update={update} actions={actions} />
         ) : null}
         <div className="flex items-center gap-sm">
           {offersReopen(connection) && copy.reopen ? (

@@ -136,9 +136,9 @@ mod zoneinfo;
 pub use handle::{Core, DeskThreadAnswer, ExecAsk, PreparedChanges};
 pub use model::ThreadSession;
 pub use model::{
-    ChangedFileStatus, LookChange, LookView, LookViews, RemoteFileListSnapshot,
-    RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections, RightPanelSection,
-    SnapshotDeltaWire, ThreadInputState,
+    ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookView, LookViews,
+    RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections,
+    RightPanelSection, SnapshotDeltaWire, ThreadInputState,
 };
 pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,

@@ -166,9 +166,9 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
     let copies: Vec<_> = status
         .copies
         .iter()
-        .map(|copy| (copy.id.as_str(), copy.name.as_str()))
+        .map(|copy| (copy.id.as_str(), copy.name.as_str(), copy.based_on.as_str()))
         .collect();
-    assert_eq!(copies, [("mypi", "My Pi")]);
+    assert_eq!(copies, [("mypi", "My Pi", "pi")]);
 
     // The same read again changes nothing on the screen; a read without the
     // copy takes its name off it.

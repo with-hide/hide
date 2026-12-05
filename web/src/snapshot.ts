@@ -3052,9 +3052,12 @@ export type WslDistribution = {
 export interface AgentDefinitions {
   rejected: { file: string; reason: string }[];
   unreadable: string | null;
-  /** The operator's copies of built-in agents, each with its definition's name; absent when there is none. */
-  copies?: { id: string; name: string }[];
+  /** The operator's copies of built-in agents; absent when there is none. */
+  copies?: AgentCopy[];
 }
+
+/** A copy (`based_on`) of a built-in agent: its kind, its definition's name and the built-in agent whose runtime it speaks (ADR 0018). */
+export type AgentCopy = { id: string; name: string; based_on: string };
 
 /** `idle` before the first `ssh_hosts_list`, `loading` while one runs (the last answer stays), `ready` once it is in. */
 export type SshHosts = {

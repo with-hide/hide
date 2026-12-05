@@ -480,39 +480,45 @@ impl OwnEngine<'_> {
         }
     }
 
-    /// `error`, an admission's refusal, naming the creations whose unknown
-    /// outcome holds their places, so a create refused because they fill
-    /// the admission says which panes hold it and why.
+    /// `error`, an admission's refusal, naming the panes whose creation's
+    /// unknown outcome holds their places. What the node said of each goes
+    /// to the log (`engine.creation_unresolved`), not into the refusal.
     fn held_back(&self, error: EngineError) -> EngineError {
         let EngineError::Refused { code, message } = error else {
             return error;
         };
-        let held: Vec<String> = self
+        let held: Vec<Ticket> = self
             .shared
             .pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
-            .filter_map(|ticket| {
-                ticket
-                    .unresolved()
-                    .map(|why| format!("pane {} ({why})", ticket.start.pane))
+            .filter(|ticket| ticket.unresolved().is_some())
+            .cloned()
+            .collect();
+        if held.is_empty() {
+            return EngineError::Refused { code, message };
+        }
+        let panes: Vec<&str> = held
+            .iter()
+            .map(|ticket| {
+                ticket.log_unresolved();
+                ticket.start.pane.as_str()
             })
             .collect();
-        let message = if held.is_empty() {
-            message
-        } else {
-            format!(
-                "{message}; {} of them are creations whose outcome is unknown: {}",
-                held.len(),
-                held.join("; ")
-            )
-        };
-        EngineError::Refused { code, message }
+        EngineError::Refused {
+            code,
+            message: format!(
+                "{message}; the starts of {} have not been confirmed ended",
+                panes.join(", ")
+            ),
+        }
     }
 
     /// Closing a parent includes creations not yet published in its layout.
-    /// Cancel-before-reserve is durable even while that node request runs.
+    /// A cancel that reaches the node before such a creation's reserve fences
+    /// its request number in the connection's request state, so that reserve
+    /// writes nothing when it arrives (`pane_request_cancelled`).
     pub(super) fn cancel_unpublished_for(&self, panes: &[String]) -> Result<(), EngineError> {
         let closing: Vec<String> = {
             let topology = self.topology();
