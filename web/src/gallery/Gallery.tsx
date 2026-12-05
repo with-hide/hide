@@ -436,7 +436,7 @@ function GalleryToggle({ disabled, state, size }: { disabled?: boolean; state?: 
 function GalleryChips() {
   return (
     <ToggleGroup type="single" variant="chip" defaultValue="all" aria-label="Source">
-      {[["all", "전체", 5], ["claude", "Claude", 3], ["herdr", "Herdr", 1]].map(([value, label, count]) => (
+      {[["all", "전체", 5], ["claude", "Claude", 3], ["codex", "Codex", 2]].map(([value, label, count]) => (
         <ToggleGroupItem key={value} value={String(value)} variant="chip" className="text-caption">
           {label}
           <span className="opacity-(--opacity-secondary)">{count}</span>
