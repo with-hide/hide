@@ -591,6 +591,7 @@ mod tests {
             tab_id: "w2:t1".into(),
             cwd: Some("/checkouts/fixture".into()),
             agent: Some("codex".into()),
+            copy: None,
             agent_status: "idle".into(),
             inferred_blocker: false,
             agent_session: session.map(|value| SessionAgentSessionPayload {

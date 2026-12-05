@@ -515,6 +515,7 @@ impl SleepRecord {
             workspace_label: workspace_label.or_else(|| Some(self.workspace_label.clone())),
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
+            copy: None,
             agent_status: crate::agent_state::agent_turn::Screen::slept(self.completed),
             inferred_blocker: false,
             agent_session: self
@@ -925,7 +926,8 @@ pub fn sleep_refusal(
     agent: &SidebarAgentSnapshot,
     machine: SleepMachine,
 ) -> Option<AgentActionRefusal> {
-    if !sleeps_kind(&agent.agent_kind) {
+    // A copy is woken by its base's program, not its own: it does not sleep.
+    if !sleeps_kind(agent.definition_id()) {
         return Some(AgentActionRefusal::Unsupported);
     }
     // A sleep that closes the pane reopens it from the core's own catalog,
@@ -1005,6 +1007,7 @@ mod tests {
             identity_label: "Refactor the parser".to_owned(),
             checkout_label: None,
             agent_kind: "claude".to_owned(),
+            agent_copy: None,
             demand: "none".to_owned(),
             activity: "stopped".to_owned(),
             completed: false,

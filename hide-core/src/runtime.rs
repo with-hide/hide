@@ -3483,10 +3483,12 @@ pub fn pane_fork_snapshot(agent: Option<&SidebarAgentSnapshot>) -> PaneForkSnaps
     let Some(agent) = agent else {
         return PaneForkSnapshot::default();
     };
-    let available = is_forkable(Some(agent.agent_kind.as_str()), agent.session_id.as_deref());
+    // A copy is forked by no command of its base's: the fork starts the
+    // base's program, not the copy's.
+    let available = is_forkable(Some(agent.definition_id()), agent.session_id.as_deref());
     PaneForkSnapshot {
         available,
-        reason: (!available && ForkableAgent::parse(&agent.agent_kind).is_some())
+        reason: (!available && ForkableAgent::parse(agent.definition_id()).is_some())
             .then_some(crate::model::AgentActionRefusal::NoConversation),
         forked_from: agent.forked_from.clone(),
     }

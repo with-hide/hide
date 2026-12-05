@@ -66,7 +66,11 @@ pub(crate) struct ProjectedAgent {
     pub(crate) workspace_id: String,
     pub(crate) tab_id: String,
     pub(crate) cwd: Option<String>,
+    /// The runtime the agent speaks: its kind, or its base's for a copy.
     pub(crate) agent: Option<String>,
+    /// The copy's own id (`based_on`), when the agent is one: what it is
+    /// called and started by, where `agent` names the runtime it runs on.
+    pub(crate) copy: Option<String>,
     /// The engine's reading of the agent's screen, which only the turn reads.
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
     pub(crate) inferred_blocker: bool,
@@ -206,6 +210,7 @@ impl ProjectionState {
                     workspace_label,
                     cwd: agent.cwd.clone(),
                     agent: agent.agent.clone(),
+                    copy: agent.copy.clone(),
                     agent_status: agent.agent_status.clone(),
                     inferred_blocker: agent.inferred_blocker,
                     agent_session: agent.agent_session.clone(),

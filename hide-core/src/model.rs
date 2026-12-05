@@ -2488,7 +2488,12 @@ pub struct SidebarAgentSnapshot {
     /// The checkout the agent's pane is in, once the navigator has placed it.
     #[serde(default)]
     pub checkout_label: Option<String>,
+    /// The runtime the agent speaks: its kind, or its base's for a copy.
     pub agent_kind: String,
+    /// The copy's own id (`based_on`) when the agent is a copy, which
+    /// `agent_kind` then names the base of; see [`Self::definition_id`].
+    #[serde(skip)]
+    pub agent_copy: Option<String>,
     /// What the agent needs from the operator: `question`, `approval`, `error`,
     /// or `none`. The engine's `blocked` lifecycle is an approval.
     pub demand: String,
@@ -3570,6 +3575,13 @@ fn turn_unnumbered(number: &u64) -> bool {
 
 #[cfg(test)]
 impl SidebarAgentSnapshot {
+    /// What the agent is called and started by: its copy's own id, else its
+    /// kind. `agent_kind` names the runtime it speaks, which is what an
+    /// adapter or a session reader is asked by.
+    pub fn definition_id(&self) -> &str {
+        self.agent_copy.as_deref().unwrap_or(&self.agent_kind)
+    }
+
     /// Sets a hand-made row's activity with the turn phase the core shows
     /// beside it, since every reader asks the turn (ADR 0064).
     pub(crate) fn set_activity(&mut self, activity: impl AsRef<str>) {

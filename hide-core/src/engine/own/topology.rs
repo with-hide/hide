@@ -1716,10 +1716,8 @@ fn projected_agent(
         workspace_id: workspace.to_owned(),
         tab_id: tab.to_owned(),
         cwd: Some(pane.cwd.clone()),
-        agent: Some(
-            agents::definition(catalog, &agent.kind)
-                .map_or_else(|| agent.kind.clone(), agents::kind_name),
-        ),
+        agent: Some(super::shown_kind(catalog, &agent.kind)),
+        copy: agents::copy_id(catalog, &agent.kind),
         agent_status: agent.live.status.screen(),
         inferred_blocker: agent.live.inferred_blocker,
         agent_session: agent
@@ -1774,6 +1772,11 @@ impl Topology {
             && agents::program_may_run(facts)
             && let Some((kind, session)) = held.pending_session.take()
         {
+            // The program that now holds the terminal may be a copy of the
+            // agent that reported: the pane's agent is the copy.
+            let kind = agents::foreground_definition(catalog, facts)
+                .filter(|definition| definition.runtime_id() == kind)
+                .map_or(kind, |definition| definition.id.clone());
             held.agent = Some(PaneAgent {
                 session: Some(session),
                 ..PaneAgent::shown(&kind)
@@ -1803,7 +1806,7 @@ impl Topology {
         }
         if let Some(agent) = held.agent.as_mut()
             && let Some((kind, session)) = held.pending_session.take()
-            && agent.kind == kind
+            && agents::speaks_for(catalog, &agent.kind, &kind)
         {
             let named = agent.session.as_ref() != Some(&session);
             applied.changed |= named;
@@ -2123,7 +2126,7 @@ impl Topology {
     ) -> Result<agents::Applied, EngineError> {
         let held = self.pane_mut(pane)?;
         match held.agent.as_ref() {
-            Some(agent) if agent.kind == kind => {
+            Some(agent) if agents::speaks_for(catalog, &agent.kind, kind) => {
                 if agent.session.as_deref() != Some(session)
                     && let (Some(owner), Some(lineage)) = (agent.live.reporter.as_deref(), lineage)
                     && agents::runs_inside(owner, lineage)
@@ -2133,7 +2136,7 @@ impl Topology {
                         ..agents::Applied::default()
                     });
                 }
-                let changed = self.set_agent_session(pane, kind, session)?;
+                let changed = self.set_agent_session(pane, kind, session, catalog)?;
                 if let Some(lineage) = lineage
                     && let Some(agent) = self.pane_mut(pane)?.agent.as_mut()
                 {
@@ -2145,7 +2148,12 @@ impl Topology {
                     ..agents::Applied::default()
                 })
             }
-            Some(_) => Ok(agents::Applied::default()),
+            // Another runtime's report names no session of this agent; the
+            // engine says so, with both kinds.
+            Some(agent) => Ok(agents::Applied {
+                other_runtime: Some(agent.kind.clone()),
+                ..agents::Applied::default()
+            }),
             None => {
                 held.pending_session = Some((kind.to_owned(), session.to_owned()));
                 let facts = held.live.facts.clone();
@@ -2166,13 +2174,14 @@ impl Topology {
         pane: &str,
         kind: &str,
         session: &str,
+        catalog: &Catalog,
     ) -> Result<bool, EngineError> {
         let held = self.pane_mut(pane)?;
         held.pending_session = None;
         // A hook that names a session speaks for the agent the pane runs.
         held.restored = None;
         match held.agent.as_mut() {
-            Some(agent) if agent.kind == kind => {
+            Some(agent) if agents::speaks_for(catalog, &agent.kind, kind) => {
                 agent.live.start_claim = None;
                 agent.live.start_previous_name = None;
                 let changed = agent.session.as_deref() != Some(session);

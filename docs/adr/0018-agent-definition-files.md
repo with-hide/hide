@@ -41,6 +41,10 @@ A core test types every built-in table's keys through the engine's key parser, s
 
 The operator's files are `~/.hide/agents/*.toml` (`hide_kit::layout::agent_definitions`), read after the built-in ones in name order by `hide_kit::agent_definitions` (D-17, B1).
 A file with a built-in agent's id may only replace that agent's `[screen]`; a new id names its programs and `hooks = "none"`, or copies one built-in agent with `based_on` and changes the fields it writes, keeping that agent's hooks and what Hide does with them; a copy of a copy is refused.
+A copy is its base's runtime: `Definition::runtime_id` (the base's id, a non-copy's own) is the one answer to which hooks, adapter and session reader its pane's agent speaks, so the hook report of the base's runtime names the session of the copy's pane, the pane's projected kind (`SessionAgentPayload::agent`) is the base's engine kind, and the label reader, delivery and the mission commands see the base's agent.
+The copy keeps its own id as the name it is called and started by (`SessionAgentPayload::copy`, `SidebarAgentSnapshot::definition_id`): the title a row falls back to and `hide ps` say it, and what starts an agent by kind, a closed tab's reopen, a fork and a sleep, asks it, so they keep treating the copy as the agent it is, not as a second start of its base.
+A report from a runtime that is neither the pane's agent nor its base names no session of it and is logged (`hook_session.other_runtime`) with the pane and both kinds.
+A copy's session files must still be where the base's reader looks (`hide-session/src/source/facts.rs`): a copy that writes them elsewhere gets no native identity from this.
 A program or package another agent already claims, or a name (`id` or alias) another agent uses, leaves the later file out, so one process is read as one agent.
 `packages` holds at most 16 full npm package names of at most 214 bytes, optionally `@scope/name`, in lowercase letters, digits, dashes, dots, underscores and tildes, with neither part starting with a dot or underscore.
 Paths, version ranges and empty parts are refused; these identities, like aliases, are not inherited through `based_on`.

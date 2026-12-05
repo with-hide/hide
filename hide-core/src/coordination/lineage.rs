@@ -828,6 +828,7 @@ mod tests {
             tab_id: "fixture:tab".into(),
             cwd: None,
             agent: Some("codex".into()),
+            copy: None,
             agent_status: "idle".into(),
             inferred_blocker: false,
             agent_session: None,

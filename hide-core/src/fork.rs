@@ -296,6 +296,31 @@ mod tests {
         );
     }
 
+    /// A copy's row runs on its base's runtime and is still called, and
+    /// started, as itself: it is titled by its own id, and what would start
+    /// its base's program in its place is not offered (#3616).
+    #[test]
+    fn a_copy_is_titled_by_its_own_id_and_offers_no_fork_or_sleep() {
+        let agent = serde_json::json!({
+            "id": "w1:p2", "pane_id": "w1:p2", "agent": "claude", "copy": "myclaude",
+            "agent_status": "idle", "state_change_seq": 1,
+        });
+        let mut row = crate::sidebar::project_agents(
+            crate::sidebar::owned_label_fixture(serde_json::json!({"agents": [agent]})).unwrap(),
+        )
+        .agents
+        .remove(0);
+        row.session_id = Some("s-1".to_owned());
+        assert_eq!(row.agent_kind, "claude");
+        assert_eq!(row.identity_label, "myclaude");
+        let fork = crate::runtime::pane_fork_snapshot(Some(&row));
+        assert!(!fork.available && fork.reason.is_none());
+        assert_eq!(
+            crate::agent_sleep::sleep_refusal(&row, crate::agent_sleep::SleepMachine::Core),
+            Some(crate::model::AgentActionRefusal::Unsupported)
+        );
+    }
+
     fn request(agent: ForkableAgent) -> ForkRequest {
         ForkRequest {
             source_reference: None,
