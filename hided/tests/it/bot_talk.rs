@@ -97,3 +97,123 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
     assert!(!read.out.contains("오늘 열린 PR"), "{}", read.out);
     running.stop();
 }
+
+/// The key a connection's home keeps for `name`.
+fn key_of(tool: &crate::access::Tool, name: &str) -> String {
+    let kept: Value =
+        serde_json::from_slice(&std::fs::read(tool.key_file(name, "key")).unwrap()).unwrap();
+    kept["key"].as_str().unwrap().to_owned()
+}
+
+/// One `read --wait` on thread 1 past its last item, on the connection
+/// socket a tool's `hide` opens, run on a thread of its own: its answer or
+/// refusal.
+fn wait_on(env: &hided::env::Env, key: &str) -> std::sync::mpsc::Receiver<Result<Value, String>> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    let (env, key) = (env.clone(), key.to_owned());
+    std::thread::spawn(move || {
+        let command: hide_core::DeskThreadCommand = serde_json::from_value(
+            json!({"read": {"thread": 1, "before": null, "after": 2, "wait": true}}),
+        )
+        .unwrap();
+        let read = hided::workspace_cli::Credential::tool(&env, key).and_then(|mut credential| {
+            hided::workspace_cli::request_thread(&mut credential, &command)
+        });
+        let _ = answer.send(read);
+    });
+    answered
+}
+
+/// The refusal a scoped answer carries, if it is one.
+fn refusal(answer: &Result<Value, String>) -> Option<&str> {
+    match answer {
+        Ok(answer) if answer["ok"] == false => answer["reason"].as_str(),
+        _ => None,
+    }
+}
+
+/// Verify round 1 F2, PRD external-connections D-30, B8, B25, B27: on the
+/// daemon's own connection socket a connection holds at most
+/// DESK_CONNECTION_IN_FLIGHT waits, the next refused at its cap; switching
+/// Hide Bot off ends every one with `hide_bot_off`, and a wait after that
+/// ends `disconnected` when the operator disconnects the connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connections_waits_past_its_cap_are_refused_and_each_ends_as_hide_bot_or_the_operator_ends_it()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    let store = hide_kit::layout::desk_store(&env.state_dir);
+    hide_platform::fs::private::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, older_conversation().to_string()).unwrap();
+    let running = hided::start_daemon(env.clone()).await.unwrap();
+    let mut window = Window::open(&running).await;
+    let (tool, id) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
+    let key = key_of(&tool, "full");
+    let cap = hide_core::DESK_CONNECTION_IN_FLIGHT;
+
+    // One wait at a time, each held once it is not answered at once,
+    // until one is refused at the cap. One taken late, past a wait still
+    // being taken, is refused in its place, so the count is checked at the
+    // end.
+    let mut asked = Vec::new();
+    let refused = loop {
+        assert!(asked.len() <= 2 * cap, "no wait was refused");
+        let answered = wait_on(&env, &key);
+        match answered.recv_timeout(std::time::Duration::from_millis(400)) {
+            Ok(answer) => break answer,
+            Err(_) => asked.push(answered),
+        }
+    };
+    assert_eq!(
+        refusal(&refused),
+        Some(hide_core::access::IN_FLIGHT),
+        "{refused:?}"
+    );
+
+    window
+        .send("desk_settings_set", json!({"enabled": false}))
+        .await;
+    let answers: Vec<_> = asked
+        .into_iter()
+        .map(|answered| {
+            answered
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .expect("the wait ended")
+        })
+        .collect();
+    let off = answers
+        .iter()
+        .filter(|answer| {
+            answer
+                .as_ref()
+                .is_ok_and(|answer| answer["result"]["ended"] == "hide_bot_off")
+        })
+        .count();
+    assert_eq!(off, cap, "{answers:?}");
+    assert!(
+        answers.iter().all(|answer| {
+            refusal(answer) == Some(hide_core::access::IN_FLIGHT)
+                || answer
+                    .as_ref()
+                    .is_ok_and(|answer| answer["result"]["ended"] == "hide_bot_off")
+        }),
+        "{answers:?}"
+    );
+
+    window
+        .send("desk_settings_set", json!({"enabled": true}))
+        .await;
+    let last = wait_on(&env, &key);
+    assert!(
+        last.recv_timeout(std::time::Duration::from_millis(1500))
+            .is_err(),
+        "the slots came back"
+    );
+    window.send("access_revoke", json!({"id": id})).await;
+    let answer = last
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the wait ended")
+        .expect("answered");
+    assert_eq!(answer["result"]["ended"], "disconnected", "{answer}");
+    running.stop();
+}

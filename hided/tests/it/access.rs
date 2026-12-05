@@ -344,7 +344,7 @@ impl Tool {
         InAPane { child, record }
     }
 
-    fn key_file(&self, name: &str, extension: &str) -> PathBuf {
+    pub(crate) fn key_file(&self, name: &str, extension: &str) -> PathBuf {
         hide_kit::layout::access_keys(&self.home).join(format!("{name}.{extension}"))
     }
 

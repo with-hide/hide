@@ -81,8 +81,10 @@ impl<'a> Credential<'a> {
         }
     }
 
-    /// A one-shot credential for the external tool whose key is `key`.
-    fn tool(env: &'a Env, key: String) -> Result<Self, String> {
+    /// A one-shot credential for the external tool whose key is `key`,
+    /// from the daemon `env` names; the daemon's tests run a connection's
+    /// commands on it.
+    pub fn tool(env: &'a Env, key: String) -> Result<Self, String> {
         let path = bootstrap_tool(&crate::access_cli::state_dir(env), key)?;
         Ok(Self {
             env,
