@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 
 use super::worker::{OpenSessions, Report, Reporter, launch_for};
 use crate::desk::{DeskCredential, DeskPlatform};
+use crate::labels::worker::SightedMemoryReceipt;
 
 /// Messages from the agent waiting for the runner; past this, reply text is
 /// dropped (and logged) rather than held, while requests and answers still
@@ -165,6 +166,12 @@ pub(super) enum SeatReport {
         card: permission::Card,
         hide_line: bool,
     },
+    /// The message carrying the bot's Memory went into its session (PRD
+    /// Hide Bot 2 B25), with the receipt Memory signed for that session,
+    /// for the runtime to record as a hook's session-start index is. Not a
+    /// report of the seat's turn or process: the session was given the
+    /// cards, whatever the seat holds when it is read.
+    MemoryGiven(SightedMemoryReceipt),
     /// The memory the tree of the process `grant` holds now (D-07).
     Measured {
         grant: u64,
@@ -405,8 +412,28 @@ pub(super) struct SeatMemory {
 const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl SeatMemory {
-    /// What the bot's Memory gives session `session_id` of `adapter`; none
-    /// when it holds nothing or cannot be read in time.
+    /// What the bot's Memory gives session `session_id` of `adapter`, as
+    /// the receipt of its start the runtime records once the session holds
+    /// it ([`SeatReport::MemoryGiven`]); none when it holds nothing or
+    /// cannot be read in time.
+    fn given(&self, adapter: AdapterId, session_id: &str) -> Option<SightedMemoryReceipt> {
+        let text = self.context(adapter, session_id)?;
+        Some(SightedMemoryReceipt {
+            context_reset: false,
+            provider: adapter.as_str(),
+            session_id: session_id.to_owned(),
+            // The folder the session runs in is the bot's Memory project's.
+            cwd: self.memory.root.clone(),
+            // The brief opens the session, before any event it stores, as
+            // an agent's own session-start index does; a guide told again
+            // to a resumed session is named there too, and is the same
+            // receipt when its cards are the same.
+            offset: 0,
+            text,
+        })
+    }
+
+    /// The index and receipt the bot's Memory renders for a session start.
     fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
         let until = std::time::Instant::now() + MEMORY_READ;
         let root = hide_platform::path::from_wire(&self.memory.root)
@@ -537,6 +564,9 @@ struct Running {
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
+    /// The receipt of the bot's Memory the guide carries, until the message
+    /// carrying it goes into the session ([`SeatReport::MemoryGiven`]).
+    memory: Option<SightedMemoryReceipt>,
     /// The folder its session opened in: Desk's working folder, or its
     /// bot's (PRD Hide Bot 2 D-17).
     work: PathBuf,
@@ -687,7 +717,19 @@ impl SeatWorker {
             &text,
             send.tag,
         ) {
-            Ok(()) => running.turn.start(send.tag, from),
+            Ok(()) => {
+                running.turn.start(send.tag, from);
+                // The session holds the message now, and with the guide the
+                // bot's Memory, however the turn ends.
+                let given = running
+                    .guide
+                    .carried_guide()
+                    .then(|| running.memory.take())
+                    .flatten();
+                if let Some(given) = given {
+                    self.tell(SeatReport::MemoryGiven(given));
+                }
+            }
             Err(error) => {
                 self.turn_failed(send.adapter, &error);
                 let ended = TurnEnd {
@@ -722,11 +764,12 @@ impl SeatWorker {
         let fresh = send.resume.is_none() || resume_failed;
         if fresh || send.retell {
             let mut brief = send.bot.brief.clone();
-            brief.memory = send
+            running.memory = send
                 .bot
                 .memory
                 .as_ref()
-                .and_then(|memory| memory.context(send.adapter, &running.session_id));
+                .and_then(|memory| memory.given(send.adapter, &running.session_id));
+            brief.memory = running.memory.as_ref().map(|given| given.text.clone());
             let guide = if fresh {
                 hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
             } else {
@@ -862,6 +905,7 @@ impl SeatWorker {
                 windows: adapter.context_in_reply().then_some(opened.windows),
                 turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark()),
                 guide: hide_desk::Guide::resumed(),
+                memory: None,
                 record,
                 node: None,
                 since_ms: 0,
@@ -1559,6 +1603,7 @@ pub(super) mod tests {
                 windows: adapter.context_in_reply().then(Default::default),
                 turn,
                 guide: hide_desk::Guide::resumed(),
+                memory: None,
                 record: None,
                 node: None,
                 since_ms: 0,
@@ -2542,5 +2587,124 @@ pub(super) mod tests {
             open_refusal(OpenError::Failed("x".into()), false),
             OpenError::Failed("x".into())
         );
+    }
+
+    /// B25: the bot's Memory a new session's first message carries is
+    /// recorded as an agent's own session-start index is, once that message
+    /// is in the session: the cards it lists were given, so one quiet past
+    /// the stale line stays fresh, and the session that got them may not
+    /// report one stale on an index line alone, where before it read as
+    /// never given.
+    #[test]
+    fn a_bot_s_memory_in_a_new_session_is_recorded_as_given_to_that_session() {
+        const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        runtime.lock().unwrap().install_worker_context(
+            Arc::downgrade(&runtime),
+            crate::handle::ChangeNotifier::noop(),
+        );
+        let (database, node, link) = {
+            let runtime = runtime.lock().unwrap();
+            (
+                runtime.memory_database_path(),
+                runtime.node.clone(),
+                runtime.own_node(),
+            )
+        };
+        // The bot's folder, its Memory on with one card learned 40 days ago.
+        let folder = root.path().join("bot");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = crate::memory_hook::project_identity(
+            link.as_ref(),
+            &node,
+            &hide_platform::path::to_wire_lossy(&folder),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        let learned = crate::links::now_ms() - 40 * DAY_MS;
+        {
+            let mut store = hide_memory::MemoryStore::open(&database).unwrap();
+            store
+                .ensure_project(&project.id, &project.root, node.as_str())
+                .unwrap();
+            store.set_enabled(&project.id, true, true).unwrap();
+            store
+                .apply_candidates(
+                    &hide_memory::AnalysisBatch {
+                        id: "learned".into(),
+                        project_id: project.id.clone(),
+                        provider: "claude".into(),
+                        analysis_provider: "claude".into(),
+                        session_id: "earlier".into(),
+                        content_hash: "learned".into(),
+                        created_at_unix_ms: learned,
+                    },
+                    &[hide_memory::Candidate {
+                        text: "Count the statistics from the newest origin".into(),
+                        title: String::new(),
+                        aliases: Vec::new(),
+                        kind: hide_memory::CandidateKind::Rule,
+                        confidence: 0.9,
+                        salience: 0.9,
+                        source_offsets: vec![1],
+                        human_offsets: vec![1],
+                        source_times: Default::default(),
+                        source_words: Default::default(),
+                        cited_paths: Vec::new(),
+                        relation: hide_memory::CandidateRelation::New,
+                    }],
+                )
+                .unwrap();
+        }
+        let memory = SeatMemory {
+            database: database.clone(),
+            node,
+            memory: crate::desk::bots::BotMemory {
+                id: project.id.clone(),
+                root: hide_platform::path::to_wire_lossy(&project.root),
+            },
+        };
+
+        // The thread's next message opens a new session of the bot.
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        let mut two = the_next_message(&runtime, &received, one);
+        two.resume = None;
+        two.bot.memory = Some(memory);
+        let opened = worker.running.take().unwrap();
+        let session = opened.session_id.clone();
+        assert!(worker.start_opened(&two, opened, false, Choices::default()));
+        worker.send(two);
+
+        let stale = |store: &mut hide_memory::MemoryStore| {
+            store
+                .report_stale(
+                    &project.id,
+                    1,
+                    &hide_memory::StaleReporter {
+                        runtime: AdapterId::CLAUDE.as_str(),
+                        session_id: &session,
+                        report_offset: None,
+                    },
+                    "moved",
+                    crate::links::now_ms(),
+                )
+                .unwrap()
+        };
+        crate::runtime::tests::wait_for("the session's Memory receipt", || {
+            let mut store = hide_memory::MemoryStore::open(&database).unwrap();
+            matches!(
+                stale(&mut store),
+                hide_memory::StaleOutcome::Refused(hide_memory::StaleRefusal::IndexOnly)
+            )
+        });
+        let mut store = hide_memory::MemoryStore::open(&database).unwrap();
+        let aged = store
+            .age_cards(&project.id, crate::links::now_ms())
+            .unwrap();
+        assert!(aged.staled.is_empty(), "{aged:?}");
+        let card = store.item_by_number(&project.id, 1).unwrap().unwrap();
+        assert_eq!(card.aging, hide_memory::Aging::Fresh);
+        worker.end_process();
     }
 }
