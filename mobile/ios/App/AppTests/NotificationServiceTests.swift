@@ -172,8 +172,8 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(try counts.count(room: name(0)), 2)
         clear()
 
-        // At the cap with every record a paired computer's, nothing can go (as when every delete fails): the new record
-        // is refused, the stored counts and the number stay.
+        // At the cap with every record kept, nothing can go: the new record is refused, the stored counts and the number
+        // stay. (A delete that fails is the next test's.)
         let full = (0..<cap).map(name)
         for (index, one) in full.enumerated() { try counts.set(room: one, count: index == 0 ? 2 : 1, keeping: full) }
         XCTAssertEqual(stored(), cap)
@@ -200,6 +200,100 @@ final class NotificationServiceTests: XCTestCase {
         }
         XCTAssertEqual(try counts.total(rooms: now), 2 + 1 + 9, "late writes for removed computers add nothing")
         XCTAssertEqual(try counts.count(room: name(cap)), 9)
+    }
+
+    /// The cap holds when deletes fail and when the app and the extension write at once (phone-follow-ups review R1, R2):
+    /// a prune that fails before any delete refuses the new count and grows nothing; one cut short after a delete makes
+    /// the room it made; and a record another writer adds between this write's two checks makes this write take its own
+    /// back. Every paired computer's count survives each, and the records never stay past the cap.
+    func testCountRecordsHoldTheirCapThroughFailedDeletesAndASecondWriter() throws {
+        let cap = NoticeCounts.maxRecords
+        let group = PushKeychain.sharedAccessGroup()
+        let service = "me.grab.hide.ios.notice-count.test"
+        let name = { (index: Int) in String(("r\(index)" + String(repeating: "q", count: 43)).prefix(43)) }
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let group { query[kSecAttrAccessGroup as String] = group }
+        let clear = { _ = SecItemDelete(query as CFDictionary) }
+        let stored = { () -> Int in
+            var all = query
+            all[kSecReturnAttributes as String] = true
+            all[kSecMatchLimit as String] = kSecMatchLimitAll
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(all as CFDictionary, &result)
+            return status == errSecItemNotFound ? 0 : (result as? [[String: Any]])?.count ?? -1
+        }
+        let seed = { (room: String, count: Int) in
+            var add = query
+            add[kSecAttrAccount as String] = room
+            add[kSecValueData as String] = Data(String(count).utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            XCTAssertEqual(SecItemAdd(add as CFDictionary, nil), errSecSuccess)
+        }
+        let account = { (item: CFDictionary) in (item as NSDictionary)[kSecAttrAccount as String] as? String }
+        let arriving = { (room: String, lines: Int) throws -> Notice in
+            var notice = NoticeSealer.notice(room: room)
+            notice["needs_you_lines"] = lines
+            return try XCTUnwrap(Notice(json: JSONSerialization.data(withJSONObject: notice)))
+        }
+        clear()
+        defer { clear() }
+
+        // 15 paired computers with counts and 17 records removed computers left: at the cap.
+        let paired = (0..<15).map(name)
+        for (index, one) in paired.enumerated() { seed(one, index == 0 ? 2 : 1) }
+        for index in 100..<117 { seed(name(index), 7) }
+        XCTAssertEqual(stored(), cap)
+        let newcomer = name(15)
+        let kept = paired + [newcomer]
+
+        // Every delete fails: the newcomer's count is refused before anything is added, and the number stays.
+        var attempts = 0
+        let failing = NoticeCounts(accessGroup: group, service: service, delete: { _ in attempts += 1; return errSecInteractionNotAllowed })
+        XCTAssertThrowsError(try failing.set(room: newcomer, count: 9, keeping: kept)) { XCTAssertEqual($0 as? PushKeychainError, .tooMany) }
+        XCTAssertNil(NotificationService.badge(after: try arriving(newcomer, 9), rooms: kept, counts: failing), "a refused count leaves the number")
+        XCTAssertEqual(stored(), cap, "nothing grows while deletes fail")
+        XCTAssertEqual(attempts, 2, "a failed prune stops at its first failed delete")
+        XCTAssertNil(try failing.count(room: newcomer))
+        XCTAssertEqual(try failing.total(rooms: kept), 2 + 14)
+
+        // A prune cut short after one delete: that delete made the room, the count goes in, every paired count stays.
+        var allowed = 1
+        let partial = NoticeCounts(accessGroup: group, service: service, delete: { item in
+            guard allowed > 0 else { return errSecInteractionNotAllowed }
+            allowed -= 1
+            return SecItemDelete(item)
+        })
+        XCTAssertEqual(NotificationService.badge(after: try arriving(newcomer, 9), rooms: kept, counts: partial), 2 + 14 + 9)
+        XCTAssertEqual(stored(), cap)
+
+        // Deletes work again: late writes for removed computers keep to the cap and add nothing to the number.
+        let counts = NoticeCounts(accessGroup: group, service: service)
+        for index in 200..<(200 + cap) {
+            try counts.set(room: name(index), count: 7, keeping: kept)
+            XCTAssertLessThanOrEqual(stored(), cap)
+        }
+        XCTAssertEqual(try counts.total(rooms: kept), 2 + 14 + 9)
+        clear()
+
+        // Two writers at 31 records (14 paired counts, 17 left behind whose deletes keep failing), each adding a paired
+        // computer's first count: the other writer's record lands between this write's two checks, so this write finds
+        // 33, cannot prune, takes its own record back and is refused; the other's record and every paired count stay.
+        let fourteen = (0..<14).map(name)
+        for one in fourteen { seed(one, 1) }
+        for index in 100..<117 { seed(name(index), 7) }
+        XCTAssertEqual(stored(), cap - 1)
+        let (mine, theirs) = (name(14), name(15))
+        let both = fourteen + [mine, theirs]
+        let racing = NoticeCounts(
+            accessGroup: group, service: service,
+            add: { item in seed(theirs, 4); return SecItemAdd(item, nil) },
+            delete: { item in account(item) == mine ? SecItemDelete(item) : errSecInteractionNotAllowed }
+        )
+        XCTAssertThrowsError(try racing.set(room: mine, count: 5, keeping: both)) { XCTAssertEqual($0 as? PushKeychainError, .tooMany) }
+        XCTAssertEqual(stored(), cap, "no record stays past the cap once both writes end")
+        XCTAssertNil(try counts.count(room: mine))
+        XCTAssertEqual(try counts.count(room: theirs), 4)
+        XCTAssertEqual(try counts.total(rooms: both), 14 + 4)
     }
 
     /// Several lines at once are one notice worded as the desktop words it, and a tap opens 내 차례.
