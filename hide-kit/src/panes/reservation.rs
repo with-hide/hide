@@ -173,8 +173,8 @@ impl Panes {
                     Ok(current)
                 }
                 // A read that failed may hide this intent's own record.
-                Err(record::Unreadable::Io(error)) => {
-                    return Err(StartRefusal::RecordUnreadable(record::Unreadable::Io(error)));
+                Err(error @ record::Unreadable::Io(_)) => {
+                    return Err(StartRefusal::RecordUnreadable(error));
                 }
                 // None, another start's, another folder's, or one this build
                 // cannot read: none is this intent's, and the fence keeps it so.
