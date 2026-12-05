@@ -155,16 +155,18 @@ pub(crate) struct SightedPullRequest {
 
 /// A Memory receipt an agent's session stored, with what Memory needs to
 /// check and record it; the coordinator hands it to
-/// `Runtime::take_memory_handoff`.
+/// `Runtime::take_memory_handoff`, and a Hide Bot seat the one its bot's
+/// brief carried (`SeatReport::MemoryGiven`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SightedMemoryReceipt {
     pub(crate) context_reset: bool,
     /// Memory's provider id: the agent's engine kind.
     pub(crate) provider: &'static str,
     pub(crate) session_id: String,
-    /// The pane's cwd, which names the Project.
+    /// The pane's cwd, or the seat's bot folder, which names the Project.
     pub(crate) cwd: String,
-    /// The message's index in the session; with the session it names the turn.
+    /// The message's index in the session; with the session it names the
+    /// turn. A seat's brief opens its session, at 0.
     pub(crate) offset: u64,
     pub(crate) text: String,
 }
