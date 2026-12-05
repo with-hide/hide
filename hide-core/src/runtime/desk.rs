@@ -1466,14 +1466,7 @@ impl Runtime {
         if let Some(sink) = self.product_analytics.clone() {
             let event = crate::product_analytics::Event::DeskThreadStarted {
                 bot: self.desk_bot_kind(named_bot.as_deref()),
-                opener: match opener {
-                    crate::model::DeskThreadOpener::Operator => {
-                        crate::product_analytics::ThreadOpener::Operator
-                    }
-                    crate::model::DeskThreadOpener::Automation { .. } => {
-                        crate::product_analytics::ThreadOpener::Automation
-                    }
-                },
+                opener: crate::product_analytics::ThreadOpener::of(&opener),
                 surface,
             };
             self.desk
@@ -1487,7 +1480,7 @@ impl Runtime {
         let mut line = ThreadLine {
             bot: named_bot,
             intent,
-            opener,
+            opener: opener.clone(),
             model: selection.model,
             effort: selection.effort,
             profile: selection.profile,
@@ -1507,6 +1500,8 @@ impl Runtime {
                 |_| false,
             );
         }
+        // The first post's author is the thread's opener, which the index
+        // keeps beside its title (D-29).
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
@@ -1515,6 +1510,7 @@ impl Runtime {
             attachments: files,
             once: false,
             to_agent,
+            author: opener,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();
@@ -1535,6 +1531,7 @@ impl Runtime {
         files: Vec<DeskAttachment>,
         again: Option<u64>,
         answering: Answering,
+        author: crate::model::DeskThreadOpener,
     ) -> Result<(), &'static str> {
         let Answering { ask, way, surface } = answering;
         let selected = self.desk.stored.selection.agent;
@@ -1599,6 +1596,7 @@ impl Runtime {
                 at_ms: crate::links::now_ms(),
                 mentions,
                 attachments: files,
+                author,
             });
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
             return Ok(());
@@ -1607,7 +1605,7 @@ impl Runtime {
         // turn starts, sends it as soon as nothing stands before it.
         let id = body.conversation.next_id();
         let to_agent = if answers {
-            self.desk_answer_ask(thread, text, id, way, surface)
+            self.desk_answer_ask(thread, text, id, way, surface, author.clone())
         } else {
             None
         };
@@ -1622,6 +1620,7 @@ impl Runtime {
             attachments: files,
             once,
             to_agent,
+            author,
         });
         self.desk.threads.changed(thread);
         Ok(())
@@ -1705,6 +1704,7 @@ impl Runtime {
             at_ms,
             mentions,
             attachments,
+            author,
             ..
         }) = body
             .conversation
@@ -1731,6 +1731,7 @@ impl Runtime {
                 attachments,
                 once,
                 to_agent,
+                author,
             },
         );
     }
@@ -1985,6 +1986,7 @@ impl Runtime {
                 at_ms: crate::links::now_ms(),
                 mentions: message.mentions,
                 attachments,
+                author: message.author,
             });
             id
         });
@@ -6838,6 +6840,7 @@ mod tests {
                 attachments: Vec::new(),
                 once: false,
                 to_agent: None,
+                author: Default::default(),
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

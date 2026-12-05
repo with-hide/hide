@@ -95,8 +95,8 @@ pub enum Event {
         bots: BotCount,
     },
     /// A post started a Hide Bot thread, once per thread: the operator's,
-    /// from the surface they posted on, or an automation's, from none
-    /// (PRD bot-automation D-25).
+    /// from the surface they posted on, or an automation's or an outside
+    /// connection's, from none (PRD bot-automation D-25).
     DeskThreadStarted {
         bot: DeskBotKind,
         opener: ThreadOpener,
@@ -123,6 +123,19 @@ pub enum AutomationRunner {
 pub enum ThreadOpener {
     Operator,
     Automation,
+    /// An outside connection's post (PRD external-connections D-29).
+    Connection,
+}
+
+impl ThreadOpener {
+    /// The kind of a thread's first post's author, its name left out.
+    pub(crate) fn of(author: &crate::model::DeskThreadOpener) -> Self {
+        match author {
+            crate::model::DeskThreadOpener::Operator => Self::Operator,
+            crate::model::DeskThreadOpener::Automation { .. } => Self::Automation,
+            crate::model::DeskThreadOpener::Connection { .. } => Self::Connection,
+        }
+    }
 }
 
 /// Which bot a Hide Bot event is of: the default bot, or one the operator
@@ -818,6 +831,7 @@ impl Event {
                         match opener {
                             ThreadOpener::Operator => "operator",
                             ThreadOpener::Automation => "automation",
+                            ThreadOpener::Connection => "connection",
                         },
                     ),
                 ];

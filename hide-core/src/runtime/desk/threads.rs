@@ -1940,6 +1940,7 @@ impl Runtime {
                 attachments: Vec::new(),
                 once: false,
                 to_agent: None,
+                author: crate::model::DeskThreadOpener::Operator,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;

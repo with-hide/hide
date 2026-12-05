@@ -677,6 +677,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   bot: string;
   /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
   automation?: string;
+  /** The outside connection that posted it, by its name then (PRD external-connections B11); absent for the operator's and an automation's post. */
+  connection?: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
 };

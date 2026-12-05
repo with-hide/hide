@@ -92,6 +92,11 @@ pub struct PhoneThreadRow {
     /// operator's post.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
+    /// The outside connection that posted it, by its name then (PRD
+    /// external-connections B11, D-25), which the row names as the post's
+    /// author as it names an automation; an older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -295,7 +300,13 @@ impl PhoneThreadRow {
             title: row.title.clone(),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
-                crate::model::DeskThreadOpener::Operator => None,
+                crate::model::DeskThreadOpener::Operator
+                | crate::model::DeskThreadOpener::Connection { .. } => None,
+            },
+            connection: match &row.opener {
+                crate::model::DeskThreadOpener::Connection { name, .. } => Some(name.clone()),
+                crate::model::DeskThreadOpener::Operator
+                | crate::model::DeskThreadOpener::Automation { .. } => None,
             },
             files: row.files,
             line,

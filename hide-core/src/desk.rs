@@ -2613,6 +2613,7 @@ mod tests {
             at_ms: 0,
             mentions: Vec::<DeskMention>::new(),
             attachments: Vec::new(),
+            author: Default::default(),
         }
     }
 
@@ -4123,6 +4124,7 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            author: Default::default(),
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4139,6 +4141,7 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            author: Default::default(),
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4188,6 +4191,7 @@ mod restart_tests {
             attachments: Vec::new(),
             once: false,
             to_agent: None,
+            author: Default::default(),
         };
         let mut stored = Stored::default();
         stored
@@ -4221,6 +4225,7 @@ mod restart_tests {
             attachments: vec![file("shot.png"), file("install.log")],
             once: false,
             to_agent: None,
+            author: Default::default(),
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4230,6 +4235,7 @@ mod restart_tests {
             attachments: vec![file("only.png")],
             once: false,
             to_agent: None,
+            author: Default::default(),
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

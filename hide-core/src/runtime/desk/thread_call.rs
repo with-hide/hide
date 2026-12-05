@@ -207,6 +207,7 @@ impl Runtime {
                         way: send.way,
                         surface,
                     },
+                    crate::model::DeskThreadOpener::Operator,
                 )?;
                 thread
             }
@@ -1863,6 +1864,7 @@ pub(super) mod tests {
                 at_ms: 0,
                 mentions: Vec::new(),
                 attachments: Vec::new(),
+                author: Default::default(),
             });
             ids.push(id);
         }
@@ -1923,6 +1925,7 @@ pub(super) mod tests {
                 at_ms: 0,
                 mentions: Vec::new(),
                 attachments: Vec::new(),
+                author: Default::default(),
             });
             ids.push(id);
         }

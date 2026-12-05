@@ -1125,6 +1125,9 @@ pub struct DeskQueuedMessage {
     /// fixed when the answer was taken, so it never depends on the card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_agent: Option<String>,
+    /// Who wrote it (D-29); the operator when unsaid.
+    #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
+    pub author: DeskThreadOpener,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -1144,6 +1147,10 @@ pub enum DeskItem {
         /// got their paths before the words.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<DeskAttachment>,
+        /// Who wrote it (PRD external-connections D-29); the operator when
+        /// unsaid, as every message kept before authors were.
+        #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
+        author: DeskThreadOpener,
     },
     Reply {
         id: u64,
@@ -1372,7 +1379,8 @@ pub struct DeskAskSession {
     pub name: String,
 }
 
-/// The operator's answer to a bot's ask (B18, B46).
+/// The answer to a bot's ask (B18, B46): the operator's, or a connection's
+/// that replied first (PRD external-connections B12).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskAskAnswer {
     /// The choice pressed, by its place; none for words of their own.
@@ -1384,6 +1392,9 @@ pub struct DeskAskAnswer {
     /// waits (`DeskQueuedMessage::id`), so its turn names the question.
     #[serde(default)]
     pub message: u64,
+    /// Who answered (D-29), which the card's answered line names.
+    #[serde(default, skip_serializing_if = "DeskThreadOpener::is_operator")]
+    pub author: DeskThreadOpener,
 }
 
 impl DeskItem {
@@ -1932,8 +1943,10 @@ pub enum DeskThreadBlocked {
     InstallFailed,
 }
 
-/// Who opened a thread (D-20): the operator, or an automation whose time
-/// wrote its post (PRD bot-automation D-07).
+/// Who wrote a post (PRD external-connections D-29): the operator, an
+/// automation whose time wrote it (PRD bot-automation D-07), or an outside
+/// connection. A thread's opener (D-20) is its first post's author, which
+/// the threads' index keeps beside its title.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadOpener {
@@ -1947,6 +1960,9 @@ pub enum DeskThreadOpener {
         name: String,
         day: String,
     },
+    /// The connection `id` (`hide_core::access`), with its name as it was
+    /// when it wrote, which a later disconnect leaves as it was (B11).
+    Connection { id: String, name: String },
 }
 
 impl DeskThreadOpener {
@@ -1955,6 +1971,20 @@ impl DeskThreadOpener {
         match self {
             Self::Operator => "operator",
             Self::Automation { .. } => "automation",
+            Self::Connection { .. } => "connection",
+        }
+    }
+
+    /// Whether the operator wrote it, which a post's record leaves unsaid.
+    pub fn is_operator(&self) -> bool {
+        matches!(self, Self::Operator)
+    }
+
+    /// The connection that wrote it, if one did.
+    pub fn connection(&self) -> Option<&str> {
+        match self {
+            Self::Connection { id, .. } => Some(id),
+            Self::Operator | Self::Automation { .. } => None,
         }
     }
 
@@ -1962,7 +1992,7 @@ impl DeskThreadOpener {
     pub fn automation(&self) -> Option<&str> {
         match self {
             Self::Automation { id, .. } => Some(id),
-            Self::Operator => None,
+            Self::Operator | Self::Connection { .. } => None,
         }
     }
 }
