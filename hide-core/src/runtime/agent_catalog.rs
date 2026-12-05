@@ -327,7 +327,7 @@ impl Runtime {
         if machine != self.node.as_str() {
             return None;
         }
-        let adapter = hide_agent_adapter::adapter(agent)?;
+        let adapter = hide_agent_adapter::builtin_adapter(agent)?;
         let provider = self.catalog_provider(adapter.id)?;
         let item = if profile.is_default() {
             None

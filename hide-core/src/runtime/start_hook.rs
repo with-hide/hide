@@ -581,6 +581,7 @@ mod tests {
                     empty_env_keys: Vec::new(),
                     env: None,
                     version: 1,
+                    program_words: false,
                     removing: false,
                     place: None,
                     login: None,

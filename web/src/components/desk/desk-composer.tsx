@@ -1,8 +1,12 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
-import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
-import { agentPickable, deskAgentWord } from "../../desk";
+import type { DeskAgent, DeskAgentId, DeskAgentLine, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
+import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
+import { BUILT_IN_PROFILE, itemName } from "../../agentProfiles";
+import type { AgentUsage } from "../../generated/hided-ws";
+import type { DeskProfileRefusal } from "../../snapshot";
+import { AgentItemLabel, itemLeftWord } from "../agent-picker";
 import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -311,6 +315,14 @@ const UNPICKABLE_HINT: Partial<Record<DeskAgentWord, MessageKey>> = {
   off: "desk.agentState.offHint",
 };
 
+/** Why a bot cannot take a profile, the word at its line's end and the reason on hover (mission-132). */
+const PROFILE_REFUSED: Record<DeskProfileRefusal, { word: MessageKey; hint: MessageKey }> = {
+  gone: { word: "desk.profileRefused.gone", hint: "desk.profileRefusedHint.gone" },
+  removing: { word: "desk.profileRefused.removing", hint: "desk.profileRefusedHint.removing" },
+  signed_out: { word: "desk.profileRefused.signed_out", hint: "desk.profileRefusedHint.signed_out" },
+  program: { word: "desk.profileRefused.program", hint: "desk.profileRefusedHint.program" },
+};
+
 /** A word that asks the operator to act is in the warning color; one that is passing or settled is quiet. */
 const QUIET_WORDS: ReadonlySet<DeskAgentWord> = new Set(["signed_in", "checking", "preparing", "off"]);
 
@@ -326,13 +338,14 @@ function AgentWord({ word, ...data }: { word: DeskAgentWord } & Record<`data-${s
 }
 
 /** One of the bar's three menus: its trigger names the value, and pressing it opens the choices. */
-function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, disabled = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; disabled?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, disabled = false, whole = false, first = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; disabled?: boolean; /** Never cut: the permission menu keeps its words whole while the menus after it give way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <Hint label={hint ?? name}>
         <DropdownMenuTrigger asChild disabled={disabled}>
-          <Button variant="ghost" size="sm" className={cn("h-(--size-control-compact) gap-xxs border px-xs text-caption font-normal", highlight ? "border-hairline bg-secondary text-foreground" : "border-transparent text-subtle-foreground")} aria-label={name} {...data}>
-            {value}
+          <Button variant="ghost" size="sm" className={cn("h-(--size-control-compact) gap-xxs border px-xs text-caption font-normal", whole ? null : first ? "min-w-0 shrink-[4]" : "min-w-0 shrink", highlight ? "border-hairline bg-secondary text-foreground" : "border-transparent text-subtle-foreground")} aria-label={name} {...data}>
+            {/* A narrow box cuts a value with `…` rather than drawing it over its neighbour; the hint names it whole. */}
+            <span className="flex min-w-0 items-center gap-xxs truncate">{typeof value === "string" ? <span className="min-w-0 truncate">{value}</span> : value}</span>
             <ChevronDownIcon className="size-(--size-icon-sm) text-muted-foreground" />
           </Button>
         </DropdownMenuTrigger>
@@ -343,21 +356,42 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
 }
 
 /**
+ * One line of the agent menu, its end saying one thing (as a profile row of Settings › Agents does,
+ * `ProfileStateCell`): what keeps it from being picked or asks the operator to act, else its account's usage left while
+ * the menu shows usage, else its agent's sign-in.
+ */
+function AgentLineEnd({ agent, line, showLeft }: { agent: DeskAgent; line: DeskAgentLine; showLeft: boolean }) {
+  const { t } = useInterfaceTranslation();
+  if (line.refused) return <span className="shrink-0 text-micro text-warning" data-desk-agent-line-refused={line.refused}>{t(PROFILE_REFUSED[line.refused].word)}</span>;
+  const word = deskAgentWord(agent);
+  const ownWord = line.profile === BUILT_IN_PROFILE ? word : agent.state === "ready" ? null : word;
+  if (ownWord && ownWord !== "signed_in") return <AgentWord word={ownWord} />;
+  if (showLeft) return <span className="shrink-0 text-micro tabular-nums text-subtle-foreground" data-desk-agent-line-left={line.left ?? ""}>{itemLeftWord(t, line.left)}</span>;
+  return ownWord ? <AgentWord word={ownWord} /> : null;
+}
+
+/**
  * Under Desk's composer (D-66, B4, B5): the agent, its model and its effort,
  * each a menu. The agent menu lists the agents switched on in Settings ›
- * Agents (D-79), each with the sign-in Settings reads or its state (D-81);
- * one switched off since it was chosen is listed dim with its reason and
- * cannot be picked; switching keeps the conversation (B9). Before an agent is chosen
+ * Agents (D-79), each with its profiles on this machine as the start panel's
+ * agent menu lists them, one line each with its account's usage left
+ * (mission-132, `AgentItemLabel`); each line says its agent's sign-in or
+ * state (D-81), and one a bot cannot take (a profile signed out, being
+ * removed, gone, or running a program the agent's bot has no place for, an
+ * agent switched off since it was chosen) is dim with its reason and cannot be
+ * picked; switching keeps the conversation (B9). Before an agent is chosen
  * only the agent menu shows; before its first session the model and effort
  * read as the agent's default. `open` opens one menu, for review.
  */
-export function DeskAgentBar({ agents, selection, open = null, fixed = false, onAgent, onModel, onEffort, onAgentSettings }: {
+export function DeskAgentBar({ agents, selection, usage = null, open = null, fixed = false, onAgent, onModel, onEffort, onAgentSettings }: {
   agents: readonly DeskAgent[];
   selection: DeskSelection;
-  /** A Hide Bot thread's box (PRD hide-bot-threads D-10, B30): the thread keeps its agent, so only its model and effort change. */
+  /** This machine's usage read, for each line's account's usage left. */
+  usage?: { nodes: { agents: AgentUsage[] }[] } | null;
+  /** A Hide Bot thread's box (PRD hide-bot-threads D-10, B30): the thread keeps its agent, so only its profile, model and effort change. */
   fixed?: boolean;
   open?: "agent" | "model" | "effort" | null;
-  onAgent: (agent: DeskAgentId) => void;
+  onAgent: (agent: DeskAgentId, profile: string) => void;
   onModel: (model: string) => void;
   onEffort: (effort: string) => void;
   /** Opens Settings › Agents, where the list and the sign-ins come from. */
@@ -369,28 +403,52 @@ export function DeskAgentBar({ agents, selection, open = null, fixed = false, on
   const choice = (choices: readonly DeskChoice[], id: string | null) => (id === null ? t("desk.bar.default") : (choices.find((one) => one.id === id)?.label ?? id));
   const chosenWord = agent ? deskAgentWord(agent) : null;
   const registered = agents.filter((one) => one.state !== "off").length;
+  // A thread keeps its agent: its menu lists that agent's lines alone (mission-132).
+  const listed = fixed && agent ? [agent] : agents;
+  const { lines, showLeft } = deskAgentLines(listed, usage);
+  const chosenProfile = selection.profile ?? null;
+  // A profile the machine no longer lists keeps its place as a missing one, never a guessed name (D-12); before the
+  // machine's list is read nothing is named yet.
+  const chosenListed = chosenProfile === null ? undefined : agent?.profiles?.find((one) => one.id === chosenProfile);
+  const chosenName = chosenProfile === null ? null : agent?.profiles === undefined ? "…" : (chosenListed?.name ?? t("agentProfiles.itemGone"));
+  // The chosen profile a bot cannot take says why beside the bar, as its line does (mission-132).
+  const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : (chosenListed?.refused ?? (chosenListed ? null : "gone"));
+  const label = (one: DeskAgent, name: string | null) => <AgentItemLabel kind={one.id} label={one.label} profile={name} className="truncate" />;
+  const fixedOnly = fixed && agent && lines.length === 1;
   return (
     <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="true">
-      {chosenWord && chosenWord !== "signed_in" ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
-      {fixed && agent ? <BarValue name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true"><AgentMark kind={agent.id} />{agent.label}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} value={agent ? <><AgentMark kind={agent.id} />{agent.label}</> : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} data-desk-bar="agent">
+      {chosenRefused ? (
+        <Hint label={t(PROFILE_REFUSED[chosenRefused].hint)}>
+          <span className="mr-auto min-w-0 truncate text-micro text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span>
+        </Hint>
+      ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
+      {fixedOnly ? <BarValue name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${t("desk.panel.agentFixed")}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} wide={showLeft} data-desk-bar="agent" data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuLabel className={cn("flex items-center justify-between gap-sm", DESK_MENU_HEADING)}>
           <span>{t("desk.bar.agent")}</span>
-          <span className="font-normal text-muted-foreground" data-desk-agent-count={registered}>{t("desk.bar.registered", { n: registered })}</span>
+          {fixed ? null : <span className="font-normal text-muted-foreground" data-desk-agent-count={registered}>{t("desk.bar.registered", { n: registered })}</span>}
         </DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={selection.agent ?? undefined} onValueChange={(value) => onAgent(value as DeskAgentId)}>
-          {agents.map((one) => {
-            const pickable = agentPickable(one);
+        <DropdownMenuRadioGroup
+          value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
+          onValueChange={(value) => {
+            const line = lines.find((one) => deskLineKey(one.agent, one.profile) === value);
+            if (line) onAgent(line.agent, line.profile);
+          }}
+        >
+          {lines.map((line) => {
+            const one = listed.find((row) => row.id === line.agent)!;
+            const key = deskLineKey(line.agent, line.profile);
+            const pickable = agentPickable(one) && line.refused === null;
             const word = deskAgentWord(one);
             const item = (
-              <DropdownMenuRadioItem key={one.id} value={one.id} disabled={!pickable} className="gap-sm" data-desk-agent={one.id} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
-                <AgentMark kind={one.id} />
-                <span className="flex-1 truncate">{one.label}</span>
-                {word ? <AgentWord word={word} /> : null}
+              <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} className="gap-sm" data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
+                {label(one, line.name)}
+                <span className="flex-1" />
+                <AgentLineEnd agent={one} line={line} showLeft={showLeft} />
               </DropdownMenuRadioItem>
             );
-            const hint = word ? UNPICKABLE_HINT[word] : undefined;
-            return !pickable && hint ? <Hint key={one.id} label={t(hint)} side="left"><span>{item}</span></Hint> : item;
+            const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;
+            return !pickable && hint ? <Hint key={key} label={t(hint)} side="left"><span>{item}</span></Hint> : item;
           })}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
@@ -402,12 +460,12 @@ export function DeskAgentBar({ agents, selection, open = null, fixed = false, on
       )}
       {agent ? (
         <>
-          <BarMenu name={t("desk.bar.model")} value={choice(agent.models, selection.model)} open={open === "model" ? true : undefined} data-desk-bar="model">
+          <BarMenu first name={t("desk.bar.model")} hint={`${t("desk.bar.model")} · ${choice(agent.models, selection.model)}`} value={choice(agent.models, selection.model)} open={open === "model" ? true : undefined} data-desk-bar="model">
             <DropdownMenuRadioGroup value={selection.model ?? undefined} onValueChange={onModel}>
               {agent.models.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}>{one.label}</DropdownMenuRadioItem>)}
             </DropdownMenuRadioGroup>
           </BarMenu>
-          <BarMenu name={t("desk.bar.effort")} value={choice(agent.efforts, selection.effort)} open={open === "effort" ? true : undefined} data-desk-bar="effort">
+          <BarMenu first name={t("desk.bar.effort")} hint={`${t("desk.bar.effort")} · ${choice(agent.efforts, selection.effort)}`} value={choice(agent.efforts, selection.effort)} open={open === "effort" ? true : undefined} data-desk-bar="effort">
             <DropdownMenuRadioGroup value={selection.effort ?? undefined} onValueChange={onEffort}>
               {agent.efforts.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}>{one.label}</DropdownMenuRadioItem>)}
             </DropdownMenuRadioGroup>
@@ -546,7 +604,7 @@ export function DeskPermissionMenu({ permission, agent, open, onPermission }: {
   const { t } = useInterfaceTranslation();
   const Chosen = PERMISSION_ICON[permission];
   return (
-    <BarMenu name={t("desk.permission.name")} value={<><Chosen aria-hidden="true" className="size-(--size-icon-sm)" />{t(PERMISSION_NAME[permission])}</>} open={open} highlight={open} wide data-desk-bar="permissions" data-desk-permission={permission}>
+    <BarMenu name={t("desk.permission.name")} whole value={<><Chosen aria-hidden="true" className="size-(--size-icon-sm)" />{t(PERMISSION_NAME[permission])}</>} open={open} highlight={open} wide data-desk-bar="permissions" data-desk-permission={permission}>
       <DropdownMenuLabel className={DESK_MENU_HEADING}>{t("desk.permission.heading")}</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={permission} onValueChange={(value) => value !== permission && onPermission(value as DeskPermission)}>
         {PERMISSIONS.map((one) => {

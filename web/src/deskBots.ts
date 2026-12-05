@@ -160,14 +160,16 @@ export type BotDraft = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The agent's profile by id; null for its built-in one (mission-132). */
+  profile: string | null;
   project: string | null;
   words: string;
   memory: boolean;
 };
 
 /** A draft as the window first shows it: the bot's own settings, or a new bot's, which starts from the default bot's agent. */
-export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null }): BotDraft {
-  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, project: null, words: "", memory: true };
+export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null }): BotDraft {
+  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", memory: true };
   return {
     name: bot.name,
     look: bot.look_picked ? bot.look : null,
@@ -175,6 +177,7 @@ export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null
     agent: bot.agent,
     model: bot.model,
     effort: bot.effort,
+    profile: bot.profile ?? null,
     project: bot.project?.id ?? null,
     words: bot.words,
     memory: bot.memory,
@@ -197,6 +200,7 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
   if (!before || draft.agent !== before.agent) edit.agent = draft.agent;
   if (!before || draft.model !== before.model) edit.model = draft.model;
   if (!before || draft.effort !== before.effort) edit.effort = draft.effort;
+  if (!before || draft.profile !== before.profile) edit.profile = draft.profile;
   if (!before || draft.project !== before.project) edit.project = draft.project;
   if (!before || draft.words !== before.words) edit.words = draft.words;
   if (!before || draft.memory !== before.memory) edit.memory = draft.memory;

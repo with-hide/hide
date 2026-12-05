@@ -30,6 +30,26 @@ export type ItemMenu = { list: readonly StartItem[]; profile: string; showLeft: 
 
 const itemKey = (kind: ProviderKind | "terminal", profile: string) => `${kind}/${profile}`;
 
+/**
+ * One item of an agent menu as every menu that picks an agent and its profile draws it (D-01): the agent's mark with
+ * its profile's badge, then the agent's name with `· <profile>` for a profile other than the built-in one. The start
+ * panel's menu draws it, and a bot box's agent menu (mission-132), so the two read alike.
+ */
+export function AgentItemLabel({ kind, label, profile, className }: { kind: string; label: string; profile: string | null; className?: string }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <>
+      <AgentMark kind={kind} profile={profile} />
+      <span className={className}>{itemName(t, label, profile)}</span>
+    </>
+  );
+}
+
+/** What an item's line ends in while its menu shows each account's usage (D-11): the weekly percent left, `—` where it is not known. */
+export function itemLeftWord(t: TFunction<"translation">, left: number | null): string {
+  return left === null ? "—" : t("agentProfiles.state.left", { percent: left });
+}
+
 /** Why the model menu has no list to open, for its tooltip; null while there is one. */
 function catalogReason(catalog: ModelCatalog, t: TFunction<"translation">): string | null {
   if (catalog.state === "loading") return t("agentPicker.catalogLoading");
@@ -136,9 +156,8 @@ export function AgentPickerView({
             {items.list.map((item) => {
               const key = itemKey(item.kind, item.profile);
               return (
-                <SelectItem key={key} value={key} trailing={items.showLeft ? (item.left === null ? "—" : t("agentProfiles.state.left", { percent: item.left })) : undefined} data-agent-kind-option={item.kind} data-agent-item-option={key} data-agent-item-left={item.left ?? ""}>
-                  <AgentMark kind={item.kind} profile={item.name} />
-                  {itemName(t, items.showLeft ? agentProductName(item.kind) : providerLabel(item.kind), item.name)}
+                <SelectItem key={key} value={key} trailing={items.showLeft ? itemLeftWord(t, item.left) : undefined} data-agent-kind-option={item.kind} data-agent-item-option={key} data-agent-item-left={item.left ?? ""}>
+                  <AgentItemLabel kind={item.kind} label={items.showLeft ? agentProductName(item.kind) : providerLabel(item.kind)} profile={item.name} />
                 </SelectItem>
               );
             })}

@@ -8,8 +8,10 @@
 // The fields no section carries (marked `wire gap` below) are a thread's
 // own, which the threads node reads from the session record.
 
+import { BUILT_IN_PROFILE, itemLeft, ownAgentUsage } from "./agentProfiles";
+import type { AgentUsage } from "./generated/hided-ws";
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentState, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
 
 export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
@@ -882,6 +884,39 @@ export function mentionWords(text: string): string {
 /** An agent Desk cannot be given (B4, D-79): one Settings › Agents switched off. One not ready or not signed in can be picked and says so (B6). */
 export function agentPickable(agent: DeskAgent): boolean {
   return agent.state !== "off";
+}
+
+/**
+ * One line of a bot box's agent menu (mission-132), what the start panel's agent menu lists for a pane (`StartItem`,
+ * PRD agent-profiles-phase2 D-01): an agent with one of its profiles on this machine, `default` its built-in one,
+ * `name` the profile's name (null for the built-in one), `left` the weekly percent left of its account (null where it
+ * is not known), `refused` why a bot cannot take it now, the core's one judgment.
+ */
+export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string | null; left: number | null; refused: DeskProfileRefusal | null };
+
+/**
+ * The agent menu's lines (mission-132): each agent with its built-in line first, then the profiles this machine lists
+ * for it, in its order, as the start panel's menu lists them (`startItems`); `showLeft` is false while no agent has a
+ * profile of its own, when the menu is the agents alone, as before profiles. `usage` is this machine's read, which a
+ * bot runs on (D-08).
+ */
+export function deskAgentLines(agents: readonly DeskAgent[], usage: { nodes: { agents: AgentUsage[] }[] } | null, now = Date.now()): { lines: DeskAgentLine[]; showLeft: boolean } {
+  const lines = agents.flatMap((agent): DeskAgentLine[] => {
+    const row = ownAgentUsage(usage, agent.id);
+    const builtIn: DeskAgentLine = { agent: agent.id, profile: BUILT_IN_PROFILE, name: null, left: itemLeft(row, BUILT_IN_PROFILE, now), refused: null };
+    return [builtIn, ...(agent.profiles ?? []).map((profile) => ({ agent: agent.id, profile: profile.id, name: profile.name, left: itemLeft(row, profile.id, now), refused: profile.refused }))];
+  });
+  return { lines, showLeft: lines.some((line) => line.name !== null) };
+}
+
+/** A picked line's profile as a selection keeps it: null for the built-in one. */
+export function keptProfile(profile: string): string | null {
+  return profile === BUILT_IN_PROFILE ? null : profile;
+}
+
+/** The menu value of an agent's line: the agent and its profile, the built-in one for a selection that names none. */
+export function deskLineKey(agent: DeskAgentId, profile: string | null | undefined): string {
+  return `${agent}/${profile ?? BUILT_IN_PROFILE}`;
 }
 
 /** What the agent bar says beside an agent (D-81, B44): a ready agent's sign-in as Settings › Agents reads it, nothing while that is unread; otherwise its state. */

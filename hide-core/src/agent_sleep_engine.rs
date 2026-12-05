@@ -204,7 +204,7 @@ enum Quitting {
 
 impl Quit {
     fn of(kind: &str) -> Option<Self> {
-        let adapter = hide_agent_adapter::adapter(kind)?;
+        let adapter = hide_agent_adapter::builtin_adapter(kind)?;
         let dialect = adapter.sleep?;
         Some(Self {
             key: dialect.quit_key()?,
@@ -353,7 +353,7 @@ pub(crate) fn report_resumed_session(
     kind: &str,
     session_id: &str,
 ) -> Result<(), EngineError> {
-    let reports = hide_agent_adapter::adapter(kind)
+    let reports = hide_agent_adapter::builtin_adapter(kind)
         .and_then(|adapter| adapter.resume)
         .is_none_or(hide_agent_adapter::LaunchDialect::resume_reports_session);
     if reports {

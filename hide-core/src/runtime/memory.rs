@@ -536,9 +536,11 @@ pub(super) fn load_sessions(
 fn persisted_unavailable_session_row(source: SessionSourceRecord) -> SessionRowSnapshot {
     SessionRowSnapshot {
         id: source.id,
-        provider_label: hide_agent_adapter::adapter(&source.provider)
-            .map_or(source.provider.as_str(), |row| row.label)
-            .to_owned(),
+        provider_label: hide_agent_adapter::copy_name(&source.provider).unwrap_or_else(|| {
+            hide_agent_adapter::builtin_adapter(&source.provider)
+                .map_or(source.provider.as_str(), |row| row.label)
+                .to_owned()
+        }),
         provider: source.provider,
         locator: source.locator,
         checkout_path: hide_platform::path::to_wire_lossy(Path::new(&source.checkout_path)),

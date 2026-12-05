@@ -67,8 +67,10 @@ pub struct DeskBotSnapshot {
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The agent's profile by id; none for its built-in one (mission-132).
+    pub profile: Option<String>,
     /// What its room's box has picked for the next post; it goes back to
-    /// the three above once a post took it.
+    /// the four above once a post took it.
     pub selection: DeskSelection,
     /// Where a session of a post that names no project starts (D-15, B9).
     pub project: Option<DeskBotProject>,
@@ -971,12 +973,59 @@ pub struct DeskMentionProject {
     pub sessions: Vec<String>,
 }
 
-/// The agent, model and effort the next message goes to.
+/// The agent, its profile, model and effort the next message goes to.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskSelection {
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The agent's profile on this machine by id (mission-132), the one a
+    /// bot's session opens in; none for its built-in default profile, as
+    /// every selection before profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+}
+
+/// One profile of an agent as a bot's box lists it (mission-132): what the
+/// start panel's agent menu lists for a pane, with why a bot's session
+/// cannot open in it now.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskAgentProfileSnapshot {
+    pub id: String,
+    pub name: String,
+    /// Why it cannot be picked for a bot now; none when it can.
+    pub refused: Option<DeskProfileRefusal>,
+}
+
+/// Why a bot's session cannot open in a profile
+/// (`contracts/snapshot-wire-enums.json`: `desk_profile_refusal`), the one
+/// judgment the box, a pick and a turn's start read
+/// (`Runtime::desk_profile_refusal`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskProfileRefusal {
+    /// This machine no longer lists it, or keeps no profiles.
+    Gone,
+    /// It is being removed, or a start may not take it now
+    /// (`ProfilesSnapshot::startable`).
+    Removing,
+    /// Its account holds no sign-in, as its node found it.
+    SignedOut,
+    /// It runs a program of its own, which the agent's bot process has no
+    /// place for (`hide_desk::AdapterId::program_slot`).
+    Program,
+}
+
+impl DeskProfileRefusal {
+    /// The code a refused pick or turn names.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Gone => "profile_gone",
+            Self::Removing => "profile_removing",
+            Self::SignedOut => "profile_signed_out",
+            Self::Program => "profile_program",
+        }
+    }
 }
 
 /// One agent of Desk's bar: an agent switched on in Hide's catalog that Desk
@@ -1003,6 +1052,12 @@ pub struct DeskAgentSnapshot {
     /// one has opened.
     pub models: Vec<DeskChoiceSnapshot>,
     pub efforts: Vec<DeskChoiceSnapshot>,
+    /// The agent's profiles on this machine besides its built-in one, in
+    /// the machine's order, each with why a bot cannot take it (mission-132);
+    /// absent until the machine's first list is read, which is not a list of
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profiles: Option<Vec<DeskAgentProfileSnapshot>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1262,6 +1317,10 @@ pub enum DeskItem {
         model: Option<String>,
         effort: Option<String>,
     },
+    /// The thread's profile changed (mission-132): its next turn opens a
+    /// new session in that profile's account, carrying the conversation.
+    /// `name` is the profile's name then; none for the built-in one.
+    Profile { id: u64, name: Option<String> },
     Approval {
         id: u64,
         card: DeskCardKind,
@@ -1333,6 +1392,7 @@ impl DeskItem {
             Self::User { id, .. }
             | Self::Reply { id, .. }
             | Self::Model { id, .. }
+            | Self::Profile { id, .. }
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
             | Self::Answered { id, .. }
@@ -1407,6 +1467,7 @@ impl DeskItem {
             Self::Model { model, effort, .. } => {
                 model.as_ref().map_or(0, String::len) + effort.as_ref().map_or(0, String::len)
             }
+            Self::Profile { name, .. } => name.as_ref().map_or(0, String::len),
             Self::Handed {
                 name,
                 agent_id,
@@ -1624,6 +1685,10 @@ pub enum DeskNotice {
     /// The session before could not be resumed, so a new one started.
     ResumeFailed,
     LoginNeeded,
+    /// A profile's account refused the sign-in (mission-132): the detail is
+    /// the profile's name; it signs in from Settings › Agents, since its
+    /// account is the profile's and no one command reaches it on every agent.
+    ProfileLoginNeeded,
     InstallFailed,
     /// The turn failed; the detail is the agent's own one-line reason, when
     /// it gave one.
@@ -2256,6 +2321,10 @@ pub struct DeskBotEdit {
     pub model: Option<Option<String>>,
     #[serde(default, deserialize_with = "some_or_null")]
     pub effort: Option<Option<String>>,
+    /// The agent's profile by id, `default` or `null` for its built-in one
+    /// (mission-132).
+    #[serde(default, deserialize_with = "some_or_null")]
+    pub profile: Option<Option<String>>,
     /// The registered Project's id; `null` clears it.
     #[serde(default, deserialize_with = "some_or_null")]
     pub project: Option<Option<String>>,
@@ -2440,6 +2509,9 @@ pub struct DeskThreadPage {
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The agent's profile the thread's session opens in, by id; none for
+    /// its built-in one (mission-132).
+    pub profile: Option<String>,
     /// The first post, which is never among `items` or `queued`.
     pub head: DeskThreadHeadSnapshot,
     /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or the call's
