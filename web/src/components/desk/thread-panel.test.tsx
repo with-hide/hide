@@ -174,11 +174,13 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
   expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
   // A bot's letter, in the bot's message, says its kind and line without the bot's name again; another session's letter
   // reads ← its sender and the letter the session sent → whom it went to, both nodes of the agent's message.
-  const band = (message: string) => Array.from(container.querySelectorAll(`[data-desk-message="${message}"] [data-conversation-letter]`))
-    .map((one) => `${one.querySelector("[data-letter-arrow]")?.textContent ?? ""}${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
-  expect(band("bot")).toEqual(["", ""]);
+  const band = (message: string) => Array.from(container.querySelectorAll<HTMLElement>(`[data-desk-message="${message}"] [data-conversation-letter]`))
+    .map((one) => `${one.dataset.conversationLetter}:${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
+  expect(band("bot")).toEqual(["received:", "received:"]);
   expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
-  expect(band("agent")).toEqual(["←리뷰어", "→리뷰어"]);
+  expect(band("agent")).toEqual(["received:리뷰어", "sent:리뷰어"]);
+  // Every letter here is the shared rail letter (operator 2026-12-05), standing a step apart, as in a pane and a bot's thread.
+  expect(Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-letter]"), (one) => one.dataset.railApart)).toEqual(["true", "true", "true", "true", "true"]);
   expect(container.querySelector('[data-desk-message="session"]')).toBeNull();
 });
 
@@ -195,9 +197,8 @@ it("names a letter sent to a bot's thread by that bot, and one to a thread this 
   };
   const sessions = { "agent-9": { pane_id: "", machine: "mac", name: "배포 점검" }, "agent-10": { pane_id: "hide:thread:9", machine: "mac" } };
   await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates, parts, sessions } }), sessionThreadHistory: { generation: 4, pages: [] } }));
-  const lines = Array.from(container.querySelectorAll('[data-conversation-letter="sent"]'))
-    .map((one) => `${one.querySelector("[data-letter-arrow]")?.textContent ?? ""}${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
-  expect(lines).toEqual(["→배포 점검", "→someone"]);
+  const lines = Array.from(container.querySelectorAll('[data-conversation-letter="sent"]'), (one) => one.querySelector("[data-letter-peer]")?.textContent ?? "");
+  expect(lines).toEqual(["배포 점검", "someone"]);
   expect(container.textContent).not.toMatch(/agent-(9|10)|hide:thread/);
 });
 
@@ -252,7 +253,6 @@ it("opens the received letter's sender by its name on the letter's node in the a
   expect(node?.closest("[data-desk-message]")?.querySelector("[data-desk-message-head] b")?.textContent).toBe("Claude Code");
   const sender = node?.querySelector<HTMLButtonElement>('[data-letter-peer] button[aria-label="Open Review session"]');
   expect(sender?.textContent).toBe("Review session");
-  expect(node?.querySelector("[data-letter-arrow]")?.textContent).toBe("←");
   await act(async () => sender!.click());
   expect(onSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "Review session", pane_id: "w1:p5" }));
 });

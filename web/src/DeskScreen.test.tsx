@@ -859,9 +859,13 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector('[data-desk-item="session_end"] [data-conversation-end]')?.getAttribute("data-rail-mark")).toBe("done");
     // The started session's line reads New session first, then the session and its project (option D).
     expect(document.body.querySelector('[data-desk-item="job"]')?.textContent).toBe("New sessionrelease-checkrepo");
-    // In the bot's message a session's letter names the session after ←, and still opens on a press.
+    // In the bot's message a session's letter names the session it came from, and still opens on a press.
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-peer]')?.textContent).toBe("release-check");
-    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-arrow]')?.textContent).toBe("←");
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-conversation-letter]')?.getAttribute("data-conversation-letter")).toBe("received");
+    // The bot's thread draws its letter with the shared rail letter (operator 2026-12-05), as a session's and a pane's
+    // conversation do: the name bright, the kind and time dim after a ·, a step apart.
+    expect(document.body.querySelector<HTMLElement>('[data-desk-item="letter"] [data-conversation-letter]')?.dataset.railApart).toBe("true");
+    expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-meta]')?.textContent).toMatch(/^·/);
     const press = document.body.querySelector<HTMLButtonElement>('[data-desk-item="letter"] button[aria-expanded]')!;
     await act(async () => press.click());
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent).toBe("다시 빌드해 서명했어요");
