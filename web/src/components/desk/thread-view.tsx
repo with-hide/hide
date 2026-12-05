@@ -1,9 +1,7 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
-import { askPlace, letterFromHide, letterThread, unquotedMentions } from "../../desk";
-import { HIDE_FACE } from "../../deskBots";
-import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { askPlace, unquotedMentions } from "../../desk";
 import { letterPeerName } from "../letter-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -27,15 +25,15 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
-import { JOINED_ROOM, messageGroups, MessageAside, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
+import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
+import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
 import { PostTools, type PostAction } from "./post-menu";
-import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RAIL_ALONE, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink } from "../conversation/rail";
+import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type Letter, type RowGap, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -195,8 +193,6 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
   );
 }
 
-/** The room above a row, the space the conversation keeps between turns, a turn's things and an opened run's lines. */
-const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
 
 /**
  * What one row draws (mockup v3 sections 1-5, the activity rail's option B): the operator's words, a piece of the
@@ -257,98 +253,6 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
 }
 
 /**
- * The bots a session's input can come from (operator 2026-12-04): `handed`, the bot whose thread handed the session its
- * task, null for a session no card names a bot for and while the window holds a later part of the record than its
- * start, whose first message is no handed task; `ofThread`, the bot of the thread a letter came from, null for a thread this
- * window cannot place.
- */
-export type SessionBots = { handed: SessionBot | null; ofThread: (thread: number) => SessionBot | null };
-
-/** A bot as a session draws it: its face, and its id, which tells two bots of one name apart. */
-export type SessionBot = DeskBotFaceOf & { id: string };
-
-const NO_BOTS: SessionBots = { handed: null, ofThread: () => null };
-
-/** Whose message a row is: the operator's, the session's agent's, or a bot's (Hide's own among them). */
-type Sender = { kind: "me" } | { kind: "agent" } | { kind: "bot"; bot: SessionBot };
-type SessionWriter = MessageWriter & { sender: Sender };
-
-const ME: Sender = { kind: "me" };
-const AGENT: Sender = { kind: "agent" };
-
-/**
- * Who writes a row of a session's conversation, by where its input came from (operator 2026-12-04): the words the
- * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and Hide's own notice is
- * Hide's; another session is never a speaker (option A of the letters in a conversation, operator 2026-12-04), so a
- * letter it sent and the end Hide's doorbell wrote for it are nodes of the agent's message, as the agent's words, its
- * calls and their lines, the letters it sent, what Hide did, the Views, a question and the foot are; a letter from a
- * thread this window cannot place, where background work ended, where the agent compacted and the word an interrupted
- * turn leaves stand in the messages' column as no one's.
- */
-function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | null {
-  switch (row.kind) {
-    case "user":
-      if (row.line.origin === "interrupted" || drawsNothing(row)) return null;
-      return row.handed && bots.handed ? botWriter(bots.handed, row.line.atMs) : { key: "me", at: row.line.atMs, sender: ME };
-    case "text":
-    case "progress":
-      return { key: "agent", at: row.line.atMs, sender: AGENT };
-    case "letter":
-      return row.letter.direction === "received" ? letterWriter(row.letter, row.at, bots) : { key: "agent", at: null, sender: AGENT };
-    case "end":
-      return { key: "agent", at: row.end.atMs, sender: AGENT };
-    case "background":
-    case "compaction":
-      return null;
-    case "run":
-    case "work":
-    case "part":
-    case "views":
-    case "question":
-    case "foot":
-      return { key: "agent", at: null, sender: AGENT };
-  }
-}
-
-/** A received letter's writer: Hide, the bot whose thread sent it (no one for a thread this window cannot place), else the agent it came to. */
-function letterWriter({ from, peer }: Letter, at: number | null, bots: SessionBots): SessionWriter | null {
-  if (letterFromHide(from)) return botWriter(HIDE_FACE, at);
-  const thread = letterThread(from ?? "") ?? (peer ? letterThread(peer.name) : null);
-  if (thread === null) return { key: "agent", at, sender: AGENT };
-  const bot = bots.ofThread(thread);
-  return bot ? botWriter(bot, at) : null;
-}
-
-/** A bot's writer, one message per bot: two bots may share a name, so its id keys it and its name only heads it. */
-function botWriter(bot: SessionBot, at: number | null): SessionWriter {
-  return { key: `bot:${bot.id}`, at, sender: { kind: "bot", bot } };
-}
-
-/** The face a writer's message stands beside: `나`, the session's agent's logo (`agent`) or the bot's face. */
-function writerFace(sender: Sender, agent: string | null): ReactNode {
-  switch (sender.kind) {
-    case "me":
-      return <MyFace />;
-    case "agent":
-      return <AgentMark kind={agent} className="size-(--size-control)! rounded-md" />;
-    case "bot":
-      return <BotFace bot={sender.bot} size="message" />;
-  }
-}
-
-/** The name a writer's message heads with, `me` and `agent` being the operator's and the session's agent's. */
-function writerName(sender: Sender, names: { me: string; agent: string }): ReactNode {
-  switch (sender.kind) {
-    case "me":
-      return names.me;
-    case "agent":
-      return names.agent;
-    case "bot":
-      return sender.bot.name;
-  }
-}
-
-/**
  * The operator's line that draws nothing: no words, no file it sent and no picture this window can show, as a picture
  * left out for its size is. It takes no message and no room, so a page of them draws nothing and the read goes on past
  * it, and the words after it keep their own head.
@@ -358,6 +262,7 @@ function drawsNothing(row: ConversationRow): boolean {
   const sent = sentWords(row.line.text);
   return !sent.words && sent.files.length === 0 && !row.line.images.some((block) => threadImageSource(block) !== null);
 }
+
 
 /** A session's message offers its words copied; its box takes no quote (operator 2026-12-03). */
 const COPY_ONLY: readonly PostAction[] = ["copy"];
@@ -776,14 +681,9 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   // Every row's message is decided in the same pass, over all the rows, so a drawn row groups as it would with every
   // row drawn; the grouping is one constant step a row (0.06 ms for 5,000 rows, review round 2 L1), run only when the
   // rows are built again.
-  const { rows, groups, links } = useMemo(() => {
+  const { rows, placed } = useMemo(() => {
     const built = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
-    // A turn is one answer, as a bot's reply is: its rows are one message however long it took, with no time of
-    // their own in the face column (`MessageWriter.message`, review of mission-124 polish round 2).
-    const grouped = messageGroups(built, (row) => { const writer = rowWriter(row, bots); return writer && { ...writer, message: row.turn }; });
-    // The steps that follow one another in one message share one rail (option B); words and anything else off it break it.
-    const links = railLinks(built.map((row, index) => ({ rail: onRail(row), joins: grouped[index]!.grouped, apart: standsApart(row) })));
-    return { rows: built, groups: grouped, links };
+    return { rows: built, placed: conversationMessages(built, bots, drawsNothing) };
   }, [listed, turns, working, open, bots, ask !== null]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
@@ -866,11 +766,10 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
           <ol ref={scroller.list} className="relative mx-auto w-full max-w-(--size-editor-measure) min-w-0 shrink-0" style={{ height: scroller.virtualizer.getTotalSize() }} data-desk-thread-lines={lines.length}>
             {scroller.virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index]!;
-              const { writer, grouped, ends, at, head, timed } = groups[item.index]!;
+              const { writer, grouped, ends, at, head, timed, link } = placed[item.index]!;
               // A step that joins the step before keeps its room inside the rail, so the rail runs on unbroken; a
               // message's first row takes the message's own room, and a row that joins it from a turn of its own the
               // joined room, each inside the message, so the message lights unbroken.
-              const link = links[item.index]!;
               const empty = drawsNothing(row);
               const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />;
               const copy = copiedWords(row);
@@ -883,7 +782,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                       at={at}
                       grouped={grouped}
                       ends={ends}
-                      room={link.above ? "" : row.gap === "turn" ? JOINED_ROOM : GAP[row.gap]}
+                      room={messageRoom(row, link)}
                       timed={timed}
                       lit={hover.lit(head)}
                       onHover={(on) => hover.hover(head, on)}

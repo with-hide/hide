@@ -32,7 +32,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [The mark, close protection and where a parent comes from](status-model/marks-and-lineage.md) | `web/src/agentRow.ts`, `hide-core/src/coordination/lineage.rs`, `hide-core/src/agent_state/turn.rs`, `web/src/sidebarTree.ts`, `web/src/components/agent-tree-popover.tsx`, `hide-core/src/runtime/tests/tree_close.rs` |
 | [The shared status contract and uninstrumented agents](status-model/shared-contract.md) | `web/src/components/status-mark.tsx`, `hide-core/src/agent_sleep.rs`, `hide-core/src/agent_sleep/dormant.rs`, `hide-core/src/pane_reopen.rs`, `web/src/paneConnectionRules.ts`, `web/src/errorNotice.ts` |
 | [GitHub and GitLab status in a Workspace row](status-model/github-status.md) | `hide-core/src/github.rs`, `hide-host/src/gh.rs`, `hide-core/src/gitlab.rs`, `hide-node-link/src/glab.rs`, `hide-core/src/runtime/github_poll.rs`, `web/src/githubLook.ts`, `web/src/prMark.ts`, `hide-core/src/agent_state/work/board.rs` |
-| [How rows are drawn and what reaches the phone](status-model/row-presentation.md) | `hided/src/desktop_notices.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `hide-core/src/agent_state/turn.rs` |
+| [How rows are drawn and what reaches the phone](status-model/row-presentation.md) | `hide-core/src/agent_state/notice_table.rs`, `hided/src/desktop_notices.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `hide-core/src/agent_state/turn.rs` |
 
 ### Work Hide AI does for a home
 

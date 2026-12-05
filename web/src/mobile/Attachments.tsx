@@ -133,7 +133,7 @@ function isSent(file: SentFile | NamedFile): file is SentFile {
 }
 
 /**
- * The files over the operator's bubble, right-aligned: the photos this phone sent as their thumbnails, any other file as its mark,
+ * The files of the operator's message, under its words as the desktop's message draws them: the photos this phone sent as their thumbnails, any other file as its mark,
  * name and size; a file read back from the record alone by its name, and an image the agent recorded with no path as a photo.
  */
 export function SentFiles({ files }: { files: readonly (SentFile | NamedFile)[] }) {
@@ -141,7 +141,7 @@ export function SentFiles({ files }: { files: readonly (SentFile | NamedFile)[] 
   const size = useSize();
   if (files.length === 0) return null;
   return (
-    <ul className="flex max-w-5/6 flex-wrap justify-end gap-sm pb-sm" data-phone-sent-files="true">
+    <ul className="flex max-w-full flex-wrap gap-sm" data-phone-sent-files="true">
       {files.map((file, index) => {
         const sent = isSent(file) ? file : null;
         if (file.name === null) {

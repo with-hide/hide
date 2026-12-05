@@ -29,10 +29,11 @@ test.describe("narrow heads", () => {
     expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
-    // The operator's words stand right, in a bubble narrower than the screen (Doop 02).
+    // The operator's words are a message of their own, as the desktop's are: beside the `나` face, inside the screen.
     const mine = (await page.locator('[data-phone-message="you"] p').first().boundingBox())!;
-    expect(mine.x + mine.width).toBeGreaterThan(320 - 24);
-    expect(mine.x).toBeGreaterThan(24);
+    const face = (await page.locator('[data-phone-writer="me"] [data-my-face]').first().boundingBox())!;
+    expect(mine.x).toBeGreaterThanOrEqual(face.x + face.width);
+    expect(mine.x + mine.width).toBeLessThanOrEqual(320);
 
     await page.locator('[data-phone-back="true"]').tap();
     await page.locator('[data-phone-agent="local|a2"]').tap();
