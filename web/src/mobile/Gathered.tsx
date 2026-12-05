@@ -116,6 +116,32 @@ type Chip = (host: GatheredHost) => string | undefined;
 /** How the view watches another computer; the gallery passes values in place of sockets. */
 export type Watch = (host: ConnectableHost, changed: (presence: Presence) => void) => () => void;
 
+/** The gallery's: the computer the page is open on and how other computers are watched, in place of the address and sockets. */
+export type GatheredStage = { room: string; watch: Watch };
+
+/**
+ * The computers a tab's `모든 기기 ▾` line chooses between, with what the line counts (mission-131): a hosted phone paired with
+ * two computers or more whose open one offers connections between Hides (PRD device-connect-iroh B55), else none. The other
+ * computers are watched only while 모든 기기 is on screen (B62), for the list and the line's counts alike.
+ */
+export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
+  const hosts = useConnectableHosts();
+  const room = usePhone((s) => s.room);
+  const scope = usePhone((s) => s.listScope);
+  const deviceConnect = usePhone((s) => s.deviceConnect);
+  const local = usePhone((s) => s.devices.find((device) => device.local)?.needs_you);
+  const activeRoom = gathered?.room ?? room;
+  const open = hosts?.find((host) => host.room === activeRoom);
+  // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
+  const offered = deviceConnect ?? open?.deviceConnect === true;
+  const computers = offered && hosted && open && activeRoom && hosts && hosts.length > 1 ? hosts : null;
+  const presence = usePresences(computers ?? [], activeRoom ?? "", gathered?.watch, computers !== null && scope === "all");
+  const needs: Record<string, number> = {};
+  for (const [one, seen] of Object.entries(presence)) if (seen.online && seen.needs !== undefined) needs[one] = seen.needs;
+  if (activeRoom && local !== undefined) needs[activeRoom] = local;
+  return { hosts, computers, activeRoom, presence, needs, line: computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : null };
+}
+
 /** What a watcher connects with: a change to anything else of a computer, such as its name, keeps its watcher as it is. */
 const linkOf = (host: ConnectableHost) => JSON.stringify([host.room, host.noiseKey, host.credential, host.protocol, host.direct ?? null]);
 

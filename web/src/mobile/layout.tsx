@@ -69,10 +69,12 @@ export function PageHead({ back, lead, title, titleEnd, line, action, children, 
 }
 
 /**
- * A row of every phone list (Doop 01, 13-16): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined`
- * leaves it out), the head (a title with what never shrinks after it), the time at the right, and under them the second line,
- * from the title's column, then `foot`, a line of its own under everything else (the gathered view's computer chip). The caller
- * makes it a press.
+ * A row of every phone list (Doop 01, 13-16), in the desktop row's order (`SessionRowBody`, mission-131): the lead column (a status
+ * mark, a dot; `null` keeps the column empty, `undefined` leaves it out), the head (a title with what never shrinks after it), the
+ * time at the right; under them, from the title's column, the second line, what the row says now, and `foot`, the third, where the
+ * row belongs and its chips (the project, a device, a mission). A line with nothing in it is not drawn. The phone keeps its own row
+ * rather than `SessionRowBody`, whose line heights and type are the sidebar's 12 px lines, not the phone's touch-sized rows. The
+ * caller makes it a press.
  */
 export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; head: ReactNode; end?: ReactNode; line?: ReactNode; foot?: ReactNode }) {
   const column = lead !== undefined;
@@ -83,8 +85,8 @@ export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; 
         <span className="flex min-w-0 flex-1 items-center gap-sm">{head}</span>
         {end ? <span className="shrink-0 font-mono text-body text-muted-foreground">{end}</span> : null}
       </span>
-      {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body", column && ROW_INSET)}>{line}</span> : null}
-      {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body", column && ROW_INSET)}>{foot}</span> : null}
+      {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)}>{line}</span> : null}
+      {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)} data-phone-row-foot="">{foot}</span> : null}
     </span>
   );
 }

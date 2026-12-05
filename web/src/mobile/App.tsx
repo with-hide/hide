@@ -48,7 +48,7 @@ import { VersionScreen } from "./HostList";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
-import { DeviceFold, GatheredList, useConnectableHosts, usePresences, type Watch } from "./Gathered";
+import { GatheredList, useDeviceLine, type GatheredStage } from "./Gathered";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -155,7 +155,7 @@ function standalone(): boolean {
  * `hosted` and `picker` are the gallery's: the list as a hosted phone draws it,
  * with the device sheet already open on the Mac it names. A phone passes none.
  */
-export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { /** 알림 or 에이전트: which of the list's groups this screen shows (`LIST_TAB_GROUPS`). */ tab: ListTab; hosted?: boolean; picker?: { room: string; open: boolean }; /** The gallery's: the computer the page is open on and how other computers are watched, in place of the address and sockets. */ gathered?: { room: string; watch: Watch } }) {
+export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { /** 알림 or 에이전트: which of the list's groups this screen shows (`LIST_TAB_GROUPS`). */ tab: ListTab; hosted?: boolean; picker?: { room: string; open: boolean }; /** The gallery's: the computer the page is open on and how other computers are watched, in place of the address and sockets. */ gathered?: GatheredStage }) {
   const { t } = useInterfaceTranslation();
   const macName = usePhone((s) => s.macName);
   const otherPhones = usePhone((s) => s.otherPhones);
@@ -172,20 +172,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
   const ownGroupsOf = usePhone((s) => s.ownLineGroups);
   const scope = usePhone((s) => s.listScope);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
-  const hosts = useConnectableHosts();
-  const room = usePhone((s) => s.room);
-  const activeRoom = gathered?.room ?? room;
-  const deviceConnect = usePhone((s) => s.deviceConnect);
-  const open = hosts?.find((host) => host.room === activeRoom);
-  // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
-  const offered = deviceConnect ?? open?.deviceConnect === true;
-  const computers = offered && hosted && open && hosts && hosts.length > 1 ? hosts : null;
-  // The other computers are watched only while 모든 기기 is on screen (B62), for the list and the device line's counts alike.
-  const presence = usePresences(computers ?? [], activeRoom ?? "", gathered?.watch, computers !== null && activeRoom !== null && scope === "all");
-  const local = devices.find((device) => device.local);
-  const needs: Record<string, number> = {};
-  for (const [room, one] of Object.entries(presence)) if (one.online && one.needs !== undefined) needs[room] = one.needs;
-  if (activeRoom && local) needs[activeRoom] = local.needs_you;
+  const { hosts, computers, activeRoom, presence, line: deviceLine } = useDeviceLine(hosted, gathered);
   const shown = LIST_TAB_GROUPS[tab];
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
   // agent's while the list left agents out.
@@ -201,7 +188,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
         data-phone-connected={connected ? "true" : "false"}
         data-phone-header={!hosted && macName ? headerLine(t, macName, otherPhones, devices) : undefined}
         title={computers && activeRoom ? t(tab === "attention" ? "mobile.tab.attention" : "mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : macName ? machinesName(macName, devices) : "hide"}
-        line={computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null}
+        line={deviceLine ?? (otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null)}
         action={
           <>
             <Button variant="ghost" size="icon" aria-label={t("mobile.start.title")} data-phone-start="true" className="size-(--size-touch-target) text-foreground" onClick={openStartSheet}>

@@ -2,7 +2,6 @@
 // B24): the status mark the desktop row draws, the provider mark, the
 // task name, and the project · branch with the SSH device's chip.
 
-import { LaptopIcon, ServerIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { AgentMark } from "../AgentMark";
 import { StatusMark } from "../components/status-mark";
@@ -63,19 +62,15 @@ export function AgentTitle({ agent }: { agent: PhoneAgent }) {
 }
 
 /**
- * The SSH device's chip: where an agent or a mission runs when that is not this Mac. `computer` is the gathered view's mark of the
- * paired computer whose work the row is (`gather.ts`), drawn outlined so it reads apart from a device the work runs on, on a line
- * of its own at the row's foot and only while the list mixes computers (`computerChip`).
+ * A device's chip on a row's place line, the desktop row's own `DeviceChip` (mission-131): the SSH device an agent or a mission
+ * runs on wears the server glyph, and `computer`, the gathered view's mark of the paired computer whose work the row is
+ * (`gather.ts`), the laptop glyph, beside the project and only while the list mixes computers (`computerChip`). As on the desktop
+ * it keeps at most two fifths of the line, so the project before it keeps its name.
  */
 export function DeviceTag({ label, computer = false }: { label: string; computer?: boolean }) {
-  const Icon = computer ? LaptopIcon : ServerIcon;
   return (
-    <span
-      className={`inline-flex shrink-0 items-center gap-xs rounded-md px-sm text-body text-subtle-foreground ${computer ? "border border-border" : "bg-secondary"}`}
-      {...(computer ? { "data-phone-computer": label } : { "data-phone-device": label })}
-    >
-      <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
-      {label}
+    <span className="flex min-w-0 max-w-2/5 shrink-0" {...(computer ? { "data-phone-computer": label } : { "data-phone-device": label })}>
+      <DeviceChip label={label} local={computer} className="max-w-full" />
     </span>
   );
 }

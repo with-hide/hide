@@ -207,13 +207,13 @@ function useRowLinks(agent: PhoneAgent): AgentLinks {
 }
 
 /**
- * The desktop row's marks after the title, in its order (`sidebar-agent-row.tsx`): the pull requests (one as its state's mark
- * and `#number`, several as one mark, how many are still open) and the mission chip with `!` for the operator's turn and `k/n`. They
- * never shrink, so a narrow phone cuts the title first; the row opens the detail, whose chips open the pages.
+ * The desktop row's marks after the title (`sidebar-agent-row.tsx`): the pull requests, one as its state's mark and `#number`,
+ * several as one mark and how many are still open. They never shrink, so a narrow phone cuts the title first; the row opens the
+ * detail, whose chips open the pages.
  */
 function RowMarks({ links }: { links: AgentLinks }) {
   const parts = prMarkParts(links.prs);
-  if (!parts && links.missions.length === 0) return null;
+  if (!parts) return null;
   return (
     <span aria-hidden="true" className="flex shrink-0 items-center gap-sm font-mono text-body" data-phone-row-marks="true">
       {parts && "counts" in parts ? (() => {
@@ -224,18 +224,23 @@ function RowMarks({ links }: { links: AgentLinks }) {
         const { icon: Icon, tone } = PR_LOOK[parts.state];
         return <span className={cn("inline-flex items-center gap-xxs text-subtle-foreground", parts.state === "closed" && CLOSED_DIM)} data-phone-row-pr={parts.state}><Icon className={cn("size-(--size-pr-icon) shrink-0", tone)} />{parts.label}</span>;
       })() : null}
-      {links.missions.map(({ mission, turn }) => (
-        <PhoneChip key={mission.id} className={TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))]} data-phone-row-mission={mission.id}>
-          <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
-        </PhoneChip>
-      ))}
     </span>
   );
 }
 
+/** The mission chips of the missions the row's agent conducts, with `!` for the operator's turn and `k/n`, after the place on the row's third line as on the desktop. */
+function RowMissions({ links }: { links: AgentLinks }) {
+  return links.missions.map(({ mission, turn }) => (
+    <PhoneChip key={mission.id} aria-hidden="true" className={cn("shrink-0 font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-row-mission={mission.id}>
+      <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
+    </PhoneChip>
+  ));
+}
+
 /**
- * The row (Doop 01): its mark, title, the desktop row's marks and the time on the first line; the children chip, the project
- * and the request or news on the second. The row's press opens the agent; the chip, in front of it, only opens its children (B2).
+ * The row (Doop 01): its mark, title, the desktop row's marks and the time on the first line; the request or news on the second;
+ * the children chip, the project, the SSH device and the mission chip on the third. The row's press opens the agent; the chip, in
+ * front of it, only opens its children (B2).
  */
 function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean; chip: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -266,16 +271,17 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
           lead={<AgentStatusMark agent={agent} />}
           head={<><AgentTitle agent={agent} /><RowMarks links={links} /></>}
           end={elapsed}
-          line={
+          line={line ? (
+            <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[line.tone])} data-phone-line={line.mode}>
+              {/* A Mac that predates wait counts sends no `wait_count`; its working descendants are the children count. */}
+              {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, line)}
+            </span>
+          ) : undefined}
+          foot={
             <>
               {chip}
               <PlaceParts agent={nested ? { ...agent, place: null, project: undefined } : agent} project />
-              {line ? (
-                <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[line.tone])} data-phone-line={line.mode}>
-                  {/* A Mac that predates wait counts sends no `wait_count`; its working descendants are the children count. */}
-                  {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, line)}
-                </span>
-              ) : null}
+              <RowMissions links={links} />
             </>
           }
         />
@@ -360,19 +366,21 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
         head={<AgentTitle agent={agent} />}
         end={elapsed}
         line={
+          /* A person's turn says what it waits on; its Done is on the row's own computer. */
+          turn ? (
+            <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span>
+          ) : agent.line ? (
+            <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[agent.line.tone])} data-phone-line={agent.line.mode}>
+              {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, agent.line)}
+            </span>
+          ) : undefined
+        }
+        foot={
           <>
             <PlaceParts agent={agent} project />
-            {/* A person's turn says what it waits on; its Done is on the row's own computer. */}
-            {turn ? (
-              <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span>
-            ) : agent.line ? (
-              <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[agent.line.tone])} data-phone-line={agent.line.mode}>
-                {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, agent.line)}
-              </span>
-            ) : null}
+            {computer ? <DeviceTag label={computer} computer /> : null}
           </>
         }
-        foot={computer ? <DeviceTag label={computer} computer /> : undefined}
       />
     </RowButton>
   );
