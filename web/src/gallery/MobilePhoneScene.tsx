@@ -25,7 +25,7 @@ import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMi
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
-export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-bot-thread";
+export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-bot-thread";
 
 /** The pull request tab's own scenes: the list, a page, the merge confirmation and the hand-over sheet. */
 const PHONE_PR_SCENES = ["phone-prs", "phone-pr", "phone-pr-agent", "phone-pr-merge", "phone-pr-delegate"] as const;
@@ -57,7 +57,7 @@ const BOT_PAGE: PhoneThreadPage = {
 };
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-bot-thread"];
+export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-bot-thread"];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -72,7 +72,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   const cut = state.endsWith("-cut");
   const look = (PHONE_LOOK_SCENES as readonly string[]).includes(state) ? (state as PhoneLookScene) : null;
   const leftover = state === "phone-leftover";
-  const conversation = state === "phone-conversation";
+  const conversation = state === "phone-conversation" || state === "phone-conversation-rail";
   const missionPage = state === "phone-mission" || state === "phone-mission-views" || state === "phone-mission-presets";
   // The presets page opens the mission of general steps of each preset (PRD node-presets B10).
   const opened = state === "phone-mission-presets" ? PRESETS_MISSION : RELEASE_MISSION;
@@ -88,7 +88,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
     patch({
       screen: "app", connected: !offline, unreachable: offline, macName: PHONE_MAC, otherPhones: 0, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: state === "phone-gathered",
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
-      detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language) : look ? phoneLookDetail(look) : null,
+      detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language, state === "phone-conversation-rail") : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
       tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : "agents",
       settingsOpen: state.startsWith("phone-settings"),
