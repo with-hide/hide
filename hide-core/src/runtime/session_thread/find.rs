@@ -15,9 +15,17 @@
 //! moves nothing; one on the page before the oldest kept one, or after the
 //! newest of a detached thread, joins them; any other replaces them and
 //! detaches the thread from the record's end.
+//!
+//! The same find reads a Hide Bot conversation in place of the open
+//! session's (`bot`): one thread's replies and first post, or one bot's room
+//! of posts, from the core whose room it is (`Runtime::desk_find_record`). A
+//! hit is the item the window draws, a reply's id or a post's thread
+//! number, and the window reads back to it (`through`) when it does not
+//! hold it. One find stands at a time: a bot conversation's ends the
+//! session's, and the session's the bot conversation's.
 
 use super::*;
-use crate::model::{SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot};
+use crate::model::{BotConversation, SessionThreadFindSnapshot, ThreadFindHit, ThreadPageSnapshot};
 use crate::node_access::NodeLink;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,7 +37,9 @@ const MAX_TERM_CHARS: usize = 256;
 /// A busy node is asked again this many times, `BUSY_RETRY_MS` apart.
 const BUSY_TRIES: usize = 3;
 
-pub(in crate::runtime) struct ThreadFind {
+/// A find and what it found, newest hit first: a session's record's hits
+/// (`Hit`), or a bot conversation's item ids.
+pub(in crate::runtime) struct ThreadFind<H = Hit> {
     term: String,
     /// Set when the search is no longer wanted: another term, a cleared
     /// one, or the thread closed or replaced (`Drop`). The walk reads it
@@ -37,13 +47,13 @@ pub(in crate::runtime) struct ThreadFind {
     cancel: Arc<AtomicBool>,
     searching: bool,
     /// Newest first.
-    hits: Vec<Hit>,
+    hits: Vec<H>,
     at: Option<usize>,
     truncated: bool,
     unavailable: Option<&'static str>,
 }
 
-impl Drop for ThreadFind {
+impl<H> Drop for ThreadFind<H> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
     }
@@ -86,7 +96,7 @@ struct Scope {
     older: Option<ThreadRead>,
 }
 
-impl ThreadFind {
+impl<H> ThreadFind<H> {
     fn searching(term: String) -> Self {
         Self {
             term,
@@ -99,8 +109,40 @@ impl ThreadFind {
         }
     }
 
-    fn current(&self) -> Option<&Hit> {
+    fn current(&self) -> Option<&H> {
         self.at.and_then(|at| self.hits.get(at))
+    }
+
+    /// Shows the next older hit (`1`) or newer (`-1`), round from either
+    /// end; the first step shows the newest.
+    fn step(&mut self, step: i8) {
+        let len = self.hits.len() as isize;
+        self.at = Some(self.at.map_or(0, |at| {
+            (at as isize + isize::from(step.signum())).rem_euclid(len) as usize
+        }));
+    }
+
+    /// A walk's answer taken: the find shows its newest hit.
+    fn take(&mut self, walked: Walked<H>) {
+        self.searching = false;
+        self.truncated = walked.truncated;
+        self.unavailable = walked.unavailable;
+        self.at = (!walked.hits.is_empty()).then_some(0);
+        self.hits = walked.hits;
+    }
+
+    /// The find section for this find, with no hit named yet.
+    fn section(&self, generation: u64) -> SessionThreadFindSnapshot {
+        SessionThreadFindSnapshot {
+            generation,
+            term: self.term.clone(),
+            index: self.at.map_or(0, |at| at + 1),
+            total: self.hits.len(),
+            truncated: self.truncated,
+            searching: self.searching,
+            unavailable_reason: self.unavailable,
+            ..SessionThreadFindSnapshot::default()
+        }
     }
 
     /// Marks the find as searching again without a walk, as a find whose
@@ -124,6 +166,7 @@ impl ThreadFind {
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::runtime) struct ThreadFindPayload {
+    /// The open session thread's; a bot conversation's find reads none.
     pub generation: u64,
     /// An empty term ends the find.
     pub term: String,
@@ -131,14 +174,47 @@ pub(in crate::runtime) struct ThreadFindPayload {
     /// search lands on the newest hit whatever it says.
     #[serde(default)]
     pub step: i8,
+    /// A Hide Bot conversation to search in place of the open session's.
+    #[serde(default)]
+    pub bot: Option<BotConversation>,
+}
+
+/// A find over a Hide Bot conversation: the place it searched, the room's
+/// project filter it searched under, and what it found there.
+pub(in crate::runtime) struct BotFind {
+    place: BotConversation,
+    filter: Option<crate::model::DeskBotFilter>,
+    find: ThreadFind<u64>,
 }
 
 /// What a walk found before it ended.
-#[derive(Default)]
-pub(super) struct Walked {
-    pub(super) hits: Vec<Hit>,
+pub(super) struct Walked<H = Hit> {
+    pub(super) hits: Vec<H>,
     pub(super) truncated: bool,
     pub(super) unavailable: Option<&'static str>,
+}
+
+impl<H> Default for Walked<H> {
+    fn default() -> Self {
+        Self {
+            hits: Vec::new(),
+            truncated: false,
+            unavailable: None,
+        }
+    }
+}
+
+impl Walked<u64> {
+    /// A bot conversation's hits, newest first, past [`MAX_HITS`] cut.
+    fn capped(mut hits: Vec<u64>) -> Self {
+        let truncated = hits.len() > MAX_HITS;
+        hits.truncate(MAX_HITS);
+        Self {
+            hits,
+            truncated,
+            unavailable: None,
+        }
+    }
 }
 
 impl Runtime {
@@ -152,6 +228,15 @@ impl Runtime {
         &mut self,
         payload: ThreadFindPayload,
     ) -> bool {
+        if let Some(place) = payload.bot {
+            return self.find_in_bot_conversation(place, &payload.term, payload.step);
+        }
+        let ended = self.session_thread.bot_find.take().is_some();
+        let changed = self.find_in_open_session(payload);
+        changed | (ended && self.publish_thread_find())
+    }
+
+    fn find_in_open_session(&mut self, payload: ThreadFindPayload) -> bool {
         let Some(open) = self
             .session_thread
             .open
@@ -173,11 +258,7 @@ impl Runtime {
                 if reading {
                     return false;
                 }
-                let len = find.hits.len() as isize;
-                let at = find.at.map_or(0, |at| {
-                    (at as isize + isize::from(payload.step.signum())).rem_euclid(len) as usize
-                });
-                find.at = Some(at);
+                find.step(payload.step);
                 return self.show_find_hit();
             }
         }
@@ -323,11 +404,7 @@ impl Runtime {
                 "reason": reason, "hits": walked.hits.len(),
             }));
         }
-        find.searching = false;
-        find.truncated = walked.truncated;
-        find.unavailable = walked.unavailable;
-        find.at = (!walked.hits.is_empty()).then_some(0);
-        find.hits = walked.hits;
+        find.take(walked);
         self.show_find_hit()
     }
 
@@ -401,7 +478,114 @@ impl Runtime {
         changed
     }
 
-    /// The find section for the open thread: no find is an empty term.
+    /// A find's term or step over a Hide Bot conversation, read as a
+    /// session's is: a term other than the find's, another place, or a room
+    /// filtered otherwise since, searches the conversation's whole record;
+    /// the same term steps through what it found, and searches again when it
+    /// found nothing; an empty one ends the find. Starting one ends the open
+    /// session's find. A thread whose body memory does not hold is read from
+    /// its file on a worker, outside the lock.
+    fn find_in_bot_conversation(&mut self, place: BotConversation, term: &str, step: i8) -> bool {
+        let term: String = term.chars().take(MAX_TERM_CHARS).collect();
+        if term.trim().is_empty() {
+            return self.session_thread.bot_find.take().is_some() && self.publish_thread_find();
+        }
+        if let Some(open) = self.session_thread.open.as_mut() {
+            open.find = None;
+        }
+        let filter = self.desk_find_filter(&place);
+        if let Some(bot) = self
+            .session_thread
+            .bot_find
+            .as_mut()
+            .filter(|bot| bot.place == place && bot.filter == filter && bot.find.term == term)
+        {
+            if bot.find.searching {
+                return self.publish_thread_find();
+            }
+            if !bot.find.hits.is_empty() {
+                bot.find.step(step);
+                return self.publish_thread_find();
+            }
+        }
+        let needle = term.to_lowercase();
+        let record = self.desk_find_record(&place, &needle);
+        let find = ThreadFind::searching(term);
+        let cancel = Arc::clone(&find.cancel);
+        // The search it replaces is dropped, which stops its walk.
+        self.session_thread.bot_find = Some(BotFind {
+            place: place.clone(),
+            filter,
+            find,
+        });
+        let (thread, dir) = match record {
+            crate::runtime::desk::DeskFindRecord::Hits(hits) => {
+                return self.ingest_bot_find(&cancel, Walked::capped(hits));
+            }
+            crate::runtime::desk::DeskFindRecord::Missing => {
+                return self.ingest_bot_find(
+                    &cancel,
+                    Walked {
+                        unavailable: Some("unavailable"),
+                        ..Walked::default()
+                    },
+                );
+            }
+            crate::runtime::desk::DeskFindRecord::File { thread, dir } => (thread, dir),
+        };
+        let search = move || match crate::desk::thread_store::read_body(&dir, thread) {
+            Ok(Some(body)) => Walked::capped(crate::runtime::desk::desk_body_hits(&body, &needle)),
+            Ok(None) | Err(_) => Walked {
+                unavailable: Some("unavailable"),
+                ..Walked::default()
+            },
+        };
+        let changed = self.publish_thread_find();
+        let Some(context) = self.worker_context.clone() else {
+            return self.ingest_bot_find(&cancel, search()) || changed;
+        };
+        let walked_by = Arc::clone(&cancel);
+        let spawned = thread::Builder::new()
+            .name("hide-bot-find".to_owned())
+            .spawn(move || {
+                let walked = search();
+                apply_in(&context, move |runtime| runtime.ingest_bot_find(&walked_by, walked));
+            });
+        if spawned.is_err() {
+            crate::diagnostic!(serde_json::json!({"kind": "session_thread.bot_find_worker_failed"}));
+            return self.ingest_bot_find(
+                &cancel,
+                Walked {
+                    unavailable: Some("unavailable"),
+                    ..Walked::default()
+                },
+            ) || changed;
+        }
+        changed
+    }
+
+    /// A bot conversation's search answered, taken only by the find that
+    /// started it.
+    fn ingest_bot_find(&mut self, walked_by: &Arc<AtomicBool>, walked: Walked<u64>) -> bool {
+        let Some(bot) = self
+            .session_thread
+            .bot_find
+            .as_mut()
+            .filter(|bot| bot.find.searching && Arc::ptr_eq(&bot.find.cancel, walked_by))
+        else {
+            return false;
+        };
+        if let Some(reason) = walked.unavailable {
+            crate::diagnostic!(serde_json::json!({
+                "kind": "session_thread.bot_find_stopped", "reason": reason,
+            }));
+        }
+        bot.find.take(walked);
+        self.publish_thread_find()
+    }
+
+    /// The find section: a bot conversation's find, else the open
+    /// thread's; no find is an empty term.
     pub(super) fn publish_thread_find(&mut self) -> bool {
         let generation = self.session_thread.generation;
         let find = self
@@ -409,26 +593,27 @@ impl Runtime {
             .open
             .as_ref()
             .and_then(|open| open.find.as_ref());
-        let next = find.map_or_else(
-            || SessionThreadFindSnapshot {
-                generation,
-                ..SessionThreadFindSnapshot::default()
-            },
-            |find| SessionThreadFindSnapshot {
-                generation,
-                term: find.term.clone(),
-                index: find.at.map_or(0, |at| at + 1),
-                total: find.hits.len(),
-                truncated: find.truncated,
-                searching: find.searching,
-                unavailable_reason: find.unavailable,
+        let next = if let Some(bot) = self.session_thread.bot_find.as_ref() {
+            SessionThreadFindSnapshot {
+                bot: Some(bot.place.clone()),
+                item: bot.find.current().copied(),
+                ..bot.find.section(generation)
+            }
+        } else if let Some(find) = find {
+            SessionThreadFindSnapshot {
                 current: find.current().map(|hit| ThreadFindHit {
                     record: hit.start.incarnation().to_owned(),
                     start: hit.start.position(),
                     update: hit.update,
                 }),
-            },
-        );
+                ..find.section(generation)
+            }
+        } else {
+            SessionThreadFindSnapshot {
+                generation,
+                ..SessionThreadFindSnapshot::default()
+            }
+        };
         if self.snapshot.session_thread_find.as_deref() == Some(&next) {
             return false;
         }

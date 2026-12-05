@@ -176,6 +176,8 @@ impl ThreadReference {
 pub(super) struct ThreadWork {
     generation: u64,
     open: Option<OpenThread>,
+    /// A find over a Hide Bot conversation, in place of the open thread's.
+    bot_find: Option<find::BotFind>,
     /// The model and effort a session input changed in a session whose pane
     /// keeps no launch record (an agent started by hand), by the session the
     /// agent reports, each with the count of the change that made it, at
@@ -3007,6 +3009,7 @@ mod tests {
             generation,
             term: term.to_owned(),
             step,
+            bot: None,
         });
     }
 
