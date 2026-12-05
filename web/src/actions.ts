@@ -2609,6 +2609,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     endMission(missionId: string) {
       dispatch({ schema_version: 2, kind: "mission_end", payload: { mission: missionId } });
     },
+    /** A person's title for a mission, or with `node` one of its nodes; `null` goes back to the plan's (issue 3465), answered on `status.mission_rename`. */
+    renameMission(missionId: string, node: string | null, title: string | null, requestId: string) {
+      dispatch({ schema_version: 2, kind: "mission_rename", payload: { request_id: requestId, mission: missionId, node, title } });
+    },
     /** 치우기 on a mission's 내 차례 row (operator decision 2026-11-20): the core keeps the row out until something newer asks the operator. */
     putAwayMission(missionId: string) {
       dispatch({ schema_version: 2, kind: "mission_put_away", payload: { mission: missionId } });

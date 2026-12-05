@@ -1755,10 +1755,22 @@ export type MissionWorker = { agent: string; profile?: string | null; model?: st
 /** The agent item, model and effort Hide started a node's worker with (`missions::NodeLaunch`): `profile` is the profile it started with, by its id on the worker's machine and its name then; none for the built-in default. */
 export type MissionNodeLaunch = { agent_id: string; agent: string; profile?: { id: string; name: string } | null; model?: string | null; effort?: string | null };
 
+/**
+ * An issue a node works on as its host's unit names it (`mission_issues::NodeIssue`, issue 3466): its label (`#12`),
+ * the path of its repository when that is not the mission project's, and its page, which none has while Hide has not read the
+ * project's repository.
+ */
+export type MissionIssue = { label: string; repository?: string | null; url?: string | null };
+
 /** One node of a mission's map, with what the map draws and nothing the shell works out (`NodeView`). */
 export type MissionNode = {
   key: string;
+  /** The title shown: the one a person gave (`hide mission rename`, the map's 이름 바꾸기, issue 3465), else the plan's. */
   title: string;
+  /** The plan's title while a person's stands instead; absent otherwise and from an older core. */
+  planned_title?: string | null;
+  /** The issues it works on, the project's own first; absent with none and from an older core. */
+  issues?: MissionIssue[];
   kind: MissionNodeKind;
   /** A general node's preset, and the icon key the core's preset table names for a general node (PRD node-presets D-02, D-08); absent on other nodes and from an older core. */
   preset?: MissionNodePreset | null;
@@ -1936,7 +1948,10 @@ export type RecentPlace =
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {
   id: string;
+  /** The title shown: the one a person gave, else the plan's (issue 3465). */
   title: string;
+  /** The plan's title while a person's stands instead; absent otherwise and from an older core. */
+  planned_title?: string | null;
   /** The external tool whose agent conducts it (PRD hide-external-control B30, D-15): listed and answered as any mission, its row and map head name the tool. */
   tool?: ToolWork;
   workspace_id: string;
@@ -4699,6 +4714,8 @@ export type SnapshotRest = {
     tab_rename?: { request_id: string; tab_id: string; label: string; phase: "pending" | "succeeded" | "failed" } | null;
     /** The answer to the last `session_rename` (`SessionNameField`). */
     session_rename?: { request_id: string; phase: "succeeded" | "failed" } | null;
+    /** The answer to the last `mission_rename` (`MissionTitleField`), with the refusal's code when it failed. */
+    mission_rename?: { request_id: string; phase: "succeeded" | "failed"; reason?: string | null } | null;
     pane_focus_request?: PaneFocusRequest | null;
     /** The answers to the latest `browser_open` events that named themselves, oldest first and bounded. */
     browser_opens?: import("./viewLayout").BrowserOpenReceipt[];

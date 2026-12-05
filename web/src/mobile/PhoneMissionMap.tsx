@@ -5,6 +5,7 @@ import { agentMarkOf } from "../agentLogos";
 import { useMinuteClock } from "../components/elapsed";
 import { useWaitWords } from "../components/mission-hold";
 import { MissionGraphReport } from "../components/mission-graph-card";
+import { issueName } from "../components/mission-issues";
 import { footWords, gateWords, MissionNodeBox, MissionNodeCard, nodeTimeWords, TurnTag, useNodeTimes, type NodeCardFacts, type NodeCardRun } from "../components/mission-node-card";
 import { SatelliteGroup, SatelliteMark } from "../components/mission-satellite-mark";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -85,7 +86,7 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
   // `내 차례` stands at the right end of the line's first row as the desktop's marks do (D-56).
   const marks = turn ? <span className="flex min-w-0 items-center justify-end gap-x-xs overflow-hidden" data-node-foot-end="true"><TurnTag tag={gate?.state ?? "turn"} long={long} /></span> : null;
   const facts: NodeCardFacts = {
-    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), gate, mergeDue, run, took,
+    look, word, yours: mergeDue || turn, pace, failed: failedVerdict(node), gate, mergeDue, issues: node.issues ?? [], run, took,
     doing: stopped ? { text: stopped, state: node.work?.state ?? "stopped", stopped: true } : asleep ? { text: asleep, state: "asleep", stopped: false } : null,
     wait: node.wait && waitLine ? { wait: node.wait, words: waitLine } : null,
     human: null,
@@ -100,7 +101,7 @@ function PhoneNode({ mission, node }: { mission: PhoneMission; node: PhoneMissio
       node={node} facts={facts}
       gateVia={gate?.state === "passed" && gate.via ? `${t(`mission.gate.via.${gate.via}`)}${gate.said ? ` · “${gate.said}”` : ""}` : null}
       aria-label={[
-        node.title, word, run ? [run.model ?? run.name, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
+        node.title, word, node.issues?.length ? `${t("mission.issues")} ${node.issues.map(issueName).join(" ")}` : null, run ? [run.model ?? run.name, run.mark].filter(Boolean).join(" ") : null, took?.text ?? null,
         bar ? (bar.source === "worker" ? t("plan.chip", { progress: `${done}/${bar.tones.length}` }) : t("mission.steps.planned", { count: bar.tones.length })) : null,
         bar?.now && node.status === "working" ? `${t(pace === "stopped" ? "mission.steps.stoppedAt" : "mission.steps.now")} ${bar.now}` : null,
         asleep, detail, waitLine?.full ?? null,

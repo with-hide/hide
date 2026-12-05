@@ -473,6 +473,9 @@ type UiStore = {
   /** Where the mission screen stands (PRD mission-screen D-10). */
   missions: MissionPlace;
   setMissions: (patch: Partial<MissionPlace>) => void;
+  /** The mission's, or with `node` the node's, title that is a field now (issue 3465, `MissionTitleField`): one at a time, never sent. */
+  missionRenaming: { mission: string; node: string | null } | null;
+  setMissionRenaming: (renaming: { mission: string; node: string | null } | null) => void;
   /** Where the automation screen stands (PRD automations D-02). */
   automations: AutomationPlace;
   setAutomations: (patch: Partial<AutomationPlace>) => void;
@@ -855,6 +858,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
     set({ browserDevices: next });
   },
   setMissions: (patch) => set({ missions: { ...get().missions, ...patch } }),
+  missionRenaming: null,
+  setMissionRenaming: (missionRenaming) => set({ missionRenaming }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
   setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, bot: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),

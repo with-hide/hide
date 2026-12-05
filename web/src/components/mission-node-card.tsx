@@ -8,10 +8,11 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { branchLineWords, resultLineWords, waitCardWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
 import { nodeTook, pacedSteps, type NodeLook, type NodePace, type StepTone } from "../missions";
-import type { Mission, MissionGate, MissionNode, MissionNodeWait } from "../snapshot";
+import type { Mission, MissionGate, MissionIssue, MissionNode, MissionNodeWait } from "../snapshot";
 import { formatElapsed } from "./elapsed";
 import { OperatorBand } from "./mission-gate";
 import { MissionGraphCard } from "./mission-graph-card";
+import { NodeIssueLine } from "./mission-issues";
 import { NodeWaitLine, type WaitWords } from "./mission-hold";
 import { BranchLineView, ResultLineView, WaitCardLines, WaitStateMark } from "./mission-line";
 import { ProgressCells, STEP_FILL } from "./mission-tone";
@@ -35,6 +36,8 @@ export type NodeCardFacts = {
   word: string;
   /** The card waits on the operator: 내 차례's thick border and ring. */
   yours: boolean;
+  /** The issues the node works on, as their hosts named them (issue 3466): one quiet line under the title. */
+  issues: readonly MissionIssue[];
   pace: NodePace | null;
   failed: boolean;
   gate: Pick<MissionGate, "state" | "look" | "pin"> | null;
@@ -60,8 +63,9 @@ export type NodeCardFacts = {
 /**
  * A node on a mission's map, the same card on the desktop and the phone (PRD
  * mission-node-simple D-07, B1-B3; PRD mission-destination D-51-D-55,
- * B54-B60), five rows apart by one spacing token: its title, after a waiting
- * node's mark, on one line that ends in an ellipsis before anything else does; the
+ * B54-B60), its rows apart by one spacing token: its title, after a waiting
+ * node's mark, on one line that ends in an ellipsis before anything else does;
+ * the issues it works on in grey (issue 3466); the
  * band of what the operator does, its gate's `볼 것` and a merge that is
  * theirs now; its worker's agent mark, model and how long it has taken; why
  * its worker does not work, the wait its Conductor set, a person's turn or
@@ -84,7 +88,7 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
   gateVia?: string | null;
 } & Omit<ComponentProps<typeof MissionGraphCard>, "node" | "look" | "yours" | "pace" | "failed" | "mark" | "title" | "accessory" | "tab" | "children">) {
   const { t } = useInterfaceTranslation();
-  const { look, word, yours, pace, failed, gate, mergeDue, run, took, doing, wait, human, reason, steps, waits, branch, result, marks } = facts;
+  const { look, word, yours, pace, failed, gate, mergeDue, issues, run, took, doing, wait, human, reason, steps, waits, branch, result, marks } = facts;
   return (
     <MissionGraphCard
       node={node} look={look} yours={yours} pace={pace} failed={failed}
@@ -99,6 +103,8 @@ export function MissionNodeCard({ node, facts, accessory, tab, remote = false, g
       {...props}
     >
       {remote ? <span aria-hidden="true" className="absolute inset-y-xs left-0 w-xs rounded-r-xs bg-device-remote" data-node-remote="true" /> : null}
+      {/* The issues it works on, right under its title, apart from it (issue 3466). */}
+      <NodeIssueLine issues={issues} />
       {/* What the operator does on this node, right under its title (D-51): the gate's strip and a merge that is theirs now. */}
       <OperatorBand gate={gate} mergeDue={mergeDue} />
       {gateVia ? <span className="text-caption text-muted-foreground" data-node-gate-via="true">{gateVia}</span> : null}
@@ -229,13 +235,14 @@ export function gateWords(gate: Pick<MissionGate, "state" | "look" | "pin">, lon
  * card centred, so edges meet its middle, and the satellites tethered to its
  * right side, an empty column as wide as them on its left.
  */
-export function MissionNodeBox({ nodeKey, card, satellites }: { nodeKey: string; card: ReactNode; satellites: ReactNode }) {
-  if (!satellites) return <div data-dependency-node={nodeKey} className="flex">{card}</div>;
+export function MissionNodeBox({ nodeKey, card, satellites, menu = null }: { nodeKey: string; card: ReactNode; satellites: ReactNode; menu?: ReactNode }) {
+  if (!satellites) return <div data-dependency-node={nodeKey} className="flex">{card}{menu}</div>;
   return (
     <div data-dependency-node={nodeKey} className="grid grid-cols-[var(--spacing-xl)_auto_var(--spacing-xl)] items-center">
       <span aria-hidden="true" />
       {card}
       {satellites}
+      {menu}
     </div>
   );
 }

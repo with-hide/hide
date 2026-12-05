@@ -7,6 +7,8 @@ import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { MissionMap } from "./MissionMap";
+import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
+import { missionOf } from "./missions";
 import { PlanMap } from "./PlanMap";
 import { ProjectCostView, RemainsView, WorktreesView } from "./ProjectDetail";
 import { RunSummaryCard } from "./AutomationRunSummary";
@@ -55,6 +57,18 @@ export function DetailIcon({ item, className }: { item: DetailItem; className?: 
   return <Icon aria-hidden="true" className={cn(className, look?.tone)} data-detail-mark={state ?? undefined} />;
 }
 
+function CardName({ name }: { name: string }) {
+  return <span className="min-w-0 flex-1 truncate text-muted-foreground" data-card-name="true">{name}</span>;
+}
+
+/** A mission card's name, which the map's ⋯ › 이름 바꾸기… turns into its title's field (issue 3465). */
+function MissionCardName({ missionId, name, actions }: { missionId: string; name: string; actions: Actions }) {
+  const mission = useShellStore((s) => missionOf(s.rest, missionId));
+  const rename = useMissionRenaming(missionId, null);
+  if (!mission || !rename.renaming) return <CardName name={name} />;
+  return <MissionTitleField mission={mission} onDone={rename.end} actions={actions} boxClassName="w-(--size-mission-side) flex-none" />;
+}
+
 /**
  * A card tab's body: its path line, as a file's path toolbar stands over a
  * file (PRD lane-desk-pair-view D-30), with what the card points at
@@ -83,7 +97,7 @@ export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground" data-card={item.kind}>
       <div className="flex h-[var(--size-tab-strip)] shrink-0 items-center gap-xxs border-b border-border bg-card px-xs text-caption" data-card-head="true">
-        <span className="min-w-0 flex-1 truncate text-muted-foreground" data-card-name="true">{name}</span>
+        {item.kind === "mission" ? <MissionCardName missionId={item.mission} name={name} actions={actions} /> : <CardName name={name} />}
         {item.kind === "mission" ? (
           <>
             {/* The sidebar's 미션 row's own mark, so the button reads as the way to the same screen. */}
