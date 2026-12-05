@@ -122,16 +122,19 @@ impl Runtime {
         if line.ask.as_ref().is_some_and(|ask| !line.folds(ask.item)) {
             return Some(DeskWaitEnd::Question);
         }
+        // A newer reply ends it whenever no turn of the thread is under way
+        // or waiting for its seat: a reply Hide AI reads as a question, or
+        // a session the thread started that asks, is still the answer the
+        // wait was for (B8).
+        let newer = line
+            .last_reply
+            .is_some_and(|reply| after.is_none_or(|after| reply > after));
         match desk_thread_state(line, &facts) {
             DeskThreadState::Stopped => Some(DeskWaitEnd::Stopped),
-            DeskThreadState::Done | DeskThreadState::Working
-                if line
-                    .last_reply
-                    .is_some_and(|reply| after.is_none_or(|after| reply > after)) =>
-            {
-                Some(DeskWaitEnd::Replied)
+            DeskThreadState::Thinking | DeskThreadState::Waiting => None,
+            DeskThreadState::Asking | DeskThreadState::Working | DeskThreadState::Done => {
+                newer.then_some(DeskWaitEnd::Replied)
             }
-            _ => None,
         }
     }
 
@@ -490,6 +493,38 @@ mod tests {
             bot.runtime.desk_wait_end(1, None),
             Some(DeskWaitEnd::Approval)
         );
+    }
+
+    /// B8, review round 1 S1: a newer reply Hide AI reads as a question
+    /// leaves the thread asking with no card, and still ends the wait as
+    /// replied; read through it, the wait goes on.
+    #[test]
+    fn a_wait_ends_on_a_newer_reply_that_reads_as_a_question() {
+        use crate::desk::thread_store::ThreadVerdict;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let line = runtime.desk.threads.line_mut(1).unwrap();
+        line.last_reply = Some(40);
+        line.verdict = Some(ThreadVerdict {
+            reply: 40,
+            line: "Merge it now?".into(),
+            question: true,
+        });
+        assert_eq!(
+            runtime
+                .desk_thread_row_of(
+                    runtime.desk.threads.line(1).unwrap(),
+                    &runtime.desk_thread_facts_of(1)
+                )
+                .state,
+            crate::model::DeskThreadState::Asking
+        );
+        assert_eq!(
+            runtime.desk_wait_end(1, Some(30)),
+            Some(DeskWaitEnd::Replied)
+        );
+        assert_eq!(runtime.desk_wait_end(1, Some(40)), None);
     }
 
     /// D-31, B8: a wait ends when its thread stops, whatever it read
