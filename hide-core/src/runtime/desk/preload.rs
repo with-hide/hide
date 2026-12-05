@@ -323,7 +323,10 @@ impl Runtime {
     /// account refused it, its thread is stopped (its `다시 시작` is the
     /// operator's), waiting in the seat line or gone, or its bot is leaving.
     fn desk_preload_wanted(&self, of: &DeskBox) -> Option<Wanted> {
-        if !self.desk.stored.settings.enabled || self.desk.threads.unreadable() {
+        if !self.desk.stored.settings.enabled
+            || self.desk.worker.is_none()
+            || self.desk.threads.unreadable()
+        {
             return None;
         }
         let wanted = match of {
@@ -1062,6 +1065,17 @@ mod tests {
         writing(&mut runtime, &[]);
         assert_eq!(ends(&orders(&received)), vec![seat]);
         assert_eq!(runtime.desk.seats.occupied(), 0);
+
+        // Let go while Hide Bot is off: on again, it opens nothing (review
+        // round 2, N1).
+        typing(&mut runtime, json!({}), true);
+        first(&received).expect("opened");
+        event(&mut runtime, "desk_settings_set", json!({"enabled": false}));
+        writing(&mut runtime, &[]);
+        event(&mut runtime, "desk_settings_set", json!({"enabled": true}));
+        let sent = orders(&received);
+        assert!(opens(&sent).is_empty(), "no window writes in it");
+        assert_eq!(runtime.desk.seats.occupied(), 0);
     }
 
     /// Mission-132 (review round 1, S2 and O4): a box's process that would
@@ -1146,6 +1160,33 @@ mod tests {
         assert_eq!(open.profile.target.profile.0, "p-work");
         assert_eq!(open.resume, None, "a new account loads no session");
         assert!(open.carried.is_some(), "it carries the conversation");
+    }
+
+    /// Mission-132 (review round 2, O4): a post that went in another pick
+    /// than its box's process opened with, its pick moved with no fit run
+    /// between, does not take that process: it closes, unused, and the post
+    /// opens its own; the box opens nothing more for it.
+    #[test]
+    fn a_post_in_another_pick_than_its_box_opened_with_closes_that_process_and_opens_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        typing(&mut runtime, json!({}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        assert_eq!(open.model, None);
+        runtime.desk.stored.selection.model = Some("opus".into());
+        let thread = post(&mut runtime, "hi");
+        let sent = orders(&received);
+        let end = sent
+            .iter()
+            .position(|(at, order)| *at == seat && matches!(order, SeatOrder::End))
+            .expect("the box's process closes, unused");
+        let send = sent
+            .iter()
+            .position(|(_, order)| matches!(order, SeatOrder::Send(send) if send.thread == thread && send.model.as_deref() == Some("opus")))
+            .expect("the post goes in its own pick");
+        assert!(end < send, "closed before the post opens its own");
+        assert!(opens(&sent).is_empty(), "the box opens nothing more");
     }
 
     /// Mission-132 (review round 1, O4): a box's process that ended before

@@ -769,7 +769,12 @@ impl Runtime {
         // installed refuses it: the phone's 볼 것 sends the same event for a
         // View it showed (PRD mobile-companion-ui D-15).
         let view_seen = matches!(event, DeskEvent::OutputSeen(_));
-        if !view_seen {
+        // The boxes written in are the daemon's fact, told once when they
+        // change, so they are taken whatever Desk's state; a box opens
+        // nothing while Desk is off or not running (`desk_preload_wanted`,
+        // mission-132, review round 2).
+        let writing = matches!(event, DeskEvent::Typing(_));
+        if !view_seen && !writing {
             if self.desk.worker.is_none() {
                 return refused("desk_unavailable");
             }
