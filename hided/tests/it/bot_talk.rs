@@ -1,11 +1,12 @@
 //! An outside connection talking with Hide Bot at the daemon (PRD
 //! external-connections c2, c3, D-10, D-42): the built `hide` run as a bot
-//! connection, a second bot's connection and a full one, against a daemon
-//! started with no saved settings, whose Hide Bot is on. Hide Bot's room
-//! holds one thread, seeded as an older Hide's conversation, since this
-//! machine has no agent a post could go to: a post, its reply and a wait
-//! are the core's tests (`runtime/desk/connections.rs`), which go through
-//! the same `desk_thread_talk` the daemon calls.
+//! connection, a second bot's connection and a full one. A daemon started
+//! with no saved settings has Hide Bot on; for the rest Hide Bot's room
+//! holds one thread, seeded as an older Hide's conversation whose switch was
+//! saved on, since this machine has no agent a post could go to: a post,
+//! its reply and a wait's reasons from the thread are the core's tests
+//! (`runtime/desk/connections.rs`), which go through the same
+//! `desk_thread_talk` the daemon calls.
 
 use serde_json::{Value, json};
 
@@ -31,11 +32,9 @@ fn older_conversation() -> Value {
     })
 }
 
-/// c2 (D-10, B6) and c3 (D-42, B43): Hide Bot is on with no saved settings,
-/// so a connection talks with it at once; a bot connection reads its own
-/// bot's threads, a full one every bot's, and another bot's connection is
-/// refused the thread with `bot_talk_only` and what to do, and does not see
-/// it listed.
+/// c2 (D-10, B6): a bot connection reads its own bot's threads, a full one
+/// every bot's, and another bot's connection is refused the thread with
+/// `bot_talk_only` and what to do, and does not see it listed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots() {
     let root = tempfile::tempdir().unwrap();
@@ -215,5 +214,39 @@ async fn a_connections_waits_past_its_cap_are_refused_and_each_ends_as_hide_bot_
         .expect("the wait ended")
         .expect("answered");
     assert_eq!(answer["result"]["ended"], "disconnected", "{answer}");
+    running.stop();
+}
+
+/// c3 (D-41, B43), B25: a daemon that never saved Hide Bot's settings has it
+/// on, so a connection lists its threads at once; switched off, the
+/// connection's bot commands are refused `bot_off`, and on again they run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hide_bot_is_on_at_a_new_daemon_and_its_switch_reaches_a_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    assert!(!hide_kit::layout::desk_store(&env.state_dir).exists());
+    let running = hided::start_daemon(env).await.unwrap();
+    let mut window = Window::open(&running).await;
+    let (full, _) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
+    let listed = full.run(&["thread", "list", "--json"]);
+    assert!(listed.ok, "{}", listed.out);
+
+    window
+        .send("desk_settings_set", json!({"enabled": false}))
+        .await;
+    // The switch lands with the core's next event: each try is a command.
+    let off = (0..50)
+        .map(|_| full.run(&["thread", "list", "--json"]))
+        .find(|listed| !listed.ok)
+        .expect("refused once Hide Bot is off");
+    off.refused(hide_core::access::BOT_OFF);
+    window
+        .send("desk_settings_set", json!({"enabled": true}))
+        .await;
+    let on = (0..50)
+        .map(|_| full.run(&["thread", "list", "--json"]))
+        .find(|listed| listed.ok)
+        .expect("answered once Hide Bot is on");
+    assert!(on.json()["value"]["threads"].is_array(), "{}", on.out);
     running.stop();
 }

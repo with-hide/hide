@@ -266,6 +266,14 @@ pub fn send(
         } => (Some(thread), None, text, files, intent),
         _ => return Err("invalid_request".to_owned()),
     };
+    // Only an outside connection posts here; anyone else is refused before
+    // a file of theirs is read (review round 1, m1).
+    if !matches!(
+        hide_core::workspace_control::Caller::parse(caller),
+        hide_core::workspace_control::Caller::Access { .. }
+    ) {
+        return Err("invalid_request".to_owned());
+    }
     if files.len() > crate::attachments::MAX_FILES {
         return Err("too_many_files".to_owned());
     }
