@@ -444,7 +444,7 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
 /// ([`programs::start`]): npm's launcher of a native program read as that
 /// program, anything that takes its arguments itself as it is. A start with
 /// words before the agent's own, or a Windows batch file Hide could not read
-/// (pnpm's and Yarn's launchers), is refused.
+/// (pnpm's and Yarn's launchers), is refused, the same for every agent.
 fn program_of(
     adapter: AdapterId,
     start: Start,
@@ -454,7 +454,7 @@ fn program_of(
         (Start::Direct { program, leading }, _) if leading.is_empty() => Ok(program),
         (_, None) => Err(OpenError::Refused(format!(
             "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
-             pnpm or Yarn launcher). Install it with its official installer or npm.",
+             pnpm or Yarn launcher). Install it with its official installer.",
             adapter.label(),
         ))),
         (_, Some(profile)) => Err(OpenError::Refused(format!(
@@ -746,14 +746,15 @@ mod tests {
             Ok(exe.clone())
         );
         // A batch file nobody read, as pnpm's and Yarn's launchers are, and
-        // a launcher that runs a script through another program.
+        // a launcher that runs a script through another program: npm may
+        // write either, so the fix named is the official installer alone.
         for unstartable in [Start::Batch, direct(&["/opt/cli.js"])] {
             assert_eq!(
                 program_of(AdapterId::CLAUDE, unstartable.clone(), None),
                 Err(OpenError::Refused(
                     "Claude Code was found, but it was installed in a way Hide Bot cannot \
                      start (such as a pnpm or Yarn launcher). Install it with its official \
-                     installer or npm."
+                     installer."
                         .to_owned()
                 ))
             );
