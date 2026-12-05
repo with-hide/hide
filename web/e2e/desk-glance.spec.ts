@@ -6,7 +6,7 @@ import { setAgentState } from "./fixture-agents";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, screenshot } from "./wire";
 import { openBesideHideBot } from "./hide-bot-room";
-import { SPAWNS, startRooms } from "./hide-bot-stack";
+import { startRooms } from "./hide-bot-stack";
 
 // 개요 at a bot room's right (PRD Hide Bot 2 D-47, B21, B51; mission-134, drawing `2MhprVVwTe`):
 // shown whenever no thread or session is open in the room, its `최근 7일` line on
