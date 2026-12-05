@@ -45,6 +45,7 @@ import { installShownThread } from "./windowThread";
 import { drawnViews, installKeyboardOwner, keyboardCommandOwner, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
+import { escapeStopFor } from "./escapeStops";
 
 /**
  * Recent Panels: every surface the shell holds on every connected device and
@@ -632,12 +633,16 @@ export function installKeyboard(actions: Actions): () => void {
         consume();
       }
       // On Hide Bot's screen Escape never closes or steps back (operator decision 2026-12-04): with no layer open it is
-      // ■'s press while the shown thread's bot or session works (`useEscapeStop`), and nothing at rest. A terminal keeps
-      // its Escape, as does a field other than a composer box, which answers its own.
-      const stop = ui().escapeStops.at(-1);
-      if (stop && (!field || field.closest("[data-desk-composer]"))) {
-        stop();
-        consume();
+      // the press of the ■ standing where the keyboard is, or of the one ■ running when the keyboard is in no place
+      // (`escapeStopFor`), and nothing at rest. A terminal keeps its Escape, as does a field other than a composer box,
+      // which answers its own.
+      if (!field || field.closest("[data-desk-composer]")) {
+        const at = event.target instanceof Element && event.target !== document.body ? event.target : null;
+        const stop = escapeStopFor(ui().escapeStops, at);
+        if (stop) {
+          stop();
+          consume();
+        }
       }
       return;
     }

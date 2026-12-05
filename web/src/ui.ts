@@ -22,6 +22,7 @@ import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
 import type { DeskMention } from "./desk";
 import type { AddProjectOpener } from "./addProject";
+import type { EscapeStop } from "./escapeStops";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
 import type { Tool } from "./laneTools";
 import type { AutomationExample } from "./automationDraft";
@@ -562,8 +563,8 @@ type UiStore = {
    * confirmation closes before the sheet behind it.
    */
   escapeLayers: (() => void)[];
-  /** What each ■ standing on Hide Bot's screen does; the newest is Escape's last answer there (`useEscapeStop`). */
-  escapeStops: (() => void)[];
+  /** Each ■ standing on Hide Bot's screen and the place whose keyboard it answers (`useEscapeStop`, `escapeStopFor`). */
+  escapeStops: EscapeStop[];
   /**
    * The closers of the tooltips open on hover or focus (`Hint` and the
    * checkout card). Not Escape layers: a tooltip must not take the Escape a
@@ -649,8 +650,8 @@ type UiStore = {
    * so the close chords pass it (`coveringLayer`).
    */
   pushEscape: (handler: () => void, base?: boolean, inline?: boolean) => () => void;
-  /** Registers ■'s press in `escapeStops` and returns its removal. */
-  holdEscapeStop: (stop: () => void) => () => void;
+  /** Registers a ■ in `escapeStops` and returns its removal. */
+  holdEscapeStop: (stop: EscapeStop) => () => void;
   /** Registers an open tooltip's close and returns its removal. */
   pushTooltip: (close: () => void) => () => void;
 };

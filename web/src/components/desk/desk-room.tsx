@@ -13,6 +13,7 @@ import { BotFace, HideBotFace } from "../bot-mark";
 import type { DeskBot } from "../../snapshot";
 import { StatusMark } from "../status-mark";
 import { FileDropZone } from "./file-drop";
+import { ESCAPE_PLACE } from "../../escapeStops";
 
 /** One arrow key on a focused edge moves it this many pixels, as the lane's divider does. */
 const EDGE_STEP = 32;
@@ -235,9 +236,13 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
       {session !== null ? (
         <aside
           aria-label={glance ? t("desk.glance.title") : t("desk.room.session")}
-          className={cn("z-20 flex min-h-0 flex-col border-l border-border bg-background", placed.sessionFloats ? "absolute inset-y-0 right-0 shadow-overlay" : "relative shrink-0")}
+          className={cn("z-20 flex min-h-0 flex-col border-l border-border bg-background outline-none", placed.sessionFloats ? "absolute inset-y-0 right-0 shadow-overlay" : "relative shrink-0")}
           style={{ width: placed.session }}
           data-desk-session-panel={placed.sessionFloats ? "over" : "docked"}
+          // One place for Escape (`ESCAPE_PLACE`): with the keyboard anywhere in it, Escape stops only the ■ standing
+          // in it, and a press on its words keeps the keyboard here rather than letting it fall to the page.
+          tabIndex={-1}
+          {...{ [ESCAPE_PLACE]: "true" }}
         >
           {session}
         </aside>

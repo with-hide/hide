@@ -15,6 +15,7 @@ import { Badge } from "../ui/badge";
 import { FileMark } from "../file-mark";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Kbd } from "../ui/kbd";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import type { DeskMenuIds } from "./desk-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
@@ -196,12 +197,14 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     else if (!empty && held) onHeld?.();
   };
   // Escape is ■'s press while ■ stands, and nothing otherwise; a menu over the box and an input method's composition keep
-  // their own Escape. On Hide Bot's screen it reaches ■ from anywhere (`useEscapeStop`); the conversation over a pane
-  // shares its screen with other agents' terminals, so there only the box's own Escape stops, as an inline layer.
+  // their own Escape. On Hide Bot's screen it reaches the ■ of the place the keyboard is in (`useEscapeStop`); the
+  // conversation over a pane shares its screen with other agents' terminals, so there only the box's own Escape stops,
+  // as an inline layer. Either way, the box the keyboard is in shows `esc` beside the ■ it stops.
   const onDesk = useUiStore((s) => s.screen?.kind === "desk");
   const stop = answering && escapeStops ? onStop : undefined;
   const [inside, setInside] = useState(false);
-  useEscapeStop(onDesk ? stop : undefined);
+  const box = useRef<HTMLDivElement>(null);
+  useEscapeStop(onDesk ? stop : undefined, box);
   useEscapeLayer(!onDesk && inside && stop !== undefined, () => stop?.(), false, true);
   const over = useFileDropOver();
   // A paste that carries files attaches them; words paste as words.
@@ -215,16 +218,16 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const scrolled = (event: UIEvent<HTMLElement>) => setAbove(event.currentTarget.scrollTop > 0);
   const text = cn(TEXT_HEIGHT, above && "mask-t-from-75%");
   // A notice in the window's corner stands above the box, never over it.
-  const box = useRef<HTMLDivElement>(null);
   useNoticeFloor(box);
   return (
     <div ref={box} className="flex min-w-0 flex-col gap-xs" data-desk-composer={answering ? "answering" : "idle"}>
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
           <div
-            // One quiet border at rest, in focus and with a menu open; only files dragged over it change its color, with no ring.
-            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : "border-input")}
-            data-desk-composer-frame={over ? "drop" : "rest"}
+            // A quiet border at rest, one grey step brighter while the keyboard is in the box (no ring, no accent), and the
+            // ring's color only while files are dragged over it.
+            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input")}
+            data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
             onFocus={() => setInside(true)}
             onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
@@ -249,9 +252,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
               ) : null}
               <span className="flex min-w-0 flex-1 items-center justify-end">{children}</span>
               {answering ? (
-                <Hint label={stopHint ?? t("desk.composer.stopHint")}>
-                  <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
-                </Hint>
+                <span className="flex shrink-0 items-center gap-xs">
+                  {inside && stop !== undefined ? <Kbd aria-hidden="true" className="text-micro" data-desk-composer-esc="true">esc</Kbd> : null}
+                  <Hint label={stopHint ?? t("desk.composer.stopHint")}>
+                    <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
+                  </Hint>
+                </span>
               ) : (
                 <Hint label={t("desk.composer.send")} shortcut="↵">
                   <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
