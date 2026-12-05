@@ -54,7 +54,7 @@ A file read remains bound to the original tab and native session: a closed, move
 A desk holds at most 32 Views in its six View areas and depth three (D-23).
 An open that would add a 33rd takes off the View looked at longest ago, never the one in front of any area, nor a document with unsaved work (D-34, B12); an agent's View goes to its pane's list, and the operator's closes, the way closing its last View closes a file (Reopen Closed brings it back).
 Only when nothing can come off is the open refused, with the View notice, and existing content stays as it was.
-Closing a desk tab with its `✕` takes an agent's View off the desk into its pane's list, and closes the operator's (D-07, B11); closing the last one closes the viewing column.
+Closing a desk tab with its `✕` closes the View, an agent's as the operator's: it leaves its pane's Views list too, so focus mode never brings it back (operator decision 2026-12-05, replacing D-07 and B11's move into the list); closing the last one closes the viewing column.
 An agent's `hide view close` closes its View wherever it is, and leaves the viewing column as it was (PRD right-lane B12).
 
 A session's Views close when Hide closes its pane, its tab or its subtree, or archives it (`세션 보관`), and only then; a View another session also opened, and the operator's, stay (D-14, D-27).
