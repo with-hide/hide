@@ -145,7 +145,7 @@ export function SentAttachments({ files, small = false, more = 0, onOpen, menu }
  */
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -160,6 +160,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
+  /** The agent the next message goes to is being opened ahead of it (mission-132): `준비 중` with its spinner beside send. */
+  preparing?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
   stopHint?: string;
   /** Escape does what stop does while stop stands; false while the agent asks, where Escape does nothing. */
@@ -259,6 +261,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                 </Hint>
               ) : null}
               <span className="flex min-w-0 flex-1 items-center justify-end">{children}</span>
+              {preparing ? <AgentWord word="preparing" data-desk-composer-preparing="true" /> : null}
               {context ? <ContextMeter usage={context} /> : null}
               {answering ? (
                 <span className="flex shrink-0 items-center gap-xs">

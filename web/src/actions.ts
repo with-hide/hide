@@ -3257,6 +3257,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
+     * A Hide Bot box started or stopped being written in (mission-132): a thread's reply box by its number, a bot's
+     * post box by the bot (none for a core before many bots). While written in, the core opens the seat its next message
+     * goes to, and closes it when the box is cleared or left.
+     */
+    deskTyping(box: { thread: number } | { bot: string | null }, typing: boolean) {
+      const named = "bot" in box && box.bot !== null && useShellStore.getState().desk?.bots !== undefined;
+      const payload = "thread" in box ? { thread: box.thread, typing } : named ? { bot: box.bot, typing } : { typing };
+      dispatch({ schema_version: 2, kind: "desk_typing", payload });
+    },
+
+    /**
      * `×` on a thread's question in its `확인할 것` (`dismissed`), or `되돌리기` (`open`), by the question's id
      * (`desk:<thread>:<item>`): it leaves 내 차례, 쉬는 중, the tray and its bot's list, or comes back, as a session's does.
      */

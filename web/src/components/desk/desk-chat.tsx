@@ -694,7 +694,7 @@ type RowContext = {
   open: ReadonlySet<string>;
   onToggle: (key: string) => void;
   items: DeskRowItems;
-  working: { phase: WorkingPhase; since: number | null } | null;
+  working: { phase: WorkingPhase; since: number | null; place?: number } | null;
   actions: DeskChatActions;
   /** A kept reply's post by its turn's key (`r<id>`), with the menu its words carry; none in a conversation with no post menu. */
   post: (key: string) => { post: QuotedPost; actions: DeskPostMenu } | undefined;
@@ -756,7 +756,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       ) : null;
@@ -795,7 +795,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   /** The answer being written, after the last item. */
   live?: DeskLiveAnswer | null;
   /** The turn under way, which the working line says (feedback 1 c3): what it does now and when it started; none once it ends or while it waits on the operator. */
-  working?: { phase: WorkingPhase; since: number | null } | null;
+  working?: { phase: WorkingPhase; since: number | null; place?: number } | null;
   /** A find's hit the conversation holds: kept lit while the find shows it, each step bringing it to the middle. */
   found?: DeskFound | null;
 } & DeskChatActions) {
