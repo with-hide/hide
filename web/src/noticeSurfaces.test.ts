@@ -182,7 +182,7 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   if (family === "mission") cells.row_mark = missions.some((one) => turnItems(one, () => null).length > 0) ? "needs_you" : null;
   if (family === "thread") {
     const head = botGroupTurn({ threads: (world.threadTabs ?? []).map((thread) => ({ thread, tab_id: `t${thread}` })) }, deskThreads);
-    if (head) cells.row_mark = "needs_you";
+    cells.row_mark = head ? "needs_you" : null;
   }
   const dot = botTileDot(botTiles([{ id: "hide" }], deskThreads)[0]!);
   cells.bot_tile = dot === "turn" ? "needs_you" : dot === "unread" ? "done" : dot;
@@ -206,6 +206,20 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
 
 const gapOf = (kind: string, surface: string) => contract.known_gaps.find((gap) => gap.kind === kind && gap.surface === surface);
 
+/** The surfaces a screen derives for each family's item, which `observe` must read every time: a cell it stops reading fails. */
+const SURFACES: Record<Fixture["family"], readonly string[]> = {
+  agent: ["missions", "bot_tile", "device_tile", "phone_tab", "app_badge"],
+  mission: ["sidebar", "tasks", "missions", "row_mark", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  automation: ["sidebar", "tasks", "missions", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  thread: ["sidebar", "tasks", "missions", "row_mark", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  peer: ["sidebar", "tasks", "missions", "bot_tile", "device_tile", "phone_tab", "app_badge"],
+};
+
+/** What a screen can show of a cell: a bot group's head draws only the turn of one of its threads, no other mark. */
+function shown(family: Fixture["family"], surface: string, cell: Cell): Cell {
+  return family === "thread" && surface === "row_mark" && cell !== "needs_you" ? null : cell;
+}
+
 describe("the notice table on the screens (mission-132)", () => {
   it("has one fixture for each kind the core's table names", () => {
     expect(Object.keys(FIXTURES).sort()).toEqual(contract.kinds.map((row) => row.kind).sort());
@@ -217,9 +231,12 @@ describe("the notice table on the screens (mission-132)", () => {
     for (const { kind, shows } of contract.kinds) {
       const fixture = FIXTURES[kind];
       if (!fixture) continue;
-      for (const [surface, cell] of Object.entries(observe(fixture()))) {
+      const built = fixture();
+      const cells = observe(built);
+      if (Object.keys(cells).sort().join() !== [...SURFACES[built.family]].sort().join()) wrong.push(`${kind}: the screens read ${Object.keys(cells).sort().join(", ")}`);
+      for (const [surface, cell] of Object.entries(cells)) {
         const gap = gapOf(kind, surface);
-        const expected = gap ? gap.today : shows[surface];
+        const expected = shown(built.family, surface, gap ? gap.today : (shows[surface] ?? null));
         if (cell !== expected) wrong.push(`${kind} on ${surface}: the screen shows ${cell ?? "-"}, ${gap ? "its known gap" : "the table"} says ${expected ?? "-"}`);
         checked.add(`${kind}/${surface}`);
       }
