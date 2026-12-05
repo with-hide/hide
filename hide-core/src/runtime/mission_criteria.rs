@@ -181,8 +181,53 @@ impl Runtime {
     /// The pull request list of the mission's project as the last GitHub
     /// read that was not stale has it.
     pub(super) fn mission_pulls(&self, mission: &Mission) -> Option<&GithubProjectSnapshot> {
-        self.github_project_on(&mission.device_id, &mission.project)
+        self.github_project_on(&mission.device_id, self.mission_pull_root(mission))
             .filter(|project| project.pulls_current())
+    }
+
+    /// The project on the mission's machine whose GitHub read holds the
+    /// mission's pull requests. A Git mission's is its own project. A
+    /// plain-folder mission's own folder has no repository, so its general
+    /// nodes' workers open their pull requests in the Git project they
+    /// were started in (`hide agent spawn --repo`): its pull requests are
+    /// read from that project, found from the checkout of each worker
+    /// whose node holds a pull request. Workers in more than one such
+    /// project, or in none, leave the mission's own folder, whose read
+    /// holds nothing. It is decided before a new GitHub read is kept, so the
+    /// read that arrives is the one asked of it (`note_mission_pulls`).
+    pub(super) fn mission_pull_root<'a>(&'a self, mission: &'a Mission) -> &'a str {
+        if !mission.plain_folder {
+            return &mission.project;
+        }
+        let ledger = self.delivery_state().ok();
+        let mut found: Option<&str> = None;
+        for node in mission.nodes.iter().filter(|node| !node.prs.is_empty()) {
+            let Some(agent) = node.agent_id.as_deref() else {
+                continue;
+            };
+            let Some(path) = ledger
+                .as_deref()
+                .and_then(|ledger| ledger.agents.iter().rev().find(|row| row.id == agent))
+                .filter(|row| row.machine == mission.device_id)
+                .and_then(|row| row.project.clone())
+            else {
+                continue;
+            };
+            // The catalog holds Git projects only, so a worker in the plain
+            // folder itself names none.
+            let Some(root) = self
+                .catalog_project_of(&mission.device_id, &path)
+                .map(|project| project.root_path.as_str())
+            else {
+                continue;
+            };
+            match found {
+                None => found = Some(root),
+                Some(seen) if seen == root => {}
+                Some(_) => return &mission.project,
+            }
+        }
+        found.unwrap_or(&mission.project)
     }
 
     /// The commit the node's work folder is on now (B7, D-16): the head the
