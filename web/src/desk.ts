@@ -775,11 +775,6 @@ export function outputKindOf(kind: SessionViewKind): DeskOutputKind | null {
   }
 }
 
-/** The sessions Desk started that ask the operator: the sidebar Desk row's warning mark (PRD desk-2-ui B46). */
-export function askingCount(jobs: readonly DeskJob[]): number {
-  return jobs.filter((job) => job.activity === "asking").length;
-}
-
 /**
  * A message split at its mentions (B18): each mention's own token in the
  * text (`@session(<id> <name>)` for a Desk message, `@name` in a session's

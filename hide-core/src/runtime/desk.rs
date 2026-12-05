@@ -376,6 +376,8 @@ pub(super) enum DeskEvent {
     CommandsCheck(CommandsCheckPayload),
     /// The operator read a thread's replies through an item (D-16).
     ThreadSeen(SeenPayload),
+    /// `×` on a thread's question in its `확인할 것`, or `되돌리기` after it.
+    AskFold(AskFoldPayload),
 }
 
 /// The thread an event acts on; absent only from the old box, which acts on
@@ -393,8 +395,8 @@ pub(super) struct SeenPayload {
     #[serde(default)]
     thread: Option<u64>,
     /// The newest item of the replies the window showed; none with
-    /// `thread` alone reads it through its last reply (a 내 차례 line's
-    /// `읽음으로 표시`).
+    /// `thread` alone reads it through its last reply or its agent's
+    /// question card, whichever is newer (a 내 차례 line's `읽음으로 표시`).
     #[serde(default)]
     through: Option<u64>,
     /// `thread`'s last reply unread again (`안 읽음으로 표시`).
@@ -404,6 +406,26 @@ pub(super) struct SeenPayload {
     /// `모두 읽음으로 표시`).
     #[serde(default)]
     bot: Option<String>,
+}
+
+/// A thread's question folded with `×` (무시하기) or opened again with
+/// `되돌리기`, by its name (`DeskThreadAsk::id`), as a session's question is
+/// (`session_missed_status`), in its words. Not `MissedStatus` itself: a
+/// session's missed item is a ledger record with seven statuses written
+/// through the links client, while a thread's question is a fact of the
+/// thread index that is only open or folded.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AskFoldPayload {
+    id: String,
+    status: AskFoldStatus,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AskFoldStatus {
+    Open,
+    Dismissed,
 }
 
 #[derive(Debug, Deserialize)]
@@ -538,7 +560,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 20] = [
+    pub(super) const KINDS: [&'static str; 21] = [
         "desk_stop",
         "desk_approval",
         "desk_restart",
@@ -559,6 +581,7 @@ impl DeskEvent {
         "desk_queued_restore",
         "desk_commands_check",
         "desk_thread_seen",
+        "desk_ask_fold",
     ];
 
     pub(super) fn decode(kind: &str, payload: Value) -> Option<Self> {
@@ -593,6 +616,7 @@ impl DeskEvent {
             "desk_queued_restore" => Self::QueuedRestore(thread(payload)?),
             "desk_commands_check" => Self::CommandsCheck(parse(payload)?),
             "desk_thread_seen" => Self::ThreadSeen(parse(payload)?),
+            "desk_ask_fold" => Self::AskFold(parse(payload)?),
             _ => return None,
         })
     }
@@ -739,23 +763,29 @@ impl Runtime {
                 | DeskEvent::ViewOpen(_)
                 | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
+                | DeskEvent::AskFold(_)
         );
         // A width moves only the `desk` section's lane; an open on Desk's
         // desk moves the desk, saved on its own, and an output it took as
         // seen moves the cards; the desk in front moves only the desk.
         let jobs = !matches!(
             event,
-            DeskEvent::Lane(_) | DeskEvent::ThreadSeen(_) | DeskEvent::Front(_)
+            DeskEvent::Lane(_)
+                | DeskEvent::ThreadSeen(_)
+                | DeskEvent::AskFold(_)
+                | DeskEvent::Front(_)
         );
         // An output seen moves the View's seen state, which the core keeps
         // with the View, not in Desk's store.
-        // A thread's `seen` is the thread folder's, saved on its own.
+        // A thread's `seen` and its folds are the thread folder's, saved on
+        // its own.
         let stored = !matches!(
             event,
             DeskEvent::OutputSeen(_)
                 | DeskEvent::ViewOpen(_)
                 | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
+                | DeskEvent::AskFold(_)
         );
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
@@ -824,7 +854,8 @@ impl Runtime {
                     unread: true,
                     bot: None,
                 } => self.desk_thread_unseen(thread),
-                // A 내 차례 line's `읽음으로 표시`: through its last reply.
+                // A 내 차례 line's `읽음으로 표시`: through its last reply, or
+                // its agent's question card when that is newer.
                 SeenPayload {
                     thread: Some(thread),
                     through: None,
@@ -832,8 +863,8 @@ impl Runtime {
                     bot: None,
                 } => match self.desk.threads.line(thread) {
                     Some(line) => line
-                        .last_reply
-                        .is_some_and(|reply| self.desk_thread_seen(thread, reply)),
+                        .newest_read()
+                        .is_some_and(|newest| self.desk_thread_seen(thread, newest)),
                     None => refused("thread_not_found"),
                 },
                 SeenPayload {
@@ -844,6 +875,7 @@ impl Runtime {
                 } => self.desk_bot_seen(&bot),
                 _ => refused("invalid_request"),
             },
+            DeskEvent::AskFold(payload) => self.desk_ask_fold(&payload),
             DeskEvent::CommandsCheck(payload) => {
                 // The `/` menu opened on this agent: the reader looks at
                 // what its list depends on and reads it again only when
@@ -890,13 +922,6 @@ impl Runtime {
             return None;
         }
         Some((thread, self.desk.threads.dir()?))
-    }
-
-    /// What thread `thread` has besides its line, read for it alone.
-    fn desk_thread_facts(&self, thread: u64) -> threads::Facts {
-        self.desk_all_thread_facts()
-            .remove(&thread)
-            .unwrap_or_default()
     }
 
     /// A body read off the lock joins its thread, in the hold that uses
@@ -953,16 +978,17 @@ impl Runtime {
         true
     }
 
-    /// Reads each of `threads` through its last reply, one index write for
-    /// all of them; whether any had a reply unread. The caller composes.
-    fn desk_read_through_last_reply(&mut self, threads: impl IntoIterator<Item = u64>) -> bool {
+    /// Reads each of `threads` through its last reply, or through its
+    /// agent's question card when that is newer (`ThreadLine::newest_read`),
+    /// one index write for all of them; whether any had something unread.
+    /// The caller composes.
+    fn desk_read_through_newest(&mut self, threads: impl IntoIterator<Item = u64>) -> bool {
         let mut read = Vec::new();
         for thread in threads {
             if let Some(line) = self.desk.threads.line_mut(thread)
-                && line.unread()
-                && let Some(reply) = line.last_reply
+                && let Some(newest) = line.newest_read().filter(|newest| *newest > line.seen)
             {
-                line.seen = reply;
+                line.seen = newest;
                 read.push(thread);
             }
         }
@@ -979,7 +1005,7 @@ impl Runtime {
     /// published unread.
     pub(super) fn desk_read_shown_threads(&mut self) -> bool {
         let looked = self.reading_threads();
-        !looked.is_empty() && self.desk_read_through_last_reply(looked)
+        !looked.is_empty() && self.desk_read_through_newest(looked)
     }
 
     /// The look moved: the threads it reached are read and projected again;
@@ -998,7 +1024,7 @@ impl Runtime {
         let Some(line) = self.desk.threads.line(thread) else {
             return refused("thread_not_found");
         };
-        let facts = self.desk_thread_facts(thread);
+        let facts = self.desk_thread_facts_of(thread);
         let resting = self
             .desk_thread_ask(line, &facts)
             .and_then(|(_, reply)| reply);
@@ -1017,6 +1043,51 @@ impl Runtime {
         true
     }
 
+    /// `×` on a thread's question in its `확인할 것` (무시하기), or
+    /// `되돌리기` on one folded: the question leaves 내 차례, 쉬는 중, the
+    /// thread's tray and its agent's list, or comes back, as a session's does
+    /// (final.html 4). Only the question the thread holds now folds, never a
+    /// card that waits or a session's call, which their answer ends; past
+    /// the cap a fold makes room as [`ThreadLine::fold`] says.
+    fn desk_ask_fold(&mut self, payload: &AskFoldPayload) -> bool {
+        let Some((thread, item)) = threads::ask_of(&payload.id) else {
+            return refused("invalid_request");
+        };
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let open = payload.status == AskFoldStatus::Open;
+        if open {
+            if !line.folds(item) {
+                return refused("ask_not_folded");
+            }
+        } else {
+            let facts = self.desk_thread_facts_of(thread);
+            let holds = self
+                .desk_thread_question(line, &facts)
+                .is_some_and(|question| question.id == payload.id);
+            if !holds {
+                return refused("ask_not_open");
+            }
+        }
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let standing: Vec<u64> = line
+            .folded
+            .iter()
+            .copied()
+            .filter(|folded| self.desk_thread_question_stands(line, *folded))
+            .collect();
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        line.fold(item, open, |folded| standing.contains(&folded));
+        self.desk.threads.line_changed(thread);
+        self.compose_desk_threads();
+        true
+    }
+
     /// Every thread of bot `bot` read through its last reply (a tile's
     /// `모두 읽음으로 표시`), one index write for all of them.
     fn desk_bot_seen(&mut self, bot: &str) -> bool {
@@ -1030,7 +1101,7 @@ impl Runtime {
             .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
             .map(|line| line.number)
             .collect();
-        if !self.desk_read_through_last_reply(owned) {
+        if !self.desk_read_through_newest(owned) {
             return false;
         }
         self.compose_desk_threads();
@@ -1451,6 +1522,7 @@ impl Runtime {
         {
             return Err("desk_ask_not_waiting");
         }
+        let folded = line.ask.as_ref().is_some_and(|own| line.folds(own.item));
         let files = match again {
             Some(again) if files.is_empty() => body.conversation.attachments_of(again),
             _ => files,
@@ -1466,9 +1538,11 @@ impl Runtime {
         }
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
         // A reply pressed on the question card is its answer whatever its
-        // words; one from the box answers the waiting question only when it
-        // is words, so an agent's command still runs as one (B18).
-        let answers = ask.is_some() || kind == hide_desk::commands::Kind::Message;
+        // words, folded or not; one from the box answers the waiting
+        // question only when it is words, so an agent's command still runs
+        // as one (B18), and never one the operator folded, which they put
+        // away rather than answer: that message goes as it is.
+        let answers = ask.is_some() || (kind == hide_desk::commands::Kind::Message && !folded);
         let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");

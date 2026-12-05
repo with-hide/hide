@@ -72,12 +72,12 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
 }
 
 /**
- * The sidebar's tiles: each bot with what its dot reads. A bot works while a thread of its wears the core's working
- * mark on its reply bar (thinking, or a session it started at work); `counts.active` also counts a wait for a seat.
- * Every such thread is among the core's rows or live rows.
+ * The sidebar's tiles: each bot with what its dot reads. A bot works while a thread of its thinks or a session it
+ * started works (the thread's state, whose reply bar draws the second as the still dot of a parent waiting on its
+ * child); `counts.active` also counts a wait for a seat. Every such thread is among the core's rows or live rows.
  */
 export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile<Bot>[] {
-  const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.mark === "going").map(rowBot));
+  const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.state === "thinking" || row.state === "working").map(rowBot));
   return bots.map((bot) => {
     const own = botThreads(section, bot.id);
     return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: working.has(bot.id) };

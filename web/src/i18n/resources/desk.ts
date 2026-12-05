@@ -6,8 +6,6 @@ import type { Catalog, Catalogs } from "../schema";
 // PRD's own words.
 export const deskEnglish = {
   "desk.name": "Hide Bot",
-  "desk.empty.asking": "{{count}} asking",
-  "desk.empty.working": "{{count}} working",
   "desk.turn.close": "Fold the work",
   "desk.turn.open": "Show the work",
   "desk.turn.commands_one": "{{count}} command",
@@ -425,8 +423,6 @@ export const deskEnglish = {
 
 const ko: Catalog<typeof deskEnglish> = {
   "desk.name": "Hide Bot",
-  "desk.empty.asking": "물어봄 {{count}}",
-  "desk.empty.working": "작업 중 {{count}}",
   "desk.turn.close": "과정 접기",
   "desk.turn.open": "과정 펼치기",
   "desk.turn.commands_one": "명령 {{count}}",
@@ -844,8 +840,6 @@ const ko: Catalog<typeof deskEnglish> = {
 
 const zh: Catalog<typeof deskEnglish> = {
   "desk.name": "Hide Bot",
-  "desk.empty.asking": "提问 {{count}}",
-  "desk.empty.working": "进行中 {{count}}",
   "desk.turn.close": "收起过程",
   "desk.turn.open": "展开过程",
   "desk.turn.commands_one": "命令 {{count}}",
@@ -1263,8 +1257,6 @@ const zh: Catalog<typeof deskEnglish> = {
 
 const ja: Catalog<typeof deskEnglish> = {
   "desk.name": "Hide Bot",
-  "desk.empty.asking": "質問 {{count}}",
-  "desk.empty.working": "作業中 {{count}}",
   "desk.turn.close": "作業をたたむ",
   "desk.turn.open": "作業を開く",
   "desk.turn.commands_one": "コマンド {{count}}",

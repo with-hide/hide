@@ -29,7 +29,7 @@ The opener guard holds in a seat as in a pane, in every agent's hook, plugin and
 
 A thread's letters keep the one path they had: the core hands them with the thread's next turn ([ADR 0066](0066-hide-bot-threads.md)).
 So no hook, plugin or extension of a seat asks for a letter (`delivery::pull_answer`), and hided refuses a letter pull or confirm from a Desk capability (`letters_with_thread_turn`), so none reaches the bot twice.
-A seat's open question is its thread's waiting `hide thread ask`, given at each prompt while it waits in the open-questions slot a pane's session gets (`GiveScope::Thread`).
+A seat's open question is the one its thread holds for the operator, read or not, until answered or folded: its own `hide thread ask`, a reply Hide AI read as a question, or a session's it left to the operator, given at each prompt in the open-questions slot a pane's session gets (`GiveScope::Thread`, `desk_seat_question`); a card that waits is not on it.
 A seat reports no turn, subagent count or session to a pane row: its thread's state is the core's own.
 
 ### The folder a seat works in

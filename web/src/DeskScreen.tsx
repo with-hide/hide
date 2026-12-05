@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { threadTabPanesKey, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, deskPhase, holdsFoot, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomGroups, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
@@ -58,6 +58,9 @@ import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposer
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
+import { ThreadAsks } from "./components/desk/thread-asks";
+import type { AskLine } from "./components/open-asks";
+import { deskAskItem, deskAskLine } from "./ownAsks";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { MyFace } from "./components/bot-mark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
@@ -487,7 +490,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useDeskAgentOpens();
 
   if (!desk) return null;
-  const working = jobs.filter(jobWorking).length;
   const composer = (
     <DeskComposer
       value={draft.text}
@@ -546,7 +548,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 failure={listFailure}
                 open={open}
                 jobs={byId}
-                empty={<DeskEmpty working={working} asking={askingCount(jobs)} onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}
+                empty={<DeskEmpty onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}
                 filtered={filter !== null && rows.length === 0 && !empty ? { onClear: () => actions.deskBotFilter(botId, null) } : null}
                 onMore={loadOlder}
                 bot={bot}
@@ -994,6 +996,28 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   const quietLine = !paused && !held;
   const answering = live !== null;
   const lineNotice = blocked ? t(`desk.panel.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(row.agent) ?? "" }) : reply.notice;
+  // The thread's question, read or not, stands over its box until answered or folded (final.html 4), as a session's does.
+  const question = page?.question ?? null;
+  const questionLines = useMemo<readonly AskLine[]>(() => (question ? [{ id: question.id, text: deskAskLine(question, t), at_unix_ms: question.since_unix_ms }] : NO_ASK_LINES), [question, t]);
+  // Pressed, a question is gone to by its item, its card or the reply Hide AI read as one, as a session's tray goes to
+  // its message: while it is not drawn, the page before is read in, and past the first page it is gone.
+  const [seek, setSeek] = useState<number | null>(null);
+  const goToQuestion = () => {
+    if (!question) return;
+    if (question.ask.kind === "session") return actions.openDeskSession(question.ask.pane_id, { thread, answer: true });
+    setSeek(deskAskItem(question.id));
+  };
+  const earlier = read.earlier;
+  useEffect(() => {
+    if (seek === null) return;
+    const row = scroller.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${seek}"]`);
+    if (row || !page?.more) {
+      setSeek(null);
+      row?.scrollIntoView({ block: "center" });
+      return;
+    }
+    earlier();
+  }, [seek, page, earlier]);
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
@@ -1033,39 +1057,44 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           />
         ) : null}
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
-        <DeskComposer
-          value={draft.text}
-          draft={draft}
-          inputRef={box}
-          label={t("desk.panel.replyLabel", { number: thread })}
-          placeholder={t("desk.panel.reply")}
-          tray={tray}
-          kept={reply.kept}
-          notice={lineNotice}
-          answering={answering}
-          held={blocked !== null || reply.sending}
-          focused={menus.menuOpen}
-          menuOpen={menus.menuOpen}
-          menuEmpty={menus.menuEmpty}
-          menuIds={menus.menuIds}
-          menu={menus.menu}
-          onMenuOpenChange={menus.onMenuOpenChange}
-          onChange={(text, next) => {
-            setDraft({ ...draft, text });
-            setCaret(next);
-          }}
-          onCaret={setCaret}
-          onKeyDown={menus.onKeyDown}
-          onSend={() => reply.send()}
-          onStop={() => actions.deskStop(thread)}
-          escapeStops={!asks}
-        >
-          {blocked ? (
-            <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
-          ) : agent && desk ? (
-            <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null }} onAgent={() => undefined} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
-          ) : null}
-        </DeskComposer>
+        <div className="flex min-w-0 flex-col">
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} />
+          <div className="relative min-w-0">
+            <DeskComposer
+              value={draft.text}
+              draft={draft}
+              inputRef={box}
+              label={t("desk.panel.replyLabel", { number: thread })}
+              placeholder={t("desk.panel.reply")}
+              tray={tray}
+              kept={reply.kept}
+              notice={lineNotice}
+              answering={answering}
+              held={blocked !== null || reply.sending}
+              focused={menus.menuOpen}
+              menuOpen={menus.menuOpen}
+              menuEmpty={menus.menuEmpty}
+              menuIds={menus.menuIds}
+              menu={menus.menu}
+              onMenuOpenChange={menus.onMenuOpenChange}
+              onChange={(text, next) => {
+                setDraft({ ...draft, text });
+                setCaret(next);
+              }}
+              onCaret={setCaret}
+              onKeyDown={menus.onKeyDown}
+              onSend={() => reply.send()}
+              onStop={() => actions.deskStop(thread)}
+              escapeStops={!asks}
+            >
+              {blocked ? (
+                <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
+              ) : agent && desk ? (
+                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null }} onAgent={() => undefined} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
+              ) : null}
+            </DeskComposer>
+          </div>
+        </div>
       </div>
     </FileDropZone>
   );
@@ -1098,6 +1127,7 @@ function usePostMenu(thread: number, bot: string, actions: Actions, box: RefObje
 }
 
 const NO_ITEMS: readonly DeskItem[] = [];
+const NO_ASK_LINES: readonly AskLine[] = [];
 const NO_PARTS: readonly DeskBotPart[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_KEPT: readonly DeskAttachment[] = [];

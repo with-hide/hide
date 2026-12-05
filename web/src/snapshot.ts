@@ -4060,6 +4060,7 @@ export type DeskThreadRow = {
 
 /** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
 export type DeskThreadAsk = {
+  /** `desk:<thread>:<item>`, the item being the waiting card's or the reply read as a question (`deskAskItem`). */
   id: string;
   thread: number;
   /** The bot whose thread asks, whose face its line wears (PRD Hide Bot 2 B18). */
@@ -4124,6 +4125,11 @@ export type DeskThreadPage = {
   cards: DeskJob[];
   records: DeskRecord[];
   gone_threads: number[];
+  /**
+   * The question the thread holds for the operator, read or not, which stands over its input box (`확인할 것`) and on
+   * its agent's list until answered or folded; never a card that waits. Absent for none.
+   */
+  question?: DeskThreadAsk;
 };
 
 /** Older threads (`desk_thread_call` `list`), oldest first, at most 50. */

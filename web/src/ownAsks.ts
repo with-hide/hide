@@ -169,6 +169,12 @@ export function askBotLine(ask: { ask: DeskAskWords }, bot: { name: string } | n
   return bot ? `${bot.name} · ${line}` : line;
 }
 
+/** The item a Hide Bot line is named after (`desk:<thread>:<item>`): the waiting card's, or the reply read as a question. */
+export function deskAskItem(id: string): number | null {
+  const item = /^desk:\d+:(\d+)$/.exec(id)?.[1];
+  return item === undefined ? null : Number(item);
+}
+
 export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => string): string {
   switch (ask.ask.kind) {
     case "approval":
