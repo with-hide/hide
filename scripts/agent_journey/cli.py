@@ -24,7 +24,7 @@ from agent_live_check.overlay import prepare as prepare_overlay
 from agent_live_check.processes import Cancelled, OwnedProcesses
 from agent_live_check.protection import (ConfigGuard, ProtectionError, beneath, private_directory,
                                          write_private)
-from agent_live_check.runtime import clean_env
+from agent_live_check.runtime import clean_env, runnable
 from agent_live_check.sandbox import WriteSandbox
 from agent_live_check.system import STOP_SIGNALS, WINDOWS, exe, git as git_program, launcher, tool_path
 
@@ -225,7 +225,7 @@ def package(runtime):
     for name, source in (("hided", runtime.hided), ("hide", runtime.hide),
                          ("hide-agent-hooks", runtime.checkout / "target/debug" / exe("hide-agent-hooks")),
                          terminal):
-        if not source.is_file():
+        if not runnable(source):
             refuse(f"build_this_worktrees_{name.replace('-', '_')}_first")
         # On macOS an APFS clone: the probe's copy can change without touching the build.
         if sys.platform == "darwin":
@@ -556,13 +556,13 @@ def main(argv=None):
                     refuse(f"fixture_bin_imitates_claude_code_and_codex_only: {key}")
                 unmeasured[key] = ci.FIXTURE_ONLY
     reader = checkout / "target/debug/examples" / exe("journey_conversation")
-    if not reader.is_file():
+    if not runnable(reader):
         refuse("build_the_reader_first: bash scripts/verify-cargo.sh build -p hide-session --example journey_conversation")
     card_writer = checkout / "target/debug/examples" / exe("journey_memory")
-    if not card_writer.is_file():
+    if not runnable(card_writer):
         refuse("build_the_memory_card_writer_first: bash scripts/verify-cargo.sh build -p hide-memory --example journey_memory")
     composer_judge = checkout / "target/debug/examples" / exe("journey_composer")
-    if not composer_judge.is_file():
+    if not runnable(composer_judge):
         refuse("build_the_composer_judge_first: bash scripts/verify-cargo.sh build -p hide-agent-adapter --example journey_composer")
     slug = ("agent-journey-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
             + "-" + os.urandom(3).hex())

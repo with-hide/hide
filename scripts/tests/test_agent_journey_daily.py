@@ -460,6 +460,64 @@ class Runner(unittest.TestCase):
         self.assertEqual(kept[0].parent.stat().st_mode & 0o077, 0)
         self.assertNotIn("invalid_agent_selection", "".join(p.read_text() for p in self.root.rglob("*.log")))
 
+    def run_after_build(self, code, printed, broken=()):
+        """A run whose build exits `code` after printing `printed` and leaves the journey's programs in a
+        checkout of the test's own, each one a program but those in `broken`, which are left as the run of
+        2026-12-05 left hided: a few KiB of data that cannot run. Its record, the steps it ran, and whether
+        target is still there."""
+        checkout = self.root / "hide"
+        (checkout / "contracts").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(daily.CHECKOUT / "contracts/agent-journey.json", checkout / "contracts/agent-journey.json")
+        for program in (program for _, programs in daily.BUILDS for program in programs):
+            path = checkout / "target/debug" / program
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(os.urandom(2864) if program in broken else b"#!/bin/sh\n")
+            path.chmod(0o644 if program in broken else 0o755)
+        output = daily.Tail(daily.OUTPUT_TAIL)
+        output.data += printed
+        steps = []
+
+        def step(owner, name, argv, stream, env, seconds, cwd=None):
+            steps.append(name)
+            return (code, output) if name == "build" else (0, daily.Tail(daily.OUTPUT_TAIL))
+
+        with mock.patch.object(daily, "CHECKOUT", checkout), mock.patch.object(daily, "checkout", return_value="c" * 40), \
+                mock.patch.object(daily, "install_clis"), mock.patch.object(daily, "step", side_effect=step), \
+                mock.patch.object(daily, "check_outside", return_value="login needed"):
+            daily.run(self.SETTINGS)
+        record = json.loads((self.root / daily.RECORD).read_text())
+        logs = "".join(path.read_text() for path in (self.root / "logs").iterdir())
+        for private in PRIVATE.split():
+            self.assertNotIn(private, json.dumps(record) + logs)
+        return record, steps, (checkout / "target").exists()
+
+    def test_a_build_that_leaves_a_broken_program_stops_there_and_the_next_build_starts_clean(self):
+        # cargo counts a program whose debug-info strip failed as built, so only a target made anew makes it again.
+        record, steps, target = self.run_after_build(0, f"Finished `dev` profile in {PRIVATE}\n".encode(),
+                                                     broken=("hided",))
+        self.assertEqual((record["run"], steps, target), ("build left a broken program", ["build"], False))
+
+    def test_a_build_that_ran_out_of_room_says_so(self):
+        for code, printed, broken in (
+                # The run of 2026-12-05: rustc only warns, and the build exits 0.
+                (0, "warning: stripping debug info with `rust-objcopy` failed: exit status: 1\n"
+                    "  = note: LLVM ERROR: IO failure on output stream: No space left on device\n", ("hided",)),
+                (101, f"error: failed to write {PRIVATE}: No space left on device (os error 28)\n", ()),
+                (101, "ld: write() failed, errno=28\nclang: error: linker command failed with exit code 1\n", ())):
+            with self.subTest(printed=printed.splitlines()[-1]):
+                record, steps, target = self.run_after_build(code, printed.encode(), broken)
+                self.assertEqual((record["run"], steps, target), ("no room to build", ["build"], False))
+
+    def test_a_build_that_fails_for_its_code_keeps_target(self):
+        # A unit that failed is not counted built: the next build makes it again from what target keeps.
+        record, steps, target = self.run_after_build(101, b"error[E0425]: cannot find value `x` in this scope\n")
+        self.assertEqual((record["run"], steps, target), ("build failed", ["build"], True))
+
+    def test_a_build_that_leaves_every_program_goes_on_to_the_agents(self):
+        record, steps, target = self.run_after_build(0, b"Finished `dev` profile\n")
+        self.assertEqual((record["run"], steps, target), ("ok", ["build", "controller provider"], True))
+        self.assertEqual({row["outside"] for row in record["agents"] if "outside" in row}, {"login needed"})
+
     def test_a_step_logs_its_exit_and_nothing_it_printed(self):
         stream = io.StringIO()
         with daily.OwnedProcesses(run_seconds=60) as owner:
