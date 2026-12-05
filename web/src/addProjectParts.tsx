@@ -45,9 +45,9 @@ export function ViewFoot({ place, children, ...data }: { place: ReactNode; child
   );
 }
 
-/** A folder as the foot names it: in the code face, its last name brighter than the folders it sits in. */
+/** A folder as the foot names it: in the code face, its last name brighter than the folders it sits in, on any system's separator. */
 export function FolderPath({ path, ...data }: { path: string } & Data) {
-  const cut = path.lastIndexOf("/");
+  const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   const parent = cut > 0 ? path.slice(0, cut + 1) : "";
   const last = cut > 0 ? path.slice(cut + 1) : path;
   return (
