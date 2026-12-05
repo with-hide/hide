@@ -231,6 +231,21 @@ impl Runtime {
                 (thread, item)
             }
         };
+        // The box it was written in is sent from: the seat it opened ahead
+        // is the message's now (mission-132).
+        let from = match send.thread {
+            Some(thread) => super::preload::DeskBox::Thread(thread),
+            None => {
+                let bot = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .map(|line| self.desk.bots.owner(line.bot.as_deref()).to_owned())
+                    .ok_or("thread_not_found")?;
+                super::preload::DeskBox::Post(bot)
+            }
+        };
+        self.desk_preload_sent(from, thread);
         self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();
         Ok(DeskThreadSent {
@@ -318,7 +333,10 @@ impl Runtime {
             }
         };
         let agent = agent.ok_or("no_agent")?;
-        if self.desk_agent_state(agent) != crate::model::DeskAgentState::Ready {
+        // The same states a post and a reply take: an agent whose adapter
+        // is not in place yet fetches it with this message (PRD
+        // external-connections D-42).
+        if !Self::desk_takes_message(self.desk_agent_state(agent)) {
             return Err("agent_not_ready");
         }
         // The one judgment of a profile a bot cannot take, as the send

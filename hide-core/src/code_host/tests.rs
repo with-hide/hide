@@ -382,16 +382,10 @@ fn holds_the_base_contract(host: Host, stored: &str, remotes: &[&str]) {
     );
     let carried = issue(host.unit(), repository.clone(), 12);
     assert_eq!(
-        (&carried.url, &carried.label, &carried.name),
-        (
-            &issue_page,
-            &host.issue_label(12),
-            &host.stored_name(&repository)
-        ),
-        "a carried issue holds the unit's own page, label and name"
+        (&carried.url, &carried.label),
+        (&issue_page, &host.issue_label(12)),
+        "a carried issue holds the unit's own page and label"
     );
-    assert_eq!(issue(host.unit(), read_issue.0, 12).key, carried.key);
-    assert_ne!(issue(host.unit(), repository.clone(), 13).key, carried.key);
     assert!(host.issue_label(12).contains("12"));
     let sha = "0123456789abcdef0123456789abcdef01234567";
     let commit = host.commit_url(&repository, sha);

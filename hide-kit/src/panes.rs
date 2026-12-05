@@ -562,8 +562,9 @@ impl Panes {
     /// Starts `request`'s pane from `source`'s version folder, or answers
     /// the pane its id already started. The pane id is the start's key: a
     /// live legacy pane is adopted; a new pane follows reserve and exact
-    /// claim. An ended reservation needs an explicit replacement, so a late
-    /// original request cannot restart a cancelled pane.
+    /// claim, and an ended reservation needs an explicit replacement. A late
+    /// original request cannot restart a cancelled pane: the cancel fenced
+    /// its number, which [`Self::reserve`] refuses.
     pub fn start(
         &self,
         owner: &Owner,

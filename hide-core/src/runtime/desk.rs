@@ -28,6 +28,7 @@ mod named;
 mod opens;
 mod overview;
 mod parent;
+mod preload;
 mod profiles;
 mod record;
 mod seat;
@@ -145,6 +146,9 @@ pub(super) struct Desk {
     /// stored.
     parent: parent::Parent,
     seats: seats::Seats,
+    /// The boxes the operator writes in, whose seats open ahead of their
+    /// post (`preload.rs`, mission-132); never stored.
+    writing: preload::Writing,
     /// The last turns that ended, as many as a mark of an agent's record
     /// may belong to in every seat ([`ENDED_TURNS`]), each by its tag, its
     /// thread, the reply it left, if any, and when each piece of its words
@@ -298,6 +302,9 @@ struct Turn {
     answer: hide_desk::Answer,
     cut: bool,
     started_at_ms: u64,
+    /// When the operator sent its message, which its working line counts
+    /// from (mission-132); its start when no message began it.
+    sent_at_ms: u64,
     first_text_at_ms: Option<u64>,
     /// What it did so far besides its words, in order, within its caps.
     lines: crate::desk::TurnLines,
@@ -393,6 +400,9 @@ pub(super) enum DeskEvent {
     ThreadSeen(SeenPayload),
     /// `×` on a thread's question in its `확인할 것`, or `되돌리기` after it.
     AskFold(AskFoldPayload),
+    /// The operator started writing in a box, or cleared or left it
+    /// (mission-132): its seat opens ahead of its post.
+    Typing(preload::TypingPayload),
 }
 
 /// The thread an event acts on; absent only from the old box, which acts on
@@ -580,7 +590,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 21] = [
+    pub(super) const KINDS: [&'static str; 22] = [
         "desk_stop",
         "desk_approval",
         "desk_restart",
@@ -602,6 +612,7 @@ impl DeskEvent {
         "desk_commands_check",
         "desk_thread_seen",
         "desk_ask_fold",
+        "desk_typing",
     ];
 
     pub(super) fn decode(kind: &str, payload: Value) -> Option<Self> {
@@ -637,6 +648,7 @@ impl DeskEvent {
             "desk_commands_check" => Self::CommandsCheck(parse(payload)?),
             "desk_thread_seen" => Self::ThreadSeen(parse(payload)?),
             "desk_ask_fold" => Self::AskFold(parse(payload)?),
+            "desk_typing" => Self::Typing(parse(payload)?),
             _ => return None,
         })
     }
@@ -773,7 +785,12 @@ impl Runtime {
         // installed refuses it: the phone's 볼 것 sends the same event for a
         // View it showed (PRD mobile-companion-ui D-15).
         let view_seen = matches!(event, DeskEvent::OutputSeen(_));
-        if !view_seen {
+        // The boxes written in are the daemon's fact, told once when they
+        // change, so they are taken whatever Desk's state; a box opens
+        // nothing while Desk is off or not running (`desk_preload_wanted`,
+        // mission-132, review round 2).
+        let writing = matches!(event, DeskEvent::Typing(_));
+        if !view_seen && !writing {
             if self.desk.worker.is_none() {
                 return refused("desk_unavailable");
             }
@@ -793,6 +810,7 @@ impl Runtime {
                 | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
                 | DeskEvent::AskFold(_)
+                | DeskEvent::Typing(_)
         );
         // A width moves only the `desk` section's lane; an open on Desk's
         // desk moves the desk, saved on its own, and an output it took as
@@ -803,11 +821,13 @@ impl Runtime {
                 | DeskEvent::ThreadSeen(_)
                 | DeskEvent::AskFold(_)
                 | DeskEvent::Front(_)
+                | DeskEvent::Typing(_)
         );
         // An output seen moves the View's seen state, which the core keeps
         // with the View, not in Desk's store.
         // A thread's `seen` and its folds are the thread folder's, saved on
         // its own.
+        // The boxes written in are kept in memory only.
         let stored = !matches!(
             event,
             DeskEvent::OutputSeen(_)
@@ -815,6 +835,7 @@ impl Runtime {
                 | DeskEvent::Front(_)
                 | DeskEvent::ThreadSeen(_)
                 | DeskEvent::AskFold(_)
+                | DeskEvent::Typing(_)
         );
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
@@ -905,6 +926,7 @@ impl Runtime {
                 _ => refused("invalid_request"),
             },
             DeskEvent::AskFold(payload) => self.desk_ask_fold(&payload),
+            DeskEvent::Typing(payload) => self.desk_typing(payload),
             DeskEvent::CommandsCheck(payload) => {
                 // The `/` menu opened on this agent: the reader looks at
                 // what its list depends on and reads it again only when
@@ -2032,31 +2054,33 @@ impl Runtime {
             }
         };
         let node = self.own_node();
-        let bot = Box::new(self.desk_bot_seat(thread));
-        let (profile, known) = self
+        let profile = self
             .desk
             .threads
             .line(thread)
-            .map(|line| (line.profile.clone(), line.profile_name.clone()))
-            .unwrap_or_default();
-        let request = self.desk_launch_request(agent, profile.as_deref(), known.as_deref());
+            .and_then(|line| line.profile.clone());
+        let opening =
+            self.desk_opening(&preload::DeskBox::Thread(thread), agent, profile.as_deref());
         // A process in another profile than the thread's is not its: the
         // runner ends it and opens one in the thread's (mission-132).
         let open = self.desk.seats.get(seat).is_some_and(|seat| {
             seat.host.open && seat.thread == Some(thread) && seat.profile == profile
         });
-        let recent = if open {
-            hide_desk::Recent::default()
+        let (carried, recent) = if open {
+            (None, hide_desk::Recent::default())
         } else {
-            self.desk_recent_threads(thread)
+            (opening.carried, opening.recent)
         };
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
-        let carried = (!open).then(|| body.conversation.carried()).flatten();
         let to_agent = message
             .as_ref()
             .and_then(|message| message.to_agent.clone());
+        let now = crate::links::now_ms();
+        let sent_at_ms = message
+            .as_ref()
+            .map_or(now, |message| message.at_ms.min(now));
         let message = message.map(|message| {
             let id = body.conversation.next_id();
             // The first post follows its message into the conversation.
@@ -2083,9 +2107,7 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
-        let resume = line.session.clone();
-        let retell = resume.is_some()
-            && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str());
+        let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = (line.model.clone(), line.effort.clone());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
@@ -2094,6 +2116,9 @@ impl Runtime {
         };
         held.thread = Some(thread);
         held.profile = profile;
+        // A message came: what was opened ahead of it is its thread's
+        // ordinary seat from now (mission-132).
+        held.preload = None;
         held.turn = Some(Turn {
             tag,
             thread,
@@ -2102,7 +2127,8 @@ impl Runtime {
             to_agent,
             answer: hide_desk::Answer::default(),
             cut: false,
-            started_at_ms: crate::links::now_ms(),
+            started_at_ms: now,
+            sent_at_ms,
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
@@ -2129,7 +2155,7 @@ impl Runtime {
                 retell,
                 model,
                 effort,
-                profile: Box::new(request),
+                profile: opening.request,
                 kind,
                 placement: match self.desk.stored.settings.location {
                     DeskLocation::Desk => hide_desk::Placement::PerTask,
@@ -2139,7 +2165,7 @@ impl Runtime {
                 files,
                 node,
                 ends: 0,
-                bot,
+                bot: opening.bot,
             }),
         ));
         self.desk.threads.changed(thread);
@@ -2474,11 +2500,12 @@ impl Runtime {
         if model == before_model && effort == before_effort {
             return switched;
         }
+        // A process still opening takes it after its open, in order
+        // (mission-132: one opened ahead of a message took the old pick).
         let seated = self.desk.seats.of(thread).filter(|seat| {
-            self.desk
-                .seats
-                .get(*seat)
-                .is_some_and(|held| held.host.open)
+            self.desk.seats.get(*seat).is_some_and(|held| {
+                held.host.open || held.host.state == Some(DeskHostState::Starting)
+            })
         });
         if let Some(seat) = seated {
             let known = self.known_choices(agent);
@@ -2785,11 +2812,13 @@ impl Runtime {
                 // again (D-19).
                 // An empty seat has no process: `Order::Off` below ends
                 // every runner the worker still holds.
+                // A seat opened ahead of a post closes with them, and no box
+                // is written in any more (mission-132).
                 let seats: Vec<(usize, bool)> = self
                     .desk
                     .seats
                     .iter()
-                    .filter(|(_, held)| held.thread.is_some())
+                    .filter(|(_, held)| held.thread.is_some() || held.preload.is_some())
                     .map(|(seat, held)| (seat, held.turn.is_some()))
                     .collect();
                 for (seat, turn) in seats {
@@ -2798,6 +2827,9 @@ impl Runtime {
                     }
                     self.desk_seat_close(seat, seats::Close::LabsOff);
                 }
+                // The boxes still written in open nothing while it is off
+                // (`desk_preload_wanted`), and again once it is on.
+                self.compose_desk_live();
                 // Desk's desk lets its documents go and keeps its tabs (PRD
                 // desk-own-desk B33).
                 self.desk_views_switched(false);
@@ -3226,7 +3258,10 @@ impl Runtime {
     /// thread sitting there included (D-06).
     fn desk_apply_seat_report(&mut self, seat: usize, report: SeatReport) -> bool {
         let current = match report.answers() {
-            Some(seat::Answers::Turn(tag)) => self.desk_turn_tag(seat) == Some(tag),
+            Some(seat::Answers::Open(tag)) => {
+                self.desk_turn_tag(seat) == Some(tag)
+                    || self.desk.seats.get(seat).and_then(|held| held.opening) == Some(tag)
+            }
             Some(seat::Answers::Process(grant)) => {
                 self.desk.seats.get(seat).and_then(|held| held.grant) == Some(grant)
             }
@@ -3249,7 +3284,7 @@ impl Runtime {
                 }
             }
             SeatReport::Opened {
-                tag: _,
+                tag,
                 adapter,
                 session_id,
                 resume_failed,
@@ -3259,8 +3294,17 @@ impl Runtime {
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
                 };
+                if held.opening == Some(tag) {
+                    held.opening = None;
+                }
+                // A process opened ahead of its message rests until it comes
+                // (mission-132).
                 held.host = Host {
-                    state: Some(DeskHostState::Thinking),
+                    state: Some(if held.turn.is_some() {
+                        DeskHostState::Thinking
+                    } else {
+                        DeskHostState::Ready
+                    }),
                     detail: None,
                     open: true,
                 };
@@ -3268,13 +3312,19 @@ impl Runtime {
                 held.grant = Some(grant);
                 held.rss_bytes = None;
                 // A new session whose first message is a command is not told
-                // the guide yet; it is kept to load again once it is.
+                // the guide yet; it is kept to load again once it is, as is
+                // one opened ahead of any message (mission-132).
                 let command = held
                     .turn
                     .as_ref()
-                    .is_some_and(|turn| turn.kind == hide_desk::commands::Kind::Command);
+                    .is_none_or(|turn| turn.kind == hide_desk::commands::Kind::Command);
                 held.untold = None;
                 let thread = held.thread;
+                // A bot's box's process for a new post has no thread to keep
+                // its session yet: the post's thread takes it with the seat.
+                if thread.is_none() {
+                    held.untold = Some((adapter, session_id.clone()));
+                }
                 let opened_in = held.profile.clone();
                 self.desk
                     .agents
@@ -3316,6 +3366,31 @@ impl Runtime {
                 // The memory every seat holds is read again with a new
                 // process; this seat's runner measures itself (D-07).
                 self.desk_measure_seats(seat);
+            }
+            SeatReport::OpenFailed {
+                adapter,
+                error,
+                turn,
+            } if self.desk_turn_tag(seat) != Some(turn) => {
+                // The open a preload ordered (mission-132): no message of
+                // the operator's waited on it.
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.open_failed",
+                    "adapter": adapter.as_str(),
+                    "seat": seat,
+                    "preloaded": true,
+                    "detail": match &error {
+                        OpenError::Login => "login".to_owned(),
+                        OpenError::Failed(detail) | OpenError::Refused(detail) => detail.clone(),
+                    },
+                }));
+                if let Some(held) = self.desk.seats.get_mut(seat)
+                    && !held.host.open
+                {
+                    held.grant = None;
+                }
+                self.desk_preload_failed(seat, "open_failed");
             }
             SeatReport::OpenFailed {
                 adapter,
@@ -3738,7 +3813,16 @@ impl Runtime {
                 held.untold = None;
                 held.grant = None;
                 held.rss_bytes = None;
-                if let Some(reason) = cause.unexpected() {
+                // A process opened ahead of a message that ended before any
+                // came stops nothing of its thread's (mission-132).
+                if held.turn.is_none() && held.preload.is_some() {
+                    held.host = Host {
+                        state: Some(DeskHostState::Idle),
+                        ..Host::default()
+                    };
+                    let reason = cause.unexpected().unwrap_or("ended");
+                    self.desk_preload_failed(seat, reason);
+                } else if let Some(reason) = cause.unexpected() {
                     held.host = Host {
                         state: Some(DeskHostState::Stopped),
                         detail: detail.clone(),
@@ -3768,6 +3852,9 @@ impl Runtime {
             }
         }
         self.compose_desk();
+        // An open or an end moves what the working line and a box written
+        // in say (mission-132).
+        self.compose_desk_live();
         true
     }
 
@@ -3794,6 +3881,7 @@ impl Runtime {
             known.effort_config = Some(effort.config_id.clone());
             known.efforts = list(effort);
         }
+        let taught = self.desk.stored.selection.clone();
         let selection = &mut self.desk.stored.selection;
         let mut changed = known != before;
         if selection.agent == Some(adapter) {
@@ -3814,6 +3902,9 @@ impl Runtime {
             .choices
             .retain(|(stored, _)| *stored != adapter);
         self.desk.stored.choices.push((adapter, known));
+        if self.desk.stored.selection != taught {
+            self.desk_preloads_taught(&taught);
+        }
         changed
     }
 
@@ -4075,22 +4166,30 @@ impl Runtime {
             .desk
             .seats
             .iter()
-            .filter_map(|(_, seat)| seat.turn.as_ref())
-            .map(|turn| {
+            .filter_map(|(_, seat)| Some((seat.turn.as_ref()?, !seat.host.open)))
+            .map(|(turn, loading)| {
                 let context = self.desk.threads.context(turn.thread).map(Into::into);
-                (turn.thread, live_turn(turn, context))
+                (turn.thread, live_turn(turn, loading, context))
             })
             .collect();
-        self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot { threads }));
+        let opening = self.desk_preloads_opening();
+        self.snapshot.desk_live = Some(Arc::new(DeskLiveSnapshot { threads, opening }));
     }
 }
 
-/// A running turn as the screen draws it while it is written, with how
-/// full its thread's session context is.
-fn live_turn(turn: &Turn, context: Option<crate::model::DeskContextUsage>) -> DeskLiveTurn {
+/// A running turn as the screen draws it while it is written, with whether
+/// its seat's process still opens and how full its thread's session context
+/// is.
+fn live_turn(
+    turn: &Turn,
+    loading: bool,
+    context: Option<crate::model::DeskContextUsage>,
+) -> DeskLiveTurn {
     DeskLiveTurn {
         text: turn.answer.text().to_owned(),
         started_at_ms: turn.started_at_ms,
+        sent_at_ms: turn.sent_at_ms,
+        loading,
         step: turn.now,
         lines: turn.lines.lines.clone(),
         lines_cut: turn.lines.cut,
@@ -6558,6 +6657,11 @@ mod tests {
         let waiting =
             |runtime: &Runtime| runtime.desk.threads.body(1).map(|body| body.queued.len());
 
+        // A window's box asks first, before it stages its files: the agent
+        // without its adapter takes the message, and the check fetches
+        // nothing.
+        assert!(say(&mut runtime, json!({"text": "hello", "check": true})));
+        assert!(received.try_recv().is_err(), "a check changes nothing");
         assert!(say(&mut runtime, json!({"text": "hello"})));
         let orders: Vec<_> = received.try_iter().collect();
         assert!(orders.iter().any(|order| matches!(

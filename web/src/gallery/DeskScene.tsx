@@ -80,6 +80,9 @@ export const DESK_SCENES = [
   { state: "s8", label: "8 Desk 대화도 세션과 같은 줄 (글 ●, 회색 도구 줄, 새 세션, 편지 띠)" },
   { state: "s8-working", label: "8 일하는 중: 부엉이 밑 지금 도는 도구" },
   { state: "s8-focus", label: "8 일하는 중, 입력창에 focus: 한 단계 밝은 테두리와 ■ 옆 esc" },
+  { state: "s8-preparing", label: "8 쓰기 시작: 뒤에서 에이전트를 불러오는 동안 입력창의 준비 중 (mission-132)" },
+  { state: "s8-loading", label: "8 다 불러오기 전에 보냄: 글은 바로 대화에, 보낸 때부터 불러오는 중 (mission-132)" },
+  { state: "s8-waiting", label: "8 자리가 다 참: 대기 n번째 (mission-132)" },
   { state: "agent", label: "에이전트 고르기 · 바꿈 (B4, B8, B9, B44)" },
   { state: "agent-preparing", label: "Desk를 켠 직후 · 어댑터 받는 중 (B44, D-80)" },
   { state: "agent-bar-long", label: "긴 모델 이름과 프로필: 바가 좁으면 에이전트·모델이 …로 줄고 권한은 그대로 (mission-132)" },
@@ -165,13 +168,13 @@ function ChatHead() {
 }
 
 /** Desk's composer with its bar in the box's foot, as a scene sets them. */
-function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, focused = false, mention = null, files = [], permission = "allow_all", queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | "permissions" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; permission?: DeskPermission; queued?: DeskQueuedMessage[] }) {
+function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "", mentions = [], answering = false, preparing = false, focused = false, mention = null, files = [], permission = "allow_all", queued = [] }: { agents?: DeskAgent[]; selection: DeskSelection; menuOpen?: "agent" | "permissions" | null; value?: string; mentions?: DeskMention[]; answering?: boolean; /** The agent opens ahead of the words being written (mission-132). */ preparing?: boolean; /** The keyboard is in the box. */ focused?: boolean; mention?: ReactNode; files?: TrayFile[]; permission?: DeskPermission; queued?: DeskQueuedMessage[] }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState(value);
   return (
     <div className="flex min-w-0 flex-col gap-xs">
     <QueueGroup state="waiting" lines={queued.map((one) => ({ id: one.id, text: one.text, files: [] }))} sendable={!answering} onAction={noop} />
-    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
+    <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
       <DeskPermissionMenu permission={permission} agent={agents.find((agent) => agent.id === selection.agent)?.label ?? null} open={menuOpen === "permissions" ? true : undefined} onPermission={noop} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
       <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} onAgentSettings={noop} />
@@ -401,9 +404,9 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
   }, [mission, layout, state, theme, params]);
 
   const pick = (...ids: string[]) => ids.map((id) => jobs[id]!);
-  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; queued?: DeskQueuedMessage[] } = {}) => (
+  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; place?: number; queued?: DeskQueuedMessage[] } = {}) => (
     <DeskChatColumn head={<ChatHead />} composer={composer}>
-      <DeskChat items={items} jobs={options.jobs ?? jobs} agents={AGENTS} live={options.live ?? null} working={options.working ? { phase: options.working, since: now - 3_000 } : null} queued={options.queued ?? []} {...CHAT_ACTIONS} />
+      <DeskChat items={items} jobs={options.jobs ?? jobs} agents={AGENTS} live={options.live ?? null} working={options.working ? { phase: options.working, since: now - 3_000, place: options.place } : null} queued={options.queued ?? []} {...CHAT_ACTIONS} />
     </DeskChatColumn>
   );
   let sidebar: ReactNode = <SceneSidebar jobs={pick("mention", "gallery", "release")} selected={null} />;
@@ -425,6 +428,13 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "s8-working":
     case "s8-focus":
       body = <Room chat={chat(turnLineItems(now).slice(0, 3).concat({ kind: "user", id: 90, text: "파리크라상 교육 자료를 어떻게 구성할지 계획을 세워 줘.", at_ms: now - 90_000, mentions: [] }), <ChatComposer selection={CLAUDE} answering focused={state === "s8-focus"} />, { live: turnLineLive(now), working: "other" })} />;
+      break;
+    case "s8-preparing":
+      body = <Room chat={chat(turnLineItems(now).slice(0, 3), <ChatComposer selection={CLAUDE} value="다음 주 일정만 다시 알려줘" preparing focused />)} />;
+      break;
+    case "s8-loading":
+    case "s8-waiting":
+      body = <Room chat={chat(turnLineItems(now).slice(0, 3).concat({ kind: "user", id: 90, text: "다음 주 일정만 다시 알려줘", at_ms: now - 3_000, mentions: [] }), <ChatComposer selection={CLAUDE} answering={state === "s8-loading"} />, state === "s8-loading" ? { working: "loading" } : { working: "waiting", place: 2 })} />;
       break;
     case "s2b":
       body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} />;

@@ -336,6 +336,7 @@ impl Runtime {
             changed = true;
         }
         if changed {
+            self.desk_preloads_refit();
             self.compose_desk();
         }
         changed
@@ -410,7 +411,13 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        let Some(bot) = self.desk.bots.list.get(self.desk.bots.owner(named)) else {
+        self.desk_bot_seat_of(self.desk.bots.owner(named))
+    }
+
+    /// What a session of bot `bot` takes from it, a new post's opened ahead
+    /// of its thread too (mission-132).
+    pub(super) fn desk_bot_seat_of(&self, bot: &str) -> super::seat::SeatBot {
+        let Some(bot) = self.desk.bots.list.get(bot) else {
             return super::seat::SeatBot::default();
         };
         let project = bot.project.as_ref().and_then(|project| {
@@ -453,7 +460,13 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        let bot = self.desk.bots.list.get(self.desk.bots.owner(named))?;
+        self.desk_bot_registered_project(self.desk.bots.owner(named))
+    }
+
+    /// Bot `bot`'s default project while it is a registered project of this
+    /// machine.
+    fn desk_bot_registered_project(&self, bot: &str) -> Option<&crate::model::WorkspaceSnapshot> {
+        let bot = self.desk.bots.list.get(bot)?;
         let project = &bot.project.as_ref()?.id;
         let node = self.node.as_str();
         self.catalog_workspaces().find(|workspace| {
@@ -552,7 +565,12 @@ impl Runtime {
         if !self.desk_grant_live(grant) {
             return None;
         }
-        let workspace = self.desk_thread_project(self.desk_grant_thread(grant)?)?;
+        // A bot's box's process opened ahead of a new post has no thread
+        // yet: its hooks are answered for its bot (mission-132).
+        let workspace = match self.desk_grant_thread(grant) {
+            Some(thread) => self.desk_thread_project(thread)?,
+            None => self.desk_bot_registered_project(self.desk_grant_post(grant)?)?,
+        };
         let checkout = workspace
             .checkouts
             .iter()
@@ -736,6 +754,9 @@ impl Runtime {
         if edit.name.is_some() {
             self.desk_follow_bots();
         }
+        // A process its box opened ahead of a post was told the bot as it
+        // was (mission-132).
+        self.desk_preloads_refit();
         self.compose_desk();
         Ok(DeskBotSaved { bot: id })
     }
@@ -911,6 +932,8 @@ impl Runtime {
         // Its connections end in the same event (PRD external-connections
         // D-22, B29).
         self.access_bot_deleted(&delete.id);
+        // So do the seats its boxes opened ahead of a post (mission-132).
+        self.desk_preloads_leave_bot(&delete.id);
         // Its group dissolves: the sessions it started stay in their tabs
         // as the operator's (D-16).
         self.desk_follow_bots();

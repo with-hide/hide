@@ -3052,9 +3052,12 @@ export type WslDistribution = {
 export interface AgentDefinitions {
   rejected: { file: string; reason: string }[];
   unreadable: string | null;
-  /** The operator's copies of built-in agents, each with its definition's name; absent when there is none. */
-  copies?: { id: string; name: string }[];
+  /** The operator's copies of built-in agents; absent when there is none. */
+  copies?: AgentCopy[];
 }
+
+/** A copy (`based_on`) of a built-in agent: its kind, its definition's name and the built-in agent whose runtime it speaks (ADR 0018). */
+export type AgentCopy = { id: string; name: string; based_on: string };
 
 /** `idle` before the first `ssh_hosts_list`, `loading` while one runs (the last answer stays), `ready` once it is in. */
 export type SshHosts = {
@@ -4015,8 +4018,11 @@ export type DeskRecord = {
 /** The `desk_live` section: the reply being written, `null` between turns. */
 /** What Desk's agent does with its newest tool call, in the working line's words. */
 export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other";
-/** Each running turn by its thread's number (PRD hide-bot-threads). */
-export type DeskLive = { threads?: Record<string, DeskLiveTurn> };
+/** Each running turn by its thread's number (PRD hide-bot-threads), and the boxes whose process opens ahead of their next message (mission-132). */
+export type DeskLive = { threads?: Record<string, DeskLiveTurn>; opening?: DeskOpening };
+
+/** The boxes written in whose seat's process the core opens ahead of the message (mission-132): a thread's by its number, a bot's new post by the bot's id; each box reads `준비 중` until it opened. Absent while none opens. */
+export type DeskOpening = { threads: number[]; bots: string[] };
 
 /** How full a Hide Bot thread's session context is, as its agent last told it: `used` tokens of its model's window, `size`. */
 export type DeskContextUsage = { used: number; size: number };
@@ -4025,9 +4031,11 @@ export type DeskContextUsage = { used: number; size: number };
  * One turn being written in a thread (`desk_live.threads`): its reply so far, when it started, what its newest tool
  * call does while the agent has written nothing since, what it did so far besides its words (`lines`, as its reply
  * will keep them, and `lines_cut`), and the sessions and missions its reply names so far, each read once its token
- * closed; `context`, newer than the thread page's while the turn runs, absent while unknown.
+ * closed; `context`, newer than the thread page's while the turn runs, absent while unknown. `sent_at_ms` is when its
+ * message was sent, which the working line counts from (mission-132), and `loading` says its seat's process still opens;
+ * both absent from a core before them.
  */
-export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; context?: DeskContextUsage };
+export type DeskLiveTurn = { text: string; started_at_ms: number; sent_at_ms?: number; loading?: boolean; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; context?: DeskContextUsage };
 
 /**
  * Where Desk's agent compacted its conversation during a turn, kept beside its lines so an older screen draws the turn

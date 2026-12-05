@@ -333,7 +333,7 @@ pub fn work_dir(desk: &Path) -> PathBuf {
 /// ([`AdapterId::program_slot`]): never started without the program, which
 /// would run in an account or a wrapper the operator did not pick.
 pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError> {
-    let program = profile_program(adapter, paths.profile).map_err(OpenError::Failed)?;
+    let program = paths.profile.and_then(|profile| profile.program);
     let mut search = OsString::from(paths.hide_dir.as_os_str());
     if let Some(account) = paths.search.filter(|path| !path.is_empty()) {
         search.push(if cfg!(windows) { ";" } else { ":" });
@@ -350,13 +350,31 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
     };
     if let Some(pin) = adapter.pin() {
         // The profile's own program in the CLI's place, else the CLI Hide
-        // found on the `PATH`, as a pane runs.
-        let named = match program {
-            Some((file, _)) => file.to_path_buf(),
-            None if pin.starts_batch_files => own_cli()?.to_path_buf(),
-            None => program_of(adapter, programs::start(own_cli()?, &search))?,
+        // found on the `PATH`, as a pane runs: each judged the one way the
+        // adapter can start it.
+        let (file, leading, profile) = match (program, paths.profile) {
+            (Some((file, leading)), Some(profile)) => (file, leading, Some(profile.name)),
+            _ => (own_cli()?, &[][..], None),
         };
-        env.push((pin.cli_variable.into(), named.into()));
+        let start = if !leading.is_empty() {
+            // Words its machine read before the agent's own (npm's Windows
+            // launcher of a script), which no variable carries.
+            Start::Direct {
+                program: file.to_path_buf(),
+                leading: leading.iter().map(OsString::from).collect(),
+            }
+        } else if pin.starts_batch_files {
+            Start::Direct {
+                program: file.to_path_buf(),
+                leading: Vec::new(),
+            }
+        } else {
+            programs::start(file, &search)
+        };
+        env.push((
+            pin.cli_variable.into(),
+            program_of(adapter, start, profile)?.into(),
+        ));
     }
     if adapter.key() == AgentId::Codex {
         // codex-acp starts in a preset of its own, never in what the
@@ -421,41 +439,29 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
     })
 }
 
-/// The program to name to an adapter that cannot start a Windows batch file,
-/// from how `adapter`'s CLI starts ([`programs::start`]): npm's launcher
-/// read as the program it names, anything that takes its arguments itself as
-/// it is.
-fn program_of(adapter: AdapterId, start: Start) -> Result<PathBuf, OpenError> {
-    match start {
-        Start::Direct { program, leading } if leading.is_empty() => Ok(program),
-        Start::Direct { .. } | Start::Batch => Err(OpenError::Refused(format!(
+/// The program to name in the variable of `adapter`'s vendor adapter, from
+/// how its CLI, or the profile `profile`'s own program, starts
+/// ([`programs::start`]): npm's launcher of a native program read as that
+/// program, anything that takes its arguments itself as it is. A start with
+/// words before the agent's own, or a Windows batch file Hide could not read
+/// (pnpm's and Yarn's launchers), is refused, the same for every agent.
+fn program_of(
+    adapter: AdapterId,
+    start: Start,
+    profile: Option<&str>,
+) -> Result<PathBuf, OpenError> {
+    match (start, profile) {
+        (Start::Direct { program, leading }, _) if leading.is_empty() => Ok(program),
+        (_, None) => Err(OpenError::Refused(format!(
             "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
-             pnpm or Yarn launcher). Install it with its official installer or npm.",
+             pnpm or Yarn launcher). Install it with its official installer.",
             adapter.label(),
         ))),
-    }
-}
-
-/// The profile's own program as `adapter`'s process takes it, or why it
-/// cannot: a variable that names one file given a program that needs words
-/// before the agent's (npm's launcher read through on Windows).
-fn profile_program<'a>(
-    adapter: AdapterId,
-    profile: Option<ProfileRun<'a>>,
-) -> Result<Option<(&'a Path, &'a [String])>, String> {
-    let Some(profile) = profile else {
-        return Ok(None);
-    };
-    let Some((file, leading)) = profile.program else {
-        return Ok(None);
-    };
-    match adapter.program_slot() {
-        ProgramSlot::Variable(name) if !leading.is_empty() => Err(format!(
-            "the profile {}'s program {} starts through words of its own, which {name} cannot carry",
-            profile.name,
-            file.display()
-        )),
-        ProgramSlot::Process | ProgramSlot::Variable(_) => Ok(Some((file, leading))),
+        (_, Some(profile)) => Err(OpenError::Refused(format!(
+            "The profile {profile}'s program is a launcher Hide Bot cannot start {} through \
+             (such as a pnpm or Yarn launcher). Give the profile a program that is not a launcher.",
+            adapter.label(),
+        ))),
     }
 }
 
@@ -680,30 +686,44 @@ mod tests {
 
     /// Windows finds an npm or pnpm install as its `.cmd` launcher, which
     /// codex-acp and pi-acp start through the command shell and Claude
-    /// Code's SDK cannot start at all.
+    /// Code's SDK cannot start at all; a profile's own program that is one
+    /// is judged the same way as the CLI Hide found.
     #[test]
     fn a_launcher_hide_cannot_read_is_refused_only_where_the_adapter_cannot_start_it() {
         let root = tempfile::tempdir().unwrap();
         let launcher = root.path().join("cli.cmd");
         std::fs::write(&launcher, "@echo off\r\n").unwrap();
+        let found = Path::new("/opt/bin/own");
         for (adapter, refused_on_windows) in [
             (AdapterId::CLAUDE, true),
             (AdapterId::CODEX, false),
             (AdapterId::PI, false),
         ] {
-            let launched = launch(
-                adapter,
-                &Paths {
-                    package: Some((Path::new("/a/package"), Path::new("/usr/local/bin/node"))),
-                    own_cli: Some(&launcher),
-                    ..paths(root.path(), None)
-                },
-            );
-            assert_eq!(
-                launched.is_err(),
-                cfg!(windows) && refused_on_windows,
-                "{adapter:?} {launched:?}"
-            );
+            let started = |own_cli: &Path, program: Option<(&Path, &[String])>| {
+                launch(
+                    adapter,
+                    &Paths {
+                        package: Some((Path::new("/a/package"), Path::new("/usr/local/bin/node"))),
+                        own_cli: Some(own_cli),
+                        profile: program.map(|program| ProfileRun {
+                            name: "work",
+                            env: &[],
+                            program: Some(program),
+                        }),
+                        ..paths(root.path(), None)
+                    },
+                )
+            };
+            for launched in [
+                started(&launcher, None),
+                started(found, Some((&launcher, &[]))),
+            ] {
+                assert_eq!(
+                    launched.is_err(),
+                    cfg!(windows) && refused_on_windows,
+                    "{adapter:?} {launched:?}"
+                );
+            }
         }
     }
 
@@ -717,16 +737,33 @@ mod tests {
             leading: leading.iter().map(OsString::from).collect(),
         };
         // npm's launcher of a native program is read as that program.
-        assert_eq!(program_of(AdapterId::CLAUDE, direct(&[])), Ok(exe.clone()));
+        assert_eq!(
+            program_of(AdapterId::CLAUDE, direct(&[]), None),
+            Ok(exe.clone())
+        );
+        assert_eq!(
+            program_of(AdapterId::CLAUDE, direct(&[]), Some("work")),
+            Ok(exe.clone())
+        );
         // A batch file nobody read, as pnpm's and Yarn's launchers are, and
-        // a launcher that runs a script through another program.
+        // a launcher that runs a script through another program: npm may
+        // write either, so the fix named is the official installer alone.
         for unstartable in [Start::Batch, direct(&["/opt/cli.js"])] {
             assert_eq!(
-                program_of(AdapterId::CLAUDE, unstartable),
+                program_of(AdapterId::CLAUDE, unstartable.clone(), None),
                 Err(OpenError::Refused(
                     "Claude Code was found, but it was installed in a way Hide Bot cannot \
                      start (such as a pnpm or Yarn launcher). Install it with its official \
-                     installer or npm."
+                     installer."
+                        .to_owned()
+                ))
+            );
+            assert_eq!(
+                program_of(AdapterId::CLAUDE, unstartable, Some("work")),
+                Err(OpenError::Refused(
+                    "The profile work's program is a launcher Hide Bot cannot start Claude \
+                     Code through (such as a pnpm or Yarn launcher). Give the profile a program \
+                     that is not a launcher."
                         .to_owned()
                 ))
             );

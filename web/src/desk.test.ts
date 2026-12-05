@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answeredLine, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, threadTurnLine, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -78,6 +78,28 @@ describe("what the working line says (feedback 1 c3)", () => {
     expect(deskPhase("files", "찾아보겠습니다.")).toBe("files");
     expect(deskPhase(null, "찾아보겠습니다.")).toBe("answering");
     expect(deskPhase(undefined, null)).toBe("thinking");
+  });
+});
+
+// Mission-132: from the moment a bot thread's message is sent, its line counts from that send through loading, a place
+// in the seat line, then what its agent does.
+describe("a Hide Bot thread's working line (mission-132)", () => {
+  const live = { text: "", started_at_ms: 2_000, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] };
+  const quiet = { state: "done", wait: null, blocked: null } as const;
+  it("counts from the send through loading, then thinking and the agent's step", () => {
+    expect(threadTurnLine({ ...live, sent_at_ms: 1_000, loading: true }, quiet, false, null)).toEqual({ phase: "loading", since: 1_000 });
+    expect(threadTurnLine({ ...live, sent_at_ms: 1_000 }, quiet, false, null)).toEqual({ phase: "thinking", since: 1_000 });
+    expect(threadTurnLine({ ...live, sent_at_ms: 1_000, step: "other" }, quiet, false, null)).toEqual({ phase: "other", since: 1_000 });
+    expect(threadTurnLine(live, quiet, false, null), "a core before sent_at_ms counts from the turn's start").toEqual({ phase: "thinking", since: 2_000 });
+  });
+  it("says the place in the seat line while a message waits for a seat, and loading when it is about to take one", () => {
+    expect(threadTurnLine(null, { state: "waiting", wait: 2, blocked: null }, false, 900)).toEqual({ phase: "waiting", since: 900, place: 2 });
+    expect(threadTurnLine(null, { state: "waiting", wait: null, blocked: null }, false, 900)).toEqual({ phase: "loading", since: 900 });
+  });
+  it("says nothing while a card asks, while its agent cannot take the message, or while nothing runs", () => {
+    expect(threadTurnLine({ ...live, loading: true }, quiet, true, null)).toBeNull();
+    expect(threadTurnLine(null, { state: "waiting", wait: null, blocked: "signed_out" }, false, 900)).toBeNull();
+    expect(threadTurnLine(null, quiet, false, null)).toBeNull();
   });
 });
 

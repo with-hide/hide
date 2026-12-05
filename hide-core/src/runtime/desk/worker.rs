@@ -367,7 +367,7 @@ impl Worker {
         }
         if self.runners[seat].is_none() {
             // An order for a seat with no process asks nothing of it.
-            if !matches!(order, SeatOrder::Send(_)) {
+            if !matches!(order, SeatOrder::Send(_) | SeatOrder::Open(_)) {
                 return;
             }
             match seat::Runner::start(
@@ -394,7 +394,8 @@ impl Worker {
     }
 
     /// Seat `seat` has no runner to take `order`: a `Send`'s turn ends as
-    /// one whose process did not start.
+    /// one whose process did not start, and an `Open` as an open that
+    /// failed.
     fn runner_failed(&self, seat: usize, order: SeatOrder, error: &str) {
         crate::diagnostic!(json!({
             "component": "desk",
@@ -402,16 +403,19 @@ impl Worker {
             "seat": seat,
             "error": error,
         }));
-        if let SeatOrder::Send(send) = order {
-            self.report(Report::Seat(
-                seat,
-                SeatReport::OpenFailed {
-                    adapter: send.adapter,
-                    error: OpenError::Failed(format!("the seat did not start: {error}")),
-                    turn: send.tag,
-                },
-            ));
-        }
+        let (adapter, turn) = match order {
+            SeatOrder::Send(send) => (send.adapter, send.tag),
+            SeatOrder::Open(open) => (open.adapter, open.tag),
+            _ => return,
+        };
+        self.report(Report::Seat(
+            seat,
+            SeatReport::OpenFailed {
+                adapter,
+                error: OpenError::Failed(format!("the seat did not start: {error}")),
+                turn,
+            },
+        ));
     }
 
     /// Ends every runner: asks each first, then waits for each, so they end

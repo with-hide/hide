@@ -20,11 +20,12 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, deskPhase, deskTakesMessage, holdsFoot, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, deskTakesMessage, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
+import { useDeskTyping } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
@@ -455,6 +456,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useFollowMoved();
   useAnswerEndsWithItsPane();
 
+  // Written in, the box opens the agent its next post goes to (mission-132), `준비 중` until it opened.
+  const typed = useDeskTyping({ bot: named ? botId : null }, draft.text, actions.deskTyping);
+  const preparing = useShellStore((s) => s.deskLive?.opening?.bots.includes(botId) ?? false);
   const send = (words = draft) => {
     if (!canSend) return;
     stick.current = true;
@@ -534,6 +538,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       tray={tray}
       kept={post.kept}
       notice={heldLine ?? post.notice}
+      preparing={preparing}
       held={!canSend || post.sending}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
@@ -544,6 +549,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       onChange={(text, next) => {
         setDraft({ ...draft, text });
         setCaret(next);
+        typed(text);
       }}
       onCaret={setCaret}
       onKeyDown={menus.onKeyDown}
@@ -957,8 +963,12 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
   const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions, automations: live.automations } : null), [live]);
-  // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback 1 c3).
-  const turnLine = useMemo(() => (asks ? null : live ? { phase: deskPhase(live.step, live.text || null), since: live.started_at_ms } : row.state === "thinking" ? { phase: deskPhase(null, null), since: null } : null), [asks, live, row.state]);
+  // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback
+  // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a new post's (mission-132).
+  const waitingSince = page?.queued[0]?.at_ms ?? (page && row.replies === 0 ? page.head.at_unix_ms : null);
+  const turnLine = useMemo(() => threadTurnLine(live, row, asks, waitingSince), [asks, live, row, waitingSince]);
+  // The thread's agent opens ahead of the reply being written in its box (mission-132).
+  const preparing = useShellStore((s) => s.deskLive?.opening?.threads.includes(thread) ?? false);
   const agent = desk?.agents.find((one) => one.id === (page?.agent ?? row.agent)) ?? null;
   // The bot its replies are written as, and the agent a message that names none ran on.
   const face = rowBotFace(row, desk);
@@ -981,6 +991,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const [caret, setCaret] = useState(draft.text.length);
   const tray = useComposerTray(`thread:${thread}`);
   const reply = useThreadSend({ thread, draft, setDraft, tray, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
+  const typed = useDeskTyping({ thread }, draft.text, actions.deskTyping);
   const blocked = row.blocked;
   const quote = useUiStore((s) => s.deskQuotes[thread] ?? null);
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
@@ -1133,6 +1144,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               notice={lineNotice}
               context={live?.context ?? page?.context ?? null}
               answering={answering}
+              preparing={preparing && !answering}
               held={blocked !== null || reply.sending}
               focused={menus.menuOpen}
               menuOpen={menus.menuOpen}
@@ -1143,6 +1155,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               onChange={(text, next) => {
                 setDraft({ ...draft, text });
                 setCaret(next);
+                typed(text);
               }}
               onCaret={setCaret}
               onKeyDown={menus.onKeyDown}

@@ -11,7 +11,7 @@
 import { BUILT_IN_PROFILE, itemLeft, ownAgentUsage } from "./agentProfiles";
 import type { AgentUsage } from "./generated/hided-ws";
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, PrState, RowMark } from "./snapshot";
 
 export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
@@ -795,7 +795,7 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  * from a closed set, Desk's by what its newest call does (`DeskStepKind`), and a
  * session's by its newest line.
  */
-export type WorkingPhase = "thinking" | "answering" | "editing" | DeskStepKind;
+export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
 /**
  * Whether Desk's conversation keeps its foot in view after a scroll from `before` to `now` (scrollTop): reaching
@@ -806,6 +806,23 @@ export type WorkingPhase = "thinking" | "answering" | "editing" | DeskStepKind;
 export function holdsFoot(held: boolean, before: number, now: number, distance: number, near: number): boolean {
   if (distance < near) return true;
   return now < before ? false : held;
+}
+
+/** A Hide Bot thread's working line: its word, the place in the seat line it says, and when its time counts from. */
+export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?: number };
+
+/**
+ * What a Hide Bot thread's working line says (mission-132), counted from when its message was sent: `불러오는 중` while
+ * its seat's process opens or it is about to take a seat, `대기 n번째` while it waits in the seat line, then what its
+ * agent does; nothing while a card asks the operator, its agent cannot take the message (`blocked`), or nothing runs.
+ * `sent` is when the message that waits was sent, null when no message waits.
+ */
+export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked">, asks: boolean, sent: number | null): ThreadTurnLine | null {
+  if (asks) return null;
+  if (live) return { phase: live.loading ? "loading" : deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms };
+  if (row.state === "waiting" && row.blocked === null) return row.wait !== null ? { phase: "waiting", since: sent, place: row.wait } : { phase: "loading", since: sent };
+  if (row.state === "thinking") return { phase: "thinking", since: null };
+  return null;
 }
 
 /** Desk's turn as the working line says it: the step its newest call does, else answering once it has written, else thinking. */

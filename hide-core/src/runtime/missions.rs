@@ -3938,7 +3938,7 @@ impl Runtime {
     /// Mission `id`, or its node `node`, named `title` by a person from the
     /// map or `hide mission rename` (with-hide/hide#3465), `None` going back
     /// to the plan's title. A mission no screen holds any more (shelved) is
-    /// reopened before it is changed. Whether the shown title changed.
+    /// refused as `mission_closed`. Whether the shown title changed.
     pub(super) fn rename_mission(
         &mut self,
         id: &str,

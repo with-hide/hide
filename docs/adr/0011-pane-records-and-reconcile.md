@@ -31,7 +31,7 @@ One intent state serializes the cancellation claim with topology publication, so
 Placement starts, completion and withdrawal belong to that same intent; callbacks run outside all engine locks, and cancellation waits for an in-flight callback before withdrawing exactly the successful placements and retiring the request.
 A placement still in flight at the existing start bound leaves cancellation unanswered and retains its admission until a later resolution observes actual cleanup.
 Each create and close tries every unresolved creation no layout shows once more and logs `engine.creation_unresolved` once per reason; one that stays unresolved holds back only what involves its own pane (a second start of its id, a close of its parent, of its whole workspace or of the pane itself), never another create or close, where before one cancel that could not settle held back every one (with-hide/hide#3615).
-An admission such creations fill is refused naming their panes and why.
+An admission such creations fill is refused naming their panes; why each holds its place is in that log line, not the refusal.
 Closing selects and marks its panes in one topology hold before node I/O; a late split into a closing pane or a new tab in a wholly closing workspace is refused, while a pane published before selection is included in a tab or workspace close.
 The in-memory closing mark remains after an unresolved close, so another close resolves the original scope instead of admitting new children behind it.
 Cancellation and a late successful start both finish terminal-service cleanup before their request guards leave.
