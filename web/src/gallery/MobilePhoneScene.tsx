@@ -25,7 +25,7 @@ import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMi
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
-export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-gathered" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-bot-thread";
+export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-agents" | "phone-gathered" | "phone-gathered-agents" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-bot-thread";
 
 /** The pull request tab's own scenes: the list, a page, the merge confirmation and the hand-over sheet. */
 const PHONE_PR_SCENES = ["phone-prs", "phone-pr", "phone-pr-agent", "phone-pr-merge", "phone-pr-delegate"] as const;
@@ -57,7 +57,7 @@ const BOT_PAGE: PhoneThreadPage = {
 };
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-bot-thread"];
+export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-agents", "phone-gathered", "phone-gathered-agents", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-bot-thread"];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -67,7 +67,10 @@ const noop = () => {};
 /** `offline` draws the last content dimmed under the unreachable line (B45). */
 export function MobilePhoneScene({ state, language, theme, scale, offline }: { state: PhoneSceneState; language: string; theme: string; scale: number; offline: boolean }) {
   // The gathered view's phone is paired with four computers besides this one (PRD device-connect-iroh B55, B62).
-  const [ready] = useState(() => { seedPairedMac(state === "phone-gathered"); return true; });
+  const gatheredScene = state === "phone-gathered" || state === "phone-gathered-agents";
+  // The list tab a list state shows (mission-131): 에이전트 for the `-agents` states, else 알림, the first screen.
+  const listTab = state === "phone-agents" || state === "phone-gathered-agents" ? "agents" : "attention";
+  const [ready] = useState(() => { seedPairedMac(gatheredScene); return true; });
   const devicesOpen = state === "phone-devices";
   const cut = state.endsWith("-cut");
   const look = (PHONE_LOOK_SCENES as readonly string[]).includes(state) ? (state as PhoneLookScene) : null;
@@ -86,11 +89,11 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
     const prKey = PR_PAGE[state] ?? null;
     const page = prKey ? prs.items.find((candidate) => candidate.key === prKey) ?? null : null;
     patch({
-      screen: "app", connected: !offline, unreachable: offline, macName: PHONE_MAC, otherPhones: 0, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: state === "phone-gathered",
+      screen: "app", connected: !offline, unreachable: offline, macName: PHONE_MAC, otherPhones: 0, groups, devices: phoneDevices(groups), childrenOpen: {}, foldsOpen: {}, listScope: "all", deviceConnect: gatheredScene,
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
       detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language, state === "phone-conversation-rail") : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
-      tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : "agents",
+      tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : listTab,
       settingsOpen: state.startsWith("phone-settings"),
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets" }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
       missionFolds: missionPage ? { [`done:${opened}`]: true } : {}, missionDrafts: {}, missionAnswer: null, missionAnswerError: null,
@@ -126,7 +129,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
           <div className="h-screen">
             <Detail onBack={noop} />
           </div>
-        ) : state === "phone-missions" || state === "phone-missions-cut" ? <MissionsScreen /> : missionPage ? <MissionDetail /> : state === "phone-prs" ? <PrsScreen /> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : state === "phone-gathered" ? <ListScreen hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} /> : <ListScreen hosted picker={{ room: PHONE_ROOM, open: devicesOpen }} />}
+        ) : state === "phone-missions" || state === "phone-missions-cut" ? <MissionsScreen /> : missionPage ? <MissionDetail /> : state === "phone-prs" ? <PrsScreen /> : state in PR_PAGE ? <PrDetail /> : state.startsWith("phone-settings") ? <SettingsScreen openSheet={state === "phone-settings-sheet" ? "language" : null} onBack={noop} /> : gatheredScene ? <ListScreen tab={listTab} hosted gathered={{ room: PHONE_ROOM, watch: gatheredWatch }} /> : <ListScreen tab={listTab} hosted picker={{ room: PHONE_ROOM, open: devicesOpen }} />}
       </div>
     </TooltipProvider>
   );

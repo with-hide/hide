@@ -60,15 +60,16 @@ export function MapPanel({ data, children }: { data: DataAttributes; children: R
 
 /**
  * The panel's head, which stays at the top while the panel scrolls: the
- * card's mark, its whole title, the ways out the page gives it beside ✕
- * (`close` names the ✕), and one line of facts under it when there are any.
+ * card's mark, its whole title (or the field a rename turns it into,
+ * `titleField`), the ways out the page gives it beside ✕ (`close` names the
+ * ✕), and one line of facts under it when there are any.
  */
-export function MapPanelHead({ mark, title, ways, close, onClose, facts }: { mark: ReactNode; title: string; ways?: ReactNode; close: string; onClose: () => void; facts: ReactNode | null }) {
+export function MapPanelHead({ mark, title, titleField, ways, close, onClose, facts }: { mark: ReactNode; title: string; titleField?: ReactNode; ways?: ReactNode; close: string; onClose: () => void; facts: ReactNode | null }) {
   return (
     <section className="sticky top-0 z-10 -mx-md flex min-w-0 flex-col gap-xxs bg-background px-md pb-xs pt-sm" data-panel-part="head">
       <div className="flex min-w-0 items-start gap-xs">
         <span className="mt-xxs flex shrink-0">{mark}</span>
-        <h3 className="min-w-0 flex-1 break-words text-subhead font-semibold [word-break:keep-all]" data-panel-title="true">{title}</h3>
+        {titleField ?? <h3 className="min-w-0 flex-1 break-words text-subhead font-semibold [word-break:keep-all]" data-panel-title="true">{title}</h3>}
         {ways}
         <Hint label={close}>
           <Button variant="ghost" size="icon-sm" className="-mr-xs shrink-0 text-muted-foreground" aria-label={close} onClick={onClose} data-panel-close="true">

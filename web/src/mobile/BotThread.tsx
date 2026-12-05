@@ -7,6 +7,7 @@
 // page. Read with `bot_thread` when it opens and again when its row moves;
 // opening it reads its replies here and on the desktop.
 
+import { goBack } from "./connection";
 import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
@@ -114,7 +115,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
       <PageHead
-        back={{ label: t("common.back"), onClick: closeThread, tag: "bot" }}
+        back={{ label: t("common.back"), onClick: () => goBack(closeThread), tag: "bot" }}
         lead={<>{row?.state === "asking" ? <StatusMark mark={row.mark} read={row.mark_read} /> : null}<BotFace bot={bot} size="line" /></>}
         // One line, as every page's head: the whole first post is the page's first line below.
         title={<span className="block truncate" data-phone-bot-thread-title="true">{title}</span>}

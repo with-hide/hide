@@ -72,7 +72,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     const paired = await pairPhone(browser, daemon, relay, { locale: "ko-KR", viewport: PHONE });
     context = paired.context;
     const phone = paired.phone;
-    await (await phoneRow(phone, pane)).tap();
+    await (await phoneRow(phone, pane, "agents")).tap();
     const conversation = phone.locator("[data-phone-conversation]");
     const steps = conversation.locator("[data-rail-mark]");
     // My words, then the agent's one message: a thought, its run, its words between calls, the new session, the letter

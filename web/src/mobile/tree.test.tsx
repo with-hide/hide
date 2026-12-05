@@ -29,7 +29,8 @@ const kids = (n: number, from = 0) => Array.from({ length: n }, (_, at) => agent
 
 async function mount(groups: AgentGroup[], devices: PhoneDevice[] = []) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  patch({ screen: "app", groups, devices });
+  // The rows stand in 작업 중, on the 에이전트 tab (mission-131).
+  patch({ screen: "app", groups, devices, tab: "agents" });
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => root.render(<App />));
@@ -89,7 +90,7 @@ describe("a parent's children on the list", () => {
     }
   });
 
-  it("wear the desktop pane header's chip at the head of the second line, its name spelling out every state", async () => {
+  it("wear the desktop pane header's chip at the head of the third line, its name spelling out every state", async () => {
     const first = agent("c0", { mark: "going" });
     const parent = agent("p", { children: [first, ...kids(2, 1)], descendants: { asking: 1, working: 1, done: 1 }, subagents: 3, line: { text: "Reviewing", mode: "news", tone: "subtle" } });
     const { container, unmount } = await mount([working([parent])]);
@@ -100,9 +101,9 @@ describe("a parent's children on the list", () => {
       expect(chip.querySelector("[data-tree-chip-count]")?.textContent).toBe("3");
       expect(chip.querySelector("[data-tree-chip-subagents]")?.textContent).toBe("3");
       expect(chip.getAttribute("aria-label")).toBe("Child agents 3 · 1 asking you · 1 working · 1 finished · 3 subagents working");
-      // It leads the row's second line, before the line's words.
-      const line = container.querySelector('[data-phone-row="local|p"] [data-phone-line]')!.parentElement!;
-      expect(line.firstElementChild).toBe(chip);
+      // It leads the row's third line, before the project, as the desktop row's foot leads with where the row belongs (mission-131).
+      const foot = container.querySelector('[data-phone-row="local|p"] [data-phone-row-foot]')!;
+      expect(foot.firstElementChild).toBe(chip);
     } finally {
       await unmount();
     }

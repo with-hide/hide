@@ -115,22 +115,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// A page the computer itself serves keeps no saved pairing: its hello alone holds the place.
-it("shows the automations tab from the hello that says it sends them, before the first frame", async () => {
-  const { q, serve, unmount } = await connect(null);
-  expect(q('[data-phone-tab="automations"]')).toBeNull();
+// A page the computer itself serves keeps no saved pairing: its hello alone holds the place, the first line of the 에이전트 tab (mission-131).
+it("shows the automations line from the hello that says it sends them, before the first frame", async () => {
+  const { q, click, serve, unmount } = await connect(null);
+  await click('[data-phone-tab="agents"]');
+  expect(q("[data-phone-automations-line]")).toBeNull();
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", automations: true });
-  expect(q('[data-phone-tab="automations"]')).not.toBeNull();
+  expect(q("[data-phone-automations-line]")).not.toBeNull();
   await unmount();
 });
 
-it("shows no automations tab against a Hide that sends none, and the one empty line once it does", async () => {
+it("shows no automations line against a Hide that sends none, and the one empty line once it does", async () => {
   const { container, list, serve, click, unmount } = await connect(null);
   try {
-    expect(container.querySelector('[data-phone-tab="automations"]')).toBeNull();
+    await click('[data-phone-tab="agents"]');
+    expect(container.querySelector("[data-phone-automations-line]")).toBeNull();
     await list([]);
-    expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "automations", "prs"]);
-    await click('[data-phone-tab="automations"]');
+    // The bar keeps its places; 자동화 is the 에이전트 tab's first line.
+    expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["attention", "agents", "missions", "prs"]);
+    await click("[data-phone-automations-line]");
     expect(container.querySelector('[data-phone-automations-state="empty"]')!.textContent).toBe("No automations yetYou can create one by asking an agent");
     expect(container.querySelector("[data-phone-automations-unreadable]")).toBeNull();
     // A list the computer could not read and set aside is one line above it, until the core drops it.
@@ -149,7 +152,8 @@ it("lists each automation's schedule and next run in the computer's zone, its un
     automation("signed-out", { paused: { reason: "login_expired", at_unix_ms: NOW }, next_run_at_unix_ms: null }),
   ]);
   try {
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     const row = (id: string) => container.querySelector(`[data-phone-automation="${id}"]`)!;
     const presses = (id: string) => [...row(id).querySelectorAll("[data-phone-automation-press]")].map((button) => [button.getAttribute("data-phone-automation-press"), (button as HTMLButtonElement).disabled]);
     const next = (id: string) => row(id).querySelector("[data-phone-automation-next]")!;
@@ -182,7 +186,8 @@ it("opens an automation's runs newest first with their marks, tags and results, 
   ];
   const { container, list, click, unmount } = await connect([automation("a", { records, records_omitted: 30 })]);
   try {
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     await click('[data-phone-automation="a"] [data-slot="row-overlay-button"]');
     const lines = [...container.querySelectorAll("[data-phone-automation-record]")].map((line) => [
       line.getAttribute("data-phone-automation-record-tone"),
@@ -208,7 +213,8 @@ it("opens an automation's runs newest first with their marks, tags and results, 
 it("sends a press once under one request id, waits for hided's answer, and says why it was refused", async () => {
   const { container, serve, click, sent, unmount } = await connect([automation("a")]);
   try {
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     await click('[data-phone-automation="a"] [data-slot="row-overlay-button"]');
     await click('[data-phone-automation-page] [data-phone-automation-press="run"]');
     const [first] = sent();
@@ -233,7 +239,8 @@ it("sends a press once under one request id, waits for hided's answer, and says 
 it("keeps the last list dimmed under the unreachable line with its buttons off, and says a press in flight did not arrive", async () => {
   const { container, click, lose, unmount } = await connect([automation("a")]);
   try {
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     await click('[data-phone-automation="a"] [data-slot="row-overlay-button"]');
     await click('[data-phone-automation-page] [data-phone-automation-press="pause"]');
     await lose();
@@ -252,7 +259,8 @@ it("sends a press whose answer the lost connection took again under its id, and 
   const before = [automation("a", { records: [ran(3)] })];
   const { click, sent, lose, reconnect, serve, unmount } = await connect(before);
   try {
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     await click('[data-phone-automation="a"] [data-slot="row-overlay-button"]');
     const run = '[data-phone-automation-page] [data-phone-automation-press="run"]';
     await click(run);
@@ -278,7 +286,8 @@ it("sends a new pause after one whose answer was lost took effect and was undone
   const on = [automation("a")];
   const { click, sent, lose, reconnect, list, unmount } = await connect(on);
   try {
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     await click('[data-phone-automation="a"] [data-slot="row-overlay-button"]');
     await click('[data-phone-automation-page] [data-phone-automation-press="pause"]');
     await lose();
@@ -293,7 +302,7 @@ it("sends a new pause after one whose answer was lost took effect and was undone
   }
 });
 
-it("draws an automation that stopped for a person as one line of 내 차례 with [다시 켜기], the tab's own press, counted in the agents tab", async () => {
+it("draws an automation that stopped for a person as one line of 내 차례 with [다시 켜기], the tab's own press, counted on the 알림 tab", async () => {
   const signedOut = automation("signed-out", { name: "Sort issues", paused: { reason: "login_expired", at_unix_ms: NOW }, next_run_at_unix_ms: null });
   const { container, list, click, sent, unmount } = await connect(null);
   try {
@@ -303,7 +312,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
-    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe("1");
     await click('[data-phone-automation-ask="signed-out"] [data-phone-automation-press="resume"]');
     expect(sent()).toEqual([expect.objectContaining({ action: "resume", id: "signed-out" })]);
     // The line opens the automation's page.
@@ -312,7 +321,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     // Turned on again, the core takes the ask away and the line goes.
     await list([automation("on"), { ...signedOut, paused: undefined }], []);
     await click('[data-phone-back="automations"]');
-    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-tab="attention"]');
     expect(container.querySelector("[data-phone-automation-ask]")).toBeNull();
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
   } finally {
@@ -338,7 +347,7 @@ it("places a once automation's result in the group the core names, and in 내 �
   const { container, serve, unmount } = await connect(null);
   try {
     const placed = () => [...container.querySelectorAll("[data-phone-group]")].map((group) => [group.getAttribute("data-phone-group"), group.querySelector("[data-phone-automation-look]") ? group.querySelector("[data-mark]")?.getAttribute("data-mark") : null]);
-    const count = () => container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count");
+    const count = () => container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count");
     await serve({ type: "automations", items: [ended], zone: ZONE, looks: ["migration"], own_groups: { ...OWN_GROUPS, automation_looks: "needs_you" } });
     expect(placed()).toEqual([["needs_you", "turn"]]);
     expect(count()).toBe("1");
@@ -371,8 +380,10 @@ it("makes no 읽을 것 line, count or unseen dot of a bot automation's run that
     await serve({ type: "automations", items: [posted], zone: ZONE, looks: [], asks: [], own_groups: OWN_GROUPS });
     expect(container.querySelector("[data-phone-automation-look]")).toBeNull();
     expect(container.querySelector('[data-phone-group="done"]')).toBeNull();
-    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
-    await click('[data-phone-tab="automations"]');
+    // The bar's one number is 알림's (mission-131).
+    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     expect(container.querySelector('[data-phone-automation="report"]')).not.toBeNull();
     expect(container.querySelector("[data-phone-automation-unseen]")).toBeNull();
   } finally {
@@ -398,12 +409,16 @@ it("lists a once automation by its date, a done one last, and the one whose run 
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
     expect(line.textContent).toBe("Automation · once · Done · 4m");
     expect(line.querySelector("svg.text-success")).not.toBeNull();
-    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     // Opening the line looks at its run: the core is told once, with the run, and the automation's page opens.
     await click('[data-phone-automation-look="migration"] [data-slot="row-overlay-button"]');
     expect(sent()).toEqual([expect.objectContaining({ type: "automation", action: "look_seen", id: "migration", run: 1 })]);
     expect(container.querySelector('[data-phone-automation-page="migration"]')).not.toBeNull();
+    // Back goes where the page was opened from, the 알림 list (mission-131); the automations open from the 에이전트 tab.
     await click('[data-phone-back="automations"]');
+    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("aria-current")).toBe("page");
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
 
     const rows = [...container.querySelectorAll<HTMLElement>("[data-phone-automation]")];
     expect(rows.map((row) => row.getAttribute("data-phone-automation"))).toEqual(["daily", "week", "migration"]);
@@ -412,9 +427,11 @@ it("lists a once automation by its date, a done one last, and the one whose run 
 
     // Opened on the computer, the core takes the look away and the line and its count go.
     await serve({ type: "automations", items: [ended, automation("daily"), waiting], zone: ZONE, looks: [] });
-    await click('[data-phone-tab="agents"]');
+    // The automations screen is a page of the 에이전트 tab; its back returns there.
+    await click('[data-phone-back="agents"]');
+    await click('[data-phone-tab="attention"]');
     expect(container.querySelector("[data-phone-automation-look]")).toBeNull();
-    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
   } finally {
     await unmount();
   }
@@ -428,7 +445,8 @@ it("names the bot a bot automation writes to on its row and page, and opens a ru
   const { container, serve, click, unmount } = await connect([automation("a", { bot: "b1", records }), automation("g", { bot: "gone" })]);
   try {
     await serve({ type: "bots", bots: [bot], rows: [] });
-    await click('[data-phone-tab="automations"]');
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-automations-line]");
     // A bot the phone lists leads the row's line with its face and name; a deleted one adds nothing.
     expect(container.querySelector('[data-phone-automation="a"] [data-phone-automation-bot="b1"]')?.textContent).toContain("Morning");
     expect(container.querySelector('[data-phone-automation="g"] [data-phone-automation-bot]')).toBeNull();

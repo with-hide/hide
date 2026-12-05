@@ -1,5 +1,6 @@
 // A real Noise responder behind a local byte-forwarding relay. The device's
 // application is a fixture; every browser crypto byte goes through the shared Rust crate.
+import { expect, test as base, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
@@ -98,7 +99,14 @@ export async function startPhoneRelay(port = 0) {
     /** The computer's name as its hello says it, so two rooms read apart; the pairing's own name until a test sets one. */
     macName: null as string | null,
     /** The listed agent's pane, so the two rooms' rows read apart. */
-    pane: agent.pane_id };
+    pane: agent.pane_id,
+    /**
+     * The phone's screens (mission-131): the hello says the computer offers connections between Hides (`deviceConnect`) and sends
+     * automations, one of them listed (`automations`); Hide Bot is on with its bot (`bots`); a second agent works (`working`); the
+     * listed agent has asked since `requestSince`, its prompt three hours before; and the mission is the listed agent's to
+     * conduct (`conductor`) and asks the operator on 알림 (`missionAsk`).
+     */
+    deviceConnect: false, automations: false, bots: false, working: false, requestSince: null as number | null, conductor: false, missionAsk: false };
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -115,17 +123,19 @@ export async function startPhoneRelay(port = 0) {
     }
   };
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}) } as PhoneAgent & { kind: "agent" }] },
-    { group: "working", count: 2, rows: [] },
+    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
+    state.working
+      ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
+      : { group: "working", count: 2, rows: [] },
   ] });
   // One mission that waits on the Conductor's question, as the core's `missions` frame lists it.
   const missions = (): ServerFrame => ({ type: "missions", failed: false, items: [{
     id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, status: "running", decision: "Sign the build?",
     question: { key: 2, why: "The certificate expired", options: ["Sign it", "Wait"], recommend: 1, node: null, asked_at_unix_ms: 1 },
     answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false,
-    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null },
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: state.conductor ? { device_id: agent.device_id, pane_id: state.pane } : null },
     nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null }],
-  }] });
+  }], ...(state.missionAsk ? { asks: ["mission-one"] } : {}) });
   const server = createServer(servePhoneDist);
   const relay = new WebSocketServer({ server, maxPayload: 65_536 });
   const send = async (id: number, frame: ServerFrame) => {
@@ -141,10 +151,12 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0 });
       await send(id, groups());
       await send(id, missions());
+      if (state.automations) await send(id, { type: "automations", zone: "UTC", items: [{ id: "nightly", name: "Nightly build", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: Date.now() + 3_600_000, running: false, unseen: 0, records: [] }] });
+      if (state.bots) await send(id, { type: "bots", rows: [], asks: [], bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false }] });
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 }], before: null });
@@ -226,4 +238,53 @@ export async function startPhoneRelay(port = 0) {
       stop: async () => { for (const socket of relay.clients) socket.terminate(); relay.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await peer.stop(); },
     };
   } catch (error) { relay.close(); server.close(); await peer.stop(); throw error; }
+}
+
+/**
+ * A Playwright test with a fake computer behind the relay (`startPhoneRelay`): the page's socket to the external relay is routed to
+ * the fixture's own server and its native Noise peer, by room, so a test that adds a second computer's room to `relayEndpoints`
+ * reaches it too.
+ */
+export const relayTest = base.extend<{ relay: Awaited<ReturnType<typeof startPhoneRelay>> }>({
+  relay: async ({ page }, use, info) => {
+    const relay = await startPhoneRelay();
+    // Replace only the external relay endpoint; frames pass through its local server and native Noise peer.
+    await page.routeWebSocket("wss://relay.withhide.dev/ws", (socket) => {
+      let upstream: WebSocket | null = null;
+      const pending: (string | Buffer)[] = [];
+      socket.onMessage((frame) => {
+        if (!upstream) {
+          const url = relay.relayEndpoints.get(JSON.parse(String(frame)).room);
+          if (!url) { socket.close(); return; }
+          const next = new WebSocket(url); upstream = next;
+          next.on("open", () => { for (const item of pending.splice(0)) next.send(item); });
+          next.on("message", (bytes, binary) => socket.send(binary ? Buffer.from(bytes as Buffer) : bytes.toString()));
+          next.on("close", () => socket.close());
+          next.on("error", () => socket.close());
+        }
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(frame);
+        else if (pending.length < 16) pending.push(frame);
+        else socket.close();
+      });
+      socket.onClose(() => upstream?.close());
+    });
+    try { await use(relay); } finally {
+      if (info.status !== info.expectedStatus) console.warn("phone fixture failure", {
+        types: relay.received.slice(-16).map((message) => message.type ?? message.client_kind), errors: relay.errors.slice(-8),
+        browser: await page.evaluate(async () => ({ permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+          workers: (await navigator.serviceWorker.getRegistrations()).map((worker) => ({ scope: new URL(worker.scope).pathname.startsWith("/push/") ? "device" : "root", active: worker.active?.state, installing: worker.installing?.state })) })).catch(() => "page unavailable"),
+      });
+      await page.goto("about:blank"); await relay.stop();
+    }
+  },
+});
+
+/**
+ * Pairs the page with the fake computer through its QR, as a person does, and waits for its list; `origin` is the page's own
+ * origin when it already keeps another computer, whose relay routes this one's room (the phone keeps its computers per origin).
+ */
+export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, origin = relay.origin): Promise<void> {
+  await page.goto(origin + "/" + new URL(relay.qr).hash);
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }

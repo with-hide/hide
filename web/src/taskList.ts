@@ -5,6 +5,7 @@
 // phone's list included; this places a task under its group or its project
 // and folds the resting ones.
 
+import { taskRowSince } from "./rowSince";
 import type { ProjectTasksScope, TaskCardScope } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
@@ -182,7 +183,7 @@ export function restingRows(entries: readonly TaskEntry[], items: readonly OwnAs
  * The core orders the resting tasks by the same time (`tasks::Standing`).
  */
 export function restingSince({ agent, card }: TaskEntry): number | null | undefined {
-  return card.read === true ? (agent.revisit?.since_unix_ms ?? agent.last_prompt_at_unix_ms) : agent.last_prompt_at_unix_ms;
+  return taskRowSince({ needsYou: false, read: card.read === true, request: null, revisit: agent.revisit?.since_unix_ms, prompt: agent.last_prompt_at_unix_ms });
 }
 
 /** A fold's key in the page's open set (B5): `rest:`, `cleanup:` or `archived:` and the group it belongs to, the empty group being the 상태별 view's folds under every group. */

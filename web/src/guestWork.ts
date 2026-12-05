@@ -9,7 +9,7 @@
 // row or state here. A window reads it, types into it, sizes it and closes
 // it, and everything else is done on the machine that asked for the work.
 
-import { tileMonogram } from "./devices";
+import { tileMonogram } from "./tileMonogram";
 import type { MessageKey } from "./i18n/catalogs";
 import type { GuestPanes, PeerWork, PeerWorkRow, RowMark, SnapshotRest, Workspace } from "./snapshot";
 

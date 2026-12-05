@@ -40,7 +40,7 @@ export default function PhonePart() {
   }, []);
   return (
     <PartFrame part="phone" height={600}>
-      <div className="mx-auto h-full w-full max-w-(--size-lane-panel-ideal) overflow-hidden rounded-xl border border-border bg-background"><ListScreen hosted={false} /></div>
+      <div className="mx-auto h-full w-full max-w-(--size-lane-panel-ideal) overflow-hidden rounded-xl border border-border bg-background"><ListScreen tab="attention" hosted={false} /></div>
     </PartFrame>
   );
 }

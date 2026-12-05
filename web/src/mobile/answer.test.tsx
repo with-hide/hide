@@ -58,6 +58,8 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...hello });
   await serve({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed }] }], devices: [], interface_language: "en", color_theme: null });
   await act(async () => root.render(<App />));
+  // Its row stands in 쉬는 중, on the 에이전트 tab (mission-131).
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   const field = () => container.querySelector<HTMLInputElement | HTMLTextAreaElement>("[data-phone-reply]")!;
   const type = (text: string) =>

@@ -61,7 +61,11 @@ pub struct NodePlan {
     /// `for`, seven days when it names none, and for a node from before
     /// deadlines, seven days from the first read of a build that has them.
     pub wait_until_unix_ms: Option<u64>,
+    /// The project's own issues the node works on, by number.
     pub issues: Vec<u32>,
+    /// The issues of another repository it works on
+    /// (`mission_issues::OtherIssue`).
+    pub other_issues: Vec<crate::mission_issues::OtherIssue>,
     pub paths: Vec<String>,
     /// What the last replan changed here and why.
     pub change: Option<String>,

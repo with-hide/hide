@@ -2667,6 +2667,36 @@ pub const COMMANDS: &[Spec] = &[
         &[optional("--mission", Key)],
         &["mission"],
     ),
+    // A person's title for the mission, or with --node one of its nodes, on
+    // every screen until a plan gives another; --clear goes back to the
+    // plan's (with-hide/hide#3465).
+    Spec {
+        words: &["mission", "rename"],
+        arguments: &[Arg {
+            name: "title",
+            value: Text,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &["title", "--clear"],
+        options: &[
+            optional("--mission", Key),
+            optional("--node", Key),
+            clearing("--clear", &["title"]),
+        ],
+        rest: None,
+        answers: &["mission"],
+        refusals: &[
+            "mission_title_invalid",
+            "mission_node_unknown",
+            "mission_none",
+            "mission_not_conductor",
+            "mission_unknown",
+            "mission_closed",
+            "mission_cancelled",
+        ],
+    },
     Spec {
         words: &["mission", "take"],
         arguments: ID,

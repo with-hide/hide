@@ -55,13 +55,17 @@ describe("the sample host's screens", () => {
     expect(network.calls).toEqual([]);
   });
 
-  it("mark a row as the desktop's row does: its pull request, the mission it conducts, and the operator's star", () => {
+  it("mark a row as the desktop's row does: its pull request, the mission it conducts, and the operator's star", async () => {
     // The row's press is a layer behind its content (the children chip is a press of its own): its name is on the press, its marks in the row.
     const rowOf = (pane: string) => document.querySelector(`[data-phone-row="local|${pane}"]`)!;
     const pressOf = (pane: string) => document.querySelector(`[data-phone-agent="local|${pane}"]`)!;
-    // A Conductor's row wears its mission's chip with `!` while the mission waits on the operator; a step's worker gets none.
+    // A Conductor's row wears its mission's chip with `!` while the mission waits on the operator; it asks, so it stands on 알림.
+    await act(async () => setTab("attention"));
     const chip = rowOf("a1").querySelector('[data-phone-row-mission="mission-release"]');
     expect(chip?.textContent).toBe("!2/6");
+    expect(rowOf("a6").querySelector("[data-revisit-star]")).toBeNull();
+    // A step's worker gets none; it works, on the 에이전트 tab (mission-131), as does the starred row.
+    await act(async () => setTab("agents"));
     expect(rowOf("a3").querySelector("[data-phone-row-mission]")).toBeNull();
     expect(rowOf("a3").querySelector('[data-phone-row-pr="pending"]')?.textContent).toContain("2091");
     // In 다시 볼 것 the star takes the mark's place, and the row's name says it.
@@ -69,15 +73,20 @@ describe("the sample host's screens", () => {
     expect(starred.closest('[data-phone-group="revisit"]')).not.toBeNull();
     expect(starred.querySelector('[data-phone-mark="star"]')).not.toBeNull();
     expect(pressOf("a7").getAttribute("aria-label")).toContain("Starred to revisit");
-    expect(rowOf("a6").querySelector("[data-revisit-star]")).toBeNull();
   });
 
-  it("list the agents by group, with a parent's children under it", () => {
+  it("list the agents by group, with a parent's children under it", async () => {
+    // 알림 holds 내 차례 and 읽을 것, 에이전트 the rest (mission-131): a row is in one tab only.
+    await act(async () => setTab("attention"));
     expect(document.querySelector('[data-phone-group="needs_you"]')).not.toBeNull();
-    expect(document.querySelector('[data-phone-group="working"]')).not.toBeNull();
     expect(document.querySelector('[data-phone-group="done"]')).not.toBeNull();
+    expect(document.querySelector('[data-phone-group="working"]')).toBeNull();
     expect(text()).toContain("Address review comments");
     expect(text()).toContain("Fix the Windows path test");
+    await act(async () => setTab("agents"));
+    expect(document.querySelector('[data-phone-group="working"]')).not.toBeNull();
+    expect(document.querySelector('[data-phone-group="needs_you"]')).toBeNull();
+    expect(text()).not.toContain("Address review comments");
   });
 
   it("link a step's worker to its mission and its pull request, and a chip opens that page", async () => {

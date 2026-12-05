@@ -13,7 +13,7 @@ import { cn } from "../lib/utils";
 import { ScheduleLine } from "./AutomationsScreen";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { PageHead, TwoLineRow } from "./layout";
-import { pressAutomation } from "./connection";
+import { goBack, pressAutomation } from "./connection";
 import { OfflineText } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
 import { automationOf, closeAutomation, openThread, usePhone } from "./store";
@@ -34,7 +34,7 @@ function Page({ automation }: { automation: PhoneAutomation }) {
   return (
     <main className="flex h-full flex-col" data-phone-automation-page={automation.id}>
       <PageHead
-        back={{ label: t("mobile.automations.title"), onClick: closeAutomation, tag: "automations" }}
+        back={{ label: t("mobile.automations.title"), onClick: () => goBack(closeAutomation), tag: "automations" }}
         title={automation.name}
         line={<ScheduleLine automation={automation} page />}
       >

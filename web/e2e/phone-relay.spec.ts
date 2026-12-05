@@ -1,45 +1,12 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base, type Page } from "@playwright/test";
-import { WebSocket } from "ws";
+import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, startPhoneRelay } from "./phone-relay-fixture";
+import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-const test = base.extend<{ relay: Awaited<ReturnType<typeof startPhoneRelay>> }>({
-  relay: async ({ page }, use, info) => {
-    const relay = await startPhoneRelay();
-    // Replace only the external relay endpoint; frames pass through its local server and native Noise peer.
-    await page.routeWebSocket("wss://relay.withhide.dev/ws", (socket) => {
-      let upstream: WebSocket | null = null;
-      const pending: (string | Buffer)[] = [];
-      socket.onMessage((frame) => {
-        if (!upstream) {
-          const url = relay.relayEndpoints.get(JSON.parse(String(frame)).room);
-          if (!url) { socket.close(); return; }
-          const next = new WebSocket(url); upstream = next;
-          next.on("open", () => { for (const item of pending.splice(0)) next.send(item); });
-          next.on("message", (bytes, binary) => socket.send(binary ? Buffer.from(bytes as Buffer) : bytes.toString()));
-          next.on("close", () => socket.close());
-          next.on("error", () => socket.close());
-        }
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(frame);
-        else if (pending.length < 16) pending.push(frame);
-        else socket.close();
-      });
-      socket.onClose(() => upstream?.close());
-    });
-    try { await use(relay); } finally {
-      if (info.status !== info.expectedStatus) console.warn("phone fixture failure", {
-        types: relay.received.slice(-16).map((message) => message.type ?? message.client_kind), errors: relay.errors.slice(-8),
-        browser: await page.evaluate(async () => ({ permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
-          workers: (await navigator.serviceWorker.getRegistrations()).map((worker) => ({ scope: new URL(worker.scope).pathname.startsWith("/push/") ? "device" : "root", active: worker.active?.state, installing: worker.installing?.state })) })).catch(() => "page unavailable"),
-      });
-      await page.goto("about:blank"); await relay.stop();
-    }
-  },
-});
+const test = relayTest;
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US" });
 
 test.describe("narrow heads", () => {
@@ -148,11 +115,7 @@ test.describe("mission graph touch", () => {
   });
 });
 
-async function pair(page: import("@playwright/test").Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>) {
-  await page.goto(relay.origin + "/" + new URL(relay.qr).hash);
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
-}
+const pair = pairRelay;
 
 test("QR clears its secret, pairs over Noise and uses the shared conversation, terminal and reply UI", async ({ page, relay }) => {
   // A camera/link can return to a root page that is already open (same-document navigation).
@@ -231,7 +194,7 @@ test("choosing another computer of the same version swaps it in place, and Back 
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     await expect(page.locator('[data-phone-agent="test-device|pane-one"]')).toBeVisible();
     await expect(page.locator('[data-phone-agent="test-device|pane-two"]')).toHaveCount(0);
-    await expect(page.locator('[data-phone-tabs="agents"]')).toBeVisible();
+    await expect(page.locator('[data-phone-tabs="attention"]')).toBeVisible();
     expect(await samePage()).toBe(true);
     // Back is the page the second computer was paired on, whose address still says it was a pairing.
     await page.goBack();
@@ -391,9 +354,10 @@ test("the device list marks a device that refuses its status check as disconnect
     relay.state.refusal = "revoked";
     await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toContainText("Disconnected");
-    // The root list watches the live device to its counts and never dials the revoked one.
+    // The list of computers, asked for (`list`) since the app opens straight on the one it can reach (mission-131), watches the
+    // live device to its counts and never dials the revoked one.
     relay.plaintext.length = 0;
-    await page.goto(relay.origin + "/");
+    await page.goto(relay.origin + "/?list=1");
     await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toBeVisible();
     expect(relay.plaintext).toEqual([]);
@@ -913,7 +877,8 @@ test.describe("Korean phone screens", () => {
 
 test("the missions tab lists a mission, and its answer reaches the device as one request that a refusal does not lose", async ({ page, relay }) => {
   await pair(page, relay);
-  await expect(page.locator('[data-phone-tab="missions"]')).toHaveAttribute("data-phone-tab-count", "1");
+  // Only 알림 carries a number on the bar (mission-131); the mission waiting on the operator says so in its group.
+  await expect(page.locator('[data-phone-tab="missions"]')).not.toHaveAttribute("data-phone-tab-count");
   await page.locator('[data-phone-tab="missions"]').click();
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator("[data-phone-tabs]")).toBeVisible();
