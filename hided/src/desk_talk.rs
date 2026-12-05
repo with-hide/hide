@@ -106,11 +106,10 @@ fn read_waiting(
                 return Err("desk_thread_unavailable".to_owned());
             }
         }
-        let next = read_at + WAIT_READ_EVERY;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep((next - now).min(deadline.saturating_duration_since(now)));
-        }
+        // The changes that land meanwhile are read together by the next
+        // read, which holds its rate under a stream of a turn's words.
+        let next = (read_at + WAIT_READ_EVERY).min(deadline);
+        runtime.block_on(tokio::time::sleep_until(next.into()));
     }
 }
 
