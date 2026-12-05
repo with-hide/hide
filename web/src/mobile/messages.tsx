@@ -98,10 +98,19 @@ export function phoneDrawsNothing(row: ConversationRow, files: ShownFiles): bool
   }
 }
 
+/**
+ * The rows the phone draws, each with its message and rail by the desktop's rule (`conversationMessages`): the phone
+ * knows no bot that handed the session its task, so its first words are the operator's.
+ */
+export function phoneMessages(rows: readonly ConversationRow[], files: ShownFiles): { rows: ConversationRow[]; places: RowPlace[] } {
+  const drawn = rows.filter((row) => !phoneDrawsNothing(row, files));
+  return { rows: drawn, places: conversationMessages(drawn, NO_BOTS) };
+}
+
 /** The agent's words in the phone's Markdown, at the desktop conversation's reading size unless a rail step sets its own. */
 function PhoneWords({ text, rail = false }: { text: string; rail?: boolean }) {
   const body = useMemo(() => renderMarkdown(text), [text]);
-  return <div className={rail ? "min-w-0 space-y-sm break-keep wrap-anywhere" : "min-w-0 space-y-sm break-keep text-subhead leading-relaxed wrap-anywhere text-foreground"} data-phone-words="true">{body}</div>;
+  return <div className={rail ? "min-w-0 space-y-sm break-keep wrap-anywhere" : "min-w-0 space-y-sm break-keep text-subhead leading-relaxed wrap-anywhere text-foreground"} data-phone-message="agent">{body}</div>;
 }
 
 /**
@@ -212,7 +221,7 @@ export function PhoneConversationRow({ agent, className, ...props }: PhoneRowPro
           grouped={place.grouped}
           ends={place.ends}
           room={messageRoom(row, place.link)}
-          data-phone-message-of={writer.sender.kind}
+          data-phone-writer={writer.sender.kind}
         >
           {body}
         </ThreadMessage>
@@ -240,8 +249,7 @@ export function PhoneMessages({ messages, agent, files = [], className, rowClass
   }, [messages, files]);
   const { rows, places } = useMemo(() => {
     const { lines } = phoneLines({ messages: [...messages], updates: [], parts: {}, sessions: {}, before: null }, []);
-    const drawn = conversationRows(conversationTurns(lines), { working: false, open: NONE_OPEN, handed: false, foot: false }).filter((row) => !phoneDrawsNothing(row, shown));
-    return { rows: drawn, places: conversationMessages(drawn, NO_BOTS) };
+    return phoneMessages(conversationRows(conversationTurns(lines), { working: false, open: NONE_OPEN, handed: false, foot: false }), shown);
   }, [messages, shown]);
   return (
     <ol aria-label={t("mobile.tab.conversation")} className={cn("flex flex-col", className)}>

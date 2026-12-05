@@ -29,8 +29,7 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
-import { PhoneConversationRow, phoneDrawsNothing, phoneLines, type ShownFiles } from "./messages";
-import { conversationMessages, NO_BOTS } from "../components/conversation/writers";
+import { PhoneConversationRow, phoneLines, phoneMessages, type ShownFiles } from "./messages";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
@@ -474,12 +473,8 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
     if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files };
     return message.who === "you" && message.text.trim().length === 0 ? null : { message };
   }, [key, sent]);
-  // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule: the phone knows no bot
-  // that handed the session its task, so its first words are the operator's.
-  const placed = useMemo(() => {
-    const drawn = rows.filter((row) => !phoneDrawsNothing(row, files));
-    return { rows: drawn, places: conversationMessages(drawn, NO_BOTS) };
-  }, [rows, files]);
+  // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule.
+  const placed = useMemo(() => phoneMessages(rows, files), [rows, files]);
   const onSession = (name: string) => {
     const target = keys.get(name);
     return target ? () => openDetail(target) : null;
