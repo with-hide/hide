@@ -103,12 +103,11 @@ fn recognized<'c>(catalog: &'c Catalog, program: &ForegroundProgram) -> Option<&
 /// an agent with Hide's own features (`claude`), the definition's id for any
 /// other.
 pub(super) fn kind_name(definition: &Definition) -> String {
-    let runtime = definition.runtime_id();
-    std::iter::once(runtime)
-        .chain(definition.aliases.iter().map(String::as_str))
-        .find_map(hide_agent_adapter::adapter)
+    std::iter::once(&definition.id)
+        .chain(&definition.aliases)
+        .find_map(|name| hide_agent_adapter::builtin_adapter(name))
         .map_or_else(
-            || runtime.to_owned(),
+            || definition.id.clone(),
             |adapter| adapter.engine_kind.to_owned(),
         )
 }
@@ -118,13 +117,6 @@ pub(super) fn kind_name(definition: &Definition) -> String {
 /// of it (`based_on`), which runs on its hooks.
 pub(super) fn speaks_for(catalog: &Catalog, held: &str, reported: &str) -> bool {
     held == reported || definition(catalog, held).is_some_and(|held| held.runtime_id() == reported)
-}
-
-/// The id of the copy (`based_on`) that `kind` names, for a copy.
-pub(super) fn copy_id(catalog: &Catalog, kind: &str) -> Option<String> {
-    definition(catalog, kind)
-        .filter(|definition| definition.based_on.is_some())
-        .map(|definition| definition.id.clone())
 }
 
 /// The definition of the program in `facts`' foreground, when one names it.
@@ -274,7 +266,8 @@ pub(super) fn resume_argv(definition: &Definition, session: Option<&str>) -> Opt
 /// path (Pi's `--session <path>`), the path is the session it reports.
 pub(super) fn started_session(definition: &Definition, argv: &[String]) -> Option<String> {
     let session = resumed_in(definition, argv)?;
-    let format = hide_agent_adapter::adapter(&definition.id).and_then(|adapter| adapter.session);
+    let format = hide_agent_adapter::builtin_adapter(definition.runtime_id())
+        .and_then(|adapter| adapter.session);
     let reports_path = format.is_some_and(hide_agent_adapter::SessionFormat::reports_session_path);
     // A Windows device's path comes in its own spelling.
     let names_path = hide_platform::path::is_wire_absolute(&session.replace('\\', "/"));

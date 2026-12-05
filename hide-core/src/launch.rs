@@ -645,7 +645,7 @@ pub(crate) fn pick(
         return Request::new(kind, None);
     }
     let profile = project.and_then(startable).or_else(|| {
-        let agent = hide_agent_adapter::adapter(kind)?.id;
+        let agent = hide_agent_adapter::builtin_adapter(kind)?.id;
         let id = profiles?.defaults.get(agent)?;
         startable(&ProfileId(id.clone()))
     });
@@ -663,7 +663,7 @@ pub(crate) fn chosen(
     name: &str,
     profiles: Option<&ProfilesSnapshot>,
 ) -> Result<(ProfileId, String), String> {
-    let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+    let agent = hide_agent_adapter::builtin_adapter(kind).map_or(kind, |adapter| adapter.id);
     let builtin = hide_agent_adapter::Profile::builtin_default(agent);
     if name.eq_ignore_ascii_case(&builtin.name) {
         return Ok((builtin.id, builtin.name));
@@ -696,7 +696,7 @@ pub(crate) fn chosen_id(
     id: &str,
     profiles: Option<&ProfilesSnapshot>,
 ) -> Result<(ProfileId, String), String> {
-    let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+    let agent = hide_agent_adapter::builtin_adapter(kind).map_or(kind, |adapter| adapter.id);
     let builtin = hide_agent_adapter::Profile::builtin_default(agent);
     if builtin.id.0 == id {
         return Ok((builtin.id, builtin.name));
@@ -720,7 +720,7 @@ pub(crate) fn listed(
     id: &ProfileId,
     profiles: Option<&ProfilesSnapshot>,
 ) -> Option<(ProfileId, String)> {
-    let agent = hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.id);
+    let agent = hide_agent_adapter::builtin_adapter(kind).map_or(kind, |adapter| adapter.id);
     profiles?
         .profiles
         .iter()
@@ -730,8 +730,12 @@ pub(crate) fn listed(
 
 /// The agent's name as the operator reads it beside a profile's
 /// (`Claude · work`), the start picker's.
-fn label(kind: &str) -> &str {
-    hide_agent_adapter::adapter(kind).map_or(kind, |adapter| adapter.picker_label)
+fn label(kind: &str) -> String {
+    hide_agent_adapter::copy_name(kind).unwrap_or_else(|| {
+        hide_agent_adapter::builtin_adapter(kind)
+            .map_or(kind, |adapter| adapter.picker_label)
+            .to_owned()
+    })
 }
 
 #[cfg(test)]

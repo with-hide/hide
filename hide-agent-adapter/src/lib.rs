@@ -14,6 +14,8 @@ pub use account::{
     default_folder, resolve, resolve_rule,
 };
 pub mod composer;
+mod copies;
+pub use copies::{Copies, copy_name, replace_copies, runtime_kind};
 mod declarations;
 pub mod definition;
 pub use definition::{AccountPath, McpFormat, TrustFormat};
@@ -1026,8 +1028,17 @@ impl AgentAdapter {
     }
 }
 
-/// Kind spellings, canonical ids and case variants share this one boundary.
+/// The adapter whose hooks, session reader and behavior an agent of `kind`
+/// runs on: a copy's (`based_on`) is its base's ([`runtime_kind`]). What
+/// starts a program or names an agent asks [`builtin_adapter`] instead.
 pub fn adapter(value: &str) -> Option<&'static AgentAdapter> {
+    builtin_adapter(&runtime_kind(value))
+}
+
+/// The built-in agent `value` names itself, never a copy's base: what starts
+/// a program, or names or keys the agent, asks this. Kind spellings,
+/// canonical ids and case variants share this one boundary.
+pub fn builtin_adapter(value: &str) -> Option<&'static AgentAdapter> {
     let value = value.trim();
     ADAPTERS.iter().find(|row| {
         row.id.eq_ignore_ascii_case(value)
@@ -1054,11 +1065,11 @@ pub fn folder_trust_format(kind: &str) -> Option<TrustFormat> {
 /// Known identities use the kind's spelling; an unknown captured kind stays
 /// byte-for-byte intact, without granting it any adapter capability.
 pub fn canonical_kind(value: &str) -> &str {
-    adapter(value).map_or(value, |row| row.engine_kind)
+    builtin_adapter(value).map_or(value, |row| row.engine_kind)
 }
 
 pub fn start_kind(value: &str) -> Option<&'static str> {
-    let row = adapter(value)?;
+    let row = builtin_adapter(value)?;
     row.start.map(|_| row.engine_kind)
 }
 

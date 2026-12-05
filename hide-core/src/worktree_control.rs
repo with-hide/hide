@@ -1487,7 +1487,7 @@ fn launch_with_prompt_checked(
     {
         return TaskAgentOutcome::Failed(AgentFailure::with_detail(refusal.code, refusal.detail));
     }
-    if hide_agent_adapter::adapter(&kind)
+    if hide_agent_adapter::builtin_adapter(&kind)
         .filter(|adapter| {
             adapter
                 .session
@@ -1501,7 +1501,7 @@ fn launch_with_prompt_checked(
     {
         return TaskAgentOutcome::Failed(AgentFailure::reason("session_resume_scope_required"));
     }
-    if hide_agent_adapter::adapter(&kind)
+    if hide_agent_adapter::builtin_adapter(&kind)
         .and_then(|row| row.start)
         .is_none()
     {

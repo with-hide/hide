@@ -923,13 +923,18 @@ impl Runtime {
         session: &str,
         except: &str,
     ) -> Option<String> {
-        let kind = hide_agent_adapter::canonical_kind(kind);
+        // One conversation has one writer, whichever of the runtime's copies
+        // holds it, so the kinds are compared as runtimes.
+        let runtime = |kind: &str| {
+            hide_agent_adapter::canonical_kind(&hide_agent_adapter::runtime_kind(kind)).to_owned()
+        };
+        let kind = runtime(kind);
         self.machine_agents(device)
             .iter()
             .find(|agent| {
                 agent.pane_id != except
                     && agent.sleep.is_none()
-                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == kind
+                    && runtime(&agent.agent_kind) == kind
                     && agent.session_id.as_deref() == Some(session)
             })
             .map(|agent| agent.pane_id.clone())

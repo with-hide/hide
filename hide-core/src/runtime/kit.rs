@@ -347,7 +347,7 @@ impl Runtime {
         const LIMIT: usize = 128;
         const ID_BYTES: usize = 512;
         for agent in &report.agents {
-            if hide_agent_adapter::adapter(&agent.id).is_some() {
+            if hide_agent_adapter::builtin_adapter(&agent.id).is_some() {
                 continue;
             }
             if self

@@ -204,13 +204,8 @@ pub struct SessionAgentPayload {
     pub workspace_label: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
-    /// The runtime the agent speaks: its kind, or its base's for a copy.
     #[serde(default)]
     pub agent: Option<String>,
-    /// The copy's own id (`based_on`) when the agent is a copy, which `agent`
-    /// then names the base of; see [`Self::definition_id`].
-    #[serde(default)]
-    pub copy: Option<String>,
     /// The engine's reading of the agent's screen, a material of the turn
     /// only `agent_state::agent_turn` reads.
     #[serde(default)]
@@ -306,15 +301,6 @@ pub struct SessionAgentPayload {
     /// never read from the engine.
     #[serde(skip)]
     pub(crate) hide_name: Option<crate::session_names::HideName>,
-}
-
-impl SessionAgentPayload {
-    /// What the agent is called and started by: its copy's own id, else its
-    /// kind. `agent` names the runtime it speaks, which is what an adapter or
-    /// a session reader is asked by.
-    pub(crate) fn definition_id(&self) -> Option<&str> {
-        self.copy.as_deref().or(self.agent.as_deref())
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, serde::Serialize, Eq, PartialEq)]
@@ -805,10 +791,13 @@ pub fn project_lineage_path(
 /// starts by their product names, any other kind exactly as the engine reports it.
 pub(crate) fn provider_name(kind: Option<&str>) -> String {
     match non_empty(kind) {
-        Some(kind) => hide_agent_adapter::adapter(kind)
-            .map(|row| row.sidebar_label.unwrap_or(row.engine_kind))
-            .unwrap_or(kind)
-            .to_owned(),
+        // A copy is named by its own definition, never by its base.
+        Some(kind) => hide_agent_adapter::copy_name(kind).unwrap_or_else(|| {
+            hide_agent_adapter::builtin_adapter(kind)
+                .map(|row| row.sidebar_label.unwrap_or(row.engine_kind))
+                .unwrap_or(kind)
+                .to_owned()
+        }),
         None => "Agent".to_owned(),
     }
 }
@@ -898,7 +887,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
                 .or_else(|| line_text(r.metadata.native_title.as_deref(), MAX_LABEL_TEXT_CHARS))
         })
     });
-    let identity_label = title.unwrap_or_else(|| provider_name(agent.definition_id()));
+    let identity_label = title.unwrap_or_else(|| provider_name(agent.agent.as_deref()));
     let thread_identity = crate::runtime::ThreadReference::identity(&agent);
     let turn = agent
         .turn
@@ -961,7 +950,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         workspace_label,
         checkout_label: None,
         agent_kind: agent_kind.to_owned(),
-        agent_copy: agent.copy.clone(),
         demand: demand.name().to_owned(),
         activity: activity.name().to_owned(),
         completed,

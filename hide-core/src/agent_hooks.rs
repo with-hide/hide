@@ -53,7 +53,7 @@ impl PaneHookTokens {
 /// it lands on the single fallback reason rather than being guessed into one
 /// of the two Hide does know (PRD B32, D-64).
 pub fn runtime_of(agent_kind: &str) -> Option<AgentRuntime> {
-    AgentRuntime::from_id(agent_kind)
+    AgentRuntime::from_id(&hide_agent_adapter::runtime_kind(agent_kind))
 }
 
 /// The kit adapter whose switch governs `runtime`'s hook.

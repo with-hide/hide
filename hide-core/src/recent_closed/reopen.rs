@@ -1109,7 +1109,7 @@ fn agent_is_running(engine: &dyn Engine, pane_id: &str, kind: &str) -> bool {
     fetch_session(engine).is_ok_and(|snapshot| {
         snapshot.agents.iter().any(|agent| {
             agent.pane_id.as_deref() == Some(pane_id)
-                && agent.definition_id().is_some_and(|agent_kind| {
+                && agent.agent.as_deref().is_some_and(|agent_kind| {
                     hide_agent_adapter::canonical_kind(agent_kind)
                         .eq_ignore_ascii_case(hide_agent_adapter::canonical_kind(kind))
                 })

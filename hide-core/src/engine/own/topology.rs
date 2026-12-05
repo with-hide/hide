@@ -1717,7 +1717,6 @@ fn projected_agent(
         tab_id: tab.to_owned(),
         cwd: Some(pane.cwd.clone()),
         agent: Some(super::shown_kind(catalog, &agent.kind)),
-        copy: agents::copy_id(catalog, &agent.kind),
         agent_status: agent.live.status.screen(),
         inferred_blocker: agent.live.inferred_blocker,
         agent_session: agent

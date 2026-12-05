@@ -93,7 +93,7 @@ impl Runtime {
         let row = |row: &SidebarAgentSnapshot, machine: &str, pane: &str| PsAgent {
             id: None,
             name: row.given_name.clone(),
-            kind: row.definition_id().to_owned(),
+            kind: row.agent_kind.clone(),
             state: if disconnected.contains(machine) {
                 PsState::Disconnected
             } else {

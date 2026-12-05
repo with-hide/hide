@@ -3037,6 +3037,8 @@ export type WslDistribution = {
 export interface AgentDefinitions {
   rejected: { file: string; reason: string }[];
   unreadable: string | null;
+  /** The operator's copies of built-in agents, each with its definition's name; absent when there is none. */
+  copies?: { id: string; name: string }[];
 }
 
 /** `idle` before the first `ssh_hosts_list`, `loading` while one runs (the last answer stays), `ready` once it is in. */

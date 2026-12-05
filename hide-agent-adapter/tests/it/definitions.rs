@@ -684,3 +684,23 @@ fn an_account_rule_names_every_place_and_only_its_own_variables() {
         screen.rejected
     );
 }
+
+/// A copy speaks its base's runtime under its own name, by every spelling,
+/// and only while the read of the definitions holds it.
+#[test]
+fn a_copy_resolves_to_its_base_only_while_a_read_holds_it() {
+    let read = Catalog::read(vec![text(
+        "gjc.toml",
+        "schema = 1\nid = \"gjc\"\nname = \"GJC\"\nbased_on = \"omp\"\naliases = [\"gj\"]\nexecutables = [\"gjc\"]\n",
+    )]);
+    assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+    let copies = Copies::of(&read.definitions);
+    for spelling in ["gjc", "GJ"] {
+        assert_eq!(copies.runtime(spelling), "omp");
+        assert_eq!(copies.name(spelling), Some("GJC"));
+    }
+    assert_eq!(copies.runtime("codex"), "codex");
+    assert_eq!(copies.name("omp"), None);
+    let removed = Copies::of(&Catalog::read(Vec::new()).definitions);
+    assert_eq!(removed.runtime("gjc"), "gjc");
+}

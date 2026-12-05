@@ -913,7 +913,7 @@ impl Runtime {
                     .iter()
                     .find(|agent| agent.pane_id == pane.id)
                     .map(|agent| ClosedAgent {
-                        kind: agent.definition_id().to_owned(),
+                        kind: agent.agent_kind.clone(),
                         session_id: agent.session_id.clone(),
                         launch: self.launch_choice_of(agent),
                         profile: self.launch_profile_of(agent),

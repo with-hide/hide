@@ -2488,12 +2488,7 @@ pub struct SidebarAgentSnapshot {
     /// The checkout the agent's pane is in, once the navigator has placed it.
     #[serde(default)]
     pub checkout_label: Option<String>,
-    /// The runtime the agent speaks: its kind, or its base's for a copy.
     pub agent_kind: String,
-    /// The copy's own id (`based_on`) when the agent is a copy, which
-    /// `agent_kind` then names the base of; see [`Self::definition_id`].
-    #[serde(skip)]
-    pub agent_copy: Option<String>,
     /// What the agent needs from the operator: `question`, `approval`, `error`,
     /// or `none`. The engine's `blocked` lifecycle is an approval.
     pub demand: String,
@@ -3571,15 +3566,6 @@ pub struct AgentTurnSnapshot {
 
 fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
-}
-
-impl SidebarAgentSnapshot {
-    /// What the agent is called and started by: its copy's own id, else its
-    /// kind. `agent_kind` names the runtime it speaks, which is what an
-    /// adapter or a session reader is asked by.
-    pub fn definition_id(&self) -> &str {
-        self.agent_copy.as_deref().unwrap_or(&self.agent_kind)
-    }
 }
 
 #[cfg(test)]
@@ -8816,6 +8802,16 @@ pub struct AgentDefinitionsSnapshot {
     /// The folder itself could not be listed, so only the built-in agents
     /// are known; the reason in one line.
     pub unreadable: Option<String>,
+    /// The operator's copies of built-in agents (`based_on`), which a screen
+    /// names by their own definitions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopiedDefinitionSnapshot>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CopiedDefinitionSnapshot {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

@@ -515,7 +515,6 @@ impl SleepRecord {
             workspace_label: workspace_label.or_else(|| Some(self.workspace_label.clone())),
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
-            copy: None,
             agent_status: crate::agent_state::agent_turn::Screen::slept(self.completed),
             inferred_blocker: false,
             agent_session: self
@@ -902,19 +901,19 @@ impl AgentSleepStore {
 /// Whether Hide can put an agent of this engine kind to sleep and wake it:
 /// the kinds whose adapter declares a sleep.
 pub(crate) fn sleeps_kind(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).is_some_and(|row| row.sleep.is_some())
+    hide_agent_adapter::builtin_adapter(kind).is_some_and(|row| row.sleep.is_some())
 }
 
 /// Whether this kind can sleep before it has reported a conversation.
 pub(crate) fn sleeps_without_session(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|adapter| adapter.sleep)
         .is_some_and(hide_agent_adapter::LaunchDialect::sleeps_without_session)
 }
 
 /// Whether this kind sleeps by closing its pane (Pi's dormant sleep).
 pub(crate) fn closes_pane_when_sleeping(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|adapter| adapter.sleep)
         .is_some_and(|dialect| dialect.closes_pane_when_sleeping())
 }
@@ -926,8 +925,7 @@ pub fn sleep_refusal(
     agent: &SidebarAgentSnapshot,
     machine: SleepMachine,
 ) -> Option<AgentActionRefusal> {
-    // A copy is woken by its base's program, not its own: it does not sleep.
-    if !sleeps_kind(agent.definition_id()) {
+    if !sleeps_kind(&agent.agent_kind) {
         return Some(AgentActionRefusal::Unsupported);
     }
     // A sleep that closes the pane reopens it from the core's own catalog,
@@ -1007,7 +1005,6 @@ mod tests {
             identity_label: "Refactor the parser".to_owned(),
             checkout_label: None,
             agent_kind: "claude".to_owned(),
-            agent_copy: None,
             demand: "none".to_owned(),
             activity: "stopped".to_owned(),
             completed: false,

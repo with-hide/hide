@@ -23,7 +23,7 @@ pub enum ForkableAgent {
 
 impl ForkableAgent {
     pub fn parse(agent_kind: &str) -> Option<Self> {
-        match hide_agent_adapter::adapter(agent_kind)?.fork? {
+        match hide_agent_adapter::builtin_adapter(agent_kind)?.fork? {
             hide_agent_adapter::LaunchDialect::Claude => Some(Self::Claude),
             hide_agent_adapter::LaunchDialect::Codex => Some(Self::Codex),
             hide_agent_adapter::LaunchDialect::Grok => Some(Self::Grok),
@@ -296,23 +296,26 @@ mod tests {
         );
     }
 
-    /// A copy's row runs on its base's runtime and is still called, and
-    /// started, as itself: it is titled by its own id, and what would start
-    /// its base's program in its place is not offered (#3616).
+    /// A copy's row keeps the copy's kind and reads as its base: its session
+    /// is read by the base's reader, it is named by its own definition, and
+    /// nothing that would start its base's program in its place is offered
+    /// (#3616).
     #[test]
-    fn a_copy_is_titled_by_its_own_id_and_offers_no_fork_or_sleep() {
-        let agent = serde_json::json!({
-            "id": "w1:p2", "pane_id": "w1:p2", "agent": "claude", "copy": "myclaude",
-            "agent_status": "idle", "state_change_seq": 1,
-        });
-        let mut row = crate::sidebar::project_agents(
-            crate::sidebar::owned_label_fixture(serde_json::json!({"agents": [agent]})).unwrap(),
-        )
-        .agents
-        .remove(0);
-        row.session_id = Some("s-1".to_owned());
-        assert_eq!(row.agent_kind, "claude");
-        assert_eq!(row.identity_label, "myclaude");
+    fn a_copy_reads_as_its_base_under_its_own_name_and_offers_no_fork_or_sleep() {
+        crate::test_copies::install();
+        let row = listed("myclaude", Some("s-1"));
+        assert_eq!(row.agent_kind, "myclaude");
+        assert_eq!(row.identity_label, "My Claude");
+        assert_eq!(crate::sidebar::provider_name(Some("myclaude")), "My Claude");
+        assert_eq!(
+            hide_session::Agent::from_kind("myclaude"),
+            hide_session::Agent::from_kind("claude")
+        );
+        assert_eq!(
+            crate::agent_hooks::runtime_of("myclaude"),
+            crate::agent_hooks::runtime_of("claude")
+        );
+        assert_eq!(hide_agent_adapter::start_kind("myclaude"), None);
         let fork = crate::runtime::pane_fork_snapshot(Some(&row));
         assert!(!fork.available && fork.reason.is_none());
         assert_eq!(

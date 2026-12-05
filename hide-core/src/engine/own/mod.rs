@@ -1657,7 +1657,8 @@ const PROMPT_SUBMIT_DELAY: std::time::Duration = std::time::Duration::from_milli
 /// moves nothing. Only the engine's own text gets either: the operator's
 /// keys are never changed.
 fn prompt_text(kind: &str, windows: bool, body: PaneInput) -> Vec<PaneInput> {
-    let kind = hide_agent_adapter::canonical_kind(kind);
+    let runtime = hide_agent_adapter::runtime_kind(kind);
+    let kind = hide_agent_adapter::canonical_kind(&runtime);
     let mut text = Vec::with_capacity(3);
     if kind == "copilot" {
         text.push(PaneInput::Bytes(FOCUS_GAINED.to_vec()));
@@ -5073,26 +5074,17 @@ mod tests {
         assert!(earlier_place.exists(), "Herdr's checkout stays where it is");
     }
 
-    /// The operator's `myclaude`, a copy of Claude Code that keeps its hooks.
-    fn with_a_claude_copy(engine: &OwnEngine) {
-        use hide_agent_adapter::definition::{Catalog, UserFile};
-        engine.set_agent_definitions(Arc::new(Catalog::read(vec![UserFile::Text {
-            name: "myclaude.toml".to_owned(),
-            text: "schema = 1\nid = \"myclaude\"\nname = \"My Claude\"\nbased_on = \"claude-code\"\nexecutables = [\"myclaude\"]\n".to_owned(),
-        }])));
-    }
-
     /// A copy is its base for hook reports: the session Claude Code's hook
     /// names is the session of the copy's pane, whether the hook speaks
-    /// before or after the copy's program shows, and the pane's runtime kind
-    /// is Claude Code's while the copy keeps its own id (#3616).
+    /// before or after the copy's program shows; the pane's kind stays the
+    /// copy's own and resolves to Claude Code's adapter (#3616).
     #[test]
     fn a_copy_of_claude_takes_the_session_its_bases_hook_reports() {
         use hide_node_link::holders::ScreenState;
         let holders = Arc::new(Holders::default());
         holders.idle_shell(41, "zsh");
         let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
-        with_a_claude_copy(&engine);
+        engine.set_agent_definitions(crate::test_copies::install());
         let (_, _, shown) = engine
             .create_workspace(WAIT, "/w", "w", true, Env::new())
             .unwrap();
@@ -5114,8 +5106,14 @@ mod tests {
         for (pane, session) in [(&shown, "s-shown"), (&early, "s-early")] {
             let agent = agents.iter().find(|agent| &agent.pane_id == pane).unwrap();
             assert_eq!(agent.agent_session.as_ref().unwrap().value, session);
-            assert_eq!(agent.agent.as_deref(), Some("claude"), "its runtime kind");
-            assert_eq!(agent.copy.as_deref(), Some("myclaude"), "its own name");
+            let kind = agent.agent.as_deref().unwrap();
+            assert_eq!(kind, "myclaude", "its own name");
+            assert_eq!(hide_agent_adapter::canonical_kind(kind), "myclaude");
+            assert_eq!(
+                hide_agent_adapter::adapter(kind).unwrap().engine_kind,
+                "claude",
+                "its runtime's adapter"
+            );
         }
     }
 
@@ -5127,7 +5125,7 @@ mod tests {
         let holders = Arc::new(Holders::default());
         holders.idle_shell(41, "zsh");
         let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
-        with_a_claude_copy(&engine);
+        engine.set_agent_definitions(crate::test_copies::install());
         let (_, _, pane) = engine
             .create_workspace(WAIT, "/w", "w", true, Env::new())
             .unwrap();
