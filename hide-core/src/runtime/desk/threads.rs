@@ -1420,11 +1420,17 @@ impl Runtime {
                 self.snapshot.desk_mentions = Some(Arc::new(next));
             }
         }
+        // A thread whose box is written in keeps its body for the seat its
+        // box opens ahead (mission-132), at most the boxes written in.
         let keep = |number: u64| {
             self.desk
-                .threads
-                .line(number)
-                .is_some_and(|line| has_work(line, fact(number)))
+                .writing
+                .holds(&super::preload::DeskBox::Thread(number))
+                || self
+                    .desk
+                    .threads
+                    .line(number)
+                    .is_some_and(|line| has_work(line, fact(number)))
         };
         let kept: Vec<u64> = self
             .desk

@@ -1747,6 +1747,10 @@ fn threads_cap_default() -> u8 {
 /// The most conversations Hide Bot holds at once (D-07).
 pub const DESK_THREADS_CAP_MAX: u8 = 8;
 
+/// The most Hide Bot boxes the core holds as written in, each of which may
+/// open a seat ahead of its message (mission-132): twice the most seats.
+pub const DESK_MAX_WRITING: usize = 2 * DESK_THREADS_CAP_MAX as usize;
+
 impl Default for DeskSettings {
     fn default() -> Self {
         Self {

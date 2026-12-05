@@ -19,7 +19,7 @@ use super::super::Runtime;
 use super::seat::{self, SeatOrder};
 use super::seats::{Close, Preload};
 use super::worker::Order;
-use crate::model::{DESK_THREADS_CAP_MAX, DeskAgentState, DeskHostState, DeskSelection};
+use crate::model::{DeskAgentState, DeskHostState, DeskSelection};
 
 /// A box the operator writes in: a thread's reply box, or a bot's box for a
 /// new post.
@@ -37,7 +37,7 @@ pub(in crate::runtime::desk) enum DeskBox {
 /// - Past it: the boxes past the first [`MAX_WRITING`] the daemon names are
 ///   left out, with a diagnostic, and open nothing; the daemon caps the set
 ///   it tells at the same number, so this holds only against a wrong one.
-const MAX_WRITING: usize = 2 * DESK_THREADS_CAP_MAX as usize;
+const MAX_WRITING: usize = crate::model::DESK_MAX_WRITING;
 
 /// The boxes being written in, and those of them that open nothing until
 /// the windows let them go.
@@ -1160,6 +1160,67 @@ mod tests {
         assert_eq!(open.profile.target.profile.0, "p-work");
         assert_eq!(open.resume, None, "a new account loads no session");
         assert!(open.carried.is_some(), "it carries the conversation");
+    }
+
+    /// Mission-132 (verify round 2, S1): a thread whose body is on disk
+    /// alone, as a saved idle thread's is after a restart, loads ahead on
+    /// the daemon's `desk_typing` through the core's own dispatch, which
+    /// reads the body off the lock; the body stays while its box is written
+    /// in, a seat free or not, and goes once the box is let go and its seat
+    /// closed.
+    #[test]
+    fn a_thread_whose_body_is_on_disk_alone_loads_ahead_through_the_core() {
+        use std::sync::{Arc, Mutex};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 1);
+        let thread = post(&mut runtime, "a");
+        answered_and_closed(&mut runtime, &received, thread);
+        runtime
+            .desk
+            .threads
+            .changed_written(thread)
+            .expect("a store keeps the thread")
+            .wait(std::time::Duration::from_secs(10))
+            .unwrap();
+        runtime.desk.threads.drop_body(thread);
+        assert!(runtime.desk.threads.body(thread).is_none(), "on disk alone");
+        let shared = Arc::new(Mutex::new(runtime));
+        let (core, _notifier) = crate::Core::for_runtime_fixture(Arc::clone(&shared));
+        let told = |boxes: Value| {
+            json!({"schema_version": 2, "kind": "desk_typing", "payload": {"boxes": boxes}})
+                .to_string()
+                .into_bytes()
+        };
+        core.dispatch_bytes(&told(json!([{"thread": thread}])));
+        assert!(
+            opens(&orders(&received)).is_empty(),
+            "no room under a cap of one"
+        );
+        {
+            let mut runtime = shared.lock().unwrap();
+            runtime.compose_desk();
+            assert!(
+                runtime.desk.threads.body(thread).is_some(),
+                "kept while written in"
+            );
+        }
+        let cap = json!({"schema_version": 2, "kind": "desk_settings_set", "payload": {"threads_cap": 8}});
+        core.dispatch_bytes(cap.to_string().as_bytes());
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        assert_eq!(
+            (open.thread, open.resume.as_deref()),
+            (Some(thread), Some("claude-kept")),
+            "its session loads ahead"
+        );
+        core.dispatch_bytes(&told(json!([])));
+        assert_eq!(ends(&orders(&received)), vec![seat]);
+        let mut runtime = shared.lock().unwrap();
+        runtime.compose_desk();
+        assert!(
+            runtime.desk.threads.body(thread).is_none(),
+            "let go with its box"
+        );
     }
 
     /// Mission-132 (review round 2, O4): a post that went in another pick

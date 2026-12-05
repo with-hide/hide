@@ -274,12 +274,17 @@ impl PreparedChanges {
     }
 }
 
-/// The thread a `desk_*` event that works on a thread's body names, read
-/// without the lock. Only an event that names a Hide Bot kind is parsed
-/// here, and `desk_thread_seen` moves the line alone.
-fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
+/// The threads a `desk_*` event that works on a thread's body names, read
+/// without the lock: the one it names, or each thread box of the daemon's
+/// `desk_typing`, at most the boxes the core holds as written in
+/// ([`crate::model::DESK_MAX_WRITING`]; a body memory holds is not read
+/// again), whose seat opens ahead
+/// with the thread's conversation (mission-132). Only an event that names a
+/// Hide Bot kind is parsed here, and `desk_thread_seen` moves the line
+/// alone.
+fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
     if !bytes.windows(6).any(|window| window == b"\"desk_") {
-        return None;
+        return Vec::new();
     }
     #[derive(serde::Deserialize)]
     struct Event {
@@ -291,12 +296,32 @@ fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
     struct Payload {
         #[serde(default)]
         thread: Option<u64>,
+        #[serde(default)]
+        boxes: Vec<Named>,
     }
-    let event: Event = serde_json::from_slice(bytes).ok()?;
+    #[derive(serde::Deserialize)]
+    struct Named {
+        #[serde(default)]
+        thread: Option<u64>,
+    }
+    let Ok(event) = serde_json::from_slice::<Event>(bytes) else {
+        return Vec::new();
+    };
     if !event.kind.starts_with("desk_") || event.kind == "desk_thread_seen" {
-        return None;
+        return Vec::new();
     }
-    event.payload?.thread
+    let Some(payload) = event.payload else {
+        return Vec::new();
+    };
+    if event.kind == "desk_typing" {
+        return payload
+            .boxes
+            .iter()
+            .filter_map(|named| named.thread)
+            .take(crate::model::DESK_MAX_WRITING)
+            .collect();
+    }
+    payload.thread.into_iter().collect()
 }
 
 /// How long `hide thread ask` waits for the index holding its question to
@@ -877,10 +902,15 @@ impl Core {
         }
         // A Hide Bot event naming a thread whose body is not in memory
         // reads it off the lock first, and the event's hold takes it in.
-        let read = desk_event_thread(bytes).and_then(|thread| self.desk_thread_read(Some(thread)));
+        let reads: Vec<_> = desk_event_threads(bytes)
+            .into_iter()
+            .filter_map(|thread| self.desk_thread_read(Some(thread)))
+            .collect();
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
-            runtime.desk_thread_read_in(read);
+            for read in reads {
+                runtime.desk_thread_read_in(Some(read));
+            }
             let changed = match screen {
                 Some(screen) => runtime.dispatch_json_from(bytes, screen),
                 None => runtime.dispatch_json(bytes),
