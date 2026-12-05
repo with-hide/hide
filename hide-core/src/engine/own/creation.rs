@@ -516,7 +516,9 @@ impl OwnEngine<'_> {
     }
 
     /// Closing a parent includes creations not yet published in its layout.
-    /// Cancel-before-reserve is durable even while that node request runs.
+    /// A cancel that reaches the node before such a creation's reserve fences
+    /// its request number in the connection's request state, so that reserve
+    /// writes nothing when it arrives (`pane_request_cancelled`).
     pub(super) fn cancel_unpublished_for(&self, panes: &[String]) -> Result<(), EngineError> {
         let closing: Vec<String> = {
             let topology = self.topology();
