@@ -937,11 +937,11 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
 /**
- * Hide Bot with no thread yet (D-68, B2, D-75; hide-bot-threads B5): what it
- * does in a line, three examples as plain rows a press posts, and while
- * sessions run their real marks and counts with the way to them.
+ * Hide Bot with no thread yet (D-68, B2; hide-bot-threads B5): what it does
+ * in a line and three examples as plain rows a press posts. It counts no
+ * session: a question stands in 내 차례, where it is pressed.
  */
-export function DeskEmpty({ working, asking, onExample }: { working: number; asking: number; onExample: (text: string) => void }) {
+export function DeskEmpty({ onExample }: { onExample: (text: string) => void }) {
   const { t } = useInterfaceTranslation();
   const examples = [t("desk.empty.example1"), t("desk.empty.example2"), t("desk.empty.example3")];
   return (
@@ -958,13 +958,6 @@ export function DeskEmpty({ working, asking, onExample }: { working: number; ask
           </li>
         ))}
       </ul>
-      {working + asking > 0 ? (
-        <p className="mt-sm flex flex-wrap items-center gap-xs text-caption text-muted-foreground" data-desk-empty-live="true">
-          {working > 0 ? <span className="flex items-center gap-xxs"><StatusMark mark="going" />{t("desk.empty.working", { count: working })}</span> : null}
-          {working > 0 && asking > 0 ? <span aria-hidden="true">·</span> : null}
-          {asking > 0 ? <span className="flex items-center gap-xxs text-warning"><StatusMark mark="turn" />{t("desk.empty.asking", { count: asking })}</span> : null}
-        </p>
-      ) : null}
     </div>
   );
 }

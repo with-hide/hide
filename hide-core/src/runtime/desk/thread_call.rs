@@ -563,6 +563,7 @@ impl Runtime {
             cards: named,
             records,
             gone_threads: gone_threads.into_iter().collect(),
+            question: self.desk_thread_question(line, &facts),
         })
     }
 

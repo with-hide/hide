@@ -2448,6 +2448,13 @@ pub struct DeskThreadPage {
     pub records: Vec<DeskRecordSnapshot>,
     /// Threads its items name that are gone (B20).
     pub gone_threads: Vec<u64>,
+    /// The question the thread holds for the operator, read or not, which
+    /// stands over its input box (`확인할 것`) and on its agent's list until
+    /// answered or folded (final.html 4): its agent's own, a reply Hide AI
+    /// read as one, or a session's it left to the operator; never a card
+    /// that waits, which allow or refuse answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<DeskThreadAsk>,
 }
 
 /// Items a page carries at most.

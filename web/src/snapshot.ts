@@ -4124,6 +4124,11 @@ export type DeskThreadPage = {
   cards: DeskJob[];
   records: DeskRecord[];
   gone_threads: number[];
+  /**
+   * The question the thread holds for the operator, read or not, which stands over its input box (`확인할 것`) and on
+   * its agent's list until answered or folded; never a card that waits. Absent for none.
+   */
+  question?: DeskThreadAsk;
 };
 
 /** Older threads (`desk_thread_call` `list`), oldest first, at most 50. */

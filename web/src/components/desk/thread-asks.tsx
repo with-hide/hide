@@ -21,7 +21,9 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * edge (Doop N3 가): as wide as the box, rounded at the top only, its bottom
  * (`pb-md`, pulled back by `-mb-md`) tucked under the box, which keeps its own
  * border and stands over it, so the two read as one unit. It is mounted in the
- * box's own column (`ThreadView`), directly over the box. It lists
+ * box's own column, directly over the box: a session's (`ThreadView`), and a
+ * Hide Bot thread's (`ThreadReplies`), whose one question its page names, read
+ * or not, until answered or folded (final.html 4). It lists
  * the same list 내 차례 reads (`open_asks`), oldest first, each in the one
  * sentence Hide AI wrote for it, the row's and 내 차례's own words (two lines
  * at most), the agent's own sentence on a rest over it, with when it was

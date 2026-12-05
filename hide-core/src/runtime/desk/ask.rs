@@ -762,6 +762,9 @@ mod tests {
             (vec![], vec![question.clone()])
         );
         assert!(given(&bot).is_some_and(|text| text.contains(&line)));
+        // Its page names it for the tray over the reply box.
+        let shown = super::super::tests::page(&bot.runtime).question;
+        assert_eq!(shown.map(|ask| ask.id), Some(id.clone()));
         seen(&mut bot, json!({"thread": 1, "unread": true}));
         assert_eq!(
             (bot.asks(), bot.resting()),
@@ -773,6 +776,7 @@ mod tests {
         assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
         assert_eq!(bot.state(), DeskThreadState::Done);
         assert_eq!(given(&bot), None);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
         assert!(!fold(&mut bot, &id, "dismissed"), "it is folded already");
 
         assert!(fold(&mut bot, &id, "open"));

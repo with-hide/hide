@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answeredLine, glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, glanceSessions, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -15,12 +15,6 @@ const job = (id: string, shown: Shown, extra: Partial<DeskJob> = {}): DeskJob =>
 });
 
 const text = (sessionUpdate: "user_message_chunk" | "agent_message_chunk", words: string): AcpSessionUpdate => ({ sessionUpdate, content: { type: "text", text: words } });
-
-describe("the sidebar's Desk row (PRD desk-2-ui B46)", () => {
-  it("counts the sessions Desk started that ask the operator", () => {
-    expect(askingCount([job("a", "asking"), job("b", "asking"), job("c", "done"), job("d", "working")])).toBe(2);
-  });
-});
 
 describe("a failed turn's reason (B5)", () => {
   it("drops the protocol's error name, and is none when the reply above already says it", () => {
