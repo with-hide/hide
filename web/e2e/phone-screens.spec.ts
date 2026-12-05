@@ -58,7 +58,8 @@ test("with two computers the app opens on every computer's 알림, its bar, 자�
     // Both computers' 내 차례, each row led by its computer's device-rail letters before the project.
     const asks = page.locator('[data-phone-group="needs_you"] [data-phone-computer]');
     await expect(asks).toHaveCount(2);
-    expect((await asks.allTextContents()).sort()).toEqual(["MB", "Mm"]);
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-computer="MacBook"]')).toHaveText("MB");
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-computer="Mac mini"]')).toHaveText("Mm");
     // With Hide Bot off the bar has four places.
     await expect(tabs(page)).toHaveCount(4);
     expect(await tabs(page).evaluateAll((all) => all.map((tab) => tab.getAttribute("data-phone-tab")))).toEqual(["attention", "agents", "missions", "prs"]);
@@ -75,7 +76,7 @@ test("with two computers the app opens on every computer's 알림, its bar, 자�
     await fold.tap();
     const choices = page.locator("[data-phone-computer-choice]");
     await expect(choices).toHaveCount(3);
-    expect(await choices.locator("[data-phone-computer-name]").allTextContents()).toEqual(["MacBook", "Mac mini"]);
+    await expect(choices.locator("[data-phone-computer-name]")).toHaveText(["MacBook", "Mac mini"]);
     expect(await choices.locator("[data-device-tile-letters]").evaluateAll((all) => all.map((tile) => tile.getAttribute("data-device-tile-letters")))).toEqual(["MB", "Mm"]);
     await expect(page.locator("[data-phone-add]")).toBeVisible();
     await screenshot(page, "phone-screens-agents-fold");
