@@ -119,6 +119,8 @@ QueryInformationJobObject = declare(kernel32, "QueryInformationJobObject", winty
                                     HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p)
 AssignProcessToJobObject = declare(kernel32, "AssignProcessToJobObject", wintypes.BOOL, HANDLE, HANDLE)
 TerminateJobObject = declare(kernel32, "TerminateJobObject", wintypes.BOOL, HANDLE, wintypes.UINT)
+TerminateProcess = declare(kernel32, "TerminateProcess", wintypes.BOOL, HANDLE, wintypes.UINT)
+IsProcessInJob = declare(kernel32, "IsProcessInJob", wintypes.BOOL, HANDLE, HANDLE, ctypes.POINTER(wintypes.BOOL))
 OpenProcess = declare(kernel32, "OpenProcess", HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
 OpenThread = declare(kernel32, "OpenThread", HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
 ResumeThread = declare(kernel32, "ResumeThread", wintypes.DWORD, HANDLE)
@@ -184,6 +186,9 @@ class Job:
         if not handle:
             raise failed("CreateJobObjectW")
         self.handle, self.key, self.failure = handle, key, None
+        # The child the job was made for, and what the memory cap ended of
+        # the rest while the child went on (processes.over_memory_cap).
+        self.root, self.ending, self.ended = None, {}, []
 
         class ProcessIds(ctypes.Structure):
             _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD), ("NumberOfProcessIdsInList", wintypes.DWORD),
@@ -217,7 +222,25 @@ class Job:
                 raise failed("AssignProcessToJobObject")
         finally:
             CloseHandle(process)
+        self.root = pid
         resume(pid)
+
+    def end_process(self, pid):
+        """Ends the one process `pid` while it is still in this job: a pid
+        that ended since the job listed it may already name another program."""
+        process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not process:
+            if ctypes.get_last_error() == ERROR_INVALID_PARAMETER:
+                return
+            raise failed("OpenProcess")
+        try:
+            inside = wintypes.BOOL()
+            if not IsProcessInJob(process, self.handle, ctypes.byref(inside)):
+                raise failed("IsProcessInJob")
+            if inside and not TerminateProcess(process, 1):
+                raise failed("TerminateProcess")
+        finally:
+            CloseHandle(process)
 
     def active(self):
         """How many processes the job holds now."""

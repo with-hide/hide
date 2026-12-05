@@ -138,6 +138,34 @@ class JobOwnership(unittest.TestCase):
         self.assertGreater(measured["rss_bytes"], cap)
         self.assertEqual(measured["largest"][0]["executable"].lower(), Path(sys.executable).name.lower())
 
+    def test_a_process_the_child_started_past_the_cap_ends_alone(self):
+        # As the Unix guardian: an agent past the cap ends and the daemon
+        # that started it goes on (with-hide/hide#3514).
+        cap = 256 * 1024 * 1024
+        self.owner = OwnedProcesses(limits=Limits(rss_bytes=cap))
+        agent = f"held = b'x' * {2 * cap}; import time; time.sleep(30)"
+        child = self.owner.spawn(self.python(f"""
+            import subprocess, sys, time
+            agent = subprocess.Popen([sys.executable, "-c", {agent!r}])
+            end = time.monotonic() + 8
+            while agent.poll() is None and time.monotonic() < end:
+                time.sleep(0.05)
+            print(agent.returncode)
+        """), env=dict(os.environ))
+        output, _ = child.communicate(timeout=WAIT_SECONDS + 5)
+        ended = self.owner.ended(child)
+        self.owner.end(child)
+        self.assertEqual(output.decode().strip(), "1")
+        self.assertEqual(len(ended), 1, ended)
+        reason, measured = ended[0].removeprefix(processes.GUARDIAN_ENDED).split(":", 1)
+        self.assertEqual(reason, "owned_processes_over_budget")
+        measured = json.loads(measured)
+        # The job passed the cap; the process holding the most ended, which
+        # may be while it still allocates, before it holds the cap alone.
+        self.assertGreater(measured["rss_bytes"], cap)
+        self.assertEqual(measured["ended"], measured["largest"][0])
+        self.assertEqual(measured["ended"]["executable"].lower(), Path(sys.executable).name.lower())
+
     def test_memory_committed_past_the_hard_stop_is_a_named_failure(self):
         committed = 256 * 1024 * 1024
         self.owner = OwnedProcesses(limits=Limits(committed_bytes=committed))
