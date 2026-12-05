@@ -522,9 +522,11 @@ export type ThreadLine =
    * `at` is the call's lasting place in its record, as a message line's `id` is (a call id alone repeats in a record
    * replaced at the same path); `startedAtMs` is when the session made the call, when its record says;
    * `subject` is what it worked on, read from its input or its first place
-   * (a search's term, a file's path), whatever the agent's title says.
+   * (a search's term, a file's path), whatever the agent's title says;
+   * `awaitingInput` is a call whose agent sent its input empty, as an input still streaming starts
+   * (claude-agent-acp titles such a command `Terminal`), until the input comes.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
@@ -557,6 +559,12 @@ export type ThreadReadFailure = "no_record" | "refused";
  * input (an edit's whole file, a search's options) is already said by its
  * title, its diff or its output.
  */
+/** An input with nothing in it yet: the empty object an input still streaming starts as, or empty words. */
+function emptyInput(raw: unknown): boolean {
+  if (raw === "") return true;
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 0;
+}
+
 function commandOf(raw: unknown): string | null {
   if (typeof raw === "string") return raw;
   if (typeof raw === "object" && raw !== null && "command" in raw && typeof (raw as { command: unknown }).command === "string") return (raw as { command: string }).command;
@@ -643,7 +651,10 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     if (fields.title !== undefined) line.title = fields.title;
     if (fields.kind !== undefined) line.toolKind = fields.kind;
     if (fields.status !== undefined) line.status = fields.status;
-    if (fields.rawInput !== undefined) line.input = commandOf(fields.rawInput);
+    if (fields.rawInput !== undefined) {
+      line.input = commandOf(fields.rawInput);
+      line.awaitingInput = emptyInput(fields.rawInput);
+    }
     if (fields.rawInput !== undefined || fields.locations !== undefined) line.subject = subjectOf(fields.rawInput, fields.locations) ?? line.subject;
     if (fields.content !== undefined) {
       line.diffs = fields.content.filter((item): item is Extract<AcpToolCallContent, { type: "diff" }> => item.type === "diff");
@@ -721,7 +732,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           lines.push(line);
           return;
         }
-        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null };
+        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null, awaitingInput: false };
         fold(line, update);
         calls.set(update.toolCallId, line);
         lines.push(line);
