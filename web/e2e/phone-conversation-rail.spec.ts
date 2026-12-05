@@ -78,7 +78,9 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     // My words, then the agent's one message: a thought, its run, its words between calls, the new session, the letter
     // out, the answer in, that session's end and the next run, all on one rail; its closing words stand off it.
     const expected = ["step down", "step up down", "step up down", "new up down", "letter up down", "letter up down", "done up down", "step up"];
-    await expect.poll(async () => steps.evaluateAll((all) => all.map((step) => `${step.getAttribute("data-rail-mark")} ${step.getAttribute("data-rail-link")}`)), { timeout: 20_000 }).toEqual(expected);
+    // The turn has reached the phone once its closing words are drawn.
+    await expect(conversation.getByText("PR을 열어 둘게요")).toBeVisible();
+    expect(await steps.evaluateAll((all) => all.map((step) => `${step.getAttribute("data-rail-mark")} ${step.getAttribute("data-rail-link")}`))).toEqual(expected);
     // The ask is a message of mine (the fixture's session had words before it), and the agent's answer is one message under
     // one head.
     await expect(conversation.locator('[data-phone-writer="me"]', { hasText: "로그인 만료 버그" })).toHaveCount(1);
