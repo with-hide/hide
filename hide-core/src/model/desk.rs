@@ -778,7 +778,8 @@ pub enum DeskAskKind {
 impl DeskJobSnapshot {
     /// Whether the job is still to do for the thread that started it: it
     /// waits in Desk's queue or holds a place (D-11, D-28), so the thread
-    /// reads working and keeps it past its cap of sessions.
+    /// keeps it past its cap of sessions. Whether the thread reads working
+    /// is its row's, as every parent reads a child's (`DeskJobActivity::of`).
     pub fn has_work(&self) -> bool {
         self.state == DeskJobState::Queued || self.holds_place()
     }
@@ -1972,16 +1973,18 @@ pub struct DeskThreadRow {
     pub wait: Option<u32>,
     /// Hide Bot replied since the operator last read its replies.
     pub unread: bool,
-    /// Its state as the sidebar's status mark draws a task row's (D-30):
-    /// `turn` while it asks, `going` while it thinks or a session works,
-    /// `waiting` while it waits for a seat, `quiet` otherwise (stopped is
+    /// Its state as the sidebar's status mark draws a task row's (D-30), read
+    /// as a session whose parent is its bot: `turn` while it asks, `going`
+    /// while its bot thinks, `waiting` while it waits for its bot to take a
+    /// message or a session it started works, `quiet` otherwise (stopped is
     /// a word on its last line). Unread is never in the mark: the row's left
     /// dot carries it.
     pub mark: crate::agent_state::RowMark,
-    /// A `turn` drawn hollow: the ask has left Needs You (a question Hide AI
-    /// read, once the operator read it). A waiting card, or a session it
-    /// started asking from Needs You (a native question, an approval), stays
-    /// filled until answered, read or not.
+    /// A `turn` drawn hollow: the ask has left Needs You because the operator
+    /// read it (its bot's question, or a reply Hide AI read as one), as a
+    /// session's question does. An approval card, or a session it started
+    /// asking from Needs You at an approval, stays filled until answered,
+    /// read or not.
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
     /// Moves on every change of the thread, so a window holding it reads it
@@ -2008,10 +2011,13 @@ pub struct DeskThreadProject {
 pub enum DeskThreadAskKind {
     /// A card waits; it stays until it is answered or closed.
     Approval { card: DeskCardKind },
-    /// Hide AI read the last reply as a question; it leaves once read.
+    /// Hide AI read the last reply as a question; it leaves Needs You once
+    /// read and stays the thread's open question until answered or folded.
     Question { line: String },
     /// The thread's agent asks the operator with its card (`hide thread
-    /// ask`, PRD Hide Bot 2 B18); it stays until answered.
+    /// ask`, PRD Hide Bot 2 B18); it leaves Needs You once read, as a
+    /// session's question does, and stays the thread's open question until
+    /// answered or folded.
     Bot { line: String },
     /// A session the thread started asks and the thread cannot answer it
     /// (it is stopped or its agent signed out, B19), its turn ended with
@@ -2442,6 +2448,13 @@ pub struct DeskThreadPage {
     pub records: Vec<DeskRecordSnapshot>,
     /// Threads its items name that are gone (B20).
     pub gone_threads: Vec<u64>,
+    /// The question the thread holds for the operator, read or not, which
+    /// stands over its input box (`확인할 것`) and on its agent's list until
+    /// answered or folded (final.html 4): its agent's own, a reply Hide AI
+    /// read as one, or a session's it left to the operator; never a card
+    /// that waits, which allow or refuse answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<DeskThreadAsk>,
 }
 
 /// Items a page carries at most.

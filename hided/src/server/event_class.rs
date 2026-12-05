@@ -234,6 +234,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("create_worktree", Screen),
     ("deliver_letters_now", Screen),
     ("desk_approval", Screen),
+    ("desk_ask_fold", Screen),
     ("desk_commands_check", Screen),
     ("desk_front", Screen),
     ("desk_install", Screen),

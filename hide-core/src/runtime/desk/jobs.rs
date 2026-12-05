@@ -2213,7 +2213,11 @@ pub(super) mod tests {
 
     /// A runtime whose Desk runs with `cap` places and has started a
     /// session for each branch, each still working.
-    fn desk(root: &std::path::Path, cap: u8, branches: &[&str]) -> Runtime {
+    pub(in crate::runtime::desk) fn desk(
+        root: &std::path::Path,
+        cap: u8,
+        branches: &[&str],
+    ) -> Runtime {
         let (mut runtime, _orders) = super::super::tests::runtime(root);
         runtime.desk.stored.settings.cap = cap;
         let mut ledger = Ledger::default();
@@ -2284,7 +2288,7 @@ pub(super) mod tests {
         )
     }
 
-    fn card(runtime: &Runtime, branch: &str) -> DeskJobSnapshot {
+    pub(in crate::runtime::desk) fn card(runtime: &Runtime, branch: &str) -> DeskJobSnapshot {
         let id = format!("intent-{branch}");
         runtime
             .desk_jobs()
@@ -3294,7 +3298,12 @@ pub(super) mod tests {
     }
 
     /// A row of session `session` in `pane`, asking or working or at rest.
-    fn session_row(pane: &str, session: &str, asking: bool, working: bool) -> SidebarAgentSnapshot {
+    pub(in crate::runtime::desk) fn session_row(
+        pane: &str,
+        session: &str,
+        asking: bool,
+        working: bool,
+    ) -> SidebarAgentSnapshot {
         let mut row = row(pane, if working { "working" } else { "done" });
         row.session_id = Some(session.into());
         row.state.asking = asking;
@@ -3302,7 +3311,10 @@ pub(super) mod tests {
         row
     }
 
-    fn thread_row(runtime: &Runtime, thread: u64) -> crate::model::DeskThreadRow {
+    pub(in crate::runtime::desk) fn thread_row(
+        runtime: &Runtime,
+        thread: u64,
+    ) -> crate::model::DeskThreadRow {
         let section = runtime.snapshot.desk_threads.as_deref().expect("threads");
         section
             .rows

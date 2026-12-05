@@ -61,6 +61,9 @@ pub(crate) const MAX_SPAWNED: usize = 64;
 /// writes a diagnostic. A line read with more (written by an uncapped
 /// build) keeps every one and takes a new one only in a gone one's place.
 pub(crate) const MAX_THREAD_PROJECTS: usize = MAX_SPAWNED;
+/// The folds a line keeps ([`ThreadLine::folded`]): a thread holds one
+/// question at a time, so the newest few are every one still standing.
+pub(crate) const FOLDED_ASKS: usize = 8;
 /// The first post's words a line keeps for the list (D-16): past the six
 /// lines its row shows before `더 보기` in any script (operator 2026-12-03),
 /// the thread itself holding the whole post.
@@ -262,6 +265,16 @@ pub(crate) struct ThreadLine {
     /// fell between their writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<ThreadAsk>,
+    /// The questions of its line the operator folded with `×` (무시하기),
+    /// by the item its 내 차례 line is named after (`DeskThreadAsk::id`):
+    /// its agent's card's or the reply Hide AI read as one, an item id, or
+    /// a session's ask's `since_ms`, the name that ask's line has. Newest
+    /// last, at most [`FOLDED_ASKS`]: a folded question leaves
+    /// 내 차례, 쉬는 중, its thread's `확인할 것` and its agent's list, as a
+    /// session's folded question does, and `되돌리기` opens it again. A new
+    /// question is a new item, so a fold never hides one asked after it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<u64>,
     /// The record of the ends of its sessions it was told
     /// (`runtime::child_ends`), written in the pass that sees one.
     #[serde(default, skip_serializing_if = "ThreadEnds::is_empty")]
@@ -460,8 +473,77 @@ impl ThreadLine {
             paused: false,
             stopped: None,
             ask: None,
+            folded: Vec::new(),
             ends: ThreadEnds::default(),
         }
+    }
+
+    /// Whether the operator folded the question named after `item`.
+    pub(crate) fn folds(&self, item: u64) -> bool {
+        self.folded.contains(&item)
+    }
+
+    /// Folds the question named after `item` (`open` false), or opens it
+    /// again; whether the record changed. At [`FOLDED_ASKS`] the oldest
+    /// fold whose question no longer `stands` (answered, replaced or gone)
+    /// makes room; while every one still stands, the oldest goes and its
+    /// question comes back open where the operator sees it, to fold again,
+    /// since a refusal would reach only the log while the tray shows the
+    /// fold. Either is logged.
+    pub(crate) fn fold(&mut self, item: u64, open: bool, stands: impl Fn(u64) -> bool) -> bool {
+        let at = self.folded.iter().position(|folded| *folded == item);
+        match (at, open) {
+            (Some(at), true) => {
+                self.folded.remove(at);
+                true
+            }
+            (None, false) => {
+                if self.folded.len() >= FOLDED_ASKS {
+                    let finished = self.folded.iter().position(|folded| !stands(*folded));
+                    let dropped = self.folded.remove(finished.unwrap_or(0));
+                    crate::diagnostic!(serde_json::json!({
+                        "component": "desk",
+                        "kind": "desk.fold_dropped",
+                        "thread": self.number,
+                        "item": dropped,
+                        "standing": finished.is_none(),
+                        "cap": FOLDED_ASKS,
+                    }));
+                }
+                self.folded.push(item);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The fold of the question named after `item` goes with its question
+    /// (answered or replaced), so it holds no room under the cap.
+    pub(crate) fn unfold(&mut self, item: u64) {
+        self.folded.retain(|folded| *folded != item);
+    }
+
+    /// Its agent's own question (`hide thread ask`) while it waits and the
+    /// operator did not fold it.
+    pub(crate) fn open_ask(&self) -> Option<&ThreadAsk> {
+        self.ask.as_ref().filter(|ask| !self.folds(ask.item))
+    }
+
+    /// A reply Hide AI read as a question still open the operator did not
+    /// fold, while no question of its agent's own stands over it (B18).
+    pub(crate) fn open_verdict(&self) -> Option<&ThreadVerdict> {
+        self.verdict
+            .as_ref()
+            .filter(|_| self.open_ask().is_none() && self.asks())
+            .filter(|verdict| !self.folds(verdict.reply))
+    }
+
+    /// The item a read of the thread goes through: its last reply, or its
+    /// agent's question card when that came after it (a turn still running,
+    /// or one that asked and wrote nothing after), so the operator who reads
+    /// the thread has read the question it shows.
+    pub(crate) fn newest_read(&self) -> Option<u64> {
+        self.last_reply.max(self.ask.as_ref().map(|ask| ask.item))
     }
 
     /// A session the thread started joins its line once (D-28); past

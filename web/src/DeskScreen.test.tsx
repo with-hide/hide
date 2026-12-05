@@ -264,8 +264,8 @@ describe("Hide Bot's room", () => {
   });
 
   // PRD D-30, B7, B8 (Doop ReplyBar): the bar's line is Hide AI's summary, else the reply's first line without Markdown
-  // marks; at rest it shows no dot, `답글 n` alone counts, and the last reply's time stands before the line.
-  it("draws a bar's summary, else the first line without Markdown marks, with the reply count and no dot at rest", async () => {
+  // marks; at rest it shows the faint ring (final.html 3), `답글 n` alone counts, and the last reply's time stands before the line.
+  it("draws a bar's summary, else the first line without Markdown marks, with the reply count and the faint ring at rest", async () => {
     const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const line = () => row().querySelector("[data-desk-thread-preview]")!;
@@ -275,8 +275,8 @@ describe("Hide Bot's room", () => {
     // A reply that opens with a code fence shows the words past the fence's opening line, never the fence.
     await show(desk(), thread([answered], { row: { last_reply_at_unix_ms: answered.at_ms, preview: { kind: "text", text: "```rust\nlet x = 1;\n```\nThat binds x." } } }));
     expect(line().textContent).toBe("let x = 1;");
-    // A thread at rest draws no dot; the sessions it started are not counted on the row.
-    expect(row().querySelector("[data-desk-thread-state]")).toBeNull();
+    // A thread at rest draws the faint ring; the sessions it started are not counted on the row.
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-mark")).toBe("quiet");
     expect(row().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
     expect(row().querySelector("[data-desk-thread-bar] time")).not.toBeNull();
     expect(row().textContent).not.toMatch(/new repl|session/i);
@@ -317,7 +317,7 @@ describe("Hide Bot's room", () => {
 
     await show(desk(), thread([answered], { state: "done", row: { preview, unread: true } }));
     expect(dot()?.getAttribute("data-desk-thread-dot")).toBe("unread");
-    expect(drawn(), "unread is never in the mark, and rest draws none").toEqual([null, null]);
+    expect(drawn(), "unread is never in the mark, and rest draws the faint ring").toEqual(["quiet", null]);
     plain();
 
     // Read: the dot and bold go; a question Hide AI read that left Needs You is a dimmed turn mark.
@@ -1745,6 +1745,31 @@ describe("Hide Bot's room", () => {
     return asks;
   };
   const earlierPage = (items: DeskItem[], more = false) => ({ ok: true, value: { ...pageOf(thread([newest]), rev), items, more, gone_threads: [] } });
+
+  // mission-132 structure check: a question in the thread's 확인할 것 is gone to by its item, the page before read in
+  // while its card is not drawn, as a session's tray goes to its message.
+  it("goes to the tray's question past the page drawn, reading earlier pages until its card stands", async () => {
+    const card: DeskItem = { kind: "ask", id: 3, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
+    const between: DeskItem = { kind: "user", id: 6, text: "between", at_ms: 0, mentions: [] };
+    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind: "bot" as const, line: "Dark mode too?" } };
+    const pages: Record<number, { items: DeskItem[]; more: boolean }> = { 10: { items: [between], more: true }, 6: { items: [card], more: false } };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = { ...pageOf(thread([newest]), rev), question, gone_threads: [] };
+      const before = one.read.before;
+      return { ok: true, value: before === undefined ? { ...page, more: true } : { ...page, ...pages[before] } };
+    };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([newest]));
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='3']`), "the card is not on the page drawn").toBeNull();
+    await press(`${OPEN} [data-desk-thread-ask='desk:1:3']`);
+    for (let page = 0; page < 3; page += 1) await settle();
+    expect(threadCalls.made.filter((call) => "read" in (call as DeskThreadCall) && (call as { read: { before?: number } }).read.before !== undefined)).toEqual([{ read: { thread: 1, before: 10 } }, { read: { thread: 1, before: 6 } }]);
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor"), "its card is brought into view").toBe("3");
+  });
 
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
     let gone = new Set<number>();

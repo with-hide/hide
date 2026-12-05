@@ -147,11 +147,11 @@ describe("개요's groups", () => {
 // seat, which the bot's `counts.active` counts too.
 describe("a bot's tile", () => {
   const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
-  const marked = (number: number, bot: string | undefined, mark: DeskThreadRow["mark"]) => ({ number, bot, mark }) as unknown as DeskThreadRow;
+  const thread = (number: number, bot: string | undefined, state: DeskThreadRow["state"]) => ({ number, bot, state }) as unknown as DeskThreadRow;
   const entry = (bot: string) => ({ bot, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false });
 
-  it("works only while a thread of it wears the core's working mark, one older than the listed rows too", () => {
-    const section = { bots: bots.map((bot) => entry(bot.id)), rows: [marked(3, undefined, "going"), marked(4, "b1", "waiting"), marked(5, "b2", "quiet")], live_rows: [marked(1, "b2", "going")] };
+  it("works only while a thread of it thinks or has a session at work, one older than the listed rows too", () => {
+    const section = { bots: bots.map((bot) => entry(bot.id)), rows: [thread(3, undefined, "thinking"), thread(4, "b1", "waiting"), thread(5, "b2", "done")], live_rows: [thread(1, "b2", "working")] };
     expect(botTiles(bots, section).map((tile) => [tile.bot.id, tile.working])).toEqual([["hide", true], ["b1", false], ["b2", true]]);
     expect(botTiles(bots, null).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
   });

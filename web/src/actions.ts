@@ -3238,11 +3238,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * `읽음으로 표시` on a thread's menu, a 내 차례 line's 무시하기: read through its last reply, so a question Hide AI read
-     * leaves 내 차례 for 쉬는 중; `안 읽음으로 표시` brings it back.
+     * `읽음으로 표시` on a thread's menu, a 내 차례 line's 무시하기: read through its last reply or its bot's question,
+     * so the thread's question leaves 내 차례 for 쉬는 중 and stays over its input box; `안 읽음으로 표시` brings it back.
      */
     deskThreadRead(thread: number) {
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread } });
+    },
+
+    /**
+     * `×` on a thread's question in its `확인할 것` (`dismissed`), or `되돌리기` (`open`), by the question's id
+     * (`desk:<thread>:<item>`): it leaves 내 차례, 쉬는 중, the tray and its bot's list, or comes back, as a session's does.
+     */
+    deskAskFold(id: string, status: "open" | "dismissed") {
+      dispatch({ schema_version: 2, kind: "desk_ask_fold", payload: { id, status } });
     },
 
     /** One of the agent's own options on an approval card (D-92), by its id, or null for `거절…` on a card that offers no rejecting option; a refusal's line goes to Desk with it, a blank one is a plain refusal. */
