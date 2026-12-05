@@ -12598,6 +12598,7 @@ mod wire_enum_tests {
         let states = [
             DeskAgentState::Checking,
             DeskAgentState::Ready,
+            DeskAgentState::NotFetched,
             DeskAgentState::Preparing,
             DeskAgentState::InstallFailed,
             DeskAgentState::NodeMissing,
@@ -12608,6 +12609,7 @@ mod wire_enum_tests {
             match state {
                 DeskAgentState::Checking
                 | DeskAgentState::Ready
+                | DeskAgentState::NotFetched
                 | DeskAgentState::Preparing
                 | DeskAgentState::InstallFailed
                 | DeskAgentState::NodeMissing

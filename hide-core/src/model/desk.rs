@@ -1073,8 +1073,12 @@ pub enum DeskAgentState {
     Checking,
     /// Its adapter or its own CLI is in place; a message starts it.
     Ready,
-    /// Its pinned adapter is being installed, which Desk turned on starts
-    /// for every agent at once (D-80).
+    /// Its own CLI is in place and its pinned adapter is not yet: the first
+    /// message to it fetches the adapter and waits for it (PRD
+    /// external-connections B44), so switching Hide Bot on fetches nothing.
+    NotFetched,
+    /// Its pinned adapter is being installed: the first message to it
+    /// started it, or the operator's `다시 받기`.
     Preparing,
     InstallFailed,
     /// No Node 22 or later on the account's `PATH` (B6).
@@ -1758,9 +1762,11 @@ pub enum DeskLocation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskSettings {
-    /// Settings › Labs › Desk's switch (D-76): off by default. While off no entry
-    /// to Desk is drawn, its process does not run and every `desk_*` event
-    /// but this setting is refused; its sessions stay ordinary sessions.
+    /// Settings › Bots' Hide Bot switch: on for an install that never saved
+    /// Desk's settings, and as saved otherwise (PRD external-connections
+    /// D-41, B43). While off no entry to Desk is drawn, its process does not
+    /// run and every `desk_*` event but this setting is refused; its
+    /// sessions stay ordinary sessions.
     #[serde(default)]
     pub enabled: bool,
     /// The agent a new conversation starts with.
@@ -1788,7 +1794,7 @@ pub const DESK_THREADS_CAP_MAX: u8 = 8;
 impl Default for DeskSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             default_agent: None,
             location: DeskLocation::Desk,
             cap: DESK_CAP_DEFAULT,

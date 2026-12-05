@@ -2015,6 +2015,25 @@ mod tests {
     use super::*;
     use crate::model::{DeskMention, DeskReplyState};
 
+    /// PRD external-connections B43: settings saved off stay off whatever
+    /// the default, and a store written before the switch existed reads
+    /// as the off it was then.
+    #[test]
+    fn hide_bots_saved_switch_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("desk.json");
+        let mut stored = Stored::default();
+        stored.settings.enabled = false;
+        std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+        assert!(!DeskStore::new(path.clone()).restore().settings.enabled);
+
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["settings"].as_object_mut().unwrap().remove("enabled");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(!DeskStore::new(path).restore().settings.enabled);
+    }
+
     /// PRD desk-own-desk B29, B30: Desk's desk is read on its own. A tree this
     /// build cannot read is an empty desk and the conversation stays; a
     /// store from before Desk's desk reads as an empty one; a View this

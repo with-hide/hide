@@ -1174,7 +1174,12 @@ impl Runtime {
             {
                 Some(DeskThreadBlocked::SignedOut)
             }
-            DeskAgentState::Ready | DeskAgentState::Checking | DeskAgentState::Preparing => None,
+            // A message fetches its adapter and waits for it (PRD
+            // external-connections B44).
+            DeskAgentState::Ready
+            | DeskAgentState::Checking
+            | DeskAgentState::NotFetched
+            | DeskAgentState::Preparing => None,
         }
     }
 

@@ -1324,7 +1324,10 @@ impl Runtime {
         // set up; one the machine cannot run is a person's to fix.
         if !matches!(
             self.desk_agent_state(agent),
-            DeskAgentState::Ready | DeskAgentState::Checking | DeskAgentState::Preparing
+            DeskAgentState::Ready
+                | DeskAgentState::Checking
+                | DeskAgentState::NotFetched
+                | DeskAgentState::Preparing
         ) {
             return Err("desk_agent_missing");
         }
@@ -1433,8 +1436,9 @@ impl Runtime {
             return Err(refusal.code());
         }
         // An automation's post may wait for its agent to be read or set up
-        // (`desk_automation_post`); the operator's goes to one that is ready.
-        if to_agent.is_none() && self.desk_agent_state(agent) != DeskAgentState::Ready {
+        // (`desk_automation_post`); the operator's and a connection's go to
+        // one that is ready, or whose adapter they fetch (B44).
+        if to_agent.is_none() && !Self::desk_takes_message(self.desk_agent_state(agent)) {
             return Err("agent_not_ready");
         }
         // A command Hide Bot keeps from this agent never goes (B32).
@@ -1526,9 +1530,47 @@ impl Runtime {
             intent: None,
         });
         let thread = self.desk.threads.create(line, body);
+        self.desk_fetch_adapter(thread, agent);
         self.desk_threads_sweep();
         self.drop_left_thread_desks();
         Ok(thread)
+    }
+
+    /// Whether a message to an agent in `state` is taken: one ready, or one
+    /// whose adapter it fetches (PRD external-connections B44), the message
+    /// waiting in its seat line meanwhile, after a failed fetch too.
+    fn desk_takes_message(state: DeskAgentState) -> bool {
+        matches!(
+            state,
+            DeskAgentState::Ready
+                | DeskAgentState::NotFetched
+                | DeskAgentState::Preparing
+                | DeskAgentState::InstallFailed
+                | DeskAgentState::NodeMissing
+        )
+    }
+
+    /// A message in thread `thread` waits for `agent`'s adapter: it fetches
+    /// one not in place, or one whose last fetch failed, and says so in the
+    /// thread, where the fetch's end is said too (B44). Nothing for an agent
+    /// ready or already fetching.
+    fn desk_fetch_adapter(&mut self, thread: u64, agent: AdapterId) {
+        if !matches!(
+            self.desk_agent_state(agent),
+            DeskAgentState::NotFetched
+                | DeskAgentState::InstallFailed
+                | DeskAgentState::NodeMissing
+        ) {
+            return;
+        }
+        self.desk
+            .agents
+            .insert(agent, (DeskAgentState::Preparing, None));
+        self.push_notice(thread, DeskNotice::Preparing, Some(agent), None);
+        self.order(Order::Install {
+            adapter: agent,
+            asked: false,
+        });
     }
 
     /// A reply in thread `thread`: it goes now when nothing stands before
@@ -1573,7 +1615,7 @@ impl Runtime {
         // box's on its first reply once the reply is admitted, and keeps it.
         let agent = line.agent.or(selected).ok_or("no_agent")?;
         let profile = line.profile.clone();
-        if self.desk_agent_state(agent) != DeskAgentState::Ready {
+        if !Self::desk_takes_message(self.desk_agent_state(agent)) {
             return Err("agent_not_ready");
         }
         // A reply's turn is judged as a post's: a thread whose profile
@@ -1643,6 +1685,7 @@ impl Runtime {
             intent,
         });
         self.desk.threads.changed(thread);
+        self.desk_fetch_adapter(thread, agent);
         Ok(id)
     }
 
@@ -3092,9 +3135,9 @@ impl Runtime {
                 self.desk
                     .agents
                     .insert(adapter, (DeskAgentState::Preparing, None));
-                // The installs Hide Bot turned on starts show in the bar
-                // alone; a `다시 받기` the operator pressed is answered where
-                // it was pressed.
+                // A message's fetch said its start in its thread already
+                // (`desk_fetch_adapter`); a `다시 받기` the operator pressed
+                // is answered where it was pressed.
                 if asked && let Some(thread) = self.desk_agent_thread(adapter) {
                     self.push_notice(thread, DeskNotice::Preparing, Some(adapter), None);
                 }
@@ -3958,7 +4001,9 @@ impl Runtime {
                             .get(&agent)
                             .copied()
                             .unwrap_or(Why::Reading),
-                        DeskAgentState::Checking | DeskAgentState::Preparing => Why::Reading,
+                        DeskAgentState::Checking
+                        | DeskAgentState::NotFetched
+                        | DeskAgentState::Preparing => Why::Reading,
                     }
                 };
                 (agent, why)
@@ -5792,10 +5837,13 @@ mod tests {
         );
     }
 
+    /// PRD external-connections B43: Hide Bot is on in an install that never
+    /// saved its settings; switched off, only its switch reaches it.
     #[test]
-    fn desk_is_off_by_default_and_only_its_switch_reaches_it_while_off() {
-        assert!(!crate::model::DeskSettings::default().enabled);
+    fn hide_bot_is_on_until_switched_off_and_then_only_its_switch_reaches_it() {
         let root = tempfile::tempdir().unwrap();
+        let store = crate::desk::DeskStore::new(root.path().join("desk.json"));
+        assert!(store.restore().settings.enabled, "no saved settings");
         let (mut runtime, received) = runtime(root.path());
         runtime.desk.stored.settings.enabled = false;
         // The fixture's own look, from switching its agents on.
@@ -6322,8 +6370,74 @@ mod tests {
         )));
     }
 
+    /// PRD external-connections B44: the first message to an agent whose
+    /// adapter is not in place fetches it and says so in its thread; a
+    /// failed fetch says why there and keeps the message, which goes once
+    /// `다시 받기` puts the adapter in place.
     #[test]
-    fn the_installs_desk_turned_on_starts_show_in_the_bar_and_not_in_the_conversation() {
+    fn the_first_message_to_an_agent_fetches_its_adapter_and_goes_once_it_is_in_place() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        runtime.desk_report(Report::Availability(vec![(
+            AdapterId::CODEX,
+            DeskAgentState::NotFetched,
+            None,
+        )]));
+        event(&mut runtime, "desk_select", json!({"agent": "codex"}));
+        while received.try_recv().is_ok() {}
+        let last_notice = |runtime: &Runtime| match runtime.desk.test_items().last() {
+            Some(DeskItem::Notice { notice, detail, .. }) => Some((*notice, detail.clone())),
+            _ => None,
+        };
+        let waiting =
+            |runtime: &Runtime| runtime.desk.threads.body(1).map(|body| body.queued.len());
+
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        let orders: Vec<_> = received.try_iter().collect();
+        assert!(orders.iter().any(|order| matches!(
+            order,
+            Order::Install {
+                adapter: AdapterId::CODEX,
+                ..
+            }
+        )));
+        assert!(
+            !orders
+                .iter()
+                .any(|order| matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+        assert_eq!(last_notice(&runtime), Some((DeskNotice::Preparing, None)));
+        assert_eq!(waiting(&runtime), Some(1));
+
+        runtime.desk_report(Report::Availability(vec![(
+            AdapterId::CODEX,
+            DeskAgentState::NodeMissing,
+            Some("v18.0.0".into()),
+        )]));
+        assert_eq!(
+            last_notice(&runtime),
+            Some((DeskNotice::InstallFailed, Some("v18.0.0".into())))
+        );
+        assert_eq!(waiting(&runtime), Some(1), "the message stays");
+
+        event(&mut runtime, "desk_install", json!({"agent": "codex"}));
+        assert!(received.try_iter().any(|order| matches!(
+            order,
+            Order::Install {
+                adapter: AdapterId::CODEX,
+                asked: true
+            }
+        )));
+        runtime.desk_report(Report::Availability(vec![(
+            AdapterId::CODEX,
+            DeskAgentState::Ready,
+            None,
+        )]));
+        assert_eq!(sent(&received).text, "hello");
+    }
+
+    #[test]
+    fn an_adapters_fetch_shows_in_the_bar_and_the_operators_retry_in_its_thread() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = runtime(root.path());
         let before = runtime.desk.test_items().len();

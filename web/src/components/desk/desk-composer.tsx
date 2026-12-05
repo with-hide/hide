@@ -303,6 +303,7 @@ const AGENT_WORD: Record<DeskAgentWord, MessageKey> = {
   signed_in: "desk.agentState.signed_in",
   signed_out: "desk.agentState.signed_out",
   checking: "desk.agentState.checking",
+  not_fetched: "desk.agentState.not_fetched",
   preparing: "desk.agentState.preparing",
   install_failed: "desk.agentState.install_failed",
   node_missing: "desk.agentState.node_missing",

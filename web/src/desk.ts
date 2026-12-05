@@ -922,6 +922,11 @@ export function deskLineKey(agent: DeskAgentId, profile: string | null | undefin
 /** What the agent bar says beside an agent (D-81, B44): a ready agent's sign-in as Settings › Agents reads it, nothing while that is unread; otherwise its state. */
 export type DeskAgentWord = Exclude<DeskAgentState, "ready"> | "signed_in" | "signed_out";
 
+/** Whether the core takes a message to an agent in `state`: a ready one, or one whose adapter the message fetches and waits for (PRD external-connections B44); the core's `desk_takes_message`. */
+export function deskTakesMessage(state: DeskAgentState | undefined): boolean {
+  return state === "ready" || state === "not_fetched" || state === "preparing" || state === "install_failed" || state === "node_missing";
+}
+
 export function deskAgentWord(agent: DeskAgent): DeskAgentWord | null {
   if (agent.state !== "ready") return agent.state;
   if (agent.signed_in === null) return null;

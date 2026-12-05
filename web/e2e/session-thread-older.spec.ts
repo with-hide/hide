@@ -115,8 +115,10 @@ test("Desk's session panel scrolls up to the session's first message the same wa
   try {
     await page.locator("[data-open-settings]").click();
     await page.locator('[data-settings-tab="labs"]').click();
-    await page.locator("[data-desk-use]").click();
-    await expect(page.locator("[data-desk-use]")).toHaveAttribute("data-desk-use", "true");
+    const use = page.locator("[data-desk-use]");
+    // Hide Bot is on in a new install (PRD external-connections B43); the switch turns it on only where it is off.
+    if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
+    await expect(use).toHaveAttribute("data-desk-use", "true");
     await page.locator("[data-settings-close]").click();
     await page.locator('[data-sidebar-bot="hide"]').click();
     await openBesideHideBot(page, pane);

@@ -528,22 +528,16 @@ impl Worker {
             None => Err(InstallError::NodeMissing),
             Some(node) => install::check_node(node),
         };
-        let mut missing = Vec::new();
         let states: Vec<_> = AdapterId::all()
             .filter(|adapter| !self.installing.contains(adapter))
-            .filter_map(|adapter| {
-                match look(
+            .map(|adapter| {
+                let (state, detail) = look(
                     adapter,
                     &node_state,
                     &|cli| programs::find_cli(cli).is_some(),
                     &|adapter| install::installed(&places.adapters, adapter).is_some(),
-                ) {
-                    Look::State(state, detail) => Some((adapter, state, detail)),
-                    Look::Install => {
-                        missing.push(adapter);
-                        None
-                    }
-                }
+                );
+                (adapter, state, detail)
             })
             .collect();
         let ready = states
@@ -552,9 +546,6 @@ impl Worker {
             .map(|(adapter, _, _)| *adapter)
             .collect();
         self.report(Report::Availability(states));
-        for adapter in missing {
-            self.install(adapter, false);
-        }
         // Every look replaces what the reader reads, so an agent switched
         // off since leaves it.
         self.read_ahead(super::lists::Wanted::Look {
@@ -678,34 +669,29 @@ pub(super) fn launch_for(
     Ok((launch, own_cli))
 }
 
-/// What looking at one agent found: its state, or an adapter to install.
-#[derive(Debug, PartialEq)]
-enum Look {
-    State(DeskAgentState, Option<String>),
-    Install,
-}
-
 /// Looks at `adapter` with the account's Node (`node`), whether a CLI is on
-/// the account's `PATH` and whether an adapter is installed.
+/// the account's `PATH` and whether an adapter is installed: its state and
+/// why. An adapter not in place is fetched by the first message to its
+/// agent, never by the look (PRD external-connections B44).
 fn look(
     adapter: AdapterId,
     node: &Result<(), InstallError>,
     cli_found: &dyn Fn(&str) -> bool,
     installed: &dyn Fn(AdapterId) -> bool,
-) -> Look {
+) -> (DeskAgentState, Option<String>) {
     let cli = adapter.own_cli();
     if !cli_found(cli) {
-        return Look::State(DeskAgentState::CliMissing, Some(cli.to_owned()));
+        return (DeskAgentState::CliMissing, Some(cli.to_owned()));
     }
     if adapter.pin().is_none() || installed(adapter) {
-        return Look::State(DeskAgentState::Ready, None);
+        return (DeskAgentState::Ready, None);
     }
     match node {
         Err(error) => {
             let (_, state, detail) = install_state(adapter, error);
-            Look::State(state, detail)
+            (state, detail)
         }
-        Ok(()) => Look::Install,
+        Ok(()) => (DeskAgentState::NotFetched, None),
     }
 }
 
@@ -792,7 +778,7 @@ mod tests {
         node: Result<(), InstallError>,
         missing_cli: &[&str],
         installed: &[AdapterId],
-    ) -> Vec<(&'static str, Look)> {
+    ) -> Vec<(&'static str, (DeskAgentState, Option<String>))> {
         AdapterId::all()
             .map(|adapter| {
                 (
@@ -808,54 +794,45 @@ mod tests {
             .collect()
     }
 
+    /// PRD external-connections B44: switching Hide Bot on fetches nothing;
+    /// an adapter not in place waits for its agent's first message.
     #[test]
-    fn desk_turned_on_installs_every_adapter_not_in_place_at_once() {
+    fn hide_bot_on_fetches_no_adapter_and_names_each_one_its_first_message_fetches() {
+        let fetched = || (DeskAgentState::NotFetched, None);
         assert_eq!(
             looked(Ok(()), &[], &[]),
             [
-                ("claude", Look::Install),
-                ("codex", Look::Install),
-                ("grok", Look::State(DeskAgentState::Ready, None)),
-                ("pi", Look::Install),
-                ("omp", Look::State(DeskAgentState::Ready, None)),
-                ("agy", Look::State(DeskAgentState::Ready, None)),
+                ("claude", fetched()),
+                ("codex", fetched()),
+                ("grok", (DeskAgentState::Ready, None)),
+                ("pi", fetched()),
+                ("omp", (DeskAgentState::Ready, None)),
+                ("agy", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.
         assert_eq!(
             looked(Err(InstallError::NodeMissing), &[], &[AdapterId::CLAUDE])[0],
-            ("claude", Look::State(DeskAgentState::Ready, None))
+            ("claude", (DeskAgentState::Ready, None))
         );
     }
 
     #[test]
     fn an_agent_whose_own_cli_or_node_is_missing_says_which() {
         let looked = looked(Err(InstallError::NodeMissing), &["codex", "omp", "pi"], &[]);
-        assert_eq!(
-            looked[0],
-            ("claude", Look::State(DeskAgentState::NodeMissing, None))
-        );
+        assert_eq!(looked[0], ("claude", (DeskAgentState::NodeMissing, None)));
         // A vendor's adapter runs the account's own CLI, as Codex's does `codex`.
         assert_eq!(
             looked[1],
-            (
-                "codex",
-                Look::State(DeskAgentState::CliMissing, Some("codex".into()))
-            )
+            ("codex", (DeskAgentState::CliMissing, Some("codex".into())))
         );
         assert_eq!(
             looked[3],
-            (
-                "pi",
-                Look::State(DeskAgentState::CliMissing, Some("pi".into()))
-            )
+            ("pi", (DeskAgentState::CliMissing, Some("pi".into())))
         );
         assert_eq!(
             looked[4],
-            (
-                "omp",
-                Look::State(DeskAgentState::CliMissing, Some("omp".into()))
-            )
+            ("omp", (DeskAgentState::CliMissing, Some("omp".into())))
         );
     }
 }
