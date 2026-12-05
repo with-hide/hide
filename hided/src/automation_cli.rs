@@ -658,7 +658,10 @@ fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
     if let Some(agent) = &bot.agent {
         // A bot's post goes to an agent Hide Bot talks with, by its name there.
         hide_desk::AdapterId::parse(&agent.kind).ok_or("automation_agent_unknown")?;
-        value["agent"] = json!({"agent": agent.kind, "profile": agent.profile, "model": agent.model, "effort": agent.effort});
+        value["agent"] = json!({"agent": agent.kind, "model": agent.model, "effort": agent.effort});
+        if let Some(profile) = &agent.profile {
+            value["agent"]["profile"] = json!(profile);
+        }
     }
     if let Some(path) = &bot.project {
         value["project"] =
@@ -1311,16 +1314,17 @@ mod tests {
             Err("automation_agent_unknown"),
             "an agent Hide Bot does not talk with"
         );
-        for (extra, why) in [
-            (
-                &["--kind", "claude", "--profile", "work"][..],
-                "--profile is an agent run's",
-            ),
-            (
-                &["--repo", "/p", "--worktree"][..],
-                "--worktree is an agent run's",
-            ),
-        ] {
+        // A bot's pick names its profile by name too (mission-132).
+        let mut profiled = base.to_vec();
+        profiled.extend(["--kind", "claude", "--profile", "work"]);
+        assert_eq!(
+            call_json(&request(&profiled)).unwrap()["bot"]["agent"],
+            json!({"agent": "claude", "profile": "work", "model": null, "effort": null})
+        );
+        for (extra, why) in [(
+            &["--repo", "/p", "--worktree"][..],
+            "--worktree is an agent run's",
+        )] {
             let mut words_ = base.to_vec();
             words_.extend(extra);
             assert!(parse(&words(&words_)).is_err(), "{why}");

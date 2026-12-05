@@ -2717,16 +2717,17 @@ pub const COMMANDS: &[Spec] = &[
                 values: 1,
                 required: false,
                 requires: &[],
-                conflicts: &["--profile", "--worktree"],
+                conflicts: &["--worktree"],
                 repeats: None,
             },
+            // A bot automation's pick takes a profile too (mission-132).
             Opt {
                 name: "--profile",
                 value: Some(Text),
                 values: 1,
                 required: false,
                 requires: &["--kind"],
-                conflicts: &["--bot"],
+                conflicts: &[],
                 repeats: None,
             },
             Opt {
@@ -2814,7 +2815,6 @@ pub const COMMANDS: &[Spec] = &[
                 requires: &[],
                 conflicts: &[
                     "--no-bot",
-                    "--profile",
                     "--no-repo",
                     "--worktree",
                     "--no-worktree",
@@ -2830,13 +2830,14 @@ pub const COMMANDS: &[Spec] = &[
                 conflicts: &["--bot"],
                 repeats: None,
             },
+            // A bot automation's pick takes a profile too (mission-132).
             Opt {
                 name: "--profile",
                 value: Some(Text),
                 values: 1,
                 required: false,
                 requires: &["--kind"],
-                conflicts: &["--bot"],
+                conflicts: &[],
                 repeats: None,
             },
             Opt {
