@@ -640,7 +640,7 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   waits.state = { ...waits.state, line: { text: "", mode: "waiting", tone: { kind: "subtle", read: false }, pull_request: 58 } };
   const agents = [
     waits,
-    row("left", { mark: "unread", status_code: "unfinished", activity: "stopped", unread: true, detail: "테스트 환경 연결 남음" }, { group: "done", line: "테스트 환경 연결 남음", unfinished: true }),
+    row("left", { mark: "unread", group: "done", status_code: "unfinished", activity: "stopped", unread: true, detail: "테스트 환경 연결 남음" }, { group: "done", line: "테스트 환경 연결 남음", unfinished: true }),
     row("read", { mark: "quiet", status_code: "unfinished", activity: "stopped" }, { group: "idle", line: "문서 정리 남음", unfinished: true }),
     row("sleep", { mark: "asleep", status_code: "sleeping", activity: "stopped" }, { line: "파서를 나눴어요" }),
     row("lost", { mark: "unknown", status_code: "unknown", activity: "unknown" }),

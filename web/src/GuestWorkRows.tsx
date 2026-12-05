@@ -34,13 +34,18 @@ function GuestPaneRow({ pane, actions, inset }: { pane: GuestPane; actions: Acti
         aria-current={selected ? "true" : undefined}
         data-guest-row={pane.id}
         data-task-focus="row"
-        className={cn("min-h-(--size-control-lg) gap-sm rounded-sm py-0 pr-sm text-caption", selected ? "bg-secondary text-foreground hover:bg-secondary" : "text-subtle-foreground hover:text-foreground")}
+        className={cn("items-start rounded-sm py-0 pr-sm text-caption", selected ? "bg-secondary text-foreground hover:bg-secondary" : "text-subtle-foreground hover:text-foreground")}
         style={{ paddingLeft: inset }}
         onClick={() => actions.openGuestPane(pane.id)}
       >
-        <StatusMark mark={pane.status} data-guest-row-status={pane.status ?? undefined} />
-        {pane.agent ? <AgentRowMark kind={pane.agent} /> : null}
-        <span className="min-w-0 flex-1 truncate">{pane.label}</span>
+        {/* The sidebar's one session row (mission-132 ②): its machine is the head above it, so it has no third line. */}
+        <SessionRowBody
+          mark={<>
+            <StatusMark mark={pane.status} data-guest-row-status={pane.status ?? undefined} />
+            {pane.agent ? <AgentRowMark kind={pane.agent} /> : null}
+          </>}
+          head={<span className="min-w-0 flex-1 truncate">{pane.label}</span>}
+        />
       </RowButton>
     </li>
   );
@@ -200,7 +205,7 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
               data-peer-row={`${deviceId}:${row.id}`}
               data-peer-group={group}
               data-task-focus="row"
-              className={cn("items-start text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "min-h-(--size-control-lg) rounded-sm px-sm")}
+              className={cn("items-start py-0 text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "rounded-sm px-sm")}
               // That computer's work opens on its own screen with the work chosen (D-78, D-81); without a desktop to draw it, its tile.
               onClick={() => actions.openComputerAgent(deviceId, row.id)}
             >

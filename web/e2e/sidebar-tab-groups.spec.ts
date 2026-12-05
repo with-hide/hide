@@ -148,8 +148,9 @@ test("2-1-2 tab segments align every tab's guide with its rows, and no tab with 
     expect(first.y - ownerRow.y - ownerRow.height).toBe(2);
     expect(middle.y - first.y - first.height).toBe(0);
     expect(last.y - middle.y - middle.height).toBe(0);
-    expect((await position(segment(page, alone.tab).locator("li[data-pane]"))).height).toBe(30);
-    expect(middle.height).toBe(30);
+    // A one-line session row is 26 high: its 22 line and 2 above and below (docs/ui-behavior/sidebar.md, mission-132 ②).
+    expect((await position(segment(page, alone.tab).locator("li[data-pane]"))).height).toBe(26);
+    expect(middle.height).toBe(26);
     await rest(page);
     await screenshot(page, "sidebar-tab-segments");
 

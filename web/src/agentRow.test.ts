@@ -57,7 +57,7 @@ describe("a session row's second line (mission-132 ②)", () => {
   it("is the question while the row asks, read or not, and the result while it is unread", () => {
     const asking = row("q", { demand: "question", activity: "stopped", detail: "PR 병합 전 검증을 다시 돌려도 될까요?", group: "seen", unread: false });
     expect(detailLine(asking, rowLine(asking))).toMatchObject({ mode: "request" });
-    const finished = row("f", { detail: "PR #41 올림", unread: true });
+    const finished = row("f", { group: "done", activity: "stopped", detail: "PR #41 올림", unread: true });
     expect(detailLine(finished, rowLine(finished))).toMatchObject({ mode: "news" });
     for (const mode of ["checks_passed", "checks_failed", "vanished"] as const) expect(detailLine(finished, line(mode))).toMatchObject({ mode });
   });
@@ -67,6 +67,10 @@ describe("a session row's second line (mission-132 ②)", () => {
     for (const mode of ["waiting", "kept", "quiet"] as const) expect(detailLine(working, line(mode))).toBeNull();
     expect(detailLine(working, sidebarLine(working))).toBeNull();
     expect(detailLine(working, null)).toBeNull();
+    // A resumed session still carries its last turn's unread result; while it works again, that is not its line.
+    const resumed = row("r", { group: "working", activity: "working", detail: "검증 결과를 정리했습니다", unread: true });
+    expect(rowLine(resumed)).toMatchObject({ mode: "news" });
+    for (const mode of ["news", "checks_passed", "checks_failed", "vanished"] as const) expect(detailLine(resumed, line(mode))).toBeNull();
   });
 
   it("keeps the line a row's own state decides, waking, a failed sleep or unknown, which its mark cannot say alone", () => {
