@@ -872,6 +872,7 @@ it("rests each automation's last run looked at after it came to 내 차례 in �
 it("rests no bot automation's run that wrote its post, whether the automation still writes to a bot or not", async () => {
   const posted = { ...finishedRun(2, 3_000), thread: { number: 23, bot: "hide", state: "done" as const } };
   const toBot = (id: string, records: AutomationRecord[]): Automation => ({ ...automation(id, records, true), folder: undefined, bot: { id: "hide" } });
+  const toRepeat = (one: Automation): Automation => ({ ...one, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, done: false });
   const agents = [row("rest")];
   const { container } = await render(snapshot(agents, [card("rest", "resting", "hide-main")]), agents);
   const section: AutomationsSection = {
@@ -880,6 +881,8 @@ it("rests no bot automation's run that wrote its post, whether the automation st
       // An older run by hand that wrote no post does not come back under the newer post.
       toBot("posted", [posted, { ...finishedRun(1, 1_000), state: "failed" }]),
       automation("moved", [posted], true),
+      // A repeating one moved to a bot: its post opened nothing, and the older agent run does not come back under it.
+      toRepeat(toBot("converted", [posted, finishedRun(1, 900, { has_results: true })])),
       toBot("unposted", [{ ...finishedRun(1, 2_000), state: "failed" }]),
       automation("plain", [finishedRun(1, 4_000)], true),
     ],

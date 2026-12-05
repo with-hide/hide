@@ -222,13 +222,13 @@ function runToldInBot(run: Extract<AutomationRecord, { kind: "run" }>): boolean 
  * there, a once automation's by its end and another's by what its agent opened
  * (`has_results`, B15). A newer one looked at takes its place; the older ones
  * stay in the automation's records. A run that only asked and opened nothing
- * leaves no mark in its record, so it does not rest here. A newest one told in
- * a bot (`runToldInBot`) leaves its automation resting nothing.
+ * leaves no mark in its record, so it does not rest here. A run told in a bot
+ * (`runToldInBot`) takes the older runs' place too, and rests nothing.
  */
 export function automationRests(section: AutomationsSection | null, deviceId: string): OwnAsk[] {
   if (!section) return [];
   return section.items.flatMap((automation): OwnAsk[] => {
-    const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true));
+    const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && (runToldInBot(record) || (record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true))));
     return run && !runToldInBot(run) ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms!, device_id: deviceId } }] : [];
   });
 }
