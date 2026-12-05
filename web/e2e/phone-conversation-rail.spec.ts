@@ -90,21 +90,14 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     });
     expect(after.filter((row) => row.endsWith("head"))).toEqual(["agent head"]);
     expect(after[0]).toBe("agent head");
-    // The pictures keep this turn, from my ask to the end of the conversation: the fixture's session had words of its own
-    // before it, which are not this turn's.
-    const [ask, list] = [await boxOf(conversation.locator('[data-phone-writer="me"]', { hasText: "로그인 만료 버그" })), await boxOf(conversation)];
-    const turnClip = { x: 0, y: ask.y, width: PHONE.width, height: list.y + list.height - ask.y };
-    for (const colorScheme of ["light", "dark"] as const) {
-      await phone.emulateMedia({ colorScheme });
-      // The colours ease to the new scheme from the next frame; the picture waits until they arrive.
-      await phone.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-      await phone.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
-      await screenshot(phone, `phone-conversation-rail-${colorScheme}`, turnClip);
-    }
-
     // Nothing reaches past the screen's sides, and the page never scrolls sideways.
     expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-    const boxes = await Promise.all((await steps.all()).map(boxOf));
+    // Every step and its mark are read in one frame, so a list still settling cannot set one against the other.
+    const placed = await steps.evaluateAll((all) => all.map((step) => {
+      const rect = (element: Element) => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };
+      return { box: rect(step), gutter: rect(step.querySelector("[data-rail-gutter]")!) };
+    }));
+    const boxes = placed.map(({ box }) => box);
     for (const [index, box] of boxes.entries()) {
       expect(box.x, `step ${index} starts on the screen`).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width, `step ${index} ends on the screen`).toBeLessThanOrEqual(PHONE.width);
@@ -115,8 +108,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     const cut = await steps.evaluateAll((all) => all.flatMap((step) => Array.from(step.querySelectorAll<HTMLElement>("p, span")).filter((part) => part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).textOverflow !== "ellipsis").map((part) => part.textContent)));
     expect(cut).toEqual([]);
     // Each mark sits in its gutter, beside its words and inside its step.
-    for (const step of await steps.all()) {
-      const [gutter, outer] = [await boxOf(step.locator("[data-rail-gutter]")), await boxOf(step)];
+    for (const { box: outer, gutter } of placed) {
       expect(gutter.x).toBeGreaterThanOrEqual(outer.x);
       expect(gutter.y + gutter.height).toBeLessThanOrEqual(outer.y + outer.height + 0.5);
     }
@@ -129,6 +121,26 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
       const box = await boxOf(press);
       expect(box.height, `${await press.getAttribute("aria-label") ?? await press.textContent()} is a finger's height`).toBeGreaterThanOrEqual(TOUCH - 0.5);
     }
+    // The pictures keep this turn, from my ask to the end of the conversation: the fixture's session had words of its own
+    // before it, which are not this turn's. The page is drawn tall enough for the whole turn, after the measures
+    // at the phone's own height.
+    await phone.setViewportSize({ width: PHONE.width, height: PHONE.height * 2 });
+    // The turn's top and bottom are read in one frame, once the last row is scrolled into the taller page.
+    const [top, bottom] = await conversation.locator("[data-phone-row]").evaluateAll(async (rows) => {
+      rows.at(-1)!.scrollIntoView({ block: "end" });
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const ask = rows.find((row) => row.textContent?.includes("로그인 만료 버그"))!.getBoundingClientRect();
+      return [ask.top, rows.at(-1)!.getBoundingClientRect().bottom];
+    });
+    const turnClip = { x: 0, y: top!, width: PHONE.width, height: bottom! - top! };
+    for (const colorScheme of ["light", "dark"] as const) {
+      await phone.emulateMedia({ colorScheme });
+      // The colours ease to the new scheme from the next frame; the picture waits until they arrive.
+      await phone.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await phone.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
+      await screenshot(phone, `phone-conversation-rail-${colorScheme}`, turnClip);
+    }
+
     // A letter opens in place, and the new session's line opens that session's conversation.
     const letter = conversation.locator('[data-conversation-letter="sent"]');
     await letter.locator("button[aria-expanded]").tap();
