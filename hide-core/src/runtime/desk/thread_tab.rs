@@ -2,6 +2,9 @@
 //! ADR 0066): its bot's group in the session's checkout, one group per bot
 //! named after it, and in that group the thread's one tab, which the
 //! thread's first session there makes and every later one is split into.
+//! A session the thread handed off, a mission's Conductor, goes there too,
+//! by the spawn the thread made for it (`Runtime::bot_starts`): who started
+//! it, not whose it is, since a Conductor stays the operator's (D-39).
 //!
 //! The step that moves a delegated child to its own tab asks this module
 //! for that target (`Runtime::relocate_delegated_child_panes`), so a pane is

@@ -1794,10 +1794,9 @@ impl Runtime {
             }
             if spawn.machine.is_none() && !next.closed && !next.moved_out {
                 // Its pane is placed once, in its bot's group, by the step
-                // that places panes (`desk_thread_place`); out of the group
-                // after that is the operator's move. A session that is no
-                // thread's work (a handoff, a Conductor: D-39) is never
-                // placed, and stays the operator's wherever it opened.
+                // that places panes (`desk_thread_place`), a handoff (a
+                // Conductor) too, by the thread that started it; out of the
+                // group after that is the operator's move.
                 let bot = self
                     .desk_intent_thread(&spawn.intent)
                     .and_then(|thread| self.desk_thread_bot(thread))

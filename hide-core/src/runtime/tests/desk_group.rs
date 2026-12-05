@@ -39,6 +39,12 @@ fn setup_in(tabs: &[&str]) -> Runtime {
 /// starts one more in the pane of each of `tabs`, in that order: the ledger
 /// as the core installs it then, and the sessions' rows.
 fn started_in(runtime: &mut Runtime, thread: u64, before: &[&str], tabs: &[&str]) {
+    started_as(runtime, thread, before, tabs, &[]);
+}
+
+/// `started_in`, with the sessions in the panes of `handoffs` handed off by
+/// the thread (no `--parent`), as it hands a mission to its Conductor.
+fn started_as(runtime: &mut Runtime, thread: u64, before: &[&str], tabs: &[&str], handoffs: &[&str]) {
     let mut ledger = Ledger::default();
     let actor = Actor::desk_thread(thread, crate::node::TEST_NODE);
     let origin = register(&mut ledger, &actor);
@@ -50,7 +56,7 @@ fn started_in(runtime: &mut Runtime, thread: u64, before: &[&str], tabs: &[&str]
             &mut ledger,
             &actor,
             &origin,
-            true,
+            !handoffs.contains(tab),
             None,
             &branch,
             Child {
@@ -416,6 +422,49 @@ fn a_thread_s_later_sessions_join_its_tab_one_at_a_time() {
         join(&mut runtime, "w-order:t4:p"),
         (TABS[1].to_owned(), "w-order:t3:p".to_owned(), true)
     );
+    assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
+}
+
+/// A Conductor a thread handed a mission to has no parent and stays the
+/// operator's (D-39), yet it goes into the tab of the thread that started it,
+/// by the thread's spawn, as a session under the thread does (mission-132,
+/// final.html ⑤): it joins the thread's tab, beside the thread's session.
+#[test]
+fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
+    let (runtime, _) = tab_order_runtime(PATH);
+    let mut runtime = with_new_views(runtime, "desk-group");
+    runtime.live = Some(FakeEngine::absent().live());
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
+    runtime.sync_workspace_view();
+    runtime.start_test_desk();
+    let thread = runtime.test_new_thread();
+    started_as(&mut runtime, thread, &[], &[TABS[1], TABS[2]], &[TABS[2]]);
+    assert_eq!(
+        runtime
+            .hide_started
+            .bot_work
+            .iter()
+            .map(|work| work.pane(crate::node::TEST_NODE))
+            .collect::<Vec<_>>(),
+        ["w-order:t2:p"],
+        "the Conductor is no work the thread keeps"
+    );
+    place(&mut runtime);
+    assert_eq!(
+        bot_group(&runtime, "hide").unwrap().tabs,
+        [TABS[1]],
+        "the thread's session made its tab"
+    );
+    assert_eq!(
+        joining(&runtime, "w-order:t3:p"),
+        Some(TABS[1].to_owned()),
+        "the Conductor joins the tab of the thread that started it"
+    );
+
+    runtime.ingest_session(Ok(joined_payload(TABS[1], TABS[2])));
+    runtime.sync_workspace_view();
+    place(&mut runtime);
+    assert_eq!(joining(&runtime, "w-order:t3:p"), None, "that move is done");
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 

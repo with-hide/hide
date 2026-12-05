@@ -100,8 +100,9 @@ pub(crate) struct BotWork {
     pub(crate) session: Option<String>,
     pub(crate) machine: String,
     /// The intent of the spawn the thread made for it, which keys Desk's
-    /// mark of the job (`desk::JobMark`); none for what a session of the
-    /// thread delegated, or handed off.
+    /// mark of the job (`desk::JobMark`) and places it in the thread's tab:
+    /// a session under the thread or one it handed off (a Conductor); none
+    /// for what either of those delegated.
     pub(crate) intent: Option<String>,
 }
 
@@ -371,7 +372,9 @@ fn bot_work(ledger: &Ledger) -> Vec<BotWork> {
 
 /// Every live session a Hide Bot thread handed off, with no parent and the
 /// thread's registration as its origin, and what each delegated, however
-/// deep; a fork's origin is its source session, never a thread.
+/// deep; a fork's origin is its source session, never a thread. The handoff
+/// itself carries the intent of the thread's spawn, by which it is placed in
+/// the thread's tab; what it delegated carries none.
 fn bot_handoffs(ledger: &Ledger) -> Vec<BotWork> {
     let threads: HashMap<&str, u64> = ledger
         .agents
@@ -394,6 +397,16 @@ fn bot_handoffs(ledger: &Ledger) -> Vec<BotWork> {
         })
         .collect();
     let owner = below(ledger, roots);
+    // The spawn the thread made for each handoff, which keys the job's mark
+    // and places the handoff in the thread's tab, as it places a session
+    // under the thread (mission-132, final.html ⑤): who started it, read
+    // from the ledger, never its name.
+    let spawned: HashMap<&str, &str> = ledger
+        .spawns
+        .iter()
+        .filter(|spawn| threads.contains_key(spawn.parent.as_str()))
+        .filter_map(|spawn| Some((spawn.child.as_deref()?, spawn.intent.as_str())))
+        .collect();
     ledger
         .agents
         .iter()
@@ -407,7 +420,11 @@ fn bot_handoffs(ledger: &Ledger) -> Vec<BotWork> {
                 pane_id: agent.actor.pane_id.clone(),
                 session: agent.actor.session.clone(),
                 machine: agent.machine.clone(),
-                intent: None,
+                intent: agent
+                    .parent
+                    .is_none()
+                    .then(|| spawned.get(agent.id.as_str()).map(|intent| (*intent).to_owned()))
+                    .flatten(),
             })
         })
         .collect()
