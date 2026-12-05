@@ -622,7 +622,7 @@ test("the phone caches group and row status words in the desktop language", asyn
     // The 에이전트 tab's empty line (mission-131): 알림 says nothing waits.
     await expect(phone.locator('[data-phone-empty="attention"]')).toHaveText("Nothing waits on you", { timeout: 20_000 });
     await phone.locator('[data-phone-tab="agents"]').tap();
-    await expect(phone.locator("[data-phone-empty]")).toHaveText("No agents are running", { timeout: 20_000 });
+    await expect(phone.locator("[data-phone-empty]")).toHaveText("No agents are running");
 
     // The core's explicit language reaches the phone and gives way to the phone's own once unset.
     await page.locator('[data-settings-tab="general"]').click();
