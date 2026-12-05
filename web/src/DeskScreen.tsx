@@ -60,7 +60,7 @@ import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { ThreadAsks } from "./components/desk/thread-asks";
 import type { AskLine } from "./components/open-asks";
-import { deskAskLine } from "./ownAsks";
+import { deskAskItem, deskAskLine } from "./ownAsks";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { MyFace } from "./components/bot-mark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
@@ -999,13 +999,25 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   // The thread's question, read or not, stands over its box until answered or folded (final.html 4), as a session's does.
   const question = page?.question ?? null;
   const questionLines = useMemo<readonly AskLine[]>(() => (question ? [{ id: question.id, text: deskAskLine(question, t), at_unix_ms: question.since_unix_ms }] : NO_ASK_LINES), [question, t]);
+  // Pressed, a question is gone to by its item, its card or the reply Hide AI read as one, as a session's tray goes to
+  // its message: while it is not drawn, the page before is read in, and past the first page it is gone.
+  const [seek, setSeek] = useState<number | null>(null);
   const goToQuestion = () => {
     if (!question) return;
     if (question.ask.kind === "session") return actions.openDeskSession(question.ask.pane_id, { thread, answer: true });
-    // Its bot's own waits as its card; a reply Hide AI read as one is the newest reply.
-    const asked = question.ask.kind === "bot" ? scroller.current?.querySelector('[data-desk-ask-card="waiting"]') : [...(scroller.current?.querySelectorAll('[data-desk-item="reply"]') ?? [])].at(-1);
-    asked?.scrollIntoView({ block: "center" });
+    setSeek(deskAskItem(question.id));
   };
+  const earlier = read.earlier;
+  useEffect(() => {
+    if (seek === null) return;
+    const row = scroller.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${seek}"]`);
+    if (row || !page?.more) {
+      setSeek(null);
+      row?.scrollIntoView({ block: "center" });
+      return;
+    }
+    earlier();
+  }, [seek, page, earlier]);
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>

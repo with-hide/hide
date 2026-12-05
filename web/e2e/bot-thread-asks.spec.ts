@@ -9,6 +9,9 @@ import { enterWorkspace } from "./wire";
 // 내 차례 and stands as the thread's `확인할 것` tray behind its input box until it is answered or folded with ×,
 // which rests the thread and can be undone. The thread is written into the stack's own state before it starts, since
 // the stack runs no Hide Bot agent: its bot asked with its card (`hide thread ask`) and no window has read it.
+// A unit test cannot see this: the read is the core's look at the thread a real page says it shows (`window_thread`),
+// the 내 차례 line and the tray are two projections of that one read, and the tray's place is measured against the
+// drawn box; a core test proves the rule, and this proves a page's open reaches it and draws both.
 
 const POSTED = 1_796_000_000_000;
 const REPLIED = POSTED + 60_000;
@@ -88,7 +91,7 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     expect([Math.round(shown.x), Math.round(shown.width)]).toEqual([Math.round(box.x), Math.round(box.width)]);
     expect(shown.y + shown.height).toBeGreaterThan(box.y);
     expect(shown.y + shown.height).toBeLessThan(box.y + box.height);
-    // The row's reply bar wears the turn mark while it asks, and no mark at rest.
+    // The row's reply bar wears the turn mark while it asks, and the faint ring at rest.
     const asking = page.locator('[data-desk-thread-row="1"] [data-desk-thread-bar] [data-desk-thread-state="asking"]');
     await expect(asking).toBeVisible();
 

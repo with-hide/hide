@@ -389,7 +389,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
   let body: ReactNode;
   switch (state) {
     case "s1": {
-      // A new conversation while threads from before still run: the sidebar, the rail and the empty Desk count the same ones.
+      // A new conversation while threads from before still run: the sidebar shows them, and the empty Desk counts nothing.
       const running = pick("mention", "gallery", "release");
       sidebar = <SceneSidebar jobs={running} selected={null} />;
       body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty onExample={noop} /></DeskChatColumn>} />;

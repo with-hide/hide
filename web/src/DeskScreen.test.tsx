@@ -1723,6 +1723,31 @@ describe("Hide Bot's room", () => {
   };
   const earlierPage = (items: DeskItem[], more = false) => ({ ok: true, value: { ...pageOf(thread([newest]), rev), items, more, gone_threads: [] } });
 
+  // mission-132 structure check: a question in the thread's 확인할 것 is gone to by its item, the page before read in
+  // while its card is not drawn, as a session's tray goes to its message.
+  it("goes to the tray's question past the page drawn, reading earlier pages until its card stands", async () => {
+    const card: DeskItem = { kind: "ask", id: 3, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
+    const between: DeskItem = { kind: "user", id: 6, text: "between", at_ms: 0, mentions: [] };
+    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind: "bot" as const, line: "Dark mode too?" } };
+    const pages: Record<number, { items: DeskItem[]; more: boolean }> = { 10: { items: [between], more: true }, 6: { items: [card], more: false } };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = { ...pageOf(thread([newest]), rev), question, gone_threads: [] };
+      const before = one.read.before;
+      return { ok: true, value: before === undefined ? { ...page, more: true } : { ...page, ...pages[before] } };
+    };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([newest]));
+    expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='3']`), "the card is not on the page drawn").toBeNull();
+    await press(`${OPEN} [data-desk-thread-ask='desk:1:3']`);
+    for (let page = 0; page < 3; page += 1) await settle();
+    expect(threadCalls.made.filter((call) => "read" in (call as DeskThreadCall) && (call as { read: { before?: number } }).read.before !== undefined)).toEqual([{ read: { thread: 1, before: 10 } }, { read: { thread: 1, before: 6 } }]);
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor"), "its card is brought into view").toBe("3");
+  });
+
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
     let gone = new Set<number>();
     fakeThreads(() => earlierPage([naming]), () => gone);
