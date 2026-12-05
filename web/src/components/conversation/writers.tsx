@@ -7,9 +7,9 @@ import { letterFromHide, letterThread } from "../../desk";
 import { HIDE_FACE } from "../../deskBots";
 import { AgentMark } from "../../AgentMark";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
-import { messageGroups, type MessageWriter } from "./thread-message";
+import { JOINED_ROOM, messageGroups, type MessageWriter } from "./thread-message";
 import { onRail, railLinks, standsApart, type RailLink } from "./rail";
-import type { ConversationRow, Letter } from "./rows";
+import type { ConversationRow, Letter, RowGap } from "./rows";
 
 /**
  * The bots a session's input can come from (operator 2026-12-04): `handed`, the bot whose thread handed the session its
@@ -121,4 +121,17 @@ export function conversationMessages(rows: readonly ConversationRow[], bots: Ses
   });
   const links = railLinks(rows.map((row, index) => ({ rail: onRail(row), joins: groups[index]!.grouped, apart: standsApart(row) })));
   return groups.map((group, index) => ({ ...group, link: links[index]! }));
+}
+
+/** The room above a row, the space the conversation keeps between turns, a turn's things and an opened run's lines. */
+const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
+
+/**
+ * The room a row of a message keeps above itself, inside the message so the message stands unbroken: none for a step
+ * that joins the step before on the rail (the rail keeps its room), the joined room for a row that joins its writer's
+ * message from a turn of its own, else its row's gap.
+ */
+export function messageRoom(row: ConversationRow, link: RailLink): string {
+  if (link.above) return "";
+  return row.gap === "turn" ? JOINED_ROOM : GAP[row.gap];
 }

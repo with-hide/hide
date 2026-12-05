@@ -12,7 +12,7 @@ import { OfflineText } from "./OfflineText";
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
 import { CircleAlertIcon, ImageIcon, MoonIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
@@ -29,7 +29,8 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
-import { PhoneConversationRow, phoneLines } from "./messages";
+import { PhoneConversationRow, phoneDrawsNothing, phoneLines, type ShownFiles } from "./messages";
+import { conversationMessages, NO_BOTS } from "../components/conversation/writers";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
@@ -438,7 +439,7 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const { before } = conversation;
   const groups = usePhone((s) => s.groups);
   const agents = useMemo(() => (groups ? listedAgents(groups) : []), [groups]);
-  const { lines, at, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
+  const { lines, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
@@ -466,13 +467,19 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const first = conversation.updates[0]?.id ?? conversation.messages[0]?.id ?? 0;
   const { scroller, onScroll } = usePinnedScroll(content, first, loadOlder);
   const sent = usePhone((s) => s.sent);
-  // The operator's messages that attached files: the files over the bubble, with this phone's thumbnails where it sent them (Doop 09).
-  // A message of images alone that this phone did not send, or whose photos it no longer holds, draws nothing.
-  const files = (message: ConversationMessage) => {
+  // The operator's messages that attached files: the files under the words, with this phone's thumbnails where it sent them
+  // (Doop 09). A message of images alone that this phone did not send, or whose photos it no longer holds, draws nothing.
+  const files = useCallback<ShownFiles>((message: ConversationMessage) => {
     const attached = key && message.who === "you" ? shownFiles(sent, key, message) : null;
     if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files };
     return message.who === "you" && message.text.trim().length === 0 ? null : { message };
-  };
+  }, [key, sent]);
+  // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule: the phone knows no bot
+  // that handed the session its task, so its first words are the operator's.
+  const placed = useMemo(() => {
+    const drawn = rows.filter((row) => !phoneDrawsNothing(row, files));
+    return { rows: drawn, places: conversationMessages(drawn, NO_BOTS) };
+  }, [rows, files]);
   const onSession = (name: string) => {
     const target = keys.get(name);
     return target ? () => openDetail(target) : null;
@@ -491,16 +498,16 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
     </>
   );
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-conversation={count} onScroll={onScroll}>
+    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background py-md" data-phone-conversation={count} onScroll={onScroll}>
       {before !== null ? (
-        <p className="pb-md text-center text-body text-muted-foreground" data-phone-older={capped ? "capped" : "more"}>
+        <p className="px-lg pb-md text-center text-body text-muted-foreground" data-phone-older={capped ? "capped" : "more"}>
           {capped ? t("mobile.messageLimit", { limit: MAX_MESSAGES }) : t("mobile.pullOlder")}
         </p>
       ) : null}
-      {lines.length === 0 ? <p className="text-body text-muted-foreground">{t("mobile.noConversation")}</p> : null}
+      {lines.length === 0 ? <p className="px-lg text-body text-muted-foreground">{t("mobile.noConversation")}</p> : null}
       <ol aria-label={t("mobile.tab.conversation")} className="flex flex-col">
-        {rows.map((row, index) => (
-          <PhoneConversationRow key={row.key} row={row} timed={row.kind === "text" && rows[index + 1]?.turn !== row.turn} at={at} open={open} onToggle={toggle} onSession={onSession} files={files} foot={foot} />
+        {placed.rows.map((row, index) => (
+          <PhoneConversationRow key={row.key} row={row} place={placed.places[index]!} agent={agent?.agent_kind ?? null} open={open} onToggle={toggle} onSession={onSession} files={files} foot={foot} />
         ))}
       </ol>
     </div>

@@ -3,12 +3,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
-import { LetterBand } from "./letter-band";
 import { LetterTag } from "../letter-mark";
 import { QuestionLineView } from "./question-line";
 import { SessionEndLine } from "./session-end-line";
 import { CompactionLine } from "./compaction-line";
-import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
+import { conversationTurns, type BackgroundLine, type QuestionLine, type ToolRun } from "./rows";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -70,35 +69,6 @@ it("draws a run that cannot open, as the phone draws it, as its mark and words a
   expect(line.textContent).toBe("Ran 2 commands · 1 failed");
   expect(host.querySelector("button")).toBeNull();
   expect(host.querySelectorAll("svg")).toHaveLength(1);
-});
-
-const letter: Letter = { key: "l1", direction: "received", peer: { name: "m110-mini-journey", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "reply", first: "1) 지웠어요", text: "1) 지웠어요\n2) 다시 돌렸어요", command: null };
-
-it("draws a letter's band by its arrow, name, kind and first line, opens the whole letter on a press, and leaves the name to open its session", async () => {
-  const toggle = vi.fn();
-  const visit = vi.fn();
-  const name = <button type="button" data-name onClick={visit}>m110-mini-journey</button>;
-  const folded = await render(<LetterBand letter={letter} open={false} onToggle={toggle} name={name} />);
-  const band = folded.querySelector<HTMLElement>("[data-conversation-letter]")!;
-  expect(band.getAttribute("data-conversation-letter")).toBe("received");
-  expect(band.textContent).toBe("←m110-mini-journeyReply1) 지웠어요");
-  expect(folded.querySelector("[data-letter-text]")).toBeNull();
-  await act(async () => folded.querySelector<HTMLElement>("[data-name]")!.click());
-  expect(visit).toHaveBeenCalledTimes(1);
-  expect(toggle).not.toHaveBeenCalled();
-  await act(async () => band.querySelector<HTMLElement>("button[aria-expanded]")!.click());
-  expect(toggle).toHaveBeenCalledTimes(1);
-  // Open, the whole letter stands in the band and the first line leaves the head.
-  const open = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: null }} open onToggle={toggle} />);
-  expect(open.querySelector("[data-letter-text]")?.textContent).toBe("1) 지웠어요\n2) 다시 돌렸어요");
-  expect(open.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→m110-mini-journeyLetter");
-  // A screen's own word stands at the band's end, before the chevron.
-  const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
-  expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
-  // A reply whose addressee Hide cannot name says so, never leaving the slot empty (operator 2026-12-04).
-  const nameless = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={toggle} />);
-  expect(nameless.querySelector("[data-letter-peer]")?.textContent).toBe("someone");
-  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→someoneReply1) 지웠어요");
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {

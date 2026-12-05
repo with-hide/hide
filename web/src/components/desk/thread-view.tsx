@@ -25,15 +25,15 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
-import { JOINED_ROOM, MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
-import { conversationMessages, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
+import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
+import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
 import { PostTools, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView } from "../conversation/tool-lines";
@@ -230,8 +230,6 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
   );
 }
 
-/** The room above a row, the space the conversation keeps between turns, a turn's things and an opened run's lines. */
-const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
 
 /**
  * What one row draws (mockup v3 sections 1-5, the activity rail's option B): the operator's words, a piece of the
@@ -846,7 +844,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                       at={at}
                       grouped={grouped}
                       ends={ends}
-                      room={link.above ? "" : row.gap === "turn" ? JOINED_ROOM : GAP[row.gap]}
+                      room={messageRoom(row, link)}
                       timed={timed}
                       lit={hover.lit(head)}
                       onHover={(on) => hover.hover(head, on)}
