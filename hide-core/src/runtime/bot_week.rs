@@ -206,7 +206,10 @@ pub fn build(
                 .filter(|(_, (micro_usd, _))| *micro_usd > 0)
                 .map(|(number, (micro_usd, unpriced))| BotThreadCost {
                     number,
-                    title: titles.get(&number).map(|t| (*t).to_owned()).unwrap_or_default(),
+                    title: titles
+                        .get(&number)
+                        .map(|t| (*t).to_owned())
+                        .unwrap_or_default(),
                     micro_usd,
                     unpriced,
                 })
@@ -222,7 +225,10 @@ pub fn build(
             }
             // An agent with a priced amount and an unpriced call leaves the
             // total short, as a project's cost says.
-            week.partial |= gathered.unpriced.iter().any(|agent| gathered.priced.contains(agent));
+            week.partial |= gathered
+                .unpriced
+                .iter()
+                .any(|agent| gathered.priced.contains(agent));
             week.unpriced_agents = gathered.unpriced.into_iter().map(str::to_owned).collect();
             week
         })

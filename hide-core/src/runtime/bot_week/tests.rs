@@ -9,8 +9,16 @@ fn days() -> Vec<String> {
 }
 
 /// A session's week: `amount` on day `day` (0 oldest) in `model` and
-/// `project`, with `tokens` and `worked_ms`.
-fn week(agent: &str, session: &str, amount: u64, day: usize, model: &str, project: Option<&str>, tokens: u64, worked_ms: u64) -> SessionWeek {
+/// `project`, with `tokens`; its working time is set where a test reads it.
+fn week(
+    agent: &str,
+    session: &str,
+    amount: u64,
+    day: usize,
+    model: &str,
+    project: Option<&str>,
+    tokens: u64,
+) -> SessionWeek {
     let mut days = vec![0; 7];
     days[day] = amount;
     SessionWeek {
@@ -18,10 +26,17 @@ fn week(agent: &str, session: &str, amount: u64, day: usize, model: &str, projec
         session_id: session.into(),
         micro_usd: amount,
         tokens,
-        worked_ms,
         days,
-        models: if amount > 0 { vec![(model.into(), amount)] } else { Vec::new() },
-        projects: if amount > 0 { vec![(project.map(str::to_owned), amount)] } else { Vec::new() },
+        models: if amount > 0 {
+            vec![(model.into(), amount)]
+        } else {
+            Vec::new()
+        },
+        projects: if amount > 0 {
+            vec![(project.map(str::to_owned), amount)]
+        } else {
+            Vec::new()
+        },
         ..SessionWeek::default()
     }
 }
@@ -38,7 +53,10 @@ fn thread(bot: &str, number: u64, last_at_ms: u64, replies: u32, sessions: &[&st
 }
 
 fn parents(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|(child, parent)| ((*child).to_owned(), (*parent).to_owned())).collect()
+    pairs
+        .iter()
+        .map(|(child, parent)| ((*child).to_owned(), (*parent).to_owned()))
+        .collect()
 }
 
 /// mission-134 decision 15: a bot's week adds up every session its threads
@@ -50,19 +68,36 @@ fn parents(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 /// added up by hand from the sessions below.
 #[test]
 fn a_bot_s_week_adds_each_session_its_threads_started_once() {
-    let mut checker = week("codex", "checker", 0, 6, "gpt-5", None, 10, 0);
+    let mut checker = week("codex", "checker", 0, 6, "gpt-5", None, 10);
     checker.unpriced = true;
     let weeks = SessionWeeks {
         days: days(),
         weeks: vec![
-            week("claude", "acp-1", 1_000_000, 0, "opus", Some("hide"), 100, 60_000),
-            week("claude", "conductor", 2_000_000, 6, "opus", None, 200, 120_000),
-            week("codex", "worker", 500_000, 6, "gpt-5", Some("hide"), 50, 30_000),
+            SessionWeek {
+                worked_ms: 60_000,
+                ..week("claude", "acp-1", 1_000_000, 0, "opus", Some("hide"), 100)
+            },
+            SessionWeek {
+                worked_ms: 120_000,
+                ..week("claude", "conductor", 2_000_000, 6, "opus", None, 200)
+            },
+            SessionWeek {
+                worked_ms: 30_000,
+                ..week("codex", "worker", 500_000, 6, "gpt-5", Some("hide"), 50)
+            },
             checker,
-            week("claude", "acp-2", 250_000, 3, "sonnet", Some("creator"), 25, 0),
-            week("claude", "grandchild", 250_000, 3, "sonnet", Some("creator"), 25, 0),
-            week("claude", "acp-3", 9_000_000, 6, "opus", None, 900, 0),
-            week("claude", "stray", 5_000_000, 6, "opus", None, 500, 0),
+            week("claude", "acp-2", 250_000, 3, "sonnet", Some("creator"), 25),
+            week(
+                "claude",
+                "grandchild",
+                250_000,
+                3,
+                "sonnet",
+                Some("creator"),
+                25,
+            ),
+            week("claude", "acp-3", 9_000_000, 6, "opus", None, 900),
+            week("claude", "stray", 5_000_000, 6, "opus", None, 500),
         ],
         limited: false,
     };
@@ -79,8 +114,14 @@ fn a_bot_s_week_adds_each_session_its_threads_started_once() {
         ("grandchild", "child"),
     ]);
     let missions = [
-        MissionFact { conductor: "conductor".into(), ended: false },
-        MissionFact { conductor: "stray".into(), ended: true },
+        MissionFact {
+            conductor: "conductor".into(),
+            ended: false,
+        },
+        MissionFact {
+            conductor: "stray".into(),
+            ended: true,
+        },
     ];
     let built = build(&weeks, &threads, &parents, &missions, NOW);
     let [a, b] = built.as_slice() else {
@@ -93,7 +134,10 @@ fn a_bot_s_week_adds_each_session_its_threads_started_once() {
     assert_eq!(a.sessions, 6, "the Conductor counts once");
     assert_eq!(a.worked_ms, 210_000);
     assert_eq!(
-        a.days.iter().map(|d| (d.date.as_str(), d.micro_usd)).collect::<Vec<_>>(),
+        a.days
+            .iter()
+            .map(|d| (d.date.as_str(), d.micro_usd))
+            .collect::<Vec<_>>(),
         [
             ("2026-10-17", 1_000_000),
             ("2026-10-18", 0),
@@ -105,19 +149,43 @@ fn a_bot_s_week_adds_each_session_its_threads_started_once() {
         ]
     );
     assert_eq!(
-        a.models.iter().map(|m| (m.agent.as_str(), m.model.as_deref(), m.micro_usd)).collect::<Vec<_>>(),
-        [("claude", Some("opus"), 3_000_000), ("claude", Some("sonnet"), 500_000), ("codex", Some("gpt-5"), 500_000)]
+        a.models
+            .iter()
+            .map(|m| (m.agent.as_str(), m.model.as_deref(), m.micro_usd))
+            .collect::<Vec<_>>(),
+        [
+            ("claude", Some("opus"), 3_000_000),
+            ("claude", Some("sonnet"), 500_000),
+            ("codex", Some("gpt-5"), 500_000)
+        ]
     );
     assert_eq!(
-        a.projects.iter().map(|p| (p.workspace_id.as_deref(), p.micro_usd)).collect::<Vec<_>>(),
-        [(None, 2_000_000), (Some("hide"), 1_500_000), (Some("creator"), 500_000)]
+        a.projects
+            .iter()
+            .map(|p| (p.workspace_id.as_deref(), p.micro_usd))
+            .collect::<Vec<_>>(),
+        [
+            (None, 2_000_000),
+            (Some("hide"), 1_500_000),
+            (Some("creator"), 500_000)
+        ]
     );
     assert_eq!(
-        a.costly.iter().map(|t| (t.number, t.title.as_str(), t.micro_usd, t.unpriced)).collect::<Vec<_>>(),
-        [(1, "thread 1", 3_500_000, true), (2, "thread 2", 500_000, false)],
+        a.costly
+            .iter()
+            .map(|t| (t.number, t.title.as_str(), t.micro_usd, t.unpriced))
+            .collect::<Vec<_>>(),
+        [
+            (1, "thread 1", 3_500_000, true),
+            (2, "thread 2", 500_000, false)
+        ],
         "a session counts in the thread of the root above it"
     );
-    assert_eq!((a.threads, a.replies), (1, 4), "a thread quiet past the seven days is not counted");
+    assert_eq!(
+        (a.threads, a.replies),
+        (1, 4),
+        "a thread quiet past the seven days is not counted"
+    );
     assert_eq!((a.missions, a.missions_ended), (1, 0));
     assert_eq!(a.unpriced_agents, ["codex"]);
     assert!(a.partial, "codex has a priced session and an unpriced one");
@@ -133,12 +201,30 @@ fn a_bot_s_week_adds_each_session_its_threads_started_once() {
 /// read; the store's cut says `limited` on every bot.
 #[test]
 fn a_bot_whose_threads_spent_nothing_has_a_week_of_zeros() {
-    let weeks = SessionWeeks { days: days(), weeks: Vec::new(), limited: true };
-    let built = build(&weeks, &[thread("quiet", 5, NOW - HOUR, 1, &["acp"])], &HashMap::new(), &[], NOW);
+    let weeks = SessionWeeks {
+        days: days(),
+        weeks: Vec::new(),
+        limited: true,
+    };
+    let built = build(
+        &weeks,
+        &[thread("quiet", 5, NOW - HOUR, 1, &["acp"])],
+        &HashMap::new(),
+        &[],
+        NOW,
+    );
     let [quiet] = built.as_slice() else {
         panic!("one bot: {built:?}");
     };
-    assert_eq!((quiet.bot.as_str(), quiet.micro_usd, quiet.sessions, quiet.threads), ("quiet", 0, 0, 1));
+    assert_eq!(
+        (
+            quiet.bot.as_str(),
+            quiet.micro_usd,
+            quiet.sessions,
+            quiet.threads
+        ),
+        ("quiet", 0, 0, 1)
+    );
     assert_eq!(quiet.days.len(), 7);
     assert!(quiet.days.iter().all(|day| day.micro_usd == 0));
     assert!(quiet.costly.is_empty() && quiet.models.is_empty());
@@ -149,7 +235,17 @@ fn a_bot_whose_threads_spent_nothing_has_a_week_of_zeros() {
 /// rather than spinning.
 #[test]
 fn a_looping_parent_chain_reaches_no_bot() {
-    let weeks = SessionWeeks { days: days(), weeks: vec![week("claude", "x", 100, 6, "opus", None, 1, 0)], limited: false };
-    let built = build(&weeks, &[thread("a", 1, NOW, 0, &["root"])], &parents(&[("x", "y"), ("y", "x")]), &[], NOW);
+    let weeks = SessionWeeks {
+        days: days(),
+        weeks: vec![week("claude", "x", 100, 6, "opus", None, 1)],
+        limited: false,
+    };
+    let built = build(
+        &weeks,
+        &[thread("a", 1, NOW, 0, &["root"])],
+        &parents(&[("x", "y"), ("y", "x")]),
+        &[],
+        NOW,
+    );
     assert_eq!(built[0].micro_usd, 0);
 }

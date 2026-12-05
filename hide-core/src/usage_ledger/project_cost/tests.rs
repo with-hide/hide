@@ -241,7 +241,9 @@ fn a_session_s_week_counts_its_calls_in_and_outside_every_project() {
     let projects = projects();
     let mut preparation = Preparation::new(&projects, today()).unwrap();
     for call in &calls {
-        preparation.add(&call.agent, &call.day, &call.event).unwrap();
+        preparation
+            .add(&call.agent, &call.day, &call.event)
+            .unwrap();
     }
     let sessions = preparation.finish(false, None, 0).unwrap().sessions;
     assert_eq!(
@@ -259,10 +261,16 @@ fn a_session_s_week_counts_its_calls_in_and_outside_every_project() {
     let [week] = sessions.weeks.as_slice() else {
         panic!("one session: {:?}", sessions.weeks);
     };
-    assert_eq!((week.agent.as_str(), week.session_id.as_str()), ("claude", "bot"));
+    assert_eq!(
+        (week.agent.as_str(), week.session_id.as_str()),
+        ("claude", "bot")
+    );
     assert_eq!(week.micro_usd, 600);
     assert_eq!(week.days, [0, 0, 0, 0, 0, 200, 400]);
-    assert_eq!(week.models, [("opus".to_owned(), 300), ("sonnet".to_owned(), 300)]);
+    assert_eq!(
+        week.models,
+        [("opus".to_owned(), 300), ("sonnet".to_owned(), 300)]
+    );
     assert_eq!(
         week.projects,
         [(None, 500), (Some("hide".to_owned()), 100)],

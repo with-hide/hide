@@ -35,9 +35,9 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
+pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
-pub(crate) use bot_week::BotWeek;
 pub(crate) use desk::DeskBodyRead;
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
@@ -45,10 +45,10 @@ pub(crate) use session_thread::{
     ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, address_replies,
     page_sessions,
 };
+mod bot_week;
 mod control_lane;
 mod core_calls;
 pub(crate) mod delivery;
-mod bot_week;
 mod desk;
 mod detail;
 mod device_analytics;
