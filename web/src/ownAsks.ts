@@ -4,7 +4,9 @@
 // (PRD automations D-12, B23), or a Hide Bot thread that asks (PRD
 // hide-bot-threads D-29, B54). In 읽을 것 it is a once automation whose run
 // ended and waits to be opened (mission-104 S-4), a result to read rather
-// than the operator's turn (operator decision 2026-12-03). The device's
+// than the operator's turn (operator decision 2026-12-03), or a Hide Bot
+// thread whose finished reply no window has read, a session whose parent is
+// its bot (mission-132 bot-reads). The device's
 // scope names those, counts each in its group's number and says which group
 // that is (`own_groups`), and each item carries that group, so each list
 // that draws the number draws these rows with its agents. In the
@@ -18,7 +20,8 @@ import type { MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
 import type { OwnGroup, OwnGroups } from "./agentScope";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
+import { threadRow } from "./deskThreads";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
 export type AutomationAsk = { automation: Automation; reason: AutomationPauseReason; since_unix_ms: number; device_id: string };
@@ -30,6 +33,12 @@ export type AutomationLook = { automation: Automation; run: Extract<AutomationRe
 export type DeskAsk = DeskThreadAsk & { device_id: string };
 
 /**
+ * A Hide Bot thread whose finished reply no window has read (mission-132 bot-reads): its row as the section carries it,
+ * when that reply came, and the machine that runs Hide Bot.
+ */
+export type DeskRead = { thread: number; row: DeskThreadRow; since_unix_ms: number; device_id: string };
+
+/**
  * Each item but a resting one carries the group its scope's core counts it in (`own_groups`); a resting one, an
  * automation's run looked at or a Hide Bot thread's line read (group null), is in no group and stands in 쉬는 중.
  */
@@ -38,7 +47,8 @@ export type OwnAsk =
   | { kind: "automation"; ask: AutomationAsk; group: OwnGroup }
   | { kind: "automation_look"; ask: AutomationLook; group: OwnGroup }
   | { kind: "automation_rest"; ask: AutomationLook }
-  | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null };
+  | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null }
+  | { kind: "desk_read"; ask: DeskRead; group: OwnGroup };
 
 /** The items of a scope whose core published `groups`; none before a scope is published, since its lists name them. */
 export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly MissionAsk[]): OwnAsk[] {
@@ -50,8 +60,11 @@ export function automationOwnAsks(groups: OwnGroups | undefined, asks: readonly 
   return [...asks.map((ask): OwnAsk => ({ kind: "automation", ask, group: groups.automation_asks })), ...looks.map((ask): OwnAsk => ({ kind: "automation_look", ask, group: groups.automation_looks }))];
 }
 
-export function deskOwnAsks(groups: OwnGroups | undefined, asks: readonly DeskAsk[]): OwnAsk[] {
-  return groups ? asks.map((ask) => ({ kind: "desk", ask, group: groups.desk_asks })) : [];
+/** A Hide Bot thread's lines: those that ask, and those to read, which a core before them names no group for. */
+export function deskOwnAsks(groups: OwnGroups | undefined, asks: readonly DeskAsk[], reads: readonly DeskRead[] = []): OwnAsk[] {
+  if (!groups) return [];
+  const read = groups.desk_reads;
+  return [...asks.map((ask): OwnAsk => ({ kind: "desk", ask, group: groups.desk_asks })), ...(read ? reads.map((ask): OwnAsk => ({ kind: "desk_read", ask, group: read })) : [])];
 }
 
 /** The group the core counts it in; null for a resting item, which stands in no group's band. */
@@ -101,6 +114,7 @@ export function ownAskProject(own: OwnAsk): string | null {
 export function ownAskKey(own: OwnAsk): string {
   if (own.kind === "mission") return `mission:${own.ask.mission.id}`;
   if (own.kind === "desk") return `desk:${own.ask.thread}`;
+  if (own.kind === "desk_read") return `desk_read:${own.ask.thread}`;
   return `${own.kind}:${own.ask.automation.id}`;
 }
 
@@ -140,6 +154,23 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
  */
 export function deskRests(section: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
   return (section?.resting ?? []).map((ask) => ({ kind: "desk", ask: { ...ask, device_id: deviceId }, group: null }));
+}
+
+/**
+ * The Hide Bot threads `ids` names (a scope's `desk_reads`) on `deviceId`, in its order, each with its row as the
+ * section carries it; one this window's section no longer carries is left out.
+ */
+export function deskReads(section: DeskThreadsSection | null, ids: readonly number[], deviceId: string): DeskRead[] {
+  if (!section || ids.length === 0) return [];
+  return ids.flatMap((id): DeskRead[] => {
+    const row = threadRow(id, section);
+    return row ? [{ thread: id, row, since_unix_ms: row.last_reply_at_unix_ms ?? row.last_at_unix_ms, device_id: deviceId }] : [];
+  });
+}
+
+/** The Hide Bot threads to read `frontId`'s tile counts (`tileDevices`), which the sidebar's 읽을 것 lists while it is in front. */
+export function frontDeskReads(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string): DeskRead[] {
+  return tileDevices(rest, frontId).flatMap((device) => deskReads(section, device.agent_scope.desk_reads ?? [], device.id));
 }
 
 /** The Hide Bot asks `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
@@ -243,14 +274,14 @@ function devicesLooks(devices: readonly Device[], section: AutomationsSection | 
 }
 
 /** An item's line as a press reads it: its kind and what it asks, whatever group it stands in. */
-export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk };
+export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_read"; ask: DeskRead };
 
 /** The id a sidebar line of `own` is numbered by (⌥n, `numbering.ts`), apart from every pane id. */
 export function ownAskRowId(own: OwnAsk): string {
   return `ask:${ownAskKey(own)}`;
 }
 
-/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, and a Hide Bot thread on its replies, the keyboard in the reply box. */
+/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, and a Hide Bot thread, asking or to read, on its replies, the keyboard in the reply box. */
 export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread">, own: OwnAskPress): void {
   switch (own.kind) {
     case "mission":
@@ -261,6 +292,7 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
     case "automation_rest":
       return actions.openAutomation(own.ask.automation.id, own.ask.run?.number ?? own.ask.automation.look_run ?? null);
     case "desk":
+    case "desk_read":
       return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
   }
 }

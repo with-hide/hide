@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { deviceScope } from "./agentScope";
 import { tileDevices } from "./devices";
 import { missionAsks } from "./missions";
-import { automationAsks, automationOwnAsks, deskOwnAsks, frontDeskAsks, frontLooks, missionOwnAsks, type OwnAsk } from "./ownAsks";
+import { automationAsks, automationOwnAsks, deskOwnAsks, frontDeskAsks, frontDeskReads, frontLooks, missionOwnAsks, type OwnAsk } from "./ownAsks";
 import type { AutomationsSection, DeskThreadsSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 
@@ -18,7 +18,7 @@ export function frontOwnAsks(state: { rest: SnapshotRest | null; automations: Au
   return [
     ...missionOwnAsks(groups, missions ? devices.flatMap((device) => missionAsks(missions, device.agent_scope.mission_asks ?? [])) : []),
     ...automationOwnAsks(groups, devices.flatMap((device) => automationAsks(automations, device.agent_scope.automation_asks ?? [], device.id)), frontLooks(rest, automations, frontId)),
-    ...deskOwnAsks(groups, frontDeskAsks(rest, deskThreads, frontId)),
+    ...deskOwnAsks(groups, frontDeskAsks(rest, deskThreads, frontId), frontDeskReads(rest, deskThreads, frontId)),
   ];
 }
 

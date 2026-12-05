@@ -31,6 +31,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `run:${JSON.stringify(runCounts(row.run.lines))}`;
       case "letter":
         return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "end":
+        return `end:${row.end.session.name}:${row.end.stopped ? row.end.reason ?? "stopped" : "done"}`;
       case "question":
         return `question:${row.line.questions.map((question) => `${question.text}=${question.answer ?? "?"}`).join("|")}`;
       default:
@@ -66,7 +68,7 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     expect(counts?.kind === "run" && runCounts(counts.run.lines)).toMatchObject({ edited: 1, added: 0, removed: 0 });
   });
 
-  it("draws a letter the session received as a band, never the operator's bubble, and names its sender among the phone's agents", () => {
+  it("draws a letter the session received as a letter, never the operator's words, and names its sender among the phone's agents", () => {
     const peer: PhoneAgent = { device_id: "local", pane_id: "w1:p2", root_pane_id: "w1:p2", group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "codex", title: "m110-mini-journey", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false };
     const value = conversation(
       [
@@ -79,6 +81,13 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     expect(shape(rows)).toEqual(["letter:received:reply:확인을 넣었어요", "text:확인했어요."]);
     expect(phoneLines(value, [peer]).keys.get("m110-mini-journey")).toEqual({ device_id: "local", pane_id: "w1:p2" });
     expect(shape(rowsOf(value, [peer], new Set([rows[0]!.key])))[0]).toBe("letter:received:reply:확인을 넣었어요:open");
+  });
+
+  it("draws Hide's ring for a delegated session's end as that end, and as Hide's letter from a Mac that sends no end", () => {
+    const ring = (notice: { name: string; stopped: boolean; reason: string | null } | undefined) => at({ sessionUpdate: "user_message_chunk", messageId: "e", content: { type: "text", text: "🦉 Hide 진행: ✓ agent-two" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "✓ agent-two", ...(notice ? { notice } : {}) } } });
+    expect(shape(rowsOf(conversation([ring({ name: "agent-two", stopped: false, reason: null }), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["end:agent-two:done", "text:반영했어요."]);
+    // A Mac from before the end's mark sends the ring's letter marks alone, which the phone draws as it did.
+    expect(shape(rowsOf(conversation([ring(undefined), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["letter:received:progress:✓ agent-two", "text:반영했어요."]);
   });
 
   it("draws the agent's own question with the answer it got", () => {

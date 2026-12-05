@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ListScreen } from "./App";
+import { TabBar } from "./TabBar";
 import type { ConnectableHost, Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
@@ -259,9 +260,9 @@ it("keeps each computer's mission chip on its rows in 모든 기기, from that c
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 200)] }], rowMissions: [conducted("mission-mini", "Driver upgrade")] });
   const own = container.querySelector<HTMLElement>(`[data-phone-gathered="${MAC.room}|mac|mac-ask"]`)!;
   const other = container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|mac|mac-ask"]`)!;
-  expect([...own.querySelectorAll("[data-phone-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-one"]);
+  expect([...own.querySelectorAll("[data-session-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-one"]);
   expect(own.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("Checkout cleanup");
-  expect([...other.querySelectorAll("[data-phone-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-mini"]);
+  expect([...other.querySelectorAll("[data-session-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-mini"]);
   expect(other.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("Driver upgrade");
 });
 
@@ -275,8 +276,8 @@ it("names the open computer's sleeping conversation at its foot only while the l
   expect(chip(sleeping())).toBeUndefined();
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
   expect(chip(sleeping())).toBe("MacBook");
-  // Its wake stays on its line, the chip under it.
-  expect(sleeping().lastElementChild!.querySelector("[data-phone-computer]")).not.toBeNull();
+  // The letters stand on its third line, as on any row, and its wake stays at its right.
+  expect(sleeping().querySelector("[data-session-row-foot] [data-phone-computer]")).not.toBeNull();
   expect(sleeping().querySelector("[data-phone-sleep-action]")).not.toBeNull();
 });
 
@@ -410,4 +411,22 @@ it("hints at no machine this phone already keeps", async () => {
   expect(container.querySelector("[data-phone-add-hint]")).toBeNull();
   await act(async () => applyFrame({ type: "meta", push_mode: "off", other_phones: 0, machines: [{ machine: "pc-node", name: "Windows PC" }] }));
   expect(container.querySelector("[data-phone-add-hint]")?.getAttribute("data-phone-add-hint")).toBe("pc-node");
+});
+
+// mission-131: the 알림 tab's number is the 내 차례 the list shows: in 모든 기기 every computer's, on one computer's list its own.
+it("counts on the 알림 tab every computer's 내 차례 the 모든 기기 list shows, and one computer's once it is chosen", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await act(async () => root.render(<><ListScreen tab="attention" hosted gathered={{ room: MAC.room, watch }} /><TabBar active="attention" /></>));
+  await act(async () => { await Promise.resolve(); });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
+  const shown = () => container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')?.textContent;
+  const number = () => container.querySelector('[data-phone-tab="attention"]')?.getAttribute("data-phone-tab-count");
+  expect(shown()).toBe("2");
+  expect(number()).toBe("2");
+
+  await unfold();
+  await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MAC.room}"]`)!.click());
+  expect(shown()).toBe("1");
+  expect(number()).toBe("1");
 });

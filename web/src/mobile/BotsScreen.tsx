@@ -11,6 +11,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
+import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { AutomationFace, BotDot, BotFaceWithDot, MyFace } from "../components/bot-mark";
 import { ClockWords } from "../components/desk/thread-clock";
@@ -30,7 +31,7 @@ import { DeviceTag } from "./parts";
 import { readOlderRows, refreshRoomRows } from "./botThreads";
 import { HostPicker } from "./HostPicker";
 import { ConnectionLine } from "./OfflineText";
-import { PageHead, ScreenHead, TwoLineRow } from "./layout";
+import { PageHead, ScreenHead } from "./layout";
 import { useDeviceLine, type GatheredStage } from "./Gathered";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { hostedPhone } from "./relayRuntime";
@@ -279,17 +280,20 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
   return (
     <li className="relative" data-phone-bot-ask={ask.id}>
       <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
-      <div className="pointer-events-none relative flex min-h-(--size-touch-target) flex-col justify-center gap-xs py-md">
-        <TwoLineRow
-          lead={<StatusMark mark="turn" />}
-          head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>}
-          end={since}
-          line={<span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
-          // The third line names the bot where a session row names its project, then the computer, as the desktop's bot row (mission-131).
+      {/* The desktop's 내 차례 line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
+          title and time, what it asks, and where a session's project stands the bot's name, after the computer's letters. */}
+      <div className="pointer-events-none relative flex">
+        <SessionRowBody
+          size="phone"
+          mark={<><StatusMark mark="turn" /><BotFace bot={bot} size="mark" /></>}
+          head={<>
+            <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>
+            {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
+          </>}
+          detail={<span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
           foot={
             <>
               {computer ? <DeviceTag label={computer} computer /> : null}
-              <BotFace bot={bot} size="line" />
               <span className="min-w-0 shrink truncate text-muted-foreground">{bot.name}</span>
             </>
           }

@@ -1011,8 +1011,8 @@ pub enum DeskProfileRefusal {
     Removing,
     /// Its account holds no sign-in, as its node found it.
     SignedOut,
-    /// It runs a program of its own, which the agent's bot process has no
-    /// place for (`hide_desk::AdapterId::program_slot`).
+    /// It runs a program of its own that does not fit the place the agent's
+    /// bot process has for one (`hide_desk::AdapterId::program_slot`).
     Program,
 }
 
@@ -2233,6 +2233,12 @@ pub struct DeskThreadsSection {
     /// list's 쉬는 중 (a question Hide AI read, the thread's own or a
     /// session's), oldest first, until answered or the thread's next turn.
     pub resting: Vec<DeskThreadAsk>,
+    /// The threads that hold a finished reply no window has read, each a
+    /// line to read as a session's finished turn is, the thread being a
+    /// session whose parent is its bot (mission-132 bot-reads): unread,
+    /// asking nothing and at rest, by when that reply came, oldest first;
+    /// the scope's `desk_reads` counts them.
+    pub reads: Vec<u64>,
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
     pub unreadable: bool,

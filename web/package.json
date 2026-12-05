@@ -8,7 +8,7 @@
     "build": "pnpm typecheck && pnpm bundle",
     "bundle": "pnpm prepare:relay && vite build",
     "preview": "vite preview",
-    "typecheck": "pnpm prepare:relay && tsc --noEmit",
+    "typecheck": "pnpm prepare:relay && node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit",
     "lint": "eslint src e2e && node scripts/check-e2e-test-size.mjs e2e",
     "gen:types": "node scripts/gen-types.mjs",
     "test": "pnpm prepare:relay && vitest run",

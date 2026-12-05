@@ -36,7 +36,7 @@ export const AGENTS: DeskAgent[] = [
 
 /**
  * The agents with profiles on this machine (mission-132): Claude's `work` a bot can take, its `personal` signed out,
- * and Codex's `wrapped`, whose own program Codex's bot has no place for.
+ * and Codex's `wrapped`, whose own program starts with words (npm's Windows launcher) its bot cannot pass on.
  */
 export const AGENTS_PROFILED: DeskAgent[] = AGENTS.map((agent) =>
   agent.id === "claude"

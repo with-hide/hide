@@ -167,17 +167,12 @@ impl AdapterId {
     /// Where a profile's own program (`hide agent profile`'s program, a
     /// wrapper run in the agent's place) goes in this agent's Desk process
     /// (mission-132, a bot's profile): the process itself for an agent
-    /// spoken to through its own CLI, the variable its vendor's adapter
-    /// starts the agent's CLI from ([`Pin::cli_variable`]) for Claude Code
-    /// and Pi, and none for Codex, whose adapter Hide gives no profile's
-    /// program.
-    pub fn program_slot(self) -> Option<ProgramSlot> {
-        match (self.route(), self.0) {
-            (Route::Native(_), _) => Some(ProgramSlot::Process),
-            (Route::Package(pin), AgentId::ClaudeCode | AgentId::Pi) => {
-                Some(ProgramSlot::Variable(pin.cli_variable))
-            }
-            (Route::Package(_), _) => None,
+    /// spoken to through its own CLI, else the variable its vendor's adapter
+    /// starts the agent's CLI from ([`Pin::cli_variable`]).
+    pub fn program_slot(self) -> ProgramSlot {
+        match self.route() {
+            Route::Native(_) => ProgramSlot::Process,
+            Route::Package(pin) => ProgramSlot::Variable(pin.cli_variable),
         }
     }
 
@@ -334,7 +329,7 @@ pub fn work_dir(desk: &Path) -> PathBuf {
 }
 
 /// How `adapter`'s Desk process starts. Refused when a piece its route needs
-/// is not given, or when its profile's own program has no place in it
+/// is not given, or when its profile's own program does not fit its place
 /// ([`AdapterId::program_slot`]): never started without the program, which
 /// would run in an account or a wrapper the operator did not pick.
 pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError> {
@@ -442,9 +437,8 @@ fn program_of(adapter: AdapterId, start: Start) -> Result<PathBuf, OpenError> {
 }
 
 /// The profile's own program as `adapter`'s process takes it, or why it
-/// cannot: an agent with no place for one, and a variable that names one
-/// file given a program that needs words before the agent's (npm's
-/// launcher read through on Windows).
+/// cannot: a variable that names one file given a program that needs words
+/// before the agent's (npm's launcher read through on Windows).
 fn profile_program<'a>(
     adapter: AdapterId,
     profile: Option<ProfileRun<'a>>,
@@ -456,18 +450,12 @@ fn profile_program<'a>(
         return Ok(None);
     };
     match adapter.program_slot() {
-        Some(ProgramSlot::Process) => Ok(Some((file, leading))),
-        Some(ProgramSlot::Variable(_)) if leading.is_empty() => Ok(Some((file, leading))),
-        Some(ProgramSlot::Variable(name)) => Err(format!(
+        ProgramSlot::Variable(name) if !leading.is_empty() => Err(format!(
             "the profile {}'s program {} starts through words of its own, which {name} cannot carry",
             profile.name,
             file.display()
         )),
-        None => Err(format!(
-            "the profile {} runs a program of its own, which {}'s adapter cannot run in its place",
-            profile.name,
-            adapter.label()
-        )),
+        ProgramSlot::Process | ProgramSlot::Variable(_) => Ok(Some((file, leading))),
     }
 }
 
@@ -747,9 +735,8 @@ mod tests {
 
     /// mission-132: a bot's profile reaches its process as a pane's start
     /// takes it, its variables over the account's and under Desk's own, and
-    /// its program where the agent's route has a place for one; Codex,
-    /// whose adapter is given no profile's program, refuses one rather
-    /// than start without it.
+    /// its program in the agent's place: the process itself, or the CLI the
+    /// vendor's adapter starts (Codex's included, #3618).
     #[test]
     fn a_profile_s_variables_and_program_reach_every_agent_s_process_or_refuse_it() {
         let desk = Path::new("/state/desk");
@@ -813,12 +800,12 @@ mod tests {
             );
             let wrapped = started(Some((wrapper, &[])));
             match adapter.program_slot() {
-                Some(ProgramSlot::Process) => {
+                ProgramSlot::Process => {
                     let wrapped = wrapped.unwrap();
                     assert_eq!(wrapped.program, wrapper, "{adapter:?}");
                     assert_eq!(wrapped.args, plain.args, "{adapter:?}");
                 }
-                Some(ProgramSlot::Variable(name)) => {
+                ProgramSlot::Variable(name) => {
                     let wrapped = wrapped.unwrap();
                     assert_eq!(wrapped.program, node, "{adapter:?}");
                     assert_eq!(
@@ -827,18 +814,15 @@ mod tests {
                         "{adapter:?}"
                     );
                 }
-                None => {
-                    let Err(OpenError::Failed(refused)) = wrapped else {
-                        panic!("{adapter:?} {wrapped:?}");
-                    };
-                    assert!(refused.contains("work"), "{refused}");
-                }
             }
         }
-        assert_eq!(AdapterId::CODEX.program_slot(), None);
+        assert_eq!(
+            AdapterId::CODEX.program_slot(),
+            ProgramSlot::Variable("CODEX_PATH")
+        );
         assert_eq!(
             AdapterId::CLAUDE.program_slot(),
-            Some(ProgramSlot::Variable("CLAUDE_CODE_EXECUTABLE"))
+            ProgramSlot::Variable("CLAUDE_CODE_EXECUTABLE")
         );
 
         // A program that needs words before the agent's (npm's launcher on

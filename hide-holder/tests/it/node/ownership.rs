@@ -305,11 +305,11 @@ fn a_closed_connection_keeps_ownership_until_its_cancelled_worker_finishes() {
     assert_ne!(independent.owner, recovered.owner);
     assert!(independent.present.contains(&live.pane));
     assert_eq!(record::read(&live_path).unwrap().unwrap(), running);
-    assert!(running.holder.unwrap().runs());
+    assert!(running.holder.unwrap().judge() == Liveness::Runs);
     let last = Connection::open(folder.home.path(), &folder.state);
     last.linked.recovered(HANG_LIMIT).unwrap();
     last.linked.terminate(&live.pane).unwrap();
     wait_until("the adopted holder ends", || {
-        !running.holder.unwrap().runs()
+        running.holder.unwrap().judge() == Liveness::Gone
     });
 }

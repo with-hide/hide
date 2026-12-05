@@ -26,8 +26,10 @@ So every review covers the perspectives below, and names the perspective of each
   One decision has one owner; every caller asks that owner.
 - A new function that is most of an existing one; extend the existing one for the callers that exist now instead.
 - A parallel copy of a component, helper, table or event the project already has: the reviewer searches for a sibling (`rg`) before approving new code that does the same job, and names the one to reuse.
+- A phone screen (`web/src/mobile`) that shows what a desktop screen shows, drawn by a part of its own: it is drawn with the desktop's part, given the phone's size through a `size` the part takes (`SessionRowBody`, `RailItem`), so a phone copy is the parallel copy above; a change to a desktop part checks whether the phone draws it too, and the reviewer finds the desktop part with `rg` and names it (operator 2026-12-05).
 - Two implementations of one boundary (two engines, two hosts, two systems) that each carry their own copy of a shared rule instead of calling one place.
 - A fix that adds a special case for the instance in front of it (a second string match, threshold, delay or hardcoded value for a decision that already has one), above all when the same kind of bug has come back before: fix the common cause and model the state instead of adding a case.
+- A change that shows the operator something, or moves where it shows, adds or changes its row in the notice table (`hide-core/src/agent_state/notice_table.rs`, written to `contracts/notice-surfaces.json`) in the same pull request; a surface that decides where an item shows on its own, instead of reading the core's list for it, is a finding, and the table's known gaps only shrink.
 - A branch that sends a device or remote case down a weaker path than this machine's (an opt-out flag, a skipped check, a missing limit) is a finding unless `docs/INSTALL.md`, What each system supports, names the gap in its cell and a device-lane test holds it; a node link that could skip its silence limit kept a device's panes from coming back (with-hide/hide#2882).
 
 ### 3. Simplicity

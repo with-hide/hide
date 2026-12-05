@@ -14,12 +14,10 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
-import { markdownPlainText } from "../../markdownPlain";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { mentionWords } from "../../desk";
-import { THREAD_STATE, groupsWith, sameDay, threadStateWord, writerOf } from "../../deskThreads";
+import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, writerOf } from "../../deskThreads";
 import type { DeskJob, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
@@ -36,37 +34,6 @@ import { ClockWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
-
-/**
- * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`) and its mentions read as
- * their names (`mentionWords`), read over the preview's
- * first 200 characters so a line of marks alone (a code fence's opening) gives way to the words after it; a reply of
- * marks alone and no words shows its first line as written, the only thing it has to show.
- */
-function firstWords(reply: string): string {
-  const text = mentionWords(reply);
-  return markdownPlainText(text).split("\n")[0] || text.split("\n").find((line) => line.trim())?.trim() || text;
-}
-
-/**
- * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
- * else the session its reply started, else the letter it handed.
- */
-function previewText(row: DeskThreadRow, jobs: Readonly<Record<string, DeskJob>>, t: ReturnType<typeof useInterfaceTranslation>["t"]): { text: string; summary: boolean } | null {
-  const preview = row.preview;
-  if (!preview) return null;
-  switch (preview.kind) {
-    case "text":
-      return row.summary !== null ? { text: row.summary, summary: true } : { text: firstWords(preview.text), summary: false };
-    case "job": {
-      const title = jobs[preview.job_id]?.title;
-      return title ? { text: title, summary: false } : null;
-    }
-    case "handed":
-      return { text: t("desk.list.handed", { name: preview.name, line: preview.line }), summary: false };
-  }
-}
-
 
 /** The face a room with no bot named stands its replies under: the default bot's, Hide's. */
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
