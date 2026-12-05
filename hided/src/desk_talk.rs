@@ -418,6 +418,24 @@ mod tests {
         }
     }
 
+    /// PRD external-connections D-30: a connection holds at most
+    /// [`DESK_CONNECTION_IN_FLIGHT`] waits at once, the next refused with
+    /// `access_in_flight` until one ends; another connection has its own.
+    #[test]
+    fn a_connections_waits_past_its_cap_are_refused_until_one_ends() {
+        let waits = Waits::default();
+        let mut held: Vec<_> = (0..DESK_CONNECTION_IN_FLIGHT)
+            .map(|_| waits.take("access:a").expect("a wait"))
+            .collect();
+        assert_eq!(
+            waits.take("access:a").err().as_deref(),
+            Some(hide_core::access::IN_FLIGHT)
+        );
+        assert!(waits.take("access:b").is_ok());
+        held.pop();
+        assert!(waits.take("access:a").is_ok());
+    }
+
     /// PRD external-connections B15: a reply's file on another device comes
     /// as a path in Hide Bot's files on this machine, read whole; one past a
     /// message's size cap says why instead.

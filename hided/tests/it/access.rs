@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-fn daemon_env(root: &Path) -> Env {
+pub(crate) fn daemon_env(root: &Path) -> Env {
     let state = root.join("state");
     hide_platform::fs::private::create_dir_all(&state).unwrap();
     std::fs::create_dir_all(root.join("operator")).unwrap();
@@ -127,6 +127,26 @@ impl Window {
         }
     }
 
+    /// Sends `kind` with `payload` and waits for the frame of type `answer`.
+    pub(crate) async fn ask(&mut self, kind: &str, payload: Value, answer: &str) -> Value {
+        use futures_util::StreamExt;
+        self.send(kind, payload).await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = tokio::time::timeout(left, self.0.next())
+                .await
+                .expect("no answer came")
+                .expect("the connection closed")
+                .unwrap();
+            let Message::Text(text) = frame else { continue };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == answer {
+                return value;
+            }
+        }
+    }
+
     /// The message of the next error the daemon answers this connection.
     async fn error(&mut self) -> String {
         use futures_util::StreamExt;
@@ -210,7 +230,7 @@ impl Ran {
     /// Asserts a refusal with the core's `code` and the next action that code
     /// says; the command line prints the code in its current spelling
     /// (`hided::cli_answer`), never in the old one.
-    fn refused(&self, code: &str) {
+    pub(crate) fn refused(&self, code: &str) {
         assert!(!self.ok, "{code} expected, the command ran: {}", self.out);
         let printed = hided::cli_answer::code(code);
         assert!(
@@ -882,7 +902,12 @@ async fn a_pane_programs_child_is_never_a_tool() {
 }
 
 /// The approved connection `name` of kind `mode`, its key in its own home.
-async fn approved(root: &Path, window: &mut Window, name: &str, mode: Value) -> (Tool, String) {
+pub(crate) async fn approved(
+    root: &Path,
+    window: &mut Window,
+    name: &str,
+    mode: Value,
+) -> (Tool, String) {
     let tool = Tool::new(root, &format!("{name}-home"));
     let id = match mode["bot"].as_str() {
         Some(bot) => tool.put_up_asking(name, &["--bot", bot]),
