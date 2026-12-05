@@ -354,6 +354,114 @@ impl ThreadDemand {
     }
 }
 
+/// The most Hide Bot boxes the core is told are written in, and the most one
+/// connection holds: past it the box that started longest ago is dropped,
+/// with a diagnostic, so the newest writing keeps its seat (the core's
+/// `MAX_WRITING`, `hide-core/src/runtime/desk/preload.rs`).
+pub const MAX_WRITING_BOXES: usize = 16;
+
+/// A Hide Bot box a window writes in (`desk_typing`): a thread's reply box,
+/// or a bot's box for a new post, none naming the default bot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WritingBox {
+    Thread(u64),
+    Post(Option<String>),
+}
+
+/// Which Hide Bot boxes each window, or paired machine's view, writes in
+/// (`desk_typing`, mission-132): each connection reports its own as it starts
+/// and stops, and the core hears every box some connection writes in, which
+/// it opens a seat ahead of. A connection that closes, reloads or is lost
+/// lets go of its boxes, so no window that went keeps a process open.
+#[derive(Default)]
+pub struct BoxDemand {
+    writing: Mutex<WrittenBoxes>,
+}
+
+#[derive(Default)]
+struct WrittenBoxes {
+    /// Each connection's boxes, oldest first.
+    windows: HashMap<u64, Vec<WritingBox>>,
+    /// Every box some connection writes in, in the order the first of them
+    /// started; a box keeps its place while any connection writes in it.
+    every: Vec<WritingBox>,
+    /// What the core was last told.
+    told: Vec<WritingBox>,
+}
+
+impl BoxDemand {
+    /// Records that `connection` started (`typing`) or stopped writing in
+    /// box `of`, or, with none, lets all of its boxes go. When that changes
+    /// what the core should hold, `announce` receives every box written in,
+    /// the one started longest ago first, called while the demand is still
+    /// locked, so two changes reach the core in the order they happened.
+    pub fn set(
+        &self,
+        connection: u64,
+        of: Option<(WritingBox, bool)>,
+        announce: impl FnOnce(&[WritingBox]),
+    ) -> Option<Vec<WritingBox>> {
+        let mut writing = lock(&self.writing);
+        let writing = &mut *writing;
+        match of {
+            Some((of, true)) => {
+                let own = writing.windows.entry(connection).or_default();
+                if !own.contains(&of) {
+                    if own.len() == MAX_WRITING_BOXES {
+                        own.remove(0);
+                        hide_core::diagnostic!(serde_json::json!({
+                            "component": "hided", "kind": "desk_typing.capped",
+                            "connection": connection, "limit": MAX_WRITING_BOXES,
+                        }));
+                    }
+                    own.push(of.clone());
+                }
+                if !writing.every.contains(&of) {
+                    writing.every.push(of);
+                }
+            }
+            Some((of, false)) => {
+                if let Some(own) = writing.windows.get_mut(&connection) {
+                    own.retain(|held| *held != of);
+                    if own.is_empty() {
+                        writing.windows.remove(&connection);
+                    }
+                }
+            }
+            None => {
+                writing.windows.remove(&connection);
+            }
+        }
+        let windows = &writing.windows;
+        writing
+            .every
+            .retain(|of| windows.values().any(|own| own.contains(of)));
+        let past = writing.every.len().saturating_sub(MAX_WRITING_BOXES);
+        if past > 0 {
+            hide_core::diagnostic!(serde_json::json!({
+                "component": "hided", "kind": "desk_typing.capped",
+                "boxes": writing.every.len(), "limit": MAX_WRITING_BOXES,
+            }));
+        }
+        let now = writing.every[past..].to_vec();
+        if now == writing.told {
+            return None;
+        }
+        writing.told = now.clone();
+        announce(&now);
+        Some(now)
+    }
+
+    /// Drops every box a closed connection wrote in.
+    pub fn release(
+        &self,
+        connection: u64,
+        announce: impl FnOnce(&[WritingBox]),
+    ) -> Option<Vec<WritingBox>> {
+        self.set(connection, None, announce)
+    }
+}
+
 /// Items a single window may hold the origin of at once: its panel and its
 /// Start dialog, with room for a few left open.
 pub const ORIGIN_HOLDS_PER_CONNECTION: usize = 8;
@@ -564,6 +672,54 @@ mod tests {
         demand.set(1, None, say);
         demand.release(2, say);
         assert_eq!(heard.into_inner(), [vec![4], vec![4, 7], vec![7], vec![]]);
+    }
+
+    /// Mission-132: every box some window writes in reaches the core, the one
+    /// started first first; two windows in one box hold it until both stop,
+    /// and a window that goes takes its boxes with it.
+    #[test]
+    fn the_core_hears_each_box_written_in_until_the_last_window_writing_in_it_goes() {
+        let demand = BoxDemand::default();
+        let heard = std::cell::RefCell::new(Vec::new());
+        let say = |now: &[WritingBox]| heard.borrow_mut().push(now.to_vec());
+        let thread = |number| Some((WritingBox::Thread(number), true));
+        demand.set(1, thread(4), say);
+        demand.set(2, Some((WritingBox::Post(None), true)), say);
+        demand.set(2, thread(4), say);
+        demand.set(1, Some((WritingBox::Thread(4), false)), say);
+        demand.set(1, thread(7), say);
+        demand.release(2, say);
+        demand.release(1, say);
+        assert_eq!(
+            heard.into_inner(),
+            [
+                vec![WritingBox::Thread(4)],
+                vec![WritingBox::Thread(4), WritingBox::Post(None)],
+                vec![
+                    WritingBox::Thread(4),
+                    WritingBox::Post(None),
+                    WritingBox::Thread(7)
+                ],
+                vec![WritingBox::Thread(7)],
+                vec![],
+            ]
+        );
+    }
+
+    /// Mission-132, engineering principle 15: a window holds its newest
+    /// boxes, and the core hears the newest of every window's.
+    #[test]
+    fn the_core_hears_the_newest_boxes_written_in() {
+        let demand = BoxDemand::default();
+        for number in 1..=MAX_WRITING_BOXES as u64 + 1 {
+            demand.set(1, Some((WritingBox::Thread(number), true)), |_| {});
+        }
+        let now = demand
+            .set(2, Some((WritingBox::Post(Some("b1".into())), true)), |_| {})
+            .unwrap();
+        assert_eq!(now.len(), MAX_WRITING_BOXES);
+        assert_eq!(now[0], WritingBox::Thread(3), "the oldest two went");
+        assert_eq!(now.last(), Some(&WritingBox::Post(Some("b1".into()))));
     }
 
     /// Another computer's screen reaches the core while every window that

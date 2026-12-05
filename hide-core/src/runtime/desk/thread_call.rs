@@ -219,6 +219,21 @@ impl Runtime {
                 surface,
             )?,
         };
+        // The box it was written in is sent from: the seat it opened ahead
+        // is the message's now (mission-132).
+        let from = match send.thread {
+            Some(thread) => super::preload::DeskBox::Thread(thread),
+            None => {
+                let bot = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .map(|line| self.desk.bots.owner(line.bot.as_deref()).to_owned())
+                    .ok_or("thread_not_found")?;
+                super::preload::DeskBox::Post(bot)
+            }
+        };
+        self.desk_preload_sent(from, thread);
         self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();
         Ok(DeskThreadSent { thread })

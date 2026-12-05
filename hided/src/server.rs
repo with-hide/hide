@@ -156,6 +156,9 @@ pub struct AppState {
     /// Which Hide Bot thread each window or view shows: the core reads it
     /// as it reads a pane looked at.
     pub window_thread_demand: Arc<crate::demand::ThreadDemand>,
+    /// Which Hide Bot boxes each window or view writes in: the core opens a
+    /// seat ahead of each, and closes it when the last lets go or leaves.
+    pub window_box_demand: Arc<crate::demand::BoxDemand>,
     /// Which connections show which backlog item's origin: the core keeps
     /// an origin until the last of them closes it or leaves.
     pub origin_holds: Arc<crate::demand::OriginHolds>,
@@ -3294,6 +3297,40 @@ fn handle_client_text(
             });
             return Ok(ClientAction::Replies(Vec::new()));
         }
+        // A Hide Bot box a window or a view starts or stops writing in: the
+        // core opens a seat ahead of every box written in, and a connection
+        // that closes lets go of its own (mission-132).
+        Some("desk_typing") => {
+            let payload = event.get("payload");
+            let field = |name: &str| payload.and_then(|payload| payload.get(name));
+            let of = match (field("thread"), field("bot")) {
+                (Some(thread), None) => crate::demand::WritingBox::Thread(
+                    thread
+                        .as_u64()
+                        .filter(|thread| *thread > 0)
+                        .ok_or_else(|| "desk_typing.thread must be a thread number".to_owned())?,
+                ),
+                (None, Some(bot)) => crate::demand::WritingBox::Post(Some(
+                    bot.as_str()
+                        .filter(|bot| !bot.is_empty() && bot.len() <= 128)
+                        .ok_or_else(|| "desk_typing.bot must be a bot id".to_owned())?
+                        .to_owned(),
+                )),
+                (None, None) => crate::demand::WritingBox::Post(None),
+                (Some(_), Some(_)) => {
+                    return Err("desk_typing names a thread or a bot, not both".to_owned());
+                }
+            };
+            let typing = field("typing")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "desk_typing.typing must be a boolean".to_owned())?;
+            state
+                .window_box_demand
+                .set(connection, Some((of, typing)), |now| {
+                    dispatch_desk_typing(&state.core, connection, now)
+                });
+            return Ok(ClientAction::Replies(Vec::new()));
+        }
         Some("request_view") => {
             let Some(observing) = event
                 .get("payload")
@@ -4055,6 +4092,40 @@ fn dispatch_window_thread(
         hide_core::diagnostic!(json!({
             "component": "hided",
             "kind": "window_thread.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// Tells the core every Hide Bot box windows and views write in
+/// (`desk_typing`), each as a window names it. Runs under the box demand's
+/// lock, so it only logs and hands the event to the core's channel.
+fn dispatch_desk_typing(core: &CoreHandle, connection: u64, boxes: &[crate::demand::WritingBox]) {
+    use crate::demand::WritingBox;
+    let named: Vec<Value> = boxes
+        .iter()
+        .map(|of| match of {
+            WritingBox::Thread(thread) => json!({"thread": thread}),
+            WritingBox::Post(Some(bot)) => json!({"bot": bot}),
+            WritingBox::Post(None) => json!({}),
+        })
+        .collect();
+    hide_core::diagnostic!(json!({
+        "component": "hided",
+        "kind": "desk_typing.observation",
+        "connection": connection,
+        "boxes": named,
+    }));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "desk_typing",
+        "payload": {"boxes": named},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "desk_typing.observation_failed",
             "connection": connection,
             "message": error,
         }));
@@ -6433,6 +6504,9 @@ pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, des
     });
     state.window_thread_demand.release(connection, |now| {
         dispatch_window_thread(&state.core, connection, now)
+    });
+    state.window_box_demand.release(connection, |now| {
+        dispatch_desk_typing(&state.core, connection, now)
     });
     state.origin_holds.release(connection, |key| {
         close_backlog_origin(&state.core, connection, key)

@@ -106,6 +106,7 @@ A post waiting for a seat carries `취소`, which takes the post back into the c
 While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`); in the room of a bot none of whose threads is among every bot's newest rows it reads that bot's own newest fifty, as the phone's room does, so a project's filter in its 개요 leads to them.
 An automation's post is the automation's row: the repeat mark in place of my face, the automation's name and `자동화` in place of `나` (`AutomationFace`, PRD bot-automation B9; [Automation screen, Bot automations](automations.md#bot-automations)).
 The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 개요 at the right, the new thread opens there.
+Words written in the center box or a thread's reply box open the agent the next message goes to, behind the screen, and the box reads `준비 중` with its spinner beside send until it opened; a message sent sooner goes in at once and is sent when it opened ([ADR 0066, Seats](../adr/0066-hide-bot-threads.md#seats); `useDeskTyping` in `web/src/deskTyping.ts`, mission-132).
 
 ## Finding
 

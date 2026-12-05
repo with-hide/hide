@@ -8,7 +8,9 @@
 //!
 //! Ownership (process.md): the worker starts at most one runner per seat
 //! and is its one owner; the runner is the one owner of its process and of
-//! the thread that follows its record. The process ends on `End` (its seat
+//! the thread that follows its record. A process opens for a message
+//! (`Send`) or ahead of one, while its box is written in (`Open`,
+//! mission-132). The process ends on `End` (its seat
 //! closed or was taken), when its turn crosses its cap, when it dies, and
 //! with the runner, which ends on `Shutdown`, when the worker drops it (on
 //! `Off` and with the worker) and when the runtime is gone; hided's own end
@@ -46,6 +48,11 @@ const MAX_ANNOUNCED: usize = 256;
 /// An order for one seat's process.
 pub(super) enum SeatOrder {
     Send(Send),
+    /// Opens the process and its session ahead of a message, while its box
+    /// is written in (mission-132), sending nothing: the message that
+    /// follows for the same thread, agent, profile and bot finds it open,
+    /// and a new post's thread takes a process its bot's box opened.
+    Open(Box<Open>),
     /// Ends the turn under way.
     Cancel,
     /// Answers a permission request with `outcome`.
@@ -279,6 +286,7 @@ impl Runner {
                 self.ends.fetch_add(1, Ordering::SeqCst);
             }
             SeatOrder::Send(send) => send.ends = self.ends.load(Ordering::SeqCst),
+            SeatOrder::Open(open) => open.ends = self.ends.load(Ordering::SeqCst),
             // One measure answers every one asked before it.
             SeatOrder::Measure if self.measuring.swap(true, Ordering::SeqCst) => return Ok(()),
             _ => {}
@@ -379,8 +387,50 @@ pub(super) struct Send {
     pub bot: Box<SeatBot>,
 }
 
+impl Send {
+    /// What its process opens with when none runs for it.
+    fn opening(&self) -> Open {
+        Open {
+            tag: self.tag,
+            thread: Some(self.thread),
+            adapter: self.adapter,
+            carried: self.carried.clone(),
+            recent: self.recent.clone(),
+            resume: self.resume.clone(),
+            retell: self.retell,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            profile: self.profile.clone(),
+            node: Arc::clone(&self.node),
+            ends: self.ends,
+            bot: self.bot.clone(),
+        }
+    }
+}
+
+/// What a seat's process opens its session with, for a message's turn
+/// ([`Send::opening`]) or ahead of one (`SeatOrder::Open`, mission-132), as
+/// [`Send`]'s fields of the same names say.
+pub(super) struct Open {
+    pub tag: u64,
+    /// The thread whose session opens; none for a new post's, whose thread
+    /// is made when it is sent and takes the process then.
+    pub thread: Option<u64>,
+    pub adapter: AdapterId,
+    pub carried: Option<String>,
+    pub recent: hide_desk::Recent,
+    pub resume: Option<String>,
+    pub retell: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub profile: Box<crate::launch::Request>,
+    pub node: Arc<dyn crate::node_access::NodeLink>,
+    pub ends: u64,
+    pub bot: Box<SeatBot>,
+}
+
 /// What a turn takes from its thread's bot.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SeatBot {
     /// The made bot whose own folder its sessions open in, made here if it
     /// is not there yet and refused when it is not the bot's own
@@ -395,7 +445,7 @@ pub(super) struct SeatBot {
 
 /// The bot's Memory a new session reads (PRD Hide Bot 2 B25): its folder as
 /// a Memory project, in the store at `database`.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeatMemory {
     pub database: PathBuf,
     pub node: crate::node::NodeId,
@@ -446,22 +496,23 @@ impl SeatMemory {
 
 /// What a report answers, which the runtime checks against its seat first.
 pub(super) enum Answers {
-    /// The turn with this tag.
-    Turn(u64),
+    /// The open ordered for the turn with this tag, or by a preload with
+    /// this tag (`Seat::opening`).
+    Open(u64),
     /// The process that took this grant.
     Process(u64),
 }
 
 impl SeatReport {
-    /// The turn or process the report answers; none for a report of a
+    /// The turn, open or process the report answers; none for a report of a
     /// turn's words or end, which its own arm matches against the turn (a
     /// `Background` line also against the turns that just ended).
     pub(super) fn answers(&self) -> Option<Answers> {
         match self {
             SeatReport::Starting { tag }
             | SeatReport::Bound { tag, .. }
-            | SeatReport::Opened { tag, .. } => Some(Answers::Turn(*tag)),
-            SeatReport::OpenFailed { turn, .. } => Some(Answers::Turn(*turn)),
+            | SeatReport::Opened { tag, .. } => Some(Answers::Open(*tag)),
+            SeatReport::OpenFailed { turn, .. } => Some(Answers::Open(*turn)),
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
             | SeatReport::Usage { grant, .. }
@@ -525,8 +576,12 @@ struct Running {
     adapter: AdapterId,
     /// The profile the process runs with, as its start named it.
     profile: hide_agent_adapter::ProfileId,
-    /// The thread whose session runs.
-    thread: u64,
+    /// The thread whose session runs; none for a process its bot's box
+    /// opened for a new post, until that post's thread takes it.
+    thread: Option<u64>,
+    /// The made bot whose folder and brief it opened with; none for the
+    /// default bot.
+    made: Option<String>,
     session_id: String,
     credential: DeskCredential,
     /// The tool calls the session announced, by id.
@@ -583,6 +638,11 @@ impl SeatWorker {
     fn handle(&mut self, order: SeatOrder) -> bool {
         match order {
             SeatOrder::Send(send) => self.send(send),
+            SeatOrder::Open(open) => {
+                if !self.given_up(open.ends) {
+                    self.ready(&open);
+                }
+            }
             SeatOrder::Cancel => {
                 if let Some(running) = &self.running
                     && running.turn.running().is_some()
@@ -633,13 +693,14 @@ impl SeatWorker {
         self.reporter.report(Report::Seat(self.seat, report));
     }
 
-    /// Whether an end was asked of the runner after `send` was handed to it.
-    fn given_up(&self, send: &Send) -> bool {
-        self.ends.load(Ordering::SeqCst) != send.ends
+    /// Whether an end was asked of the runner after an order stamped with
+    /// `ends` was handed to it.
+    fn given_up(&self, ends: u64) -> bool {
+        self.ends.load(Ordering::SeqCst) != ends
     }
 
     fn send(&mut self, send: Send) {
-        if self.given_up(&send) {
+        if self.given_up(send.ends) {
             return;
         }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
@@ -650,36 +711,7 @@ impl SeatWorker {
             });
             return;
         }
-        // A process runs one thread's session of one agent in one profile;
-        // it never deletes a session, so the thread it leaves loads it
-        // again (D-08), and a thread switched to another profile opens a
-        // new one in that profile's account (mission-132).
-        if self.running.as_ref().is_some_and(|running| {
-            running.adapter != send.adapter
-                || running.thread != send.thread
-                || running.profile != send.profile.target.profile
-        }) {
-            self.end_process();
-        }
-        if self.running.is_none() {
-            self.tell(SeatReport::Starting { tag: send.tag });
-            match self.open(&send) {
-                Ok((running, resume_failed, choices)) => {
-                    if !self.start_opened(&send, running, resume_failed, choices) {
-                        return;
-                    }
-                }
-                Err(error) => {
-                    self.tell(SeatReport::OpenFailed {
-                        adapter: send.adapter,
-                        error,
-                        turn: send.tag,
-                    });
-                    return;
-                }
-            }
-        }
-        if self.given_up(&send) {
+        if !self.ready(&send.opening()) || self.given_up(send.ends) {
             return;
         }
         let Some(running) = &mut self.running else {
@@ -712,17 +744,53 @@ impl SeatWorker {
         }
     }
 
-    /// Makes the process `open` started for `send` the running one and
-    /// tells the runtime, unless an end was asked after `send` was handed
+    /// Makes a process run for `open`, as its first message or ahead of it;
+    /// whether one does. A process runs one thread's session of one agent
+    /// in one profile for one bot; it never deletes a session, so the
+    /// thread it leaves loads it again (D-08), and a thread switched to
+    /// another profile opens a new one in that profile's account
+    /// (mission-132). A process its bot's box opened for a new post, before
+    /// its thread was made, is that thread's once the thread's first
+    /// message comes.
+    fn ready(&mut self, open: &Open) -> bool {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|running| !running.serves(open))
+        {
+            self.end_process();
+        }
+        if let Some(running) = &mut self.running {
+            running.thread = running.thread.or(open.thread);
+            return true;
+        }
+        self.tell(SeatReport::Starting { tag: open.tag });
+        match self.open(open) {
+            Ok((running, resume_failed, choices)) => {
+                self.start_opened(open, running, resume_failed, choices)
+            }
+            Err(error) => {
+                self.tell(SeatReport::OpenFailed {
+                    adapter: open.adapter,
+                    error,
+                    turn: open.tag,
+                });
+                false
+            }
+        }
+    }
+
+    /// Makes the process `open` started the running one and tells the
+    /// runtime, unless an end was asked after `open`'s order was handed
     /// over: then it ends at once, told and prompted nothing.
     fn start_opened(
         &mut self,
-        send: &Send,
+        send: &Open,
         mut running: Running,
         resume_failed: bool,
         choices: Choices,
     ) -> bool {
-        if self.given_up(send) {
+        if self.given_up(send.ends) {
             self.running = Some(running);
             self.end_process();
             return false;
@@ -763,7 +831,7 @@ impl SeatWorker {
 
     /// Starts the seat's process for `send.adapter` and opens its session,
     /// then applies the chosen model and effort.
-    fn open(&mut self, send: &Send) -> Result<(Running, bool, Choices), OpenError> {
+    fn open(&mut self, send: &Open) -> Result<(Running, bool, Choices), OpenError> {
         let adapter = send.adapter;
         let places = self.platform.places();
         let grant = self.grants.fetch_add(1, Ordering::SeqCst) + 1;
@@ -887,6 +955,7 @@ impl SeatWorker {
                 adapter,
                 profile: send.profile.target.profile.clone(),
                 thread: send.thread,
+                made: send.bot.made.clone(),
                 session_id: opened.session_id,
                 credential,
                 announced: HashMap::new(),
@@ -1024,11 +1093,15 @@ impl SeatWorker {
                         commands: hide_desk::commands::read(adapter, &update),
                         read: None,
                     }),
-                    Update::Usage(usage) => self.tell(SeatReport::Usage {
-                        grant,
-                        thread,
-                        usage,
-                    }),
+                    Update::Usage(usage) => {
+                        if let Some(thread) = thread {
+                            self.tell(SeatReport::Usage {
+                                grant,
+                                thread,
+                                usage,
+                            });
+                        }
+                    }
                     Update::Text { .. } | Update::Break | Update::Info(_) | Update::Other => {}
                 }
                 if let Some((tag, text)) = text {
@@ -1062,9 +1135,10 @@ impl SeatWorker {
                     .as_ref()
                     .zip(result.as_ref().ok())
                     .and_then(|(windows, answer)| Usage::of_answer(answer, windows))
-                    .map(|usage| SeatReport::Usage {
+                    .zip(running.thread)
+                    .map(|(usage, thread)| SeatReport::Usage {
                         grant: running.grant,
-                        thread: running.thread,
+                        thread,
                         usage,
                     });
                 let answered = running.turn.end(tag);
@@ -1338,6 +1412,21 @@ impl SeatWorker {
 }
 
 impl Running {
+    /// Whether this process is the one `open` would open: the same agent,
+    /// profile and bot, and its thread's session, or a new post's process
+    /// for a thread that loads no session yet.
+    fn serves(&self, open: &Open) -> bool {
+        self.adapter == open.adapter
+            && self.profile == open.profile.target.profile
+            && self.made == open.bot.made
+            && match (self.thread, open.thread) {
+                (Some(running), Some(wanted)) => running == wanted,
+                (None, Some(_)) => open.resume.is_none(),
+                (None, None) => true,
+                (Some(_), None) => false,
+            }
+    }
+
     /// Keeps the call `id` the session announced or moved and answers the
     /// running turn's step when it moved: an id seen for the first time
     /// becomes the turn's newest call, whatever update kind carried it, and an update moves the step only for that newest call
@@ -1581,7 +1670,8 @@ pub(super) mod tests {
                 grant,
                 adapter,
                 profile: hide_agent_adapter::ProfileId::default_profile(),
-                thread: 1,
+                thread: Some(1),
+                made: None,
                 session_id: "s1".into(),
                 credential: DeskCredential {
                     reference: PathBuf::new(),
@@ -1823,7 +1913,7 @@ pub(super) mod tests {
         let mut opened = worker.running.take().unwrap();
         opened.grant = held.unwrap() + 1;
         let process = (opened.host.pid(), opened.host.started());
-        assert!(!worker.start_opened(&three, opened, false, Choices::default()));
+        assert!(!worker.start_opened(&three.opening(), opened, false, Choices::default()));
         assert!(worker.running.is_none());
         assert!(gone(process));
         let runtime = runtime.lock().unwrap();
@@ -1867,6 +1957,73 @@ pub(super) mod tests {
             .expect("the message handed over after the end opened");
         drop(after_end);
         assert!(!after(&runtime).0, "the refused open ended its turn");
+    }
+
+    /// Mission-132 (review round 1, O3): a process a bot's box opened ahead
+    /// of a new post, before its thread was made, is that thread's once its
+    /// first message comes, the same process with nothing opened again; a
+    /// message of another bot's or another profile's ends it and opens its
+    /// own (refused here: this test's platform issues no identity).
+    #[test]
+    fn a_process_opened_ahead_of_a_post_serves_its_thread_and_not_another_bot_s_or_profile_s() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        worker.platform = Arc::new(Issues(Mutex::new(issued)));
+        let first = the_next_message(&runtime, &received, one).opening();
+        let fresh = |thread: u64| Open {
+            tag: first.tag,
+            thread: Some(thread),
+            adapter: first.adapter,
+            carried: None,
+            recent: first.recent.clone(),
+            resume: None,
+            retell: false,
+            model: first.model.clone(),
+            effort: first.effort.clone(),
+            profile: first.profile.clone(),
+            node: Arc::clone(&first.node),
+            ends: first.ends,
+            bot: first.bot.clone(),
+        };
+        let process = {
+            let running = worker.running.as_mut().unwrap();
+            // Opened ahead of a post: no thread yet.
+            running.thread = None;
+            (running.host.pid(), running.host.started())
+        };
+        assert!(worker.ready(&fresh(7)));
+        assert_eq!(worker.running.as_ref().unwrap().thread, Some(7));
+        assert!(!gone(process), "the same process serves the new thread");
+        assert!(issues.try_recv().is_err(), "nothing opened again");
+
+        let mut other = fresh(7);
+        other.bot.made = Some("b1".into());
+        assert!(!worker.ready(&other));
+        assert!(gone(process), "another bot's message ends it");
+        assert!(issues.try_recv().is_ok(), "and opens its own");
+    }
+
+    /// Mission-132 (review round 1, O3): an open ahead of a post that was
+    /// handed over before an end is never opened: the box was left before
+    /// the runner reached it.
+    #[test]
+    fn an_open_handed_over_before_an_end_opens_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
+        let (runner, process, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let mut open = the_next_message(&runtime, &received, one).opening();
+        // Another thread's session, which the running process does not hold.
+        open.thread = Some(9);
+        open.resume = Some("s9".into());
+        assert!(runner.send(SeatOrder::Open(Box::new(open))).is_ok());
+        assert!(runner.send(SeatOrder::End).is_ok());
+        drop(runner);
+        assert!(gone(process));
+        assert!(issues.try_recv().is_err(), "the given-up open opened");
     }
 
     /// mission-132, c2: a thread switched to another profile ends the
