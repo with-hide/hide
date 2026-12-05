@@ -7,7 +7,8 @@ import { ESCAPE_PLACE } from "../../escapeStops";
 import { installKeyboard } from "../../keyboard";
 import { useUiStore } from "../../ui";
 import { TooltipProvider } from "../ui/tooltip";
-import { DeskComposer } from "./desk-composer";
+import { DeskAgentBar, DeskComposer } from "./desk-composer";
+import type { DeskAgent } from "../../desk";
 
 // Mission-132 (focus option 나): in Hide Bot's room Escape stops only the turn of the place the keyboard is in. The
 // operator clicked the bot's own box, pressed Escape and the thread at the right stopped; the box the keyboard is in
@@ -122,4 +123,73 @@ it("draws no `esc` in a box with the keyboard while no turn runs", async () => {
   await room.press(room.field("thread"));
   expect(room.frame("thread")).toBe("focus");
   expect(room.esc("thread")).toBeNull();
+});
+
+// mission-132: a bot's box lists each agent with its profiles on this machine, one line each with its account's usage
+// left, as the new-agent picker does; a profile a bot cannot take is dim with its reason and cannot be picked.
+
+const AGENTS: DeskAgent[] = [
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [], efforts: [], profiles: [{ id: "p-work", name: "work", refused: null }, { id: "p-out", name: "out", refused: "signed_out" }] },
+  { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [], profiles: [{ id: "p-wrap", name: "wrap", refused: "program" }] },
+  { id: "pi", label: "Pi", state: "ready", detail: null, signed_in: true, login_command: "pi /login", models: [], efforts: [] },
+];
+
+const NOW = Date.now();
+const week = (used: number) => ({ state: "reading", value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Math.floor(NOW / 1000) + 86_400 } }] } });
+const USAGE = { nodes: [{ node: "local", agents: [{ agent: "claude", limits: week(40), profiles: [{ id: "p-work", shared: false, limits: week(90) }] }] }] };
+
+async function mountBar(props: Partial<Parameters<typeof DeskAgentBar>[0]>) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const onAgent = vi.fn();
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskAgentBar agents={AGENTS} selection={{ agent: "claude", model: null, effort: null, profile: "p-work" }} usage={USAGE as never} open="agent" onAgent={onAgent} onModel={noop} onEffort={noop} onAgentSettings={noop} {...props} />
+    </TooltipProvider>,
+  ));
+  return onAgent;
+}
+
+const line = (key: string) => document.body.querySelector<HTMLElement>(`[data-desk-agent-line='${key}']`);
+
+it("lists each agent's built-in line and its profiles with their usage left, and a pick names the agent and the profile", async () => {
+  const onAgent = await mountBar({});
+  const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));
+  expect(keys).toEqual(["claude/default", "claude/p-work", "claude/p-out", "codex/default", "codex/p-wrap", "pi/default"]);
+  expect(line("claude/p-work")?.textContent).toContain("Claude Code · work");
+  expect(line("claude/default")?.querySelector("[data-desk-agent-line-left]")?.getAttribute("data-desk-agent-line-left")).toBe("60");
+  expect(line("claude/p-work")?.querySelector("[data-desk-agent-line-left]")?.getAttribute("data-desk-agent-line-left")).toBe("10");
+  // Codex's usage was not read: its line says it is not known.
+  expect(line("codex/default")?.querySelector("[data-desk-agent-line-left]")?.textContent).toBe("—");
+  expect(document.body.querySelector("[data-desk-bar='agent']")?.getAttribute("data-desk-bar-item")).toBe("claude/p-work");
+  await act(async () => line("claude/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("claude", "default");
+});
+
+it("draws a profile a bot cannot take with its reason, and a press on it picks nothing", async () => {
+  const onAgent = await mountBar({});
+  expect(line("claude/p-out")?.querySelector("[data-desk-agent-line-refused]")?.getAttribute("data-desk-agent-line-refused")).toBe("signed_out");
+  expect(line("codex/p-wrap")?.querySelector("[data-desk-agent-line-refused]")?.getAttribute("data-desk-agent-line-refused")).toBe("program");
+  expect(line("codex/p-wrap")?.hasAttribute("data-disabled")).toBe(true);
+  await act(async () => line("claude/p-out")!.click());
+  expect(onAgent).not.toHaveBeenCalled();
+});
+
+it("lists a thread's own agent's lines alone, and stays a fixed value for an agent with no profile", async () => {
+  const onAgent = await mountBar({ fixed: true });
+  const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));
+  expect(keys).toEqual(["claude/default", "claude/p-work", "claude/p-out"]);
+  await act(async () => line("claude/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("claude", "default");
+});
+
+it("keeps a thread on an agent with no profile as a fixed value", async () => {
+  await mountBar({ fixed: true, selection: { agent: "pi", model: null, effort: null } });
+  expect(document.body.querySelector("[data-desk-bar-fixed]")?.textContent).toContain("Pi");
+  expect(document.body.querySelector("[data-desk-agent-line]")).toBeNull();
 });

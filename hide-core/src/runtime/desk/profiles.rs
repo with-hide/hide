@@ -124,7 +124,11 @@ pub(in crate::runtime::desk) mod tests {
     use crate::runtime::Runtime;
 
     /// A profile of `agent` this machine lists, by `id` and `name`.
-    pub(in crate::runtime::desk) fn profile(agent: AdapterId, id: &str, name: &str) -> ListedProfile {
+    pub(in crate::runtime::desk) fn profile(
+        agent: AdapterId,
+        id: &str,
+        name: &str,
+    ) -> ListedProfile {
         ListedProfile {
             id: ProfileId(id.into()),
             kind: agent.catalog().id.into(),
@@ -246,7 +250,10 @@ pub(in crate::runtime::desk) mod tests {
             let send = sent(&received);
             assert_eq!(send.profile.target.profile, ProfileId("p-work".into()));
             assert_eq!(send.profile.target.kind, agent.as_str());
-            assert_eq!(send.profile.profile().map(|(_, name)| name).as_deref(), Some("work"));
+            assert_eq!(
+                send.profile.profile().map(|(_, name)| name).as_deref(),
+                Some("work")
+            );
 
             // A profile that turned unfit since refuses the next post by
             // name rather than opening it in another account.
@@ -296,12 +303,20 @@ pub(in crate::runtime::desk) mod tests {
         );
         let own = runtime.desk_bot_own("hide");
         assert_eq!(own.profile.as_deref(), Some("p-work"));
-        assert_eq!(runtime.desk_selection("hide"), &own, "the box takes it (D-10)");
+        assert_eq!(
+            runtime.desk_selection("hide"),
+            &own,
+            "the box takes it (D-10)"
+        );
         let bot = &runtime.snapshot.desk.as_ref().unwrap().bots[0];
         assert_eq!(bot.profile.as_deref(), Some("p-work"));
 
         // The box picks another agent: its profile is that agent's, or none.
-        assert!(event(&mut runtime, "desk_select", json!({"agent": "codex"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "codex"})
+        ));
         assert_eq!(runtime.desk_selection("hide").profile, None);
         assert!(event(
             &mut runtime,
@@ -313,7 +328,11 @@ pub(in crate::runtime::desk) mod tests {
             Some("p-codex")
         );
         // The built-in one by its id is no profile.
-        assert!(event(&mut runtime, "desk_select", json!({"profile": "default"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"profile": "default"})
+        ));
         assert_eq!(runtime.desk_selection("hide").profile, None);
 
         // A profile a bot cannot take is refused on the bot's settings too.
@@ -328,7 +347,10 @@ pub(in crate::runtime::desk) mod tests {
             edit(&mut runtime, json!({"id": "hide", "profile": "p-out"})).err(),
             Some("profile_signed_out")
         );
-        assert_eq!(runtime.desk_bot_own("hide").profile.as_deref(), Some("p-work"));
+        assert_eq!(
+            runtime.desk_bot_own("hide").profile.as_deref(),
+            Some("p-work")
+        );
     }
 
     /// c1: a thread switched to another profile mid-conversation keeps it
@@ -349,7 +371,11 @@ pub(in crate::runtime::desk) mod tests {
                 },
             ],
         );
-        assert!(event(&mut runtime, "desk_select", json!({"agent": "claude"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude"})
+        ));
         assert!(say(&mut runtime, json!({"text": "first"})));
         let first = sent(&received);
         assert!(first.profile.target.profile.is_default());

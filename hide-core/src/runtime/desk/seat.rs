@@ -359,7 +359,7 @@ pub(super) struct Send {
     /// The agent and the profile its thread's session opens in
     /// (mission-132), resolved as a pane's start is
     /// (`crate::launch::resolve`) when the process opens.
-    pub profile: crate::launch::Request,
+    pub profile: Box<crate::launch::Request>,
     /// Where Settings › Labs › Desk puts each task's work (B19).
     pub placement: hide_desk::Placement,
     /// Whether the message runs one of the agent's commands, which goes
@@ -1878,7 +1878,10 @@ pub(super) mod tests {
             let mut guard = runtime.lock().unwrap();
             // The machine lists the profile; its node, asked when the seat
             // opens, keeps no profiles (no state folder in this test).
-            listed(&mut guard, vec![profile(AdapterId::CLAUDE, "p-work", "work")]);
+            listed(
+                &mut guard,
+                vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+            );
             assert!(event(
                 &mut guard,
                 "desk_select",

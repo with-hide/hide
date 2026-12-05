@@ -45,6 +45,7 @@ The cap is a setting from 1 to 8, 8 by default (`threads_cap`, D-07), and `seats
 A thread waiting in line takes an empty seat while fewer seats than the cap hold a thread and the seats hold no more than the memory total, else the one whose thread rested longest, never one that is busy (a turn runs, a card waits, a refusal is still to be told) or whose thread still has runnable messages (D-08).
 A seat that takes another thread ends its process first (`idle_taken`), and the thread that gave it up loads its stored session on its next message (`session/load`); no session is deleted.
 The thread that takes it starts on a closed host, so its session is told of the other threads and carries its conversation as a new one does.
+A process runs in its thread's profile, resolved as a pane's start resolves one ([ADR 0019, A bot's seat](0019-agent-profiles-and-accounts.md#a-bots-seat)); a thread switched to another profile ends the process in the old one before its next turn.
 The turn, the waiting cards, the refusal still to tell the agent, and a session not yet told the guide belong to the seat and leave with its process.
 A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict and what was read.
 

@@ -602,9 +602,7 @@ fn a_bot_seat_takes_the_profile_its_machine_answered_as_a_pane_s_start_does() {
     let node = Node::answering(Ok(serde_json::to_value(ProfileLaunch::Ready(
         ProfileStart {
             program: Some(hide_node_link::profiles::ProfileProgram {
-                file: hide_platform::path::to_wire_lossy(
-                    &std::env::temp_dir().join("claude-work"),
-                ),
+                file: hide_platform::path::to_wire_lossy(&std::env::temp_dir().join("claude-work")),
                 leading: Vec::new(),
             }),
             ..start("work")
@@ -617,7 +615,8 @@ fn a_bot_seat_takes_the_profile_its_machine_answered_as_a_pane_s_start_does() {
     assert_eq!(run.name, "work");
     assert_eq!(run.env, start("work").env.as_slice());
     assert_eq!(
-        run.program.map(|(file, leading)| (file.to_path_buf(), leading.len())),
+        run.program
+            .map(|(file, leading)| (file.to_path_buf(), leading.len())),
         Some((std::env::temp_dir().join("claude-work"), 0))
     );
     assert_eq!(

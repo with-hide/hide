@@ -36,7 +36,7 @@ const BOT: DeskBot = {
 describe("a bot's settings as a save sends them", () => {
   it("sends every field of a new bot, its face only when one was picked", () => {
     const draft = { ...botDraft(null, { agent: "codex", model: null, effort: null }), name: "  리뷰  " };
-    expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, project: null, words: "", memory: true });
+    expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, profile: null, project: null, words: "", memory: true });
     const picked = { ...draft, look: { animal: "fox", color: "sage" } as const };
     expect(botEditOf(null, picked, null)).toMatchObject({ look: { animal: "fox", color: "sage" } });
     expect(botEditOf(null, { ...draft, photo: { kind: "new", url: "blob:x" } }, "stage-0")).toMatchObject({ photo: "stage-0" });
@@ -46,6 +46,8 @@ describe("a bot's settings as a save sends them", () => {
     const draft = botDraft(BOT, { agent: null, model: null, effort: null });
     expect(botEditOf(BOT, draft, null)).toEqual({});
     expect(botEditOf(BOT, { ...draft, words: "두 줄로", project: null }, null)).toEqual({ words: "두 줄로", project: null });
+    // mission-132: a profile picked for the bot goes as its model does.
+    expect(botEditOf(BOT, { ...draft, profile: "p-work" }, null)).toEqual({ profile: "p-work" });
   });
 
   it("takes the picture away with a picked look or the name's, and keeps it while only the name changes", () => {

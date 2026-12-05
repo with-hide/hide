@@ -2029,7 +2029,7 @@ impl Runtime {
                 retell,
                 model,
                 effort,
-                profile: request,
+                profile: Box::new(request),
                 kind,
                 placement: match self.desk.stored.settings.location {
                     DeskLocation::Desk => hide_desk::Placement::PerTask,
