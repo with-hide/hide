@@ -339,8 +339,11 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(phone.locator('[data-phone-group="needs_you"]').locator(`[data-phone-agent$="|${one}"]`)).toBeVisible({ timeout: 20_000 });
     // The row's press lies behind its content (Doop 01), so its line is read from the row itself.
     await expect(phone.locator(`[data-phone-row$="|${one}"] [data-phone-line]`)).toHaveText("배포 전에 테스트를 다시 돌릴까요?");
-    await expect(phone.locator('[data-phone-group="working"]').locator(`[data-phone-agent$="|${two}"]`)).toBeVisible();
     await expect(phone.locator("[data-phone-group] h2").first()).toContainText("Needs You");
+    // 작업 중 stands on the 에이전트 tab, 내 차례 on 알림 (mission-131).
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(phone.locator('[data-phone-group="working"]').locator(`[data-phone-agent$="|${two}"]`)).toBeVisible();
+    await phone.locator('[data-phone-tab="attention"]').tap();
     // B21: live; two asks and joins one under Needs You without a reload.
     await ask(fixture, daemon!, two, "어느 브랜치에 올릴까요?");
     await expect(phone.locator('[data-phone-group="needs_you"] [data-phone-group-count]')).toHaveText("2", { timeout: 20_000 });
@@ -1152,8 +1155,9 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
 
-    // B35: none yet, one line, and no button makes one.
-    await phone.locator('[data-phone-tab="automations"]').tap();
+    // B35: none yet, one line, and no button makes one. The automations open from the 에이전트 tab's first line (mission-131).
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await phone.locator("[data-phone-automations-line]").tap();
     await expect(phone.locator('[data-phone-automations-state="empty"]')).toHaveText("No automations yetYou can create one by asking an agent");
     await screenshot(phone, "mobile-phone-automations-empty");
 
@@ -1222,7 +1226,8 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     // The phone draws a bot it lists, which its bot tab asks for.
     await phone.locator('[data-phone-tab="bots"]').tap();
     await expect(phone.locator('[data-phone-bot="b1"]').first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
-    await phone.locator('[data-phone-tab="automations"]').tap();
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await phone.locator("[data-phone-automations-line]").tap();
     await expect(botRow.locator('[data-phone-automation-bot="b1"]')).toContainText("Morning triage");
     await botRow.locator('[data-slot="row-overlay-button"]').tap();
     await expect(phone.locator('[data-phone-automation-page] [data-phone-automation-bot="b1"]')).toContainText("Morning triage");

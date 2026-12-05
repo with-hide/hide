@@ -61,16 +61,23 @@ export async function recordPhoneFrames(context: BrowserContext): Promise<void> 
 }
 
 /**
- * The phone list's row of the agent in `pane`, as a person finds it: a task at rest stands in 쉬는 중, which comes folded as the
- * desktop 태스크 list folds it (mission-131 list-rules), so its fold is opened first when the row is behind it.
+ * The phone list's row of the agent in `pane`, as a person finds it: 내 차례 and 읽을 것 stand on the 알림 tab and the rest on the
+ * 에이전트 tab (mission-131), and a task at rest stands in 쉬는 중, which comes folded as the desktop 태스크 list folds it
+ * (mission-131 list-rules). The row is looked for on the tab on view, behind the fold when it is there, then on the other tab,
+ * until the row's state reaches the phone.
  */
 export async function phoneRow(phone: Page, pane: string): Promise<Locator> {
   const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
   const fold = phone.locator('[data-phone-fold="group:seen"]');
-  // The list is drawn: the row, or the fold it rests behind, as a tap on the row waited for before.
-  await row.or(fold).first().waitFor();
-  if ((await row.count()) === 0) await fold.tap();
-  await expect(row).toBeVisible();
+  const tab = (name: string) => phone.locator(`[data-phone-tab="${name}"]`);
+  await phone.locator("[data-phone-tabs]").waitFor();
+  await expect(async () => {
+    if ((await row.count()) === 0) {
+      if (await fold.count()) await fold.tap();
+      else await tab((await tab("attention").getAttribute("aria-current")) === "page" ? "agents" : "attention").tap();
+    }
+    await expect(row).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 }); // wait-ok: the row's state reaches the phone's frame
   return row;
 }
 
