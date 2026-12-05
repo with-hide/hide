@@ -2115,7 +2115,7 @@ impl Runtime {
             self.end_start_line(actor_pane);
         }
         actor.require_native_identity()?;
-        if !actor.code_owned() && crate::delivery::reserved_name(&actor.name) {
+        if !actor.code_owned() && crate::delivery::reserved_actor_name(&actor.name) {
             // A pane named like a Factory would read as one (D-14); Hide's
             // own actors, such as Desk's `hide:desk`, carry their reserved
             // names.
@@ -2569,8 +2569,7 @@ impl Runtime {
     pub(crate) fn prepare_delivery_human(&mut self) -> Result<PreparedHuman, String> {
         self.delivery_state()?;
         let client = self.delivery_client.clone().ok_or("delivery_unavailable")?;
-        let missions = self.claim_mission_notices();
-        Ok(PreparedHuman::new(client, missions))
+        Ok(PreparedHuman::new(client))
     }
 
     /// Restores the panes the last run held as a draft and keeps the store
@@ -6856,7 +6855,7 @@ pub(crate) mod tests {
         assert_eq!(letters[0]["body"], "read me after a restart");
         drop(worker);
 
-        let saved = crate::delivery::ledger::recover(&path).unwrap();
+        let mut saved = crate::delivery::ledger::recover(&path).unwrap();
         let mut names: Vec<_> = saved
             .agents
             .iter()
@@ -6866,6 +6865,63 @@ pub(crate) mod tests {
         assert_eq!(names, ["reader", "writer"]);
         assert_eq!(saved.letters.len(), 1);
         assert_eq!(saved.letters[0].body, "read me after a restart");
+
+        // The ledger of an earlier version could already name the sender Hide.
+        let legacy = saved
+            .agents
+            .iter_mut()
+            .find(|agent| agent.pane == "sender")
+            .unwrap();
+        legacy.name = Some("Hide".into());
+        legacy.actor.name = "Hide".into();
+        let sender_id = legacy.id.clone();
+        {
+            let mut guard = runtime.lock().unwrap();
+            guard
+                .delivery_observations
+                .get_mut("sender")
+                .unwrap()
+                .actor
+                .name = "Hide".into();
+            crate::delivery::store::save(&path, &saved).unwrap();
+            guard.delivery_ledger = Ok(Arc::new(saved));
+        }
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        runtime.lock().unwrap().install_delivery_client(client);
+        let letter = run(
+            "sender",
+            Command::Send {
+                target: "reader".into(),
+                intent: "legacy-sender-letter".into(),
+                body: "mail from the earlier registration".into(),
+                kind: "request".into(),
+                now: false,
+                force: false,
+            },
+        )
+        .unwrap();
+        let inbox = run("recipient", Command::Inbox { bundle: true }).unwrap();
+        assert!(
+            inbox["letters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == letter["id"])
+        );
+        drop(worker);
+        let saved = crate::delivery::ledger::recover(&path).unwrap();
+        let letter = saved
+            .letters
+            .iter()
+            .find(|item| Some(item.id.as_str()) == letter["id"].as_str())
+            .unwrap();
+        assert_eq!(letter.from.as_deref(), Some(sender_id.as_str()));
+        assert_eq!(letter.sender.name, sender_id);
     }
 
     /// A registered device `id`, reached over SSH, with no helper consent.

@@ -69,7 +69,7 @@ osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.ca
 - Record which build answered: `packaged` and `version` from `host.start`, or the installed bundle's `CFBundleShortVersionString`.
 - Missing Screen Recording or Accessibility permission (`ocu doctor`) blocks the respective OS capture or accessibility check.
   The grant has been seen to stop matching after the installed app was replaced; report the check as blocked rather than focusing the window to work around it.
-- Artifacts go under `agents/runs/<slug>/` ([AGENTS.md](../../AGENTS.md#evidence-belongs-outside-the-repository)); the pull request states what was observed, how, and what was not.
+- Artifacts go under `agents/runs/<slug>/` ([Evidence](../contributing/pull-requests.md#evidence)); the pull request states what was observed, how, and what was not.
 
 ### Focused-area navigation
 

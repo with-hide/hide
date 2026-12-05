@@ -1,90 +1,46 @@
-// The Add device dialog's body (PRD settings-cleanup D-19, B50 to B53): the
-// account's ssh config Hosts to choose from, each with the address ssh
-// resolves it to; a chosen Host fills the name, and Add stores only that name
-// and the alias. Username, port and key stay in ssh's own config, so there is
-// no input for them. On Windows this PC's WSL distributions are listed first,
-// under the same consent (PRD wsl-device B4); a distribution's device takes
-// the name the core gives it (D-20). The list is hided's
-// (`status.ssh_hosts`), asked for when the dialog opens.
+// Add device › SSH 서버 (PRD settings-cleanup D-19, B50 to B53; mission-127,
+// Doop ⑥): the account's ssh config Hosts to choose from, each with the
+// address ssh resolves it to. A Host's device is named after the Host, which
+// ⋯ › 이름 바꾸기 changes later, and only that name and the alias are stored.
+// Username, port and key stay in ssh's own config, so there is no input for
+// them. On Windows this PC's WSL distributions are listed first, under the
+// same consent (PRD wsl-device B4); a distribution's device takes the name
+// the core gives it (D-20). The list is hided's (`status.ssh_hosts`), asked
+// for when the dialog opens. What adding puts on a machine is one line link
+// under the list.
 //
 // A chosen Host is asked, over an ssh that asks nobody, whether a Hide of
 // its own runs there and, when none does, whether one can be started there
-// (PRD device-connect-iroh B7; `addWay.ts`). It is connected as a server
-// where it can be (operator decision 2026-11-28): paired with the Hide it
-// runs, which installs nothing there, or added and switched with a Hide
-// started there; one that cannot be says why in one line and is added over
-// SSH, which stays one small row under the server card for any Host. A
-// chosen distribution is asked the same through wsl.exe (D-27), which
-// starts it when it is off (B43): one whose own Hide runs is connected to,
-// any other is added and used over WSL until its row connects it.
+// (PRD device-connect-iroh B7; `addWay.ts`). Under the chosen row one card
+// says what it was read as and holds its press: connected as a server where
+// it can be (operator decision 2026-11-28), paired with the Hide it runs,
+// which installs nothing there, or added and switched with a Hide started
+// there, with `SSH로만 추가` beside it; one that cannot be says why in one
+// line and is added over SSH. A chosen distribution is asked the same
+// through wsl.exe (D-27), which starts it when it is off (B43): one whose own
+// Hide runs is connected to, any other is added and used over WSL until its
+// row connects it.
 
 import { useEffect, useId, useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import type { Actions } from "../actions";
 import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { Disclosure, Group, Note, Row, Status } from "../components/settings-rows";
+import { Note, Status } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import type { Device, DeviceSwitchStep } from "../snapshot";
+import type { Device } from "../snapshot";
 import { chosenDistro, defaultDeviceName, hostChoices, pickableAliases, wslChoices, type HostChoice, type WslChoice } from "../sshHosts";
 import { useShellStore } from "../store";
 import { coreErrorText } from "../coreError";
-import { isPairLink, refusalKey, sshLookLine, type PairingResult } from "../pairing";
-import { useOnScreen } from "../lib/useOnScreen";
+import { refusalKey, sshLookLine, type PairingResult } from "../pairing";
 import { useUiStore } from "../ui";
 import { addWay, systemName, type AddWay, type HostAnswer } from "./addWay";
-import { Headline, Picture, SwitchSteps, WayCard } from "./DeviceWays";
+import { SwitchSteps } from "./DeviceWays";
 import type { SwitchOutcome } from "./switchWays";
 import { useRefusalSince } from "../errorSince";
 
 const HOST_EXAMPLE = "Host studio\n  HostName studio.local\n  User you";
-
-/**
- * Add a device by the link another Hide shared (PRD device-connect-iroh
- * B2): the field takes the whole link, and Connect starts the pairing, whose
- * words and outcome the pairing window shows wherever the operator is.
- */
-export function AddByLink({ actions, onStarted }: { actions: Actions; onStarted: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const [link, setLink] = useState("");
-  const [sentAt, setSentAt] = useState<string | null>(null);
-  const result = useShellStore((s) => (s.pairingResult?.verb === "join" && s.pairingResult.request_id === sentAt ? s.pairingResult : null));
-  const refused = result && !result.ok ? (refusalKey(result.reason) ?? "pairing.failed.ended") : null;
-  // The pairing window takes over once the daemon took the link.
-  useEffect(() => {
-    if (result?.ok) onStarted();
-  }, [result, onStarted]);
-  const id = useId();
-  const submit = () => {
-    if (!isPairLink(link)) return;
-    const request = `join-${Date.now()}`;
-    setSentAt(request);
-    actions.pairing("join", { link: link.trim(), request_id: request });
-  };
-  return (
-    <section className="space-y-sm" data-add-by-link="true">
-      <p id={id} className="break-keep text-body text-muted-foreground">{t("pairing.add.linkDescription")}</p>
-      <div className="flex items-center gap-sm">
-        <Input
-          aria-labelledby={id}
-          value={link}
-          placeholder={t("pairing.add.linkPlaceholder")}
-          spellCheck={false}
-          autoComplete="off"
-          className="font-mono"
-          data-add-link-input="true"
-          onChange={(event) => setLink(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") submit();
-          }}
-        />
-        <Button variant="secondary" disabled={!isPairLink(link)} data-add-link-go="true" onClick={submit}>{t("pairing.add.connect")}</Button>
-      </div>
-      {refused ? <Note tone="warn" data-add-link-refused={result?.reason ?? ""}>{t(refused)}</Note> : null}
-    </section>
-  );
-}
 
 export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onShowDevice }: { actions: Actions; devices: Device[]; helperRoot: string | null; cliDir: string | null; onClose: () => void; onShowDevice?: (deviceId: string) => void }) {
   const { t } = useInterfaceTranslation();
@@ -132,8 +88,6 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
     onShowDevice(device.id);
   }, [pairing, devices, onShowDevice]);
   const [alias, setAlias] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [nameEdited, setNameEdited] = useState(false);
   // The core gives a new device its id (its machine's own, once it first
   // connects), so the dialog waits for the alias or distribution it added.
   const [submitted, setSubmitted] = useState<{ alias: string | null; distro: string | null; at: number } | null>(null);
@@ -148,7 +102,11 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
   // A Host that stopped being pickable while chosen (the list was read again) is no longer chosen.
   const chosen = alias !== null && pickable.includes(alias) ? alias : null;
   const distro = chosen === null ? null : chosenDistro(chosen);
-  const distribution = distributions.find((choice) => choice.value === chosen) ?? null;
+  // A Host's device is named after the Host (Doop ⑥): there is no name to
+  // write here, and ⋯ › 이름 바꾸기 renames it once it is listed; a
+  // distribution's is the core's, and a pairing keeps the name that machine
+  // gives itself.
+  const name = chosen === null || distro !== null ? "" : defaultDeviceName(chosen);
   const added = submitted ? devices.some((device) => (submitted.distro !== null ? device.wsl_distro === submitted.distro : device.ssh_alias === submitted.alias)) : false;
   // An added device closes the dialog: its row is listed now.
   useEffect(() => {
@@ -166,36 +124,31 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
   // Until the Host answered, a press would add a machine that runs its own
   // Hide as a helper device: the press waits for the answer.
   const looking = chosen !== null && !answer.answered;
-  // A press that adds a device names it; a pairing keeps the name that machine gives itself.
-  const named = distro !== null || connects || name.trim() !== "";
-  const blocked = pending || looking || chosen === null || !named;
+  const blocked = pending || looking || chosen === null;
   // An added machine's row opens that device's row, where its 서버로 연결 is, when the dialog sits on Settings › Devices.
   const shown = (device: Device | undefined) => (device && onShowDevice ? () => onShowDevice(device.id) : null);
   const choose = (next: string) => {
     setAlias(next);
     setPairing(null);
     const picked = chosenDistro(next);
-    // The name follows the Host until the person writes their own; a
-    // distribution's is the core's.
-    if (picked === null && !nameEdited) setName(defaultDeviceName(next));
     const request = `look-${Date.now()}`;
     setLook({ alias: next, request, answer: { answered: false } });
     if (picked === null) actions.pairing("look_ssh", { alias: next, request_id: request });
     else actions.pairing("look_wsl", { distro: picked, request_id: request });
   };
   // Adding over SSH or wsl.exe is where the whole kit is agreed to, once
-  // (PRD device-parity D-12): what Hide installs is under Advanced and the
-  // description above says it. A device added so is used over that login
-  // until the operator connects it as a server from its row (operator
-  // decision 2026-11-24): the Add never ends without the device.
+  // (PRD device-parity D-12): what Hide installs is the dialog's one-line
+  // link (`설치되는 것 ›`). A device added so is used over that login until
+  // the operator connects it as a server from its row (operator decision
+  // 2026-11-24): the Add never ends without the device.
   const addOverLogin = () => {
     if (pending || looking || chosen === null) return;
     if (distro !== null) {
       setSubmitted({ alias: null, distro, at: Date.now() });
       actions.registerWslDevice(distro);
-    } else if (name.trim()) {
+    } else {
       setSubmitted({ alias: chosen, distro: null, at: Date.now() });
-      actions.registerDevice(name.trim(), chosen, { hostConsent: true });
+      actions.registerDevice(name, chosen, { hostConsent: true });
     }
   };
   const submit = () => {
@@ -210,7 +163,7 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
     // The press is the consent to Hide's helper and to a Hide started there, as the button says.
     if (way?.kind === "install") {
       setPairing({ request, alias: chosen, verb: "add_server", refused: null, ended: null });
-      actions.pairing("add_server", { alias: chosen, name: name.trim(), request_id: request });
+      actions.pairing("add_server", { alias: chosen, name, request_id: request });
       return;
     }
     addOverLogin();
@@ -219,10 +172,34 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
   const reading = hosts === undefined || ((hosts.state === "idle" || hosts.state === "loading") && hosts.hosts.length === 0 && distributions.length === 0);
   if (reading) return <Note tone="pending" data-ssh-hosts-state="loading">{t("devices.hostsLoading")}</Note>;
   const unreadable = hosts.wsl_problem === "unreadable" ? <Note tone="warn" data-wsl-problem="unreadable">{t("devices.wsl.unreadable")}</Note> : null;
-  if (choices.length === 0 && distributions.length === 0) return <>{unreadable}<NoHosts /></>;
+  if (choices.length === 0 && distributions.length === 0) return <>{unreadable}<NoHosts helperRoot={helperRoot} cliDir={cliDir} /></>;
   const server = way?.kind === "connect" || way?.kind === "install";
   const primary = way === null ? (connects ? t("pairing.add.connect") : t("common.add")) : way.kind === "install" ? t("pairing.add.installConnect") : way.kind === "ssh" ? t("pairing.add.connect") : t("devices.ways.server");
-  const shownName = name.trim() || (chosen ?? "");
+  // What the chosen Host or distribution is read as, and its one press with SSH alone beside it, under the chosen row (Doop ⑥).
+  const card =
+    chosen === null ? null : (
+      <div className="ml-[calc(var(--size-icon)+var(--spacing-md))] mr-md mb-sm space-y-sm rounded-md bg-secondary px-md py-sm" data-add-device-card={chosen}>
+        {looking ? <Status tone="pending" data-ssh-look="looking">{t("pairing.ssh.looking")}</Status> : null}
+        {lookLine ? <Status tone={lookLine.tone} data-ssh-look={looked?.state}>{t(lookLine.key)}</Status> : null}
+        {way && way.kind !== "looking" ? <HostRead way={way} name={name} /> : null}
+        {running && pairing?.verb === "add_server" ? <SwitchSteps name={name} current={devices.find((device) => device.ssh_alias === chosen)?.switch_step ?? "checking"} /> : null}
+        {pairing?.refused != null ? <Note tone="warn" data-ssh-pair-refused={pairing.refused}>{t(refusalKey(pairing.refused) ?? "pairing.failed.ended")}</Note> : null}
+        {error ? <Note tone="error" data-add-device-error="true" data-core-error={error.kind}>{coreErrorText(error, t)}</Note> : null}
+        {looking ? null : (
+          <div className="flex flex-wrap items-center gap-md">
+            <Button disabled={blocked} onClick={submit} data-add-device={connects ? "connect" : way?.kind === "install" ? "server" : "true"}>
+              {running ? t("pairing.ssh.connecting") : pending ? t("devices.adding") : primary}
+            </Button>
+            {/* The other way, SSH alone, as words beside the press (operator decision 2026-11-28). */}
+            {server && !running ? (
+              <Button variant="text" size="inline" disabled={pending} onClick={addOverLogin} data-add-device-over-ssh="true">
+                {t("pairing.add.sshOnly")}
+              </Button>
+            ) : null}
+          </div>
+        )}
+      </div>
+    );
   return (
     <div className="space-y-md" data-add-device-form="true">
       <p className="break-keep text-body text-muted-foreground">{t(distributions.length > 0 ? "devices.addDescriptionWsl" : "devices.addDescription")}</p>
@@ -232,70 +209,26 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
         aria-label={t("devices.hostsAria")}
         className="gap-none divide-y divide-border rounded-md border border-border bg-card"
         data-ssh-hosts-state={hosts.state}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            submit();
-          }
-        }}
       >
         {distributions.map((choice) => (
-          <WslRow key={choice.value} choice={choice} disabled={pending} onShow={shown(choice.kind === "added" ? devices.find((device) => device.wsl_distro === choice.distro) : undefined)} />
+          <div key={choice.value}>
+            <WslRow choice={choice} disabled={pending} onShow={shown(choice.kind === "added" ? devices.find((device) => device.wsl_distro === choice.distro) : undefined)} />
+            {choice.value === chosen ? card : null}
+          </div>
         ))}
         {choices.map((choice) => (
-          <HostRow key={choice.alias} choice={choice} disabled={pending} onShow={shown(choice.kind === "added" ? addedHost(devices, choice.alias, choice.name) : undefined)} />
+          <div key={choice.alias}>
+            <HostRow choice={choice} disabled={pending} onShow={shown(choice.kind === "added" ? addedHost(devices, choice.alias, choice.name) : undefined)} />
+            {choice.alias === chosen ? card : null}
+          </div>
         ))}
       </RadioGroup>
       {unreadable}
       {hosts.truncated ? <Note>{t("devices.hostsTruncated", { count: hosts.hosts.length })}</Note> : null}
-      <Note data-ssh-hosts-hint="true">{t("devices.notListed")}</Note>
-      {looking ? <Note tone="pending" data-ssh-look="looking">{t("pairing.ssh.looking")}</Note> : null}
-      {lookLine ? <Status tone={lookLine.tone} data-ssh-look={looked?.state}>{t(lookLine.key)}</Status> : null}
-      {/* Why it is not a server is a fact to read, not a warning (operator decision 2026-11-28). */}
-      {way?.kind === "ssh" && way.reason ? <Note data-add-way-reason={looked?.state ?? ""}>{t(way.reason)}</Note> : null}
-      {way && way.kind !== "looking" && chosen !== null ? <HostWay way={way} name={shownName} running={running && pairing?.verb === "add_server"} step={devices.find((device) => device.ssh_alias === chosen)?.switch_step ?? null} /> : null}
-      {pairing?.refused != null ? <Note tone="warn" data-ssh-pair-refused={pairing.refused}>{t(refusalKey(pairing.refused) ?? "pairing.failed.ended")}</Note> : null}
-      {connects ? null : (
-      <Group>
-        <Row label={t("devices.name")} detail={error ? <Note tone="error" data-add-device-error="true" data-core-error={error.kind}>{coreErrorText(error, t)}</Note> : null}>
-          <Input
-            value={distribution?.deviceName ?? name}
-            disabled={pending || distribution !== null}
-            aria-label={t("devices.nameAria")}
-            className="w-(--size-settings-control-w)"
-            onChange={(event) => {
-              setNameEdited(true);
-              setName(event.target.value);
-            }}
-            data-device-label="true"
-          />
-        </Row>
-        <Disclosure title={t("devices.advanced")} data-add-device-advanced="true">
-              <Row label={<span className="text-subhead text-subtle-foreground">{t("devices.whatInstalls")}</span>} detail={<DeviceInstallTerms helperRoot={helperRoot} cliDir={cliDir} />} />
-        </Disclosure>
-      </Group>
-      )}
-      <div className="flex items-center justify-end gap-md">
-        <Button variant="secondary" onClick={onClose} data-add-device-cancel="true">
-          {t("common.cancel")}
-        </Button>
-        <Button disabled={blocked} onClick={submit} data-add-device={connects ? "connect" : way?.kind === "install" ? "server" : "true"}>
-          {running ? t("pairing.ssh.connecting") : pending ? t("devices.adding") : primary}
-        </Button>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-md gap-y-xs">
+        <Note data-ssh-hosts-hint="true">{t("devices.notListed")}</Note>
+        <WhatInstalls helperRoot={helperRoot} cliDir={cliDir} />
       </div>
-      {/* The other way, kept as one small row under the main card (operator decision 2026-11-28). */}
-      {server && !running ? (
-        <div className="flex items-start gap-md border-t border-border pt-sm" data-add-device-direct="true">
-          <p className="min-w-0 flex-1 break-keep text-body text-muted-foreground">
-            <span className="font-medium text-foreground">{t("devices.ways.ssh")}</span>
-            {" · "}
-            {t("pairing.add.directLine")}
-          </p>
-          <Button variant="secondary" size="sm" className="shrink-0" disabled={pending || !name.trim()} onClick={addOverLogin} data-add-device-over-ssh="true">
-            {t("pairing.add.directGo")}
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -313,42 +246,32 @@ function serverAddOutcome(answered: PairingResult): SwitchOutcome | null {
 }
 
 /**
- * The way a chosen Host is connected, as the device row draws it
- * (`DeviceWays`): the server card with `추천`, what this computer's sleep
- * does, where Hide runs and what the Host was read as; while a Hide is
- * started there, the switch's steps in their place. A Host that cannot be
- * a server shows the SSH card instead.
+ * What the chosen Host was read as, in one line before the press (Doop ⑥):
+ * its system and whether Hide is there, and what connecting it as a server
+ * does; a Host that cannot be a server says why, as a fact to read, not a
+ * warning (operator decision 2026-11-28).
  */
-function HostWay({ way, name, running, step }: { way: Exclude<AddWay, { kind: "looking" }>; name: string; running: boolean; step: DeviceSwitchStep | null }) {
+function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; name: string }) {
   const { t } = useInterfaceTranslation();
-  const [ref, playing] = useOnScreen<HTMLDivElement>();
-  const server = way.kind !== "ssh";
   const system = way.kind === "ssh" ? null : systemName(way.system);
-  const read = way.kind === "connect" ? t(way.then === "start" ? "pairing.add.hasHideStopped" : way.then === "update" ? "pairing.add.hasHideOlder" : "pairing.add.hasHide") : way.kind === "install" ? t("pairing.add.noHide", { device: name }) : null;
+  const read =
+    way.kind === "connect"
+      ? t(way.then === "start" ? "pairing.add.hasHideStopped" : way.then === "update" ? "pairing.add.hasHideOlder" : "pairing.add.hasHide")
+      : way.kind === "install"
+        ? t("pairing.add.noHide")
+        : way.reason
+          ? t(way.reason)
+          : null;
+  if (read === null) return null;
   return (
-    <div ref={ref} className="dw-ways" data-playing={playing ? "true" : "false"} data-add-way={way.kind}>
-      <WayCard
-        title={t(server ? "devices.ways.server" : "devices.ways.ssh")}
-        now={false}
-        mark={server ? t("pairing.add.recommended") : undefined}
-        lit={server}
-        foot={
-          read ? (
-            <div className="flex min-w-0 flex-col gap-xxs">
-              <p className="break-keep text-caption text-muted-foreground" data-add-way-read={way.kind}>{system ? `${system} · ${read}` : read}</p>
-              {/* Said before the press, as the device row says it after (operator decision 2026-11-28). */}
-              {way.kind === "connect" && way.signInAfterRestart ? (
-                <Note tone="warn" data-add-way-restart="sign_in">
-                  {t("devices.ways.autoLoginOff", { device: name })}
-                </Note>
-              ) : null}
-            </div>
-          ) : null
-        }
-      >
-        {server ? <Headline lead={t("devices.ways.serverHead")} turn={t("devices.ways.serverHeadGo", { device: name })} tone="ok" /> : <Headline lead={t("devices.ways.directHead")} turn={t("devices.ways.directHeadStop")} tone="warn" />}
-        {running ? <SwitchSteps name={name} current={step ?? "checking"} /> : <Picture way={server ? "server" : "direct"} name={name} />}
-      </WayCard>
+    <div className="flex min-w-0 flex-col gap-xxs" data-add-way={way.kind}>
+      <p className="break-keep text-body text-foreground" data-add-way-read={way.kind}>{system ? `${system} · ${read}` : read}</p>
+      {/* Said before the press, as the device row says it after (operator decision 2026-11-28). */}
+      {way.kind === "connect" && way.signInAfterRestart ? (
+        <Note tone="warn" data-add-way-restart="sign_in">
+          {t("devices.ways.autoLoginOff", { device: name })}
+        </Note>
+      ) : null}
     </div>
   );
 }
@@ -438,13 +361,31 @@ export function DeviceInstallTerms({ helperRoot, cliDir }: { helperRoot: string 
   );
 }
 
+/** What adding a machine puts on it, behind one line link that opens the list (Doop ⑥; B53). */
+function WhatInstalls({ helperRoot, cliDir }: { helperRoot: string | null; cliDir: string | null }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="text" size="inline" className="shrink-0" data-add-device-installs-open="true">{t("devices.whatInstalls")} ›</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-(--size-worktree-dialog) space-y-xs">
+        <DeviceInstallTerms helperRoot={helperRoot} cliDir={cliDir} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /** No Host to choose: only what to add to ~/.ssh/config, never a form (B52). */
-function NoHosts() {
+function NoHosts({ helperRoot, cliDir }: { helperRoot: string | null; cliDir: string | null }) {
   const { t } = useInterfaceTranslation();
   return (
     <div className="space-y-sm" data-ssh-hosts-state="empty">
       <Note data-ssh-hosts-hint="true">{t("devices.noHosts")}</Note>
       <pre className="overflow-x-auto rounded-md border border-border bg-card px-md py-sm font-mono text-body text-subtle-foreground">{HOST_EXAMPLE}</pre>
+      <div className="flex justify-end">
+        <WhatInstalls helperRoot={helperRoot} cliDir={cliDir} />
+      </div>
     </div>
   );
 }

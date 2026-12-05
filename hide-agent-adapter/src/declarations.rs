@@ -278,6 +278,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 text: "",
                 style: Style::Dim,
                 cut: false,
+                suggests: true,
             }],
             // Claude Code counts a paste's line breaks: twelve lines show `+11
             // lines` (`tests/fixtures/composer/claude-3-pasted.ansi`).
@@ -285,6 +286,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 words: "[Pasted text #{n} +{count} lines]",
                 count: LineCount::Breaks,
             }),
+            unmarked_suggestion: false,
         }),
         // Claude Code's messaging socket is not a rung: Claude Code holds a
         // message for a session that bypasses permission prompts unless its
@@ -382,9 +384,11 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 text: "Ask Codex to do anything",
                 style: Style::Dim,
                 cut: true,
+                suggests: false,
             }],
             // Codex shows a paste as its text.
             pasted: None,
+            unmarked_suggestion: false,
         }),
         input: &[
             InputRung::AgentApi(AgentApi::LaunchPrompt),
@@ -491,12 +495,14 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 text: "",
                 style: Style::Italic,
                 cut: false,
+                suggests: true,
             }],
             // (`tests/fixtures/composer/grok-3-pasted.ansi`)
             pasted: Some(PasteMark {
                 words: "[Pasted: {count} lines]",
                 count: LineCount::Lines,
             }),
+            unmarked_suggestion: false,
         }),
         // Grok 1.0.70 holds `-- <prompt>` through its folder trust question,
         // and 1.0.52 shows none (measured 2026-11-02).
@@ -603,6 +609,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 words: "[paste #{n} +{count} lines]",
                 count: LineCount::Lines,
             }),
+            unmarked_suggestion: false,
         }),
         // Pi 1.0.4 holds `-- <prompt>` through its folder trust question,
         // but reads one that starts with `@` as a file and exits when there
@@ -712,9 +719,13 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 text: "⇧⇥ to change thinking effort",
                 style: Style::Any,
                 cut: false,
+                suggests: false,
             }],
             // omp marks a paste with its number alone (`📄 #1`), which no count ties to the text.
             pasted: None,
+            // Its prediction above has no pen of its own, so who wrote what
+            // it holds cannot be told.
+            unmarked_suggestion: true,
         }),
         // omp 18.7.0 holds `-- <prompt>` through its first-run setup and its
         // update notice (measured 2026-11-02).
@@ -841,12 +852,14 @@ pub const ADAPTERS: &[AgentAdapter] = &[
                 text: "",
                 style: Style::Palette(8),
                 cut: false,
+                suggests: false,
             }],
             // (`tests/fixtures/composer/agy-3-pasted.ansi`)
             pasted: Some(PasteMark {
                 words: "[Pasted text #{n} +{count} lines]",
                 count: LineCount::Lines,
             }),
+            unmarked_suggestion: false,
         }),
         // Typed, never launched: agy 1.5.19 runs an `-i` prompt behind its
         // folder trust question instead of holding it, so the conversation

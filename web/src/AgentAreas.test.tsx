@@ -12,7 +12,8 @@ import type { AgentLayout, AgentStartReceipt } from "./agentLayout";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { inlineStartKey, useInlineStarts } from "./startDraft";
 import { receiptTarget } from "./inlineStart";
-import type { Checkout, PaneRow, Tab, TaskOperation } from "./snapshot";
+import type { Checkout, DeskBot, DeskThreadRow, PaneRow, Tab, TaskOperation } from "./snapshot";
+import { DESK_ROOM_CLOSED } from "./deskRoom";
 import { useShellStore } from "./store";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 
@@ -169,4 +170,46 @@ it.each(["unknown", "failed"] as const)("a live tab's %s start keeps its notice 
   for (const event of checks()) expect(event.payload).toMatchObject({ request_id: started.request_id, confirm_only: true, provider: "claude", target: { tab_id: "draft-1", area_id: "a1", add_pane: false } });
   expect(container.querySelector("[data-agent-tab-start]")).toBeNull();
   expect(container.querySelector('[data-canvas="t1"], [data-canvas="empty"]')).not.toBeNull();
+});
+
+// Operator decision 2026-12-04 (Doop 'Bot group tab 12-04'): a thread tab in its bot's group reads its thread's name with
+// no count of its sessions, its bar draws no group chooser, and the crumb above its panes and the first item of its
+// menu both open the thread in its bot's room.
+it("leads a thread tab back to its thread from its crumb and its menu, with no group chooser or session count", async () => {
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const bot = { id: "b1", name: "리뷰 봇", default: false, look: null, photo: null } as unknown as DeskBot;
+  const thread = { number: 12, bot: "b1", title: "1.3.3 릴리스 점검", mark: null, mark_read: true } as unknown as DeskThreadRow;
+  const group = { id: "g1", name: "리뷰 봇", tabs: ["t1"], role: "desk" as const, bot: "b1", threads: [{ thread: 12, tab_id: "t1" }] };
+  const groups = [{ id: null, name: null, tabs: [] }, group];
+  const sessions: Tab = { ...tab, panes: [{ ...pane, identity_label: "Claude" }, { ...pane, id: "p2", device_pane_id: "p2", engine_label: "p2", identity_label: "Claude" }] };
+  const checkout: Checkout = { id: "checkout", workspace_id: "project", label: "Fixture", path: "/fixture", branch: null, purpose: null, is_worktree: false, exists: true, has_panes: true, pull_request: null, active_tab_id: "t1", strip: [{ id: "s1", kind: "engine", source_id: "t1", label: "Claude", preview: false }], next_tab_label: "2", tabs: [sessions], agent_scope: emptyScope(), agent_groups: { selected: "g1", groups, drafts: [] } };
+  const layout: AgentLayout = { root: { area: { id: "a1", active: "t1", displays: [{ id: "t1" }] } }, active_area: "a1", canvases: {}, group_id: "g1", groups, drafts: [], limits: { areas: 6, depth: 3, displays: 64 }, display_count: 1 };
+  const rest = legacyRest({ navigator: { devices: [{ id: "local", kind: "local", label: "Fixture", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, agent_scope: emptyScope() }], workspaces: [{ id: "project", path: "/fixture", device_id: "local", label: "Fixture", registered: true, temporary: false, pinned: false, agent_scope: emptyScope(), inactive_checkouts: { expanded: false, checkout_ids: [] }, checkouts: [checkout] }] } }, []);
+  await act(async () => useShellStore.setState({ connection: "live", desk: { bots: [bot], settings: { enabled: true } } as never, deskThreads: { rows: [thread], live_rows: [] } as never, rest: { ...rest, workspace_view: { device_id: "local", path: "/fixture", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view", agent_layout: layout } } as never }));
+  await act(async () => root.render(<TooltipProvider><AgentAreas checkout={checkout} actions={createActions((event) => { events.push(event); return true; })} /></TooltipProvider>));
+  expect(container.querySelector("[data-agent-group-selector]")).toBeNull();
+  const title = container.querySelector('[data-tab="t1"] [data-tab-title][data-tab-thread="12"]')!;
+  expect([...title.children].map((part) => part.textContent).slice(0, 2)).toEqual(["#12", "1.3.3 릴리스 점검"]);
+  expect(container.querySelector("[data-agent-pane-count]")).toBeNull();
+  const crumb = container.querySelector('[data-thread-tab-crumb="12"]')!;
+  expect(crumb.textContent).toBe("리뷰 봇#12");
+  await act(async () => crumb.querySelector("button")!.click());
+  expect(useUiStore.getState().screen?.kind).toBe("desk");
+  expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: 12 });
+
+  await act(async () => useUiStore.setState({ screen: { kind: "workspace" }, deskRoom: DESK_ROOM_CLOSED }));
+  await act(async () => { container.querySelector('[data-tab="t1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  await settle();
+  const items = [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => item.dataset.menuItem);
+  expect(items[0]).toBe("thread:open");
+  expect(items).not.toContain("rename_tab");
+  await act(async () => document.body.querySelector<HTMLElement>('[data-menu-item="thread:open"]')!.click());
+  expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: 12 });
+
+  // Fifty newer threads push it out of the rows and nothing keeps it live: its tab keeps its name, which the core sends with it.
+  const titled = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [groups[0]!, { ...group, threads: [{ thread: 12, tab_id: "t1", title: "1.3.3 릴리스 점검" }] }] } };
+  await act(async () => useShellStore.setState({ deskThreads: { rows: [], live_rows: [] } as never }));
+  await act(async () => root.render(<TooltipProvider><AgentAreas checkout={titled} actions={createActions(() => true)} /></TooltipProvider>));
+  const kept = container.querySelector('[data-tab="t1"] [data-tab-title][data-tab-thread="12"]')!;
+  expect([...kept.children].map((part) => part.textContent).slice(0, 2)).toEqual(["#12", "1.3.3 릴리스 점검"]);
 });

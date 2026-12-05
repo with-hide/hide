@@ -567,6 +567,8 @@ impl Runtime {
                     checkout_id: checkout_id.clone(),
                     is_directory: false,
                     opener_pane: None,
+                    // The View comes back as it was: a source stays a source.
+                    source: true,
                     kept_opener: kept.opener.clone(),
                 });
             }

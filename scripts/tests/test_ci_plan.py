@@ -1426,10 +1426,12 @@ class WindowsCheckLane(unittest.TestCase):
         for step in test_steps:
             with self.subTest(step=step["name"][:60]):
                 self.assertEqual(step.get("if"), "${{ !cancelled() && steps.tests.outcome == 'success' }}")
+        # The desktop app suite runs in the first of the web job's two shards only (issue #3458).
         for step in self.jobs["web"]["steps"]:
             if "verify-web.sh" in step.get("run", "") and " test" in step["run"]:
                 with self.subTest(step=step["name"]):
-                    self.assertEqual(step.get("if"), "${{ !cancelled() && steps.web-deps.outcome == 'success' }}")
+                    shard = " && matrix.shard == 1" if "desktop test" in step["run"] else ""
+                    self.assertEqual(step.get("if"), "${{ !cancelled() && steps.web-deps.outcome == 'success'" + shard + " }}")
 
 
 def pr_plan(*paths, status="M"):
@@ -2127,6 +2129,13 @@ class RustChange(unittest.TestCase):
             base, head = pr.git("rev-parse", "main").strip(), pr.git("rev-parse", "topic").strip()
             change = ci.Change(base, head, Path(directory))
             self.assertIn("a change inside a Windows item", ci.windows_change(name, change))
+            # A clone whose git drops or renames the `a/` `b/` prefixes reads the same file names.
+            pr.git("config", "diff.noprefix", "true")
+            pr.git("config", "diff.mnemonicPrefix", "true")
+            self.assertEqual(ci.Change(base, head, Path(directory)).hunks, change.hunks)
+            self.assertEqual(list(change.hunks), [name])
+            pr.git("config", "--unset", "diff.noprefix")
+            pr.git("config", "--unset", "diff.mnemonicPrefix")
             # A commit that cannot be read is no answer about the file, so Windows runs.
             broken = ci.Change(base, head, Path(directory))
             broken.base = "0" * 40

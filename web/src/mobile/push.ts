@@ -62,10 +62,11 @@ export async function postWords(worker: ServiceWorkerRegistration | null = null)
   worker ??= await registration();
   const statusWords = Object.fromEntries((["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished"] as const).map((code) => [`status_${code}`, translate(`agents.status.${code}`)]));
   // A subject's words keep their `{{count}}` for the worker to fill: an interpolation marker no catalog uses leaves it as written.
+  const keepMarkers = (key: Parameters<typeof translate>[0]) => translate(key, { interpolation: { prefix: "\u0000", suffix: "\u0000" } });
   const planReview = translate("plan.askReview", { count: 0, interpolation: { prefix: "\u0000", suffix: "\u0000" } });
   // A mission node raised to the operator is worded by why, the node's title put before it by the worker (PRD mission-node-simple B14).
   const attentionWords = Object.fromEntries(MISSION_ATTENTION_REASONS.map((reason) => [`subject_mission_attention_${reason}`, attentionReasonText(reason, null, translate)]));
-  worker?.active?.postMessage({ type: "words", words: { needs_you: translate("mobile.group.needs_you"), done: translate("mobile.group.done"), observer_unconfirmed: translate("mobile.notice.observerUnconfirmed"), letter_undelivered: translate("mobile.notice.letterUndelivered"), phone_paired: translate("mobile.notice.phonePaired"), subject_plan_review: planReview, subject_mission_decision: translate("mission.askDecision"), subject_mission_attention: translate("mission.attention"), subject_input_unconfirmed_brief: translate("agents.input.brief"), subject_input_unconfirmed_letter: translate("agents.input.letter"), subject_input_unconfirmed_brief_held: translate("agents.input.briefHeld"), subject_input_unconfirmed_letter_held: translate("agents.input.letterHeld"), subject_human_turn: translate("agents.human.mark"), subject_human_turn_auth: translate("agents.human.auth"), subject_human_turn_permission: translate("agents.human.permission"), subject_human_turn_install: translate("agents.human.install"), ...attentionWords, ...statusWords, status_look: translate("agents.mark.look") } });
+  worker?.active?.postMessage({ type: "words", words: { needs_you: translate("mobile.group.needs_you"), done: translate("mobile.group.done"), observer_unconfirmed: translate("mobile.notice.observerUnconfirmed"), letter_undelivered: translate("mobile.notice.letterUndelivered"), phone_paired: translate("mobile.notice.phonePaired"), notice_batch_title: keepMarkers("mobile.notice.batchTitle"), notice_batch_body: keepMarkers("mobile.notice.batchBody"), subject_plan_review: planReview, subject_mission_decision: translate("mission.askDecision"), subject_mission_attention: translate("mission.attention"), subject_input_unconfirmed_brief: translate("agents.input.brief"), subject_input_unconfirmed_letter: translate("agents.input.letter"), subject_input_unconfirmed_brief_held: translate("agents.input.briefHeld"), subject_input_unconfirmed_letter_held: translate("agents.input.letterHeld"), subject_human_turn: translate("agents.human.mark"), subject_human_turn_auth: translate("agents.human.auth"), subject_human_turn_permission: translate("agents.human.permission"), subject_human_turn_install: translate("agents.human.install"), ...attentionWords, ...statusWords, status_look: translate("agents.mark.look") } });
 }
 
 const PREF_KEY = "hide.phone.web-push";
@@ -277,12 +278,12 @@ export async function forgetPush(): Promise<void> {
 }
 
 /** Closes the notifications of agents no longer waiting or done, once the list is known (D-21). */
-export async function closeStaleNotifications(groups: AgentGroup[], own?: OwnListed): Promise<void> {
+export async function closeStaleNotifications(groups: AgentGroup[], own?: OwnListed, agentsWhole = true): Promise<void> {
   const worker = await registration();
   if (!worker) return;
   try {
     const shown = await worker.getNotifications();
-    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups, own));
+    const stale = new Set(staleTags(shown.map((notification) => notification.tag), groups, own, agentsWhole));
     for (const notification of shown) if (stale.has(notification.tag)) notification.close();
   } catch {
     // getNotifications is missing on some engines; the next push closes them instead.

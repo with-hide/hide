@@ -164,6 +164,10 @@ pub async fn supervise(mobile: Arc<Mobile>) {
             break;
         }
         if !mobile.wanted() {
+            // No link runs now. The change that wants one again comes after
+            // the `borrow_and_update` above, so it wakes this wait even when
+            // it lands before the wait begins.
+            mobile.relay_state(State::Off);
             tokio::select! {
                 _ = changes.changed() => {},
                 _ = stopping.changed() => break,
@@ -207,6 +211,12 @@ pub async fn supervise(mobile: Arc<Mobile>) {
                 _ => "link_lost",
             },
         );
+        // A link nothing wants any more shows no failure and waits for no
+        // retry: it is simply off, which the wait above says.
+        if !mobile.wanted() {
+            attempt = 0;
+            continue;
+        }
         match result {
             Err(LinkError::Refused(reason)) => mobile.relay_state(State::Refused(reason)),
             _ => mobile.relay_state(State::Retrying),
@@ -594,7 +604,7 @@ async fn serve_link(
                 _ => None,
             },
             changed = changes.changed() => {
-                if changed.is_err() || (peers.is_empty() && !mobile.wanted()) {
+                if changed.is_err() || (peers.is_empty() && mobile.release_relay()) {
                     let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
                     return Ok(());
                 }
@@ -620,7 +630,7 @@ async fn serve_link(
         // The last phone's session ended with nothing left to carry (it was
         // revoked, say): the link ends after its routing close, so that phone
         // heard why first.
-        if peers.len() < carried && peers.is_empty() && !mobile.wanted() {
+        if peers.len() < carried && peers.is_empty() && mobile.release_relay() {
             let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
             return Ok(());
         }

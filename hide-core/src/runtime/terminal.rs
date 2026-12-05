@@ -318,6 +318,13 @@ impl Runtime {
         self.reconcile_attachment_target();
         self.wheel_before_attach.retain(|pane_id, _| keep(pane_id));
         self.terminal_sizes.retain(|pane_id, _| keep(pane_id));
+        let tabs: HashSet<&str> = self
+            .snapshot
+            .pane_layouts
+            .iter()
+            .map(|layout| layout.tab_id.as_str())
+            .collect();
+        self.tab_cells.retain(|tab, _| tabs.contains(tab.as_str()));
         self.floor_reports.retain(&keep);
         let close_held_panes = self
             .close_operations
@@ -975,22 +982,40 @@ impl Runtime {
                 self.apply_pane_layout(layout, false);
                 true
             }
-            (PaneControlAction::MoveToNewTab { pane_id, .. }, outcome) => {
+            (
+                PaneControlAction::MoveToNewTab { pane_id, .. }
+                | PaneControlAction::MoveBeside { pane_id, .. },
+                outcome,
+            ) => {
                 match outcome {
                     Ok(_) => {
                         // The stamp stays until the layout shows the move
                         // (`relocate_delegated_child_panes`).
+                        self.relocation_answered(&pane_id);
                         self.push_diagnostic(
                             "lineage.relocated",
                             format!(
-                                "The engine acknowledged moving delegated pane {pane_id} to its own tab in {elapsed_ms} ms"
+                                "The engine acknowledged moving pane {pane_id} where it goes in {elapsed_ms} ms"
+                            ),
+                        );
+                    }
+                    // The move may have happened: what a fresh layout shows
+                    // decides, never a second move sent blind.
+                    Err(error) if error.is_ambiguous() => {
+                        self.relocation_answered(&pane_id);
+                        self.push_diagnostic(
+                            "lineage.relocate_unknown",
+                            format!(
+                                "The answer to moving pane {pane_id} was lost: {}",
+                                error.message()
                             ),
                         );
                     }
                     Err(error) => {
+                        self.relocation_refused(&pane_id);
                         // The request's stamp stays, so the next attempt waits
-                        // out RELOCATION_RETRY_INTERVAL_MS: dropping it here
-                        // re-sent a refused move on every tick.
+                        // out RELOCATION_RETRY_INTERVAL_MS from the refusal:
+                        // dropping it here re-sent a refused move on every tick.
                         // Deliberately not a `pane.` diagnostic: the pane
                         // header reads those, and this failure must not
                         // appear over a child the operator never asked to
@@ -998,7 +1023,7 @@ impl Runtime {
                         self.push_diagnostic(
                             "lineage.relocate_failed",
                             format!(
-                                "Could not move delegated pane {pane_id}: {}",
+                                "Could not move pane {pane_id} where it goes: {}",
                                 error.message()
                             ),
                         );

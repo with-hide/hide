@@ -106,10 +106,10 @@ function isWord(value) {
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || data.type !== "words" || !data.words || typeof data.words !== "object") return;
-  const { needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired } = data.words;
+  const { needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body } = data.words;
   if (!isWord(needs_you) || !isWord(done)) return;
   const statusWords = Object.fromEntries([...["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished", "look"].map((code) => `status_${code}`), "subject_plan_review", "subject_mission_decision", "subject_mission_attention", ...["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused"].map((reason) => `subject_mission_attention_${reason}`), "subject_input_unconfirmed_brief", "subject_input_unconfirmed_letter", "subject_input_unconfirmed_brief_held", "subject_input_unconfirmed_letter_held", "subject_human_turn", "subject_human_turn_auth", "subject_human_turn_permission", "subject_human_turn_install"].map((key) => [key, data.words[key]]).filter(([, word]) => isWord(word)));
-  const words = JSON.stringify({ needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, ...statusWords });
+  const words = JSON.stringify({ needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body, ...statusWords });
   event.waitUntil(
     caches
       .open(WORDS_CACHE)
@@ -165,6 +165,19 @@ async function closeTags(tags) {
   for (const notification of shown) if (tags.includes(notification.tag)) notification.close();
 }
 
+// Several lines of 내 차례 at once are one notice (`kind` `list`, `count`
+// lines), worded "내 차례 N건 · <first> 외 N-1건" by the words the page posted;
+// a page from before them words it as its first line.
+function batchTitle(words, payload) {
+  if (payload.kind !== "list" || !Number.isInteger(payload.count) || !isWord(words.notice_batch_title)) return null;
+  return words.notice_batch_title.replace("{{count}}", String(payload.count));
+}
+
+function batchBody(words, payload) {
+  if (payload.kind !== "list" || !Number.isInteger(payload.count) || !isWord(words.notice_batch_body)) return null;
+  return words.notice_batch_body.replace("{{first}}", payload.title).replace("{{rest}}", String(payload.count - 1));
+}
+
 self.addEventListener("push", (event) => {
   let payload = null;
   try {
@@ -175,8 +188,8 @@ self.addEventListener("push", (event) => {
   if (!payload || typeof payload.title !== "string") return;
   event.waitUntil(
     Promise.all([closeTags(payload.clear), storedWords()]).then(([, words]) =>
-      self.registration.showNotification(payload.title, {
-        body: [subjectLead(words, payload.subject) || words[`status_${payload.status_code}`] || words[payload.state], subjectWords(words, payload.subject) || payload.detail, payload.place].filter(isWord).join(" · "),
+      self.registration.showNotification(batchTitle(words, payload) || payload.title, {
+        body: batchBody(words, payload) || [subjectLead(words, payload.subject) || words[`status_${payload.status_code}`] || words[payload.state], subjectWords(words, payload.subject) || payload.detail, payload.place].filter(isWord).join(" · "),
         tag: payload.tag,
         icon: "/m/icon-192.png",
         badge: "/m/icon-192.png",

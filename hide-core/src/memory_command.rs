@@ -991,6 +991,10 @@ pub fn next_action(code: &str) -> &'static str {
         "memory_building_path_not_found" => {
             "Name the file on that branch's checkout that carries the card, relative to its root, and retry"
         }
+        "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
+        "desk_project_unresolved" => {
+            "This bot has no default project on this machine; read Memory from a session in the project, or ask the operator to set the bot's project"
+        }
         "agent_pane_required" | "caller_context_changed" => {
             "Run the command from the agent's own pane and retry"
         }

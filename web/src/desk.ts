@@ -9,9 +9,9 @@
 // own, which the threads node reads from the session record.
 
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentState, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentState, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
 
-export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine } from "./snapshot";
+export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
 export type DeskSelection = DeskSection["selection"];
 
@@ -37,7 +37,7 @@ export function chipMention(chip: DeskSessionChip): DeskMention {
  * session Hide does not know the state of has its name alone. `pane_id` is
  * where it runs, the place pressing its chip goes, when Hide knows it.
  */
-export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: string | null; pane_id?: string | null };
+export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: string | null; pane_id?: string | null; nameIsLabel?: boolean };
 
 /**
  * A delegated session's end as Hide tells its parent (operator decision 2026-12-03), drawn as one line in a thread and
@@ -45,6 +45,32 @@ export type DeskSessionRef = { name: string; mark: RowMark | null; agent_kind: s
  * `exited`; null when it finished or the line gives none), and when, where Hide knows it.
  */
 export type SessionEnd = { session: DeskSessionRef; stopped: boolean; reason: string | null; atMs: number | null };
+
+/**
+ * The keys a line kept before 2026-12-04 named after its text, by `PaneKey`'s names, where the line's cap may have cut
+ * one short (`[en…`) or cut the rest after one (`[enter]…`, `[enter] …`), and those that only move a prompt's highlight.
+ */
+const OLD_KEYS = /^(.*?)((?:\s*\[(?:esc|enter|tab|shift-tab|up|down|left|right|backspace|ctrl-c)\])*)(\s*(?:\[[a-z-]*)?…)?$/s;
+const MOVING_KEYS = new Set(["up", "down", "left", "right", "tab", "shift-tab", "backspace"]);
+
+/**
+ * What a bot's answered line says after `Hide Bot이 답함 ·` (B17, operator 2026-12-04): the text it typed, else what the
+ * send did, for the reader to word, never a key's name and never a choice, which nothing establishes. A line kept
+ * before 2026-12-04 has only `sent`, its text and then its keys as `[name]`, whole or cut by the line's cap: its text
+ * when it has any, else what its first answering key did (Esc or Ctrl-C refused, Enter or a cut key picked), and
+ * nothing (`null`, no line) for keys that only moved the highlight.
+ */
+export function answeredLine(item: { sent: string; answer?: DeskAnswered; words?: string }): { words: string } | { answer: DeskAnswered } | null {
+  if (item.answer) return item.answer === "typed" && item.words ? { words: item.words } : { answer: item.answer };
+  const old = OLD_KEYS.exec(item.sent);
+  // A bare `…` after no key is the cap cutting the text itself, which stays as it is.
+  if (!old || (!old[2] && !old[3]?.includes("["))) return { words: item.sent };
+  const text = old[1]!.trim();
+  if (text) return { words: text };
+  const answering = Array.from(old[2]!.matchAll(/\[([a-z-]+)\]/g), (key) => key[1]!).find((key) => !MOVING_KEYS.has(key));
+  if (answering === undefined) return old[3] ? { answer: "chose" } : null;
+  return { answer: answering === "esc" || answering === "ctrl-c" ? "refused" : "chose" };
+}
 
 /** How a session's turn ended, as the core names it (`contracts/snapshot-wire-enums.json`: `session_end`). */
 export type SessionEndKind = Extract<DeskItem, { kind: "session_end" }>["end"];
@@ -62,6 +88,21 @@ export function deskSessionEnd(item: Extract<DeskItem, { kind: "session_end" }>)
 /** The session a letter's line names, the one it went to or came from, from the line's own mark and agent. */
 export function handedSession(item: Extract<DeskItem, { kind: "handed" | "letter" }>): DeskSessionRef {
   return { name: item.name, mark: item.mark, agent_kind: item.agent_kind, pane_id: item.pane_id };
+}
+
+/**
+ * The Hide Bot thread a letter came from, when its sender is one: a thread writes as `hide:thread:<number>`, the one
+ * identity it takes in the ledger (PRD Hide Bot 2 D-33, `Actor::desk_thread` in `hide-core/src/delivery/mod.rs`); null
+ * for a session's name.
+ */
+export function letterThread(sender: string): number | null {
+  const number = /^hide:thread:([1-9][0-9]*)$/.exec(sender)?.[1];
+  return number === undefined ? null : Number(number);
+}
+
+/** Hide's sender name in the record, including the lowercase spelling of older bells. */
+export function letterFromHide(from: string | null | undefined): boolean {
+  return from === "Hide" || from === "hide";
 }
 
 /** Every card Desk has (D-86): its jobs, their missions' workers, and the other sessions its conversation names or opened beside it. */
@@ -95,7 +136,12 @@ export type SessionFacts = {
   parent: DeskSessionRef | null;
   /** What Hide's record keeps of a session the sidebar no longer lists (frame K): its chip draws it, a press opens it beside Desk read-only; null for a listed session or one with no record. */
   record: DeskRecord | null;
+  /** The model and effort Hide started or switched a listed session with (`overview_graph.sessions`); absent when it knows neither. */
+  run?: SessionRun | null;
 };
+
+/** What a session's card says it runs on after its agent's name; each part null while unknown. */
+export type SessionRun = { model: string | null; effort: string | null };
 
 /** A row as a chip names it. */
 function rowSession(row: AgentRow): DeskSessionRef {
@@ -169,6 +215,8 @@ export type GoneSessions = Pick<DeskJobsSection, "records" | "moved">;
  * values it came with.
  */
 export function sessionFacts(rows: ReadonlyMap<string, AgentRow>, cards: readonly DeskJob[], session: DeskSessionRef, gone: GoneSessions | null = null): SessionFacts | null {
+  // A spawn's name is a label. Another session can take the name even when the spawned session has no destination.
+  if (!session.pane_id && session.nameIsLabel) return null;
   const row = session.pane_id ? rows.get(livePane(gone?.moved, session.pane_id)) : [...rows.values()].find((one) => one.identity_label === session.name);
   if (!row) {
     if (!session.pane_id) return null;
@@ -352,6 +400,8 @@ export type AcpMeta = {
     answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
     background_end?: BackgroundEnd;
     background_start?: BackgroundStart;
+    /** Where the agent compacted its conversation (`Thread::compacted`), on a `tool_call_update` of its own. */
+    compaction?: true;
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
   };
@@ -460,12 +510,13 @@ export type ThreadHidePart = (
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
   /**
-   * `peer` is a letter's sender, when the record names it; `letterKind` its kind, and `summary` the first line a
+   * `from` is the sender as the record wrote it, and `peer` is how the session reference draws it.
+   * `letterKind` is the kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
-  | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
+  | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null; progress?: boolean }
   | { kind: "thought"; id: string; message: string | null; text: string }
   /**
    * `at` is the call's lasting place in its record, as a message line's `id` is (a call id alone repeats in a record
@@ -489,7 +540,12 @@ export type ThreadLine =
    * time, else from the starting call's time to the end's, when the thread holds that call. `output` is what a
    * subagent handed back.
    */
-  | { kind: "background"; id: string; at: string; end: BackgroundEnd & { kind: BackgroundKind }; command: string | null; durationMs: number | null; output: string | null; cut: boolean };
+  | { kind: "background"; id: string; at: string; end: BackgroundEnd & { kind: BackgroundKind }; command: string | null; durationMs: number | null; output: string | null; cut: boolean }
+  /**
+   * Where the agent compacted its conversation, at the place its record says: a divider between messages, the messages
+   * before it kept as they were. `atMs` is when its record was written, when the record says.
+   */
+  | { kind: "compaction"; id: string; at: string; atMs: number | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -583,8 +639,6 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
       });
     }
   };
-  // A letter's sender as the record wrote it, so its chunks join by who wrote them, not by how the chip names them.
-  const senders = new Map<ThreadLine, string | null>();
   const fold = (line: Extract<ThreadLine, { kind: "tool" }>, fields: AcpToolCallFields) => {
     if (fields.title !== undefined) line.title = fields.title;
     if (fields.kind !== undefined) line.toolKind = fields.kind;
@@ -606,18 +660,17 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     const message = "messageId" in update ? (update.messageId ?? null) : null;
     switch (update.sessionUpdate) {
       case "user_message_chunk": {
-        const origin = update._meta?.hide?.origin ?? "operator";
-        const from = update._meta?.hide?.from ?? null;
-        if (last?.kind === "user" && last.origin === origin && last.message === message && (senders.get(last) ?? null) === from) {
+        const hide = update._meta?.hide;
+        const origin = hide?.origin ?? "operator";
+        const from = hide?.from ?? undefined;
+        if (last?.kind === "user" && last.origin === origin && last.message === message && last.from === from) {
           last.text += textOf(update.content);
           if (update.content.type === "image") last.images.push(update.content);
         } else {
-          const hide = update._meta?.hide;
           const atMs = hide?.at_ms ?? null;
           const notice = hide?.notice;
           const end = notice ? { session: session(notice.name), stopped: notice.stopped, reason: notice.reason, atMs } : null;
-          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end, atMs };
-          senders.set(line, from);
+          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, from, peer: from === undefined ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null, end, atMs };
           lines.push(line);
         }
         return;
@@ -675,6 +728,11 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         return;
       }
       case "tool_call_update": {
+        // A compaction is an update of no call: a screen that does not know the mark finds no call for it and draws nothing.
+        if (update._meta?.hide?.compaction) {
+          lines.push({ kind: "compaction", id: update.toolCallId, at: id, atMs: update._meta.hide.at_ms ?? null });
+          return;
+        }
         const start = update._meta?.hide?.background_start;
         if (start) {
           starts.set(update.toolCallId, { start, atMs: update._meta?.hide?.at_ms ?? null });
@@ -781,8 +839,11 @@ export const markedMention = (mention: DeskMention) => `@${mention.kind}(${menti
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
 
-/** Every mention token a Desk message's text holds (`markedMention`): its kind and what is between its brackets. */
-const MARKED = /@(session|project|thread)\(([^)]*)\)/g;
+/**
+ * Every mention token a Desk message's text holds (`markedMention`), and a reply's mission and automation tokens
+ * (`@mission(<id> <title>)`, `@automation(<id> <name>)`, PRD bot-automation B7): its kind and what is between its brackets.
+ */
+const MARKED = /@(session|project|thread|mission|automation)\(([^)]*)\)/g;
 
 /**
  * The name a marked mention's chip shows, read from the token alone (`<id> <name>`), for words read without their
@@ -799,6 +860,34 @@ function markedName(kind: string, inside: string): string {
   }
   const space = inside.indexOf(" ");
   return space < 0 ? inside : inside.slice(space + 1);
+}
+
+/** A code span holding one session's or project's mention and nothing else, as an agent quotes the token it was taught. */
+const QUOTED_MENTION = /`(@(?:session|project)\([^)`\n]*\))`/g;
+
+/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``) unquoted, so it is drawn as its chip. */
+export function unquotedMentions(text: string): string {
+  return text.replace(QUOTED_MENTION, "$1");
+}
+
+/**
+ * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
+ * session or project token its words hold, read from the token alone (`markedName`), so words that came with no list
+ * of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a session
+ * Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04).
+ */
+export function textMentions(text: string, own: readonly DeskMention[]): DeskMention[] {
+  const seen = new Set(own.map(markedMention));
+  const found = [...own];
+  for (const match of text.matchAll(MARKED)) {
+    const [token, kind, inside] = [match[0], match[1]!, match[2]!];
+    // A mission's and an automation's chips are drawn from the reply's own lists (`DeskReply`).
+    if ((kind !== "session" && kind !== "project") || seen.has(token)) continue;
+    seen.add(token);
+    const name = markedName(kind, inside);
+    found.push({ kind, id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+  }
+  return found;
 }
 
 /**

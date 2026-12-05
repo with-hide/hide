@@ -264,6 +264,7 @@ impl Runtime {
                 path,
                 preview,
                 false,
+                None,
             );
             return;
         }
@@ -1287,6 +1288,22 @@ impl Runtime {
                     .then_some(target_id.clone()),
                 message: "This tab already has a close in progress; no second close was sent"
                     .to_owned(),
+            }]);
+            self.sync_recent_closed_snapshot();
+            return false;
+        }
+        // A session joining a bot thread's tab, or leaving this one for it,
+        // would land outside the panes this close captured.
+        if self.thread_join_holds_tab(&scope_id) {
+            self.set_reopen_notices(vec![crate::recent_closed::reopen::ReopenNotice {
+                pane_id: matches!(
+                    &target,
+                    crate::recent_closed::capture::CloseCaptureTarget::Pane { .. }
+                )
+                .then_some(target_id.clone()),
+                message:
+                    "A session is moving into or out of this tab; close it again once it lands"
+                        .to_owned(),
             }]);
             self.sync_recent_closed_snapshot();
             return false;

@@ -12,8 +12,8 @@
 
 import type { ProjectTasksScope } from "../../agentScope";
 import type { AutomationCall } from "../../automationCall";
-import type { AgentRow, Automation, AutomationAgent, AutomationRecord, AutomationSchedule, AutomationWeekday, PaneHeader, ViewDisplaySnapshot } from "../../snapshot";
-import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
+import type { AgentRow, Automation, DeskBot, AutomationAgent, AutomationRecord, AutomationSchedule, AutomationWeekday, PaneHeader, ViewDisplaySnapshot } from "../../snapshot";
+import type { CoreEvent, HideBotSections, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, checkoutId, counted, deskSnapshot, oneTabDesk, rowRequest, rowState, shellScreen, viewedFileFrames, withTasks, withViewedFile, type DeskModel, type PracticePlace, type ViewedFile } from "./kit";
 
 const PLACE: PracticePlace = { project: "hide-practice", label: "hide-practice", branch: "main" };
@@ -283,6 +283,8 @@ function call(model: AutomationModel, request: AutomationCall): Answered {
     case "add": {
       // The practice holds one automation.
       if (model.made) return refused("automation_cap");
+      // The practice's automation runs an agent; a bot's room is not part of it.
+      if (!request.agent) return refused("automation_agent_unknown");
       const reading = read(request.schedule);
       if (!reading.ok) return refused(reading.code);
       const made: Made = { name: request.name, task: request.task, schedule: request.schedule, agent: request.agent, folder: request.folder ?? ownFolder(request.name), paused: false, next: nextAfter(reading.reads_as, Date.now()) };
@@ -424,8 +426,28 @@ function snapshot(model: AutomationModel, nowMs: number): WorldSnapshot {
       last_choice: { kind: "claude" },
       own_folder_root: OWN_ROOT,
     },
+    hideBot: HIDE_BOT,
   };
 }
+
+// Hide Bot is on with its one bot, Hide, so the form offers 실행할 것 = 봇 (PRD bot-automation B22, D-27); the practice's
+// automation itself runs an agent, and no post is written to the room.
+const HIDE: DeskBot = {
+  id: "hide", name: "Hide", default: true, look: null, look_picked: false, photo: null, agent: "claude", model: null, effort: null,
+  selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0,
+};
+const HIDE_BOT: HideBotSections = {
+  desk: {
+    selection: { agent: "claude", model: null, effort: null },
+    agents: [{ id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude", models: [], efforts: [] }],
+    settings: { enabled: true, default_agent: "claude", location: "desk", cap: 4, threads_cap: 4, permission: "agent" },
+    lane: { view_width: null, session_width: null },
+    bots: [HIDE],
+  },
+  threads: { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false, bots: [{ bot: "hide", unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false }] },
+  jobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } },
+  mentions: { sessions: [], projects: [], threads: [] },
+};
 
 // --- What the terminals show -------------------------------------------------------------------
 

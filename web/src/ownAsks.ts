@@ -10,7 +10,8 @@
 // that draws the number draws these rows with its agents. In the
 // 태스크 list's 쉬는 중 it is an automation's run the operator looked at
 // after it came to Needs You or 읽을 것 (`automation_rest`), which the list
-// reads from the automation's records.
+// reads from the automation's records, or a Hide Bot thread's line the
+// operator read (`deskRests`), which the core keeps.
 
 import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
@@ -28,13 +29,16 @@ export type AutomationLook = { automation: Automation; run: Extract<AutomationRe
 /** A Hide Bot thread that asks (D-29): its first post as the title, what it asks, since when, and the machine that runs Hide Bot. */
 export type DeskAsk = DeskThreadAsk & { device_id: string };
 
-/** Each item but a resting run carries the group its scope's core counts it in (`own_groups`); a resting run is in no group. */
+/**
+ * Each item but a resting one carries the group its scope's core counts it in (`own_groups`); a resting one, an
+ * automation's run looked at or a Hide Bot thread's line read (group null), is in no group and stands in 쉬는 중.
+ */
 export type OwnAsk =
   | { kind: "mission"; ask: MissionAsk; group: OwnGroup }
   | { kind: "automation"; ask: AutomationAsk; group: OwnGroup }
   | { kind: "automation_look"; ask: AutomationLook; group: OwnGroup }
   | { kind: "automation_rest"; ask: AutomationLook }
-  | { kind: "desk"; ask: DeskAsk; group: OwnGroup };
+  | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null };
 
 /** The items of a scope whose core published `groups`; none before a scope is published, since its lists name them. */
 export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly MissionAsk[]): OwnAsk[] {
@@ -50,7 +54,7 @@ export function deskOwnAsks(groups: OwnGroups | undefined, asks: readonly DeskAs
   return groups ? asks.map((ask) => ({ kind: "desk", ask, group: groups.desk_asks })) : [];
 }
 
-/** The group the core counts it in; null for a resting run, which stands in no group's band. */
+/** The group the core counts it in; null for a resting item, which stands in no group's band. */
 export function ownAskGroup(own: OwnAsk): OwnGroup | null {
   return own.kind === "automation_rest" ? null : own.group;
 }
@@ -131,11 +135,11 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
 }
 
 /**
- * Every device's Hide Bot asks from one snapshot, which the window's notices
- * read; only the machine that runs Hide Bot names any.
+ * The Hide Bot lines the operator read (`desk_threads.resting`), resting in the 태스크 list's 쉬는 중 on the machine
+ * that runs Hide Bot as a read session row does (operator 2026-12-04), in no group.
  */
-export function everyDeviceDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null): DeskAsk[] {
-  return devicesDeskAsks(rest?.navigator?.devices ?? [], section);
+export function deskRests(section: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
+  return (section?.resting ?? []).map((ask) => ({ kind: "desk", ask: { ...ask, device_id: deviceId }, group: null }));
 }
 
 /** The Hide Bot asks `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */
@@ -154,7 +158,6 @@ const CARD_ASK: Record<DeskCardKind, MessageKey> = {
   other: "desk.ask.other",
 };
 
-/** What a Hide Bot thread asks, as its 내 차례 line's second line and its notice's body say it (D-29). */
 /** What a Hide Bot line asks, as far as its words go: a session's pane is not one of them, so a phone, which gets none, words it too. */
 export type DeskAskWords =
   | Extract<DeskThreadAsk["ask"], { kind: "approval" | "question" | "bot" }>
@@ -209,11 +212,6 @@ export function automationRests(section: AutomationsSection | null, deviceId: st
     const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true));
     return run ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms!, device_id: deviceId } }] : [];
   });
-}
-
-/** Every device's once lines from one snapshot, which the window's notices read. */
-export function everyDeviceLooks(rest: SnapshotRest | null, section: AutomationsSection | null): AutomationLook[] {
-  return devicesLooks(rest?.navigator?.devices ?? [], section);
 }
 
 /** The once lines `frontId`'s tile counts (`tileDevices`), which the sidebar's 내 차례 lists while it is in front. */

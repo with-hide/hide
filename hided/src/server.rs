@@ -153,6 +153,9 @@ pub struct AppState {
     /// chosen on this machine only while one shows its own
     /// (`docs/status-model.md`, Hide owns the read axis).
     pub window_screen_demand: Arc<crate::demand::ScreenDemand>,
+    /// Which Hide Bot thread each window or view shows: the core reads it
+    /// as it reads a pane looked at.
+    pub window_thread_demand: Arc<crate::demand::ThreadDemand>,
     /// Which connections show which backlog item's origin: the core keeps
     /// an origin until the last of them closes it or leaves.
     pub origin_holds: Arc<crate::demand::OriginHolds>,
@@ -1023,7 +1026,22 @@ async fn screen_loop(
     // A desktop window shows the agent notifications (`agent_notice`); a
     // browser tab never does (PRD first-run-onboarding D-14), so it keeps no
     // receiver that would hold frames it never reads.
-    let mut agent_notices = desktop.then(|| state.desktop_notices.subscribe());
+    let mut agent_notices = if desktop {
+        let (notices, peer_states) = state.desktop_notices.subscribe_peer_states();
+        for frame in peer_states {
+            if socket
+                .send(Message::Text(frame.as_ref().into()))
+                .await
+                .is_err()
+            {
+                client_gone(&state, connection, renderer, desktop);
+                return;
+            }
+        }
+        Some(notices)
+    } else {
+        None
+    };
     // Settings › Devices reads one `mobile` frame, sent now and on each change.
     let mut mobile_frames = state.mobile.subscribe_frame();
     // A linked node's screen and another machine's view are both a screen
@@ -1105,7 +1123,7 @@ async fn screen_loop(
     let link = relay.as_ref().map(|relay| relay.link.clone());
     let mut role_ended = state.role_ended.clone();
     let mut ended_with_role = false;
-    loop {
+    'screen: loop {
         tokio::select! {
             answer = async {
                 match thread_input.as_mut() {
@@ -1249,13 +1267,19 @@ async fn screen_loop(
                             break;
                         }
                     }
-                    // A window that fell behind misses those notifications;
-                    // the next change is announced as usual.
+                    // An old ring is gone, but the current withdrawal state is replayable.
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
                         hide_core::diagnostic!(json!({
                             "component": "desktop_notices", "kind": "agent_notice.lagged",
                             "connection": connection, "missed": missed,
                         }));
+                        let (notices, peer_states) = state.desktop_notices.subscribe_peer_states();
+                        agent_notices = Some(notices);
+                        for frame in peer_states {
+                            if socket.send(Message::Text(frame.as_ref().into())).await.is_err() {
+                                break 'screen;
+                            }
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
                 }
@@ -2123,9 +2147,8 @@ impl ScopedRequest {
             | Self::AgentProfile(..)
             | Self::Automation(..)
             | Self::ProjectOpen(..) => Need::All,
-            Self::Plan(..) | Self::FoldAsk { .. } | Self::Memory(..) | Self::MemoryHook(..) => {
-                Need::Agent
-            }
+            Self::Memory(command) => access::memory_need(command),
+            Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
     }
 }
@@ -3153,7 +3176,9 @@ fn handle_client_text(
             else {
                 return Err("desktop_notices.wanted must be a boolean".to_owned());
             };
-            let waiting = event["payload"]
+            // A window from before Done left the notices says its Needs You
+            // switch apart; only that one shows a notice now.
+            let needs_you = event["payload"]
                 .get("needs_you")
                 .map(|value| {
                     value
@@ -3162,10 +3187,7 @@ fn handle_client_text(
                 })
                 .transpose()?
                 .unwrap_or(wanted);
-            state
-                .desktop_notices
-                .set_waiting(connection, wanted && waiting);
-            state.desktop_notices.set(connection, wanted);
+            state.desktop_notices.set(connection, wanted && needs_you);
             state.mobile.wake_follower();
             return Ok(ClientAction::Replies(Vec::new()));
         }
@@ -3250,6 +3272,26 @@ fn handle_client_text(
                 .set(connection, Some(report), |now| {
                     dispatch_window_screen(&state.core, connection, now)
                 });
+            return Ok(ClientAction::Replies(Vec::new()));
+        }
+        // The Hide Bot thread whose replies a window or a view shows, or
+        // none, whether or not it holds the keyboard; the core reads every
+        // shown thread, and a connection that closes lets go of its own.
+        Some("window_thread") => {
+            let thread =
+                match event
+                    .get("payload")
+                    .and_then(|payload| payload.get("thread"))
+                {
+                    Some(Value::Null) => None,
+                    Some(thread) => Some(thread.as_u64().ok_or_else(|| {
+                        "window_thread.thread must be a thread number".to_owned()
+                    })?),
+                    None => return Err("window_thread.thread is required".to_owned()),
+                };
+            state.window_thread_demand.set(connection, thread, |now| {
+                dispatch_window_thread(&state.core, connection, now)
+            });
             return Ok(ClientAction::Replies(Vec::new()));
         }
         Some("request_view") => {
@@ -3984,6 +4026,35 @@ fn dispatch_window_screen(core: &CoreHandle, connection: u64, now: &crate::deman
         hide_core::diagnostic!(json!({
             "component": "hided",
             "kind": "window_screen.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// Tells the core every Hide Bot thread windows and views show
+/// (`window_thread`). Runs under the thread demand's lock, so it only logs
+/// and hands the event to the core's channel.
+fn dispatch_window_thread(
+    core: &CoreHandle,
+    connection: u64,
+    threads: &std::collections::BTreeSet<u64>,
+) {
+    hide_core::diagnostic!(json!({
+        "component": "hided",
+        "kind": "window_thread.observation",
+        "connection": connection,
+        "threads": threads,
+    }));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "window_thread",
+        "payload": {"threads": threads},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "window_thread.observation_failed",
             "connection": connection,
             "message": error,
         }));
@@ -5407,7 +5478,7 @@ fn apply_boundary(boundary: &Boundary, event: &mut Value) -> Option<Value> {
         "desk_view_open"
             if matches!(
                 event.pointer("/payload/kind").and_then(Value::as_str),
-                Some("file" | "page")
+                Some("file")
             ) =>
         {
             explorer_open(boundary, event, &kind)
@@ -6360,6 +6431,9 @@ pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, des
     state.window_screen_demand.release(connection, |now| {
         dispatch_window_screen(&state.core, connection, now)
     });
+    state.window_thread_demand.release(connection, |now| {
+        dispatch_window_thread(&state.core, connection, now)
+    });
     state.origin_holds.release(connection, |key| {
         close_backlog_origin(&state.core, connection, key)
     });
@@ -6582,6 +6656,59 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn pane_read_workspace_result_contract_accepts_old_and_new_answers() {
+        use hide_core::pane_command::{InputAuthor, PaneInput, PaneRead};
+        use serde_json::{Value, json};
+
+        let schema: Value =
+            serde_json::from_str(include_str!("../../contracts/hided-ws.schema.json")).unwrap();
+        let result = &schema["$defs"]["workspaceResult"]["properties"]["result"];
+        assert_eq!(result["then"]["$ref"], "#/$defs/paneRead");
+        let contract = &schema["$defs"]["paneRead"];
+        let required = json!(["pane", "text", "truncated"]);
+        assert_eq!(result["if"]["required"], required);
+        assert_eq!(contract["required"], required);
+        let properties = &contract["properties"];
+        assert_eq!(properties["pane"]["type"], "string");
+        assert_eq!(properties["text"]["type"], "string");
+        assert_eq!(properties["truncated"]["type"], "boolean");
+        let input = &properties["input"];
+        assert_eq!(input["required"], json!(["author", "text"]));
+        assert_eq!(
+            input["properties"]["text"]["type"],
+            json!(["string", "null"])
+        );
+        assert_eq!(
+            input["properties"]["author"]["enum"],
+            json!(["empty", "suggestion", "typed", "unknown"])
+        );
+
+        let mut read = PaneRead {
+            pane: "w1:p2".to_owned(),
+            text: "❯ next".to_owned(),
+            truncated: false,
+            input: None,
+        };
+        let old = json!({"pane": "w1:p2", "text": "❯ next", "truncated": false});
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+        for (author, name, text) in [
+            (InputAuthor::Empty, "empty", None),
+            (InputAuthor::Suggestion, "suggestion", Some("next")),
+            (InputAuthor::Typed, "typed", Some("next")),
+            (InputAuthor::Unknown, "unknown", None),
+            (InputAuthor::Unknown, "unknown", Some("next")),
+        ] {
+            read.input = Some(PaneInput {
+                author,
+                text: text.map(str::to_owned),
+            });
+            let mut expected = old.clone();
+            expected["input"] = json!({"author": name, "text": text});
+            assert_eq!(serde_json::to_value(&read).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn only_a_view_of_another_machine_learns_its_machines_key_and_the_contract_names_the_frame() {
         use serde_json::{Value, json};
         let key = "ab".repeat(32);
@@ -6729,11 +6856,17 @@ mod tests {
             admit_command(&desk, &adds).unwrap_err().0,
             "access_operator_only"
         );
-        let memory = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Search {
+        // A seat reads its bot's default project's Memory, which the core
+        // resolves (ADR 0068), and changes no card.
+        let search = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Search {
             words: "x".into(),
         });
+        assert_eq!(admit_command(&desk, &search), Ok(()));
+        let learn = ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Add {
+            text: "x".into(),
+        });
         assert_eq!(
-            admit_command(&desk, &memory).unwrap_err().0,
+            admit_command(&desk, &learn).unwrap_err().0,
             "access_needs_agent"
         );
         let under = ScopedRequest::Delivery(
@@ -7584,6 +7717,7 @@ mod tests {
         assert!(
             ScopedRequest::Action(hide_core::workspace_control::Action::OpenFile {
                 path: "/srv/a".into(),
+                source: false,
             })
             .needs_renderer()
         );
@@ -7733,7 +7867,7 @@ mod tests {
         }]);
         let page = |path: &std::path::Path| {
             json!({"schema_version": 2, "kind": "desk_view_open", "payload": {
-                "kind": "page", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
+                "kind": "file", "workspace_id": "w1", "checkout_id": "c1", "path": path.display().to_string(),
             }})
         };
         let mut inside = page(&checkout.join("목업.html"));

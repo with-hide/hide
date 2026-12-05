@@ -7,16 +7,17 @@
 // page. Read with `bot_thread` when it opens and again when its row moves;
 // opening it reads its replies here and on the desktop.
 
-import { CornerDownRightIcon, MailIcon, PlusIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { SessionEndLine } from "../components/conversation/session-end-line";
+import { RailProgress } from "../components/conversation/rail";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
+import { answeredLine, DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -28,45 +29,69 @@ import { BotBoxComposer, botRefusalText } from "./BotBox";
 import { missionEntries } from "./missionModel";
 import { PhoneChip } from "./parts";
 import { BotFace } from "./BotFace";
-import { boxKey, openThreadPage, pageItems, readThread, sendBot, seeThread } from "./botThreads";
+import { boxKey, openThreadPage, pageItems, readThread, sendBot, seeThread, viewThread } from "./botThreads";
 import { renderMarkdown, type InlinePart } from "./markdown";
 import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
-import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage, PhoneThreadRow } from "./protocol";
-import { closeThread, openMission, setBotDraft, usePhone } from "./store";
+import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage } from "./protocol";
+import { closeThread, openAutomation, openMission, setBotDraft, usePhone } from "./store";
+import { LETTER_ARROW } from "../components/letter-mark";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
+type BotReply = Extract<PhoneItem, { kind: "reply" }>;
+
+/** Keep an explanation next to the question or other item it preceded on the desktop. When
+ * that item is on an older page, show the words before the reply itself until it is loaded. */
+function progressBefore(items: readonly PhoneItem[]) {
+  const shown = new Set(items.map((item) => item.id));
+  const progress = new Map<number, { reply: BotReply; lines: string[] }[]>();
+  for (const item of items) {
+    if (item.kind !== "reply") continue;
+    for (const line of item.progress ?? []) {
+      const anchor: number = line.before !== undefined && shown.has(line.before) ? line.before : item.id;
+      const groups = progress.get(anchor) ?? [];
+      const last = groups.at(-1);
+      if (last?.reply === item) last.lines.push(line.text);
+      else groups.push({ reply: item, lines: [line.text] });
+      progress.set(anchor, groups);
+    }
+  }
+  return progress;
+}
 
 /** How near the end, in pixels, still counts as reading the newest line. */
 const AT_END_SLACK = 48;
 
-/** The row a thread's head reads: the frame's while it lists it, else the room's older one, else the page's own. */
-function useThreadRow(thread: number): PhoneThreadRow | null {
-  const frame = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
-  const older = usePhone((s) => s.botRoomOlder?.rows.find((row) => row.number === thread) ?? null);
-  const page = usePhone((s) => (s.botPage?.thread === thread ? (s.botPage.page?.row ?? null) : null));
-  return frame ?? older ?? page;
-}
-
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const { t } = useInterfaceTranslation();
-  const row = useThreadRow(thread);
+  const listed = usePhone((s) => s.bots?.rows.find((row) => row.number === thread) ?? null);
+  const older = usePhone((s) => s.botRoomOlder?.rows.find((row) => row.number === thread) ?? null);
+  const asked = usePhone((s) => s.bots?.asks?.some((ask) => ask.thread === thread) ?? false);
   const page = usePhone((s) => (s.botPage?.thread === thread ? s.botPage : null));
+  const row = listed ?? page?.page?.row ?? older;
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
   const dim = unreachable && !connected;
-  const rev = row?.rev ?? null;
-  // Opened, back in reach, or its row moved: read the page again.
+  const rev = listed?.rev ?? null;
+  const unlistedRev = listed ? null : (bot.rows_rev ?? Number(asked));
+  // A page outside the frame follows the bot's revision, even when its ask has left the list.
   useEffect(() => {
-    if (connected) openThreadPage(thread, rev);
-  }, [connected, thread, rev]);
+    if (connected) openThreadPage(thread, rev, unlistedRev !== null);
+  }, [connected, thread, rev, unlistedRev]);
   const items = page ? pageItems(page) : [];
   const through = page?.page ? Math.max(page.page.head.item, ...items.map((item) => item.id)) : null;
-  // Shown here, its replies are read on the desktop too.
+  // The computer reads the thread while its page stands, as it reads an open agent.
+  const looks = usePhone((s) => s.threadLook);
   useEffect(() => {
-    if (connected && through !== null && row?.unread) seeThread(thread, through);
-  }, [connected, thread, through, row?.unread]);
+    if (!connected || !looks) return;
+    viewThread(thread);
+    return () => viewThread(null);
+  }, [connected, looks, thread]);
+  // A computer that reads no open thread is told the replies shown here.
+  useEffect(() => {
+    if (connected && !looks && through !== null && row?.unread) seeThread(thread, through);
+  }, [connected, looks, thread, through, row?.unread]);
   const scroller = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
   // Whether the reader is at the newest line, so a reply that comes in follows into sight (as the desktop's thread does).
@@ -90,7 +115,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
       <PageHead
         back={{ label: t("common.back"), onClick: closeThread, tag: "bot" }}
-        lead={<>{row?.state === "asking" ? <StatusMark mark="turn" /> : null}<BotFace bot={bot} size="line" /></>}
+        lead={<>{row?.state === "asking" ? <StatusMark mark={row.mark} read={row.mark_read} /> : null}<BotFace bot={bot} size="line" /></>}
         // One line, as every page's head: the whole first post is the page's first line below.
         title={<span className="block truncate" data-phone-bot-thread-title="true">{title}</span>}
         line={bot.name}
@@ -143,9 +168,10 @@ function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stal
 function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, thread }: { bot: PhoneBot; page: PhoneThreadPage; items: PhoneItem[]; olderMore: boolean; olderReading: boolean; olderFailed: boolean; thread: number }) {
   const { t } = useInterfaceTranslation();
   const connected = usePhone((s) => s.connected);
+  const progress = useMemo(() => progressBefore(items), [items]);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
-      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} />
+      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} automation={page.row.automation} />
       {olderMore && items.length > 0 ? (
         <div className="flex flex-col items-center gap-xs">
           <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
@@ -154,7 +180,12 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
           {olderFailed ? <p className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</p> : null}
         </div>
       ) : null}
-      {items.map((item) => <Item key={item.id} item={item} bot={bot} thread={thread} />)}
+      {items.map((item) => (
+        <Fragment key={item.id}>
+          {progress.get(item.id)?.map(({ reply, lines }) => <ReplyProgress key={reply.id} item={reply} lines={lines} />)}
+          <Item item={item} bot={bot} thread={thread} />
+        </Fragment>
+      ))}
       {page.queued.map((queued) => (
         <div key={`queued-${queued.id}`} className="flex flex-col items-end gap-xxs opacity-(--opacity-secondary)" data-phone-bot-queued={queued.id}>
           <p className={OPERATOR_BUBBLE}>{queued.text}</p>
@@ -168,10 +199,17 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
 
 /** The operator's words: a bubble at the right, its files by name, its time under it. */
 /** `truncated`: the words were cut on the computer to fit the phone, as the agent conversation cuts a long message. */
-function Mine({ text, truncated = false, files, at }: { text: string; truncated?: boolean; files: string[]; at: number }) {
+/** The operator's post, or the first post an automation wrote, which names it above its words (PRD bot-automation B9, B20). */
+function Mine({ text, truncated = false, files, at, automation }: { text: string; truncated?: boolean; files: string[]; at: number; automation?: string }) {
   const { t, i18n } = useInterfaceTranslation();
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
+      {automation !== undefined ? (
+        <span className="flex max-w-5/6 min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-phone-bot-automation-post="true">
+          <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+          <span className="min-w-0 truncate font-medium text-foreground">{automation}</span>
+        </span>
+      ) : null}
       <p className={OPERATOR_BUBBLE}>{text}</p>
       {truncated ? <p className="text-caption text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
@@ -199,6 +237,21 @@ function SessionName({ name, agent = null, mark = null }: { name: string; agent?
  * A mission a reply names (B49): the phone's mission chip with its title, as the desktop's reply draws it, which opens the
  * phone's page of it while this phone holds it; else its title alone.
  */
+/** An automation a reply names (PRD bot-automation B7, B20): its chip, pressed to open it on the automations tab; its name while the phone holds none of that id. */
+function AutomationName({ id, name }: { id: string; name: string }) {
+  const { t } = useInterfaceTranslation();
+  const held = usePhone((s) => s.automations?.some((one) => one.id === id) === true);
+  if (!held) return <span className="font-medium" data-phone-bot-automation={id}>{name}</span>;
+  return (
+    <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("mobile.bots.automation", { name })} data-phone-bot-automation={id} onClick={() => openAutomation(id)}>
+      <PhoneChip className="text-subtle-foreground">
+        <RepeatIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+        <span className="min-w-0 truncate text-foreground">{name}</span>
+      </PhoneChip>
+    </Button>
+  );
+}
+
 function MissionName({ id, title }: { id: string; title: string }) {
   const { t } = useInterfaceTranslation();
   const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
@@ -226,21 +279,26 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
       return (
         <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item={item.kind}>
           <MailIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
+          {/* The arrows every letter line draws: the bot got a session's letter, it handed one on. */}
+          <span aria-hidden="true" className="shrink-0" data-letter-arrow="true">{LETTER_ARROW[item.kind === "letter" ? "received" : "sent"]}</span>
           <SessionName name={item.name} agent={item.agent_kind} />
           <span aria-hidden="true">·</span>
           <span className="min-w-0 truncate text-foreground">{item.line}</span>
         </p>
       );
-    case "answered":
+    case "answered": {
+      const line = answeredLine(item);
+      if (!line) return null;
       return (
         <p className="flex min-w-0 items-center gap-xs text-body text-muted-foreground" data-phone-bot-item="answered">
           <CornerDownRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
           <SessionName name={item.name} />
           <span className="shrink-0">{t("desk.botAnswered")}</span>
           <span aria-hidden="true">·</span>
-          <span className="min-w-0 truncate font-mono text-foreground">{item.sent}</span>
+          <span className="min-w-0 truncate text-foreground">{"words" in line ? line.words : t(`desk.answered.${line.answer}`)}</span>
         </p>
       );
+    }
     case "session_end":
       return (
         <div data-phone-bot-item="session_end">
@@ -279,18 +337,39 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
 /** The notices the phone words; another stays on the desktop. */
 const NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out"]);
 
-function Reply({ item, language, t }: { item: Extract<PhoneItem, { kind: "reply" }>; language: string; t: T }) {
-  const parts = useMemo<InlinePart[]>(() => [
+function replyParts(item: BotReply): InlinePart[] {
+  return [
     ...item.sessions.map((session) => ({ token: `@session(${session.pane_id} ${session.name})`, node: <SessionName name={session.name} agent={session.agent_kind} mark={session.mark} /> })),
     ...item.missions.map((mission) => ({ token: markedMission(mission), node: <MissionName id={mission.id} title={mission.title} /> })),
-  ], [item.sessions, item.missions]);
+    ...(item.automations ?? []).map((automation) => ({ token: `@automation(${automation.id} ${automation.name})`, node: <AutomationName id={automation.id} name={automation.name} /> })),
+  ];
+}
+
+function ReplyProgress({ item, lines }: { item: BotReply; lines: readonly string[] }) {
+  const parts = replyParts(item);
+  return (
+    <div className="min-w-0" data-phone-bot-progress={item.id}>
+      {lines.map((text, index) => (
+        <RailProgress key={index} link={{ above: index > 0, below: index + 1 < lines.length }}>
+          <div className="min-w-0 space-y-sm break-keep wrap-anywhere">{renderMarkdown(text, { parts })}</div>
+        </RailProgress>
+      ))}
+    </div>
+  );
+}
+
+function Reply({ item, language, t }: { item: BotReply; language: string; t: T }) {
+  const truncated = item.truncated || item.progress_cut;
+  const commandFinished = item.command_finished ?? (item.state === "done" && !truncated && !item.progress?.length);
+  const stopped = item.state === "stopped";
+  if (!item.text && !commandFinished && !truncated && !stopped) return null;
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
-      {item.text ? <div className="min-w-0 space-y-sm break-keep text-title text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts })}</div> : <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p>}
-      {item.truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
+      {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts: replyParts(item) })}</div> : commandFinished ? <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p> : null}
+      {truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">
         {clock(language, item.at_ms)}
-        {item.state === "stopped" ? ` · ${t("desk.reply.stopped")}` : null}
+        {stopped ? ` · ${t("desk.reply.stopped")}` : null}
       </span>
     </div>
   );

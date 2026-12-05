@@ -18,6 +18,8 @@ const MAX_PHONE_VIEWED_PANES: usize = 16;
 pub(super) struct OperatorLook {
     local: Vec<String>,
     devices: BTreeMap<String, Vec<String>>,
+    /// The Hide Bot threads looked at (`LookInputs::looked_threads`).
+    threads: BTreeSet<u64>,
 }
 
 /// Which of this machine's panes the lineage pass saw, and how each one's
@@ -1534,6 +1536,15 @@ impl Runtime {
         }
     }
 
+    /// The same for Hide Bot's threads.
+    pub(super) fn reading_threads(&self) -> BTreeSet<u64> {
+        if self.look.selecting() {
+            self.read_look.threads.clone()
+        } else {
+            self.look.looked_threads()
+        }
+    }
+
     /// The same for every machine's rows.
     fn reading_look(&self) -> OperatorLook {
         if self.look.selecting() {
@@ -1553,6 +1564,7 @@ impl Runtime {
     pub(super) fn operator_look(&self) -> OperatorLook {
         OperatorLook {
             local: self.local_look(),
+            threads: self.look.looked_threads(),
             devices: self
                 .snapshot
                 .status
@@ -1646,8 +1658,9 @@ impl Runtime {
         // read what a device's agents send up their lineage now, and the
         // groups, presence and request rows follow every machine's rows.
         let local = self.refresh_pane_read_state();
+        let threads = self.refresh_thread_read_state();
         self.read_look = look;
-        changed | local
+        changed | local | threads
     }
 
     /// Reads the device's kept session (`device_raw_sessions`) with the look
@@ -1713,28 +1726,30 @@ impl Runtime {
     /// last read with. Nothing else moves: the desktop's focus, its tabs, a
     /// sleeping agent (a look from the phone does not wake it) and every
     /// attach stay as they are.
-    pub(super) fn set_phone_viewing(&mut self, pane_ids: Vec<String>) -> bool {
-        if pane_ids.len() > MAX_PHONE_VIEWED_PANES {
+    pub(super) fn set_phone_viewing(&mut self, pane_ids: Vec<String>, threads: Vec<u64>) -> bool {
+        let named = pane_ids.len().max(threads.len());
+        if named > MAX_PHONE_VIEWED_PANES {
             self.push_diagnostic(
                 "pane.phone_viewing.refused",
                 format!(
-                    "A phone look named {} agents; at most {MAX_PHONE_VIEWED_PANES} are open at once",
-                    pane_ids.len()
+                    "A phone look named {named} agents or threads; at most {MAX_PHONE_VIEWED_PANES} of each are open at once"
                 ),
             );
             return false;
         }
         let viewed = pane_ids.into_iter().collect::<BTreeSet<_>>();
-        if &viewed == self.look.phones() {
+        let threads = threads.into_iter().collect::<BTreeSet<_>>();
+        if &viewed == self.look.phones() && &threads == self.look.phone_threads() {
             return false;
         }
         crate::diagnostic!(serde_json::json!({
             "component": "runtime", "kind": "pane.phone_viewing",
             "pane_ids": viewed,
+            "threads": threads,
         }));
         // The phone's look moved; it is read when the selection that carried
         // it completes (`look.rs`).
-        self.set_phone_look(viewed)
+        self.set_phone_look(viewed, threads)
     }
 
     /// Applies the read axis to one remote target's agent rows.
@@ -2221,7 +2236,10 @@ impl Runtime {
     }
 
     /// Marks the tabs that exist only to hold delegated children, and asks
-    /// the engine to move any child still sharing its parent's tab into one.
+    /// the engine to move any child still sharing its parent's tab into one,
+    /// and any session a bot thread started into that thread's tab
+    /// (`desk::thread_tab`): the one step that places a pane Hide did not
+    /// open where it goes.
     ///
     /// Detection is the same on every pass, so a child that arrives while
     /// Hide is running and a child already split when Hide started are the
@@ -2229,6 +2247,12 @@ impl Runtime {
     /// owning split geometry and the PTY size, so the pane is really moved
     /// rather than merely left undrawn (PRD D-15).
     pub(super) fn relocate_delegated_child_panes(&mut self) -> bool {
+        self.relocate_panes_at(unix_milliseconds())
+    }
+
+    /// The placing pass at `now`, the moment each retry interval is judged
+    /// by (`relocate_delegated_child_panes`, `tick_relocation_retries`).
+    fn relocate_panes_at(&mut self, now: u64) -> bool {
         // Where the engine currently holds each pane. The layout is the only place
         // that carries the engine's own workspace and tab ids for a pane.
         let placement = self
@@ -2248,12 +2272,37 @@ impl Runtime {
                     .collect::<Vec<_>>()
             })
             .collect::<BTreeMap<_, _>>();
-        let now = unix_milliseconds();
+        // A join answered before the read this pass brings is over: its
+        // layout shows the pane in its thread's tab, placed below, or
+        // anywhere else (still where it was, or moved on), asked again after
+        // its interval. Its tabs go on either way.
+        let mut released = Vec::new();
+        for asked in self.pane_relocations_in_flight.values_mut() {
+            if asked
+                .join
+                .as_ref()
+                .is_some_and(|join| join.wait == JoinWait::Read)
+            {
+                released.extend(asked.join.take().map(|join| [join.into, join.from]));
+            }
+        }
+        // A pane waits while its join holds its tabs, and for the retry
+        // interval after any ask.
+        let waiting = |relocations: &BTreeMap<String, Relocation>, pane: &str| {
+            relocations.get(pane).is_some_and(|asked| {
+                asked.join.is_some()
+                    || now.saturating_sub(asked.asked_at) < RELOCATION_RETRY_INTERVAL_MS
+            })
+        };
         let mut requests = Vec::new();
         let mut settled = Vec::new();
         // Read from the ledger only once a delegated child reaches the check.
         let mut beside = None;
         for agent in &self.snapshot.navigator.agents {
+            // A bot thread's own sessions are placed below, from its work.
+            if agent.bot_thread.is_some() && agent.lineage_depth == 0 {
+                continue;
+            }
             if !agent.delegated
                 || crate::address::is_device_scoped(&agent.pane_id)
                 || self.manually_placed_pane(&agent.pane_id)
@@ -2275,50 +2324,246 @@ impl Runtime {
                 settled.push(agent.pane_id.clone());
                 continue;
             }
-            if self
-                .pane_relocations_in_flight
-                .get(&agent.pane_id)
-                .is_some_and(|asked| now.saturating_sub(*asked) < RELOCATION_RETRY_INTERVAL_MS)
+            if waiting(&self.pane_relocations_in_flight, &agent.pane_id) {
+                continue;
+            }
+            requests.push(PaneControlAction::MoveToNewTab {
+                pane_id: agent.pane_id.clone(),
+                workspace_id: workspace_id.clone(),
+                label: agent.id.clone(),
+            });
+        }
+        // A bot thread's own sessions on this machine, each by the spawn the
+        // thread made for it, read from the work the threads keep (never a
+        // Conductor's: D-39) rather than the rows, which come as each agent
+        // is read: a thread's first session makes its tab, so sessions found
+        // on one pass (an update, a restart) are placed in the order they
+        // started, the ledger's.
+        let node = self.node.as_str();
+        let mut placing = Vec::new();
+        let mut seen = HashSet::new();
+        for work in self.bot_work_kept() {
+            let Some(intent) = &work.intent else {
+                continue;
+            };
+            let pane = work.pane(node);
+            if crate::address::is_device_scoped(&pane)
+                || !placement.contains_key(&pane)
+                || self.manually_placed_pane(&pane)
+                || !seen.insert(pane.clone())
             {
                 continue;
             }
-            requests.push((
-                agent.pane_id.clone(),
-                workspace_id.clone(),
-                agent.id.clone(),
+            placing.push((pane, work.thread, intent.clone()));
+        }
+        // In the order each thread started them (its line's `spawned`), not
+        // the ledger's, which lists registered sessions before ones still
+        // owed their registration: a thread's first session makes its tab
+        // whichever registered first.
+        placing.sort_by_cached_key(|(_, thread, intent)| {
+            self.desk
+                .thread_started_at(*thread, intent)
+                .unwrap_or(usize::MAX)
+        });
+        let mut joins = Vec::new();
+        let mut retry = Vec::new();
+        for (pane_id, thread, intent) in placing {
+            // A session already in its thread's tab is settled even while its
+            // move waits for an answer; only a new request waits. One whose
+            // thread tab's layout is unread records nothing: the frame that
+            // brings the layout runs this step again, and nothing else would.
+            match self.desk_thread_place(&pane_id, thread, &intent) {
+                super::desk::thread_tab::ThreadPlace::Settled => settled.push(pane_id),
+                super::desk::thread_tab::ThreadPlace::Unread => {}
+                _ if waiting(&self.pane_relocations_in_flight, &pane_id) => {}
+                super::desk::thread_tab::ThreadPlace::Retry => retry.push(pane_id),
+                super::desk::thread_tab::ThreadPlace::Join(join) => joins.push((pane_id, join)),
+            }
+        }
+        // A join is one geometry operation of the tab it leaves and of the
+        // thread's tab, so it waits for both to be free, holding them from
+        // the ask (`JoinHold`), and a tab takes one join at a time: the next
+        // session halves the layout the last one left.
+        let mut held = std::collections::HashSet::new();
+        let mut asks = Vec::new();
+        for (pane_id, join) in joins {
+            let Some((_, from)) = placement.get(&pane_id) else {
+                continue;
+            };
+            if [&join.tab, from]
+                .into_iter()
+                .any(|tab| held.contains(tab) || self.thread_join_waits_for(tab))
+            {
+                continue;
+            }
+            held.insert(join.tab.clone());
+            held.insert(from.clone());
+            asks.push((
+                PaneControlAction::MoveBeside {
+                    pane_id,
+                    tab_id: join.tab.clone(),
+                    target_pane_id: join.target,
+                    down: join.down,
+                },
+                Some(JoinHold {
+                    into: join.tab,
+                    from: from.clone(),
+                    wait: JoinWait::Moving,
+                }),
             ));
         }
-        // A move is done when the engine's layout shows the child in its own tab,
-        // not when the engine acknowledges the request: the acknowledgement can
-        // arrive before that layout, and a pass in between would move the
-        // child a second time. A pane the engine no longer reports can never
-        // answer, so its record is dropped rather than held forever.
-        self.pane_relocations_in_flight
-            .retain(|pane_id, _| placement.contains_key(pane_id) && !settled.contains(pane_id));
-        if requests.is_empty() {
+        asks.extend(requests.into_iter().map(|action| (action, None)));
+        // A move is done when the engine's layout shows the pane where it
+        // goes, not when the engine acknowledges the request: the
+        // acknowledgement can arrive before that layout, and a pass in
+        // between would move it a second time. A pane the engine no longer
+        // reports can never answer, so its record is dropped rather than
+        // held forever.
+        self.pane_relocations_in_flight.retain(|pane_id, asked| {
+            let keep = placement.contains_key(pane_id) && !settled.contains(pane_id);
+            if !keep {
+                released.extend(asked.join.take().map(|join| [join.into, join.from]));
+            }
+            keep
+        });
+        for pane_id in retry {
+            self.pane_relocations_in_flight.insert(
+                pane_id,
+                Relocation {
+                    asked_at: now,
+                    join: None,
+                },
+            );
+        }
+        // What waited behind a join that ended goes on now.
+        for tab in released.into_iter().flatten() {
+            self.pump_geometry_queue(&tab);
+        }
+        if asks.is_empty() {
             return false;
         }
         let Some(context) = self.live.as_ref().cloned() else {
             return false;
         };
-        for (pane_id, workspace_id, label) in requests {
-            self.pane_relocations_in_flight.insert(pane_id.clone(), now);
-            if let Err(message) = live::spawn_pane_control(
-                context.clone(),
-                PaneControlAction::MoveToNewTab {
-                    pane_id: pane_id.clone(),
-                    workspace_id,
-                    label,
+        for (action, join) in asks {
+            let pane_id = action.pane_id().to_owned();
+            self.pane_relocations_in_flight.insert(
+                pane_id.clone(),
+                Relocation {
+                    asked_at: now,
+                    join,
                 },
-            ) {
-                self.pane_relocations_in_flight.remove(&pane_id);
+            );
+            if let Err(message) = live::spawn_pane_control(context.clone(), action) {
+                // Asked again after the interval, its tabs free meanwhile.
+                self.relocation_refused(&pane_id);
                 self.push_diagnostic(
                     "lineage.relocate_failed",
-                    format!("Could not move delegated pane {pane_id}: {message}"),
+                    format!("Could not move pane {pane_id}: {message}"),
                 );
             }
         }
         true
+    }
+
+    /// Whether a join into or out of `tab` has to wait: the tab's geometry
+    /// line is busy, a close of it is on its way, which a pane arriving
+    /// would not be part of, or it is zoomed, which the engine moves nothing
+    /// into or out of (`ZOOMED_TAB`); the layout that ends any of them runs
+    /// the placing step again.
+    fn thread_join_waits_for(&self, tab: &str) -> bool {
+        self.geometry_tab_busy(tab)
+            || self
+                .snapshot
+                .pane_layouts
+                .iter()
+                .any(|layout| layout.tab_id == tab && layout.zoomed)
+            || self.close_operations.values().any(|operation| {
+                operation.scope_id == tab
+                    && matches!(
+                        operation.phase.as_str(),
+                        "preparing" | "capturing" | "transmitting" | "awaiting_topology"
+                    )
+            })
+    }
+
+    /// A pane move refused, or asked with no layout yet showing it, is asked
+    /// again once its interval ends (`RELOCATION_RETRY_INTERVAL_MS`): any
+    /// placing pass after that asks it, but a quiet machine brings none, so
+    /// the operation tick runs the pass once for each interval that ended
+    /// since it last looked. A move still refused is asked again by that
+    /// pass and looked at once more an interval later, never in between.
+    pub(crate) fn tick_relocation_retries(&mut self, now_unix_ms: u64) -> bool {
+        let since = std::mem::replace(&mut self.relocation_retries_looked_ms, now_unix_ms);
+        let due = self.pane_relocations_in_flight.values().any(|asked| {
+            let at = asked.asked_at.saturating_add(RELOCATION_RETRY_INTERVAL_MS);
+            asked.join.is_none() && since < at && at <= now_unix_ms
+        });
+        due && self.relocate_panes_at(now_unix_ms)
+    }
+
+    /// Whether a bot thread session's join holds `tab` (`JoinHold`).
+    pub(super) fn thread_join_holds_tab(&self, tab: &str) -> bool {
+        self.pane_relocations_in_flight
+            .values()
+            .filter_map(|asked| asked.join.as_ref())
+            .any(|join| join.into == tab || join.from == tab)
+    }
+
+    /// The engine answered the join of `pane`, or its answer was lost: a
+    /// fresh topology read is asked for, and the first layout read after
+    /// now says where the pane is (`release_join_barriers`).
+    pub(super) fn relocation_answered(&mut self, pane: &str) {
+        let Some(join) = self
+            .pane_relocations_in_flight
+            .get_mut(pane)
+            .and_then(|asked| asked.join.as_mut())
+        else {
+            return;
+        };
+        join.wait = JoinWait::Answered(std::time::Instant::now());
+        if let Some(waker) = &self.republish_waker {
+            waker.refresh_topology();
+        }
+    }
+
+    /// The engine refused the move of `pane`, or its worker never started:
+    /// the tabs its join held go on at once, and the pane is asked again once
+    /// an interval from the refusal ends, which the operation tick looks for
+    /// however late the refusal came, past the end of the ask's own interval
+    /// too (`tick_relocation_retries`).
+    pub(super) fn relocation_refused(&mut self, pane: &str) {
+        let Some(asked) = self.pane_relocations_in_flight.get_mut(pane) else {
+            return;
+        };
+        asked.asked_at = unix_milliseconds();
+        let Some(join) = asked.join.take() else {
+            return;
+        };
+        self.pump_geometry_queue(&join.into);
+        self.pump_geometry_queue(&join.from);
+    }
+
+    /// A topology read of this machine begun at `started` reached the core:
+    /// each join answered before it is judged by the layout it brings, on
+    /// the placing pass of the same publish.
+    pub(crate) fn release_join_barriers(
+        &mut self,
+        device: Option<&str>,
+        started: std::time::Instant,
+    ) {
+        if device.is_some_and(|device| device != self.node.as_str()) {
+            return;
+        }
+        for join in self
+            .pane_relocations_in_flight
+            .values_mut()
+            .filter_map(|asked| asked.join.as_mut())
+        {
+            if matches!(join.wait, JoinWait::Answered(at) if at <= started) {
+                join.wait = JoinWait::Read;
+            }
+        }
     }
 
     /// The panes of this machine's live agents that a spawn opened beside

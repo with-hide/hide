@@ -97,6 +97,23 @@ impl Bots {
         changed
     }
 
+    /// The list counts as read from `folder`, as Desk's start reads it.
+    #[cfg(test)]
+    pub(super) fn test_read_from(&mut self, folder: PathBuf) {
+        self.folder.get_or_insert(folder);
+    }
+
+    /// Each live bot's name by its id, none until the list was read: an
+    /// unread list would read every bot as gone.
+    pub(super) fn names(&self) -> Option<HashMap<String, String>> {
+        (self.folder.is_some() && self.unreadable.is_none()).then(|| {
+            self.list
+                .live()
+                .map(|bot| (bot.id.clone(), bot.name.clone()))
+                .collect()
+        })
+    }
+
     /// The bot a thread naming `bot` belongs to ([`BotList::owner`]).
     pub(super) fn owner<'a>(&'a self, bot: Option<&'a str>) -> &'a str {
         self.list.owner(bot)
@@ -174,6 +191,8 @@ impl Runtime {
             self.desk.bots.files.want(&bot.id);
         }
         self.desk.bots.files.want_copy();
+        // A bot renamed or deleted while Hide Bot was off.
+        self.desk_follow_bots();
     }
 
     /// What bot `bot`'s next files turn does, as it stands now: nothing
@@ -354,6 +373,32 @@ fn bot_name(name: &str) -> Result<String, &'static str> {
 }
 
 impl Runtime {
+    /// Name only the bot threads placed by this page. Each uses the same
+    /// thread index and bot list as a turn, and needs no thread body.
+    pub(crate) fn name_thread_bots(
+        &self,
+        sessions: &mut std::collections::BTreeMap<String, crate::model::ThreadSession>,
+    ) {
+        for session in sessions.values_mut() {
+            if self.node != session.machine {
+                continue;
+            }
+            let Some(line) = session
+                .bot_thread
+                .and_then(|thread| self.desk.threads.line(thread))
+            else {
+                continue;
+            };
+            let id = self.desk.bots.owner(line.bot.as_deref());
+            session.name = self
+                .desk
+                .bots
+                .live(Some(id))
+                .ok()
+                .map(|bot| bot.name.clone());
+        }
+    }
+
     /// What a turn of thread `thread` takes from its bot (D-09, D-15,
     /// D-17): the folder its session opens in (none for the default bot,
     /// which keeps Desk's own), what a new session is told, and where its
@@ -396,6 +441,24 @@ impl Runtime {
             brief,
             memory,
         }
+    }
+
+    /// The default project of thread `thread`'s bot, while it is a
+    /// registered project of this machine, where a seat runs: what its
+    /// seat's hooks are answered for (ADR 0068). None for a bot with no
+    /// project, or one whose project is gone or on another machine.
+    fn desk_thread_project(&self, thread: u64) -> Option<&crate::model::WorkspaceSnapshot> {
+        let named = self
+            .desk
+            .threads
+            .line(thread)
+            .and_then(|line| line.bot.as_deref());
+        let bot = self.desk.bots.list.get(self.desk.bots.owner(named))?;
+        let project = &bot.project.as_ref()?.id;
+        let node = self.node.as_str();
+        self.catalog_workspaces().find(|workspace| {
+            workspace.registered && workspace.device_id == node && workspace.id == *project
+        })
     }
 
     /// Where a Hide Bot thread's session works when its spawn names no
@@ -442,13 +505,64 @@ impl Runtime {
             }
         }
         let line = self.desk.threads.line(thread)?;
-        let bot = self
-            .desk
-            .bots
-            .list
-            .get(self.desk.bots.owner(line.bot.as_deref()))?;
+        self.desk_bot_working(line.bot.as_deref())
+            .map(|workspace| workspace.path.clone())
+    }
+
+    /// The project bot `bot` (none for the default bot) works in: its
+    /// default project while that is a registered project of this machine,
+    /// where a bot runs (B9). A thread posted to it starts in this project
+    /// and records it; one gone from the catalog is none, so a new thread
+    /// starts in no project (operator decision 2026-12-04).
+    pub(super) fn desk_bot_working(
+        &self,
+        bot: Option<&str>,
+    ) -> Option<&crate::model::WorkspaceSnapshot> {
+        let bot = self.desk.bots.list.get(self.desk.bots.owner(bot))?;
         let project = &bot.project.as_ref()?.id;
-        registered(&|workspace| workspace.id == *project)
+        let node = self.node.as_str();
+        self.catalog_workspaces().find(|workspace| {
+            workspace.registered && workspace.device_id == node && workspace.id == *project
+        })
+    }
+
+    /// The id of the live bot of this machine that `key` names, by its id
+    /// or its exact name when one bot has it (PRD bot-automation B7).
+    pub(in crate::runtime) fn desk_bot_named(&self, key: &str) -> Option<String> {
+        let live = || self.desk.bots.list.live();
+        live()
+            .find(|bot| bot.id == key)
+            .or_else(|| {
+                let mut named = live().filter(|bot| bot.name == key);
+                named.next().filter(|_| named.next().is_none())
+            })
+            .map(|bot| bot.id.clone())
+    }
+
+    /// The checkout the hooks of the seat holding `grant` are answered for
+    /// (ADR 0068): the project folder of its thread's bot's default project,
+    /// while that is a registered project of this machine, where a seat
+    /// runs. None for a bot with no project, one whose project is gone or on
+    /// another machine, and a grant no seat holds: its hooks then get what an
+    /// agent outside every project gets.
+    pub(crate) fn desk_seat_context(
+        &self,
+        grant: u64,
+    ) -> Option<crate::workspace_control::Context> {
+        if !self.desk_grant_live(grant) {
+            return None;
+        }
+        let workspace = self.desk_thread_project(self.desk_grant_thread(grant)?)?;
+        let checkout = workspace
+            .checkouts
+            .iter()
+            .find(|checkout| checkout.path == workspace.path)?;
+        Some(crate::workspace_control::Context {
+            device_id: workspace.device_id.clone(),
+            workspace_id: workspace.id.clone(),
+            checkout_id: checkout.id.clone(),
+            checkout_path: checkout.path.clone(),
+        })
     }
 
     /// Which kind of bot a line naming `bot` is of, as the usage
@@ -618,6 +732,9 @@ impl Runtime {
         if let Some(photo) = dropped {
             self.desk.bots.files.drop_photo(PathBuf::from(photo.path));
         }
+        if edit.name.is_some() {
+            self.desk_follow_bots();
+        }
         self.compose_desk();
         Ok(DeskBotSaved { bot: id })
     }
@@ -762,13 +879,23 @@ impl Runtime {
         if let Some(bot) = self.desk.bots.list.get_mut(&delete.id) {
             *bot = marked;
         }
-        // Its room's filter goes with it (B11); `desk_changed` saves it.
+        // Its room's filter (B11) and right side go with it, which
+        // `desk_changed` saves, and so does its room's place in the recent
+        // order.
         self.desk.stored.lane.bot_filters.remove(&delete.id);
+        self.desk.stored.lane.bot_sides.remove(&delete.id);
+        self.forget_bot_place(&delete.id);
         self.desk_bots_save();
         crate::diagnostic!(
             json!({"component": "desk", "kind": "desk.bot_deleting", "bot": delete.id})
         );
         self.desk.bots.files.want(&delete.id);
+        // The automations that write to it stop in the same event (PRD
+        // bot-automation D-14).
+        self.automations_bot_deleted(&delete.id);
+        // Its group dissolves: the sessions it started stay in their tabs
+        // as the operator's (D-16).
+        self.desk_follow_bots();
         self.desk_changed();
         Ok(json!({"bot": delete.id}))
     }
@@ -841,10 +968,106 @@ impl Runtime {
             self.desk.cleared.remove(number);
         }
         let waits = self.desk.threads.remove_all_written(numbers)?;
+        self.drop_left_thread_desks();
         if !self.hide_started.bot_work.is_empty() {
             self.refresh_agent_lineage();
         }
         Some(waits)
+    }
+
+    /// Whether `id` names a bot this machine keeps.
+    pub(in crate::runtime) fn desk_bot_live(&self, id: &str) -> bool {
+        self.desk.bots.live(Some(id)).is_ok()
+    }
+
+    /// Keeps what the window's room shows (`desk_front`) as its bot's right
+    /// side (operator 2026-12-04). A side that shows a thread is that
+    /// thread's bot's, whichever room the window named: a window that could
+    /// not tell the thread's bot yet drew it in the room in front, and the
+    /// side goes to the room the thread opens in (logged). A bot no longer
+    /// kept keeps none. Saves and publishes the lane when it changed, and
+    /// returns whether it did.
+    pub(in crate::runtime) fn desk_bot_side_keep(
+        &mut self,
+        room: super::views::FrontPayload,
+    ) -> bool {
+        let super::views::FrontPayload {
+            bot: named,
+            thread,
+            session,
+            from,
+        } = room;
+        let shown = thread.or(from);
+        let bot = shown
+            .and_then(|number| self.desk.threads.line(number))
+            .map_or(named.as_str(), |line| {
+                self.desk.bots.owner(line.bot.as_deref())
+            })
+            .to_owned();
+        if bot != named {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.side_bot_moved",
+                "named": named, "bot": bot, "thread": shown,
+            }));
+        }
+        if let Err(code) = self.desk.bots.live(Some(&bot)) {
+            return super::refused(code);
+        }
+        let lane = &mut self.desk.stored.lane;
+        let before = lane.bot_sides.get(&bot).cloned();
+        lane.change_side(bot.clone(), |side| {
+            side.thread = thread;
+            side.session = session;
+            side.from = from;
+        });
+        if lane.bot_sides.get(&bot) == before.as_ref() {
+            return false;
+        }
+        self.save_desk();
+        self.compose_desk();
+        true
+    }
+
+    /// At the start, once the bots and the threads are read: the side of a
+    /// bot this machine no longer keeps (one an older Hide deleted, or the
+    /// read of the bots dropped) goes, so there are never more sides than
+    /// live bots, and so does a thread that left while Hide was stopped. A
+    /// list of bots that could not be read lets none go.
+    pub(in crate::runtime) fn desk_sides_settle(&mut self) {
+        if self.desk.bots.unreadable.is_some() {
+            return;
+        }
+        let bots = &self.desk.bots;
+        let sides = &mut self.desk.stored.lane.bot_sides;
+        let before = sides.len();
+        sides.retain(|bot, _| bots.live(Some(bot)).is_ok());
+        let gone = before - sides.len();
+        if gone > 0 {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.sides_of_gone_bots",
+                "dropped": gone,
+            }));
+            self.save_desk();
+        }
+        self.desk_sides_drop_gone_threads();
+    }
+
+    /// A thread that left (deleted, cancelled or swept) leaves every bot
+    /// room's right side with it, as it takes its desk
+    /// (`drop_left_thread_desks`, which runs this).
+    pub(super) fn desk_sides_drop_gone_threads(&mut self) {
+        if self.desk.threads.unreadable() {
+            return;
+        }
+        let before = self.desk.stored.lane.clone();
+        let threads = &self.desk.threads;
+        self.desk
+            .stored
+            .lane
+            .drop_side_threads(|number| threads.line(number).is_some());
+        if self.desk.stored.lane != before {
+            self.save_desk();
+        }
     }
 
     /// A delete's last step, once its threads, Memory, folder and picture
@@ -917,9 +1140,7 @@ impl Runtime {
                 project: bot.project.as_ref().map(|project| DeskBotProject {
                     id: project.id.clone(),
                     name: project.name.clone(),
-                    gone: !self
-                        .catalog_workspaces()
-                        .any(|workspace| workspace.id == project.id),
+                    gone: self.desk.projects.holds(&project.id),
                 }),
                 words: bot.words.clone(),
                 memory: bot.memory,
@@ -933,7 +1154,8 @@ impl Runtime {
     /// Each live bot's threads for `desk_threads.bots`, from every line's
     /// state (`states`, in the lines' order), the threads that stand in
     /// Needs You and the rows' window: lines before `newest` are older than
-    /// the section's rows.
+    /// the section's rows; its room's 개요 parts read every line of it
+    /// (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
         states: &[(u64, DeskThreadState)],
@@ -951,6 +1173,8 @@ impl Runtime {
             })
             .collect();
         let mut states_by_bot: Vec<Vec<DeskThreadState>> = vec![Vec::new(); by_bot.len()];
+        let mut parts_by_bot: Vec<super::overview::Parts> =
+            by_bot.iter().map(|_| Default::default()).collect();
         // The lines `states` was read from: a leaving bot's are not there.
         let shown = self
             .desk
@@ -963,13 +1187,28 @@ impl Runtime {
                 continue;
             };
             let entry = &mut by_bot[index];
+            entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= line.unread();
             entry.turn |= asking.contains(&line.number);
             entry.more |= at < newest;
             states_by_bot[index].push(*state);
+            parts_by_bot[index].add(line);
         }
-        for (entry, states) in by_bot.iter_mut().zip(states_by_bot) {
+        let filters = &self.desk.stored.lane.bot_filters;
+        for ((entry, states), parts) in by_bot.iter_mut().zip(states_by_bot).zip(parts_by_bot) {
             entry.counts = super::threads::desk_thread_counts(states.into_iter());
+            let start = self
+                .desk
+                .bots
+                .list
+                .get(&entry.bot)
+                .and_then(|bot| bot.project.as_ref())
+                .map(|project| (project.id.as_str(), project.name.as_str()));
+            let picked = match filters.get(&entry.bot) {
+                Some(crate::model::DeskBotFilter::Project { id }) => Some(id.as_str()),
+                Some(crate::model::DeskBotFilter::NoProject) | None => None,
+            };
+            (entry.parts, entry.parts_more) = parts.compose(start, picked, &self.desk.projects);
         }
         by_bot
     }

@@ -1,0 +1,78 @@
+import { expect, test } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
+import { chord } from "./chords";
+import { startRooms } from "./hide-bot-stack";
+import { screenshot } from "./wire";
+
+// Each Hide Bot thread has its own desk (operator decision 2026-12-04), on an
+// isolated engine and hided with two threads written into the stack's state:
+// a file the operator opens in one thread stands on that thread's desk only,
+// and moving to another thread and back finds each desk as it was left,
+// folded or shown. Only a live core and window together show that the
+// window's thread reaches the core and the desk the core puts in front comes
+// back for that thread.
+
+test("each thread keeps its own desk: a file opened in one stands only on its desk, and coming back finds it folded as it was left (operator decision 2026-12-04) @platform", async ({ page }) => {
+  // Before the first press the stack starts an engine, two stand-in agents and hided twice (the restart that writes the
+  // two threads into its state): about 5 s here, and the budget hide-bot-rooms.spec.ts gives the same stack on a loaded
+  // runner; every step after it waits for a state with the default expect timeout.
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // What the core sends the window, to wait for the desk it puts in front when the window moves to a thread.
+  const frames: string[] = [];
+  page.on("websocket", (ws) => ws.on("framereceived", (frame) => frames.push(String(frame.payload))));
+  const { engine, daemon } = await startRooms(page, "hide-bot-thread-desks", true, true);
+  try {
+    const folder = path.join(engine.root, "fixture");
+    fs.writeFileSync(path.join(folder, "alpha-notes.md"), "# alpha\n");
+    fs.writeFileSync(path.join(folder, "beta-notes.md"), "# beta\n");
+    const panel = page.locator("[data-desk-tab-panel]");
+    const tabs = panel.locator('[role="tab"]');
+    /** Opens thread `number` and waits for the core to put its desk in front. */
+    const toThread = async (number: number) => {
+      const since = frames.length;
+      await page.locator(`[data-desk-thread-open="${number}"]`).click();
+      await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+      await expect.poll(() => frames.slice(since).some((frame) => frame.includes(`"path":"hide:desk/thread/${number}"`))).toBe(true);
+    };
+    const openFile = async (name: string) => {
+      await page.keyboard.press(chord("open_file"));
+      const palette = page.locator('[data-palette="Open file"]');
+      await palette.locator("[data-palette-input]").fill(name);
+      await expect(palette.locator("[data-palette-row]")).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect(palette).toHaveCount(0);
+    };
+
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await toThread(1);
+    await openFile("alpha-notes");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("alpha-notes.md");
+    // ⌘E folds thread 1's desk with its tab kept.
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel).toHaveCount(0);
+
+    // Thread 2's desk is its own: what it opens stands there alone, and thread 1's tab is not among them.
+    await toThread(2);
+    await expect(panel).toHaveCount(0);
+    await openFile("beta-notes");
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("beta-notes.md");
+    await screenshot(page, "hide-bot-thread-desk-2");
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(panel).toHaveCount(0);
+
+    // Back in thread 1, its desk is folded, as it was left, and holds its own tab only; ⌘E shows it.
+    await toThread(1);
+    await expect(panel).toHaveCount(0);
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs).toContainText("alpha-notes.md");
+    await screenshot(page, "hide-bot-thread-desk-1");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});

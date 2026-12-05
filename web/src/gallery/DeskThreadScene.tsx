@@ -41,6 +41,7 @@ export const DESK_THREAD_SCENES = [
   { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
   { state: "background", label: "Thread from the store: where background work ended, each its own gray line above the words after it, a failed command in red with its exit code, a subagent with its length and tool calls, a monitor, a stopped command (operator decision 2026-12-01, option A)" },
   { state: "background-open", label: "Thread from the store: a background command's line and a subagent's line opened, its command and exit code, what it handed back (operator decision 2026-12-01, option A)" },
+  { state: "compaction", label: "Thread from the store: where the agent compacted its conversation, one gray divider between its messages, the ones before it kept (operator 2026-12-04)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -161,7 +162,8 @@ function conductorPage(now: number, mission: string): ThreadPage {
  * a request sent and its reply received as bands, the session's own reply to a letter it was sent, and the agent's
  * question with the operator's answer under it, then Hide's line for a delegated session that ended without a word. A
  * delivered letter is its body alone, as the reader sends it with the envelope's header taken off; the reply's
- * addressee is the one its answer named, as the core hands it in `to`.
+ * addressee is the one its answer named, or the letter it sent while the ledger keeps it, as the core hands it in `to`;
+ * one it cannot name reads as someone.
  */
 function rowsPage(): ThreadPage {
   const letter = (text: string, from: string, kind: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind } } });
@@ -178,6 +180,7 @@ function rowsPage(): ThreadPage {
       letter("1) 이후로 지우기 코드가 든 테스트는 HOME=$(mktemp -d)로만 돌렸어요.\n2) 실행 부분 맨 앞에도 같은 확인을 넣었어요.", "1a-desk-room", "reply"),
       said("작업자의 기록을 받았고, 제가 코드를 직접 확인했어요."),
       shell("r1", "hide letter reply letter-41 --intent plan:thanks --body '확인했어요. 고마워요.'", "completed"),
+      shell("r2", "hide letter reply letter-12 --intent plan:old --body '지난주 건도 반영했어요.' | head -c 20", "completed"),
       { sessionUpdate: "tool_call", toolCallId: "q1", kind: "other", title: "AskUserQuestion", status: "completed", _meta: { hide: { question: [{ text: "계획 문서를 어디에 둘까요?", choices: ["presentation/", "프로젝트 맨 위"] }] } } },
       { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["presentation/"] } } },
       said("presentation/ 에 두었어요."),
@@ -187,6 +190,8 @@ function rowsPage(): ThreadPage {
     parts: {
       l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
       r1: { kind: "letter", to: "agent-1a", body: "확인했어요. 고마워요.", letter_kind: "reply", reply_to: "letter-41" },
+      // A reply whose answer was cut and whose letter the ledger no longer keeps: Hide cannot name its addressee.
+      r2: { kind: "letter", to: null, body: "지난주 건도 반영했어요.", letter_kind: "reply", reply_to: "letter-12" },
     },
     sessions: { "agent-1a": { pane_id: "w1:1a", machine: "mac" }, "1a-desk-room": { pane_id: "w1:1a", machine: "mac" } },
   };
@@ -223,6 +228,21 @@ function backgroundPage(now: number): ThreadPage {
       said("CI 감시가 끝났어요. 모두 통과했어요."),
       ended("b2", now - 2 * 60_000, { kind: "command", result: "stopped", description: "Watch the dev server" }),
       said("개발 서버 감시는 멈췄어요. 이제 PR을 열게요."),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
+/** A session that compacted its conversation while it worked: the messages before it stay, one divider says where. */
+function compactionPage(now: number): ThreadPage {
+  return {
+    record: "r1", start: 0, updates: [
+      asked("로그인 화면 다크 모드 깨지는 거 고쳐 줘."),
+      said("헤더 색이 토큰을 안 쓰고 있었어요. 고치고 테스트를 돌릴게요."),
+      shell("c1", "pnpm --dir web test login", "completed"),
+      { sessionUpdate: "tool_call_update", toolCallId: `compaction:${now - 3 * 60_000}`, _meta: { hide: { at_ms: now - 3 * 60_000, compaction: true } } },
+      said("테스트가 통과했어요. 라이트 모드도 같이 확인했어요."),
     ],
     parts: {},
     sessions: {},
@@ -281,6 +301,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       find: thread(job.pane_id!, null, { has_older: true, detached: true, newer: "idle" }),
       background: thread(job.pane_id!, backgroundPage(now)),
       "background-open": thread(job.pane_id!, backgroundPage(now)),
+      compaction: thread(job.pane_id!, compactionPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -353,7 +374,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
           {state === "find" ? <FindBar actions={actions} paneId={job.pane_id!} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} startedByDesk={state.startsWith("asking")} asks={state === "asking" ? ASKS : state === "asking-one" ? ASKS.slice(2) : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" ? ASKS.slice(2) : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

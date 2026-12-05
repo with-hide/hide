@@ -423,7 +423,7 @@ function NotificationsStep({ actions, reopened, primary, onBack, answered, onAns
   const leave = (notifications: boolean | undefined) => {
     onAnswered();
     if (reopened) {
-      if (notifications !== undefined) actions.setDesktopNotifications(notifications, notifications ? undefined : false);
+      if (notifications !== undefined) actions.setDesktopNotifications(notifications);
       useSetupWalk.getState().go("project");
     } else actions.advanceFirstRun("notifications", notifications);
   };

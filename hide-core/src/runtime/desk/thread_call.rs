@@ -17,8 +17,8 @@ use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
     DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
     DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
-    DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest, DeskThreadPage, DeskThreadRead,
-    DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
+    DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
+    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -95,7 +95,7 @@ impl Runtime {
                 Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             DeskThreadCall::List(list) => {
-                let page = self.desk_thread_list(list.bot.as_deref(), list.before);
+                let page = self.desk_thread_list(&list);
                 Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             // A bot's settings window, answered to it alone with the
@@ -569,14 +569,28 @@ impl Runtime {
     /// The threads older than `before`, oldest first.
     /// Rows older than `before`, of bot `bot`'s threads alone when it names
     /// one (PRD Hide Bot 2: a room reads its own past the section's newest).
-    pub(crate) fn desk_thread_list(&self, bot: Option<&str>, before: u64) -> DeskThreadListPage {
+    pub(crate) fn desk_thread_list(&self, list: &DeskThreadListCall) -> DeskThreadListPage {
         let older: Vec<&ThreadLine> = self
             .desk
             .threads
             .lines()
-            .filter(|line| line.number < before)
-            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
+            .filter(|line| line.number < list.before)
+            .filter(|line| {
+                list.bot
+                    .as_deref()
+                    .is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot)
+            })
+            .filter(|line| {
+                list.since
+                    .is_none_or(|rev| self.desk.threads.rev(line.number) > rev)
+            })
             .collect();
+        if older.is_empty() {
+            return DeskThreadListPage {
+                rows: Vec::new(),
+                more: false,
+            };
+        }
         let from = older.len().saturating_sub(DESK_THREAD_ROWS);
         let none = Facts::default();
         let facts = self.desk_all_thread_facts();
@@ -688,6 +702,7 @@ impl Runtime {
         let head = body.head;
         self.desk_hold_files(head.attachments.clone());
         self.desk.cleared.remove(&thread);
+        self.drop_left_thread_desks();
         self.compose_desk();
         Ok(DeskThreadCancelled {
             text: head.text,
@@ -818,6 +833,109 @@ pub(super) mod tests {
             call(runtime, json!({"delete": {"thread": 1}})),
             Ok(json!({"thread": 1}))
         );
+    }
+
+    /// Operator decision 2026-12-04: a thread's desk is that thread's, so a
+    /// deleted thread takes it along, and the room's desk is in front where
+    /// it was; another thread's desk stays.
+    #[test]
+    fn a_deleted_thread_takes_its_desk_along() {
+        use crate::desk::{DeskSlot, ThreadDesk};
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "지울 글"}})).unwrap();
+        call(&mut runtime, json!({"send": {"text": "남을 글"}})).unwrap();
+        let desk = |thread: u64| {
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut file = views.new_display("/p/a.md", DisplayKind::File, None, false);
+            file.origin = Some(ViewOrigin {
+                device_id: "d".into(),
+                path: "/p".into(),
+            });
+            views.append(&area, file).unwrap();
+            ThreadDesk {
+                thread,
+                used_ms: 1,
+                views,
+            }
+        };
+        runtime.desk.stored.thread_views = vec![desk(1), desk(2)];
+        runtime.desk.front = DeskSlot::Thread(1);
+
+        assert_eq!(
+            call(&mut runtime, json!({"delete": {"thread": 1}})),
+            Ok(json!({"thread": 1}))
+        );
+
+        let kept: Vec<u64> = runtime
+            .desk
+            .stored
+            .thread_views
+            .iter()
+            .map(|desk| desk.thread)
+            .collect();
+        assert_eq!(kept, [2]);
+        assert_eq!(runtime.desk.front, DeskSlot::Room);
+    }
+
+    /// Each thread's desk is saved in `desk.json` beside the room's, and a
+    /// start installs it with the thread index (operator decision
+    /// 2026-12-04): the desk of a thread that is still there comes back, and
+    /// one whose thread left while Hide was stopped does not.
+    #[test]
+    fn a_threads_desk_comes_back_on_the_next_start_and_one_whose_thread_left_does_not() {
+        use crate::desk::{DeskSlot, ThreadDesk};
+        use crate::view_layout::{DisplayKind, Layout, ViewOrigin};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "남을 글"}})).unwrap();
+        let desk = |thread: u64| {
+            let mut views = Layout::default();
+            let area = views.active_area().id.clone();
+            let mut file = views.new_display("/p/a.md", DisplayKind::File, None, false);
+            file.origin = Some(ViewOrigin {
+                device_id: "d".into(),
+                path: "/p".into(),
+            });
+            views.append(&area, file).unwrap();
+            ThreadDesk {
+                thread,
+                used_ms: 1,
+                views,
+            }
+        };
+        // No thread 7 was ever made here: its desk is one whose thread left.
+        runtime.desk.stored.thread_views = vec![desk(1), desk(7)];
+        runtime
+            .save_desk_written()
+            .expect("a store")
+            .wait(std::time::Duration::from_secs(5))
+            .expect("written");
+        drop((runtime, received));
+
+        let (mut runtime, _received) = started(root.path());
+        let kept: Vec<u64> = runtime
+            .desk
+            .stored
+            .thread_views
+            .iter()
+            .map(|desk| desk.thread)
+            .collect();
+        assert_eq!(kept, [1]);
+        assert!(event(
+            &mut runtime,
+            "desk_front",
+            json!({"bot": "hide", "thread": 1})
+        ));
+        assert_eq!(runtime.desk.front, DeskSlot::Thread(1));
+        let paths: Vec<String> = runtime.desk.stored.thread_views[0]
+            .views
+            .displays()
+            .map(|display| display.path.clone())
+            .collect();
+        assert_eq!(paths, ["/p/a.md"]);
     }
 
     /// Review round 1, C1: a thread delete answers once its file is gone
@@ -991,6 +1109,22 @@ pub(super) mod tests {
 
         let (runtime, _received) = started(root.path());
         assert_eq!(rows(&runtime)[0]["unread"], false);
+    }
+
+    #[test]
+    fn a_phone_room_refresh_lists_only_rows_changed_since_its_page() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = super::super::parent::tests::Bot::new(root.path());
+        let runtime = &mut bot.runtime;
+        let rows = call(runtime, json!({"list": {"before": 2}})).unwrap();
+        let rev = rows["rows"][0]["rev"].as_u64().unwrap();
+        let list = json!({"list": {"before": 2, "since": rev}});
+        assert_eq!(call(runtime, list.clone()).unwrap()["rows"], json!([]));
+        runtime.desk.threads.moved(1);
+        let changed = call(runtime, list).unwrap();
+        assert_eq!(changed["rows"][0]["number"], 1);
+        assert!(changed["rows"][0]["rev"].as_u64().unwrap() > rev);
+        assert_eq!(changed["more"], false);
     }
 
     /// B34, B35, D-11: why a thread stopped is the thread's, on its line:
@@ -1356,8 +1490,8 @@ pub(super) mod tests {
             thread: 1,
             reply,
             read: Some(crate::labels::DeskReplyRead {
-                line: "A와 B 중 고르기".into(),
-                question: true,
+                verdict: Some(("A와 B 중 고르기".into(), true)),
+                relayed: Vec::new(),
             }),
         }));
         let row = &page(&mut runtime, 1)["row"];
@@ -2173,6 +2307,204 @@ pub(super) mod tests {
             let grant = opened_in(&mut runtime, seat, AdapterId::CLAUDE);
             assert_eq!(runtime.desk_grant_thread(grant), Some(b));
             assert_eq!(runtime.desk_turn_tag(seat), Some(next.tag));
+        }
+
+        /// Answers every message that goes as a signed-out claude-agent-acp
+        /// does: its session opens, the prompt is refused for the sign-in
+        /// and the process ends, which the worker reports in that order.
+        /// Each answer can send more, so it answers until nothing goes, at
+        /// most eight rounds; the threads whose message went, in order.
+        fn answer_signed_out(runtime: &mut Runtime, received: &Receiver<Order>) -> Vec<u64> {
+            let mut went = Vec::new();
+            for _ in 0..8 {
+                let sent = sends(received);
+                if sent.is_empty() {
+                    break;
+                }
+                for (seat, send) in sent {
+                    went.push(send.thread);
+                    let grant = opened_in(runtime, seat, AdapterId::CLAUDE);
+                    report(
+                        runtime,
+                        seat,
+                        SeatReport::OpenFailed {
+                            adapter: AdapterId::CLAUDE,
+                            error: hide_desk::session::OpenError::Login,
+                            turn: send.tag,
+                        },
+                    );
+                    report(
+                        runtime,
+                        seat,
+                        SeatReport::Ended {
+                            grant,
+                            cause: EndCause::Asked,
+                            detail: None,
+                            turn: None,
+                        },
+                    );
+                }
+            }
+            went
+        }
+
+        /// How many `notice` items of kind `notice` thread `thread` shows.
+        fn notices(runtime: &mut Runtime, thread: u64, notice: &str) -> usize {
+            page(runtime, thread)["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .filter(|item| item["kind"] == "notice" && item["notice"] == notice)
+                .count()
+        }
+
+        /// mission-130 login-loop (mission-128's verifier, F3): with Claude
+        /// signed out, a thread shows the sign-in notice once and waits. A
+        /// post in another thread opens a session there, as Claude opens one
+        /// signed out and refuses only the prompt, and that frees no thread
+        /// the sign-in held; once a turn of Claude is answered, each held
+        /// thread's message goes once.
+        #[test]
+        fn a_signed_out_thread_shows_the_sign_in_notice_once_until_a_turn_is_answered() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let first = post(&mut runtime, "first");
+            assert_eq!(answer_signed_out(&mut runtime, &received), vec![first]);
+            assert_eq!(notices(&mut runtime, first, "login_needed"), 1);
+
+            let second = post(&mut runtime, "second");
+            assert_eq!(
+                answer_signed_out(&mut runtime, &received),
+                vec![second],
+                "only the new post went"
+            );
+            for thread in [first, second] {
+                assert_eq!(
+                    notices(&mut runtime, thread, "login_needed"),
+                    1,
+                    "thread {thread}"
+                );
+                assert_eq!(notices(&mut runtime, thread, "resume_failed"), 0);
+                assert_eq!(row(&runtime, thread)["state"], "stopped");
+            }
+
+            // The operator signs in and posts again: that answered turn says
+            // Claude is signed in, and each held message goes once.
+            let third = post(&mut runtime, "third");
+            let (seat, send) = sends(&received).pop().expect("the new post went");
+            assert_eq!(send.thread, third);
+            opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            assert!(sends(&received).is_empty(), "an open proves no sign-in");
+            done(&mut runtime, seat, send.tag);
+            let mut went: Vec<u64> = sends(&received)
+                .into_iter()
+                .map(|(_, send)| send.thread)
+                .collect();
+            went.sort_unstable();
+            assert_eq!(went, vec![first, second]);
+        }
+
+        /// A post to `agent` whose sign-in the agent refuses: at the open
+        /// (`opens` false, as codex-acp logged out refuses `session/new`) or
+        /// at the prompt after its session opened (as claude-agent-acp does);
+        /// its thread.
+        fn refused_for_the_sign_in(
+            runtime: &mut Runtime,
+            received: &Receiver<Order>,
+            agent: AdapterId,
+            opens: bool,
+        ) -> u64 {
+            // Whether it changed the box's agent: not for the one chosen.
+            event(runtime, "desk_select", json!({"agent": agent.as_str()}));
+            let thread = post(runtime, "hello");
+            let (seat, send) = sends(received).pop().expect("the post went");
+            assert_eq!((send.thread, send.adapter), (thread, agent));
+            let grant = opens.then(|| opened_in(runtime, seat, agent));
+            report(
+                runtime,
+                seat,
+                SeatReport::OpenFailed {
+                    adapter: agent,
+                    error: hide_desk::session::OpenError::Login,
+                    turn: send.tag,
+                },
+            );
+            if let Some(grant) = grant {
+                report(
+                    runtime,
+                    seat,
+                    SeatReport::Ended {
+                        grant,
+                        cause: EndCause::Asked,
+                        detail: None,
+                        turn: None,
+                    },
+                );
+            }
+            thread
+        }
+
+        /// A post to `agent` that the agent answers; the threads whose
+        /// message went once the answer came.
+        fn answered(
+            runtime: &mut Runtime,
+            received: &Receiver<Order>,
+            agent: AdapterId,
+        ) -> Vec<u64> {
+            // Whether it changed the box's agent: not for the one chosen.
+            event(runtime, "desk_select", json!({"agent": agent.as_str()}));
+            let thread = post(runtime, "hello");
+            let (seat, send) = sends(received).pop().expect("the post went");
+            assert_eq!((send.thread, send.adapter), (thread, agent));
+            opened_in(runtime, seat, agent);
+            done(runtime, seat, send.tag);
+            let mut went: Vec<u64> = sends(received)
+                .into_iter()
+                .map(|(_, send)| send.thread)
+                .collect();
+            went.sort_unstable();
+            went
+        }
+
+        /// mission-130 login-loop, c2: every agent a bot runs on holds and
+        /// frees its threads by the one path, whether it refuses the open or
+        /// opens and refuses the prompt: each refused thread shows the
+        /// sign-in notice once and waits, the agent reads signed out, and
+        /// neither another of its threads opening nor another agent's
+        /// answered turn frees them; a message turn of the agent itself
+        /// answered sends each one's message once.
+        #[test]
+        fn every_bot_agent_s_sign_in_holds_its_threads_until_a_turn_of_it_is_answered() {
+            for agent in AdapterId::all() {
+                let other = AdapterId::all()
+                    .find(|other| *other != agent)
+                    .expect("a second agent");
+                let root = tempfile::tempdir().unwrap();
+                let (mut runtime, received) = seated(root.path(), 8);
+                let at_open = refused_for_the_sign_in(&mut runtime, &received, agent, false);
+                let at_prompt = refused_for_the_sign_in(&mut runtime, &received, agent, true);
+                assert!(sends(&received).is_empty(), "{agent:?}: nothing went again");
+                for thread in [at_open, at_prompt] {
+                    assert_eq!(
+                        notices(&mut runtime, thread, "login_needed"),
+                        1,
+                        "{agent:?}, thread {thread}"
+                    );
+                    assert_eq!(row(&runtime, thread)["state"], "stopped");
+                    assert_eq!(row(&runtime, thread)["blocked"], "signed_out", "{agent:?}");
+                }
+
+                assert!(
+                    answered(&mut runtime, &received, other).is_empty(),
+                    "{agent:?}: {other:?}'s answer freed a thread"
+                );
+                assert_eq!(
+                    answered(&mut runtime, &received, agent),
+                    vec![at_open, at_prompt],
+                    "{agent:?}"
+                );
+                assert_eq!(row(&runtime, at_open)["blocked"], Value::Null, "{agent:?}");
+            }
         }
     }
 }

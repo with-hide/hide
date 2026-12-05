@@ -54,6 +54,8 @@ pub struct PhoneBots {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneBot {
     pub id: String,
+    /// Moves when any of this bot's rows moves, including those outside the frame.
+    pub rows_rev: u64,
     pub name: String,
     /// The default bot, Hide, which wears Hide's icon.
     pub default: bool,
@@ -81,8 +83,15 @@ pub struct PhoneThreadRow {
     pub bot: String,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
     pub title: String,
+    /// The automation that posted it, by its name then (PRD bot-automation
+    /// B9, B20), which the row names as the post's author; none for the
+    /// operator's post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -246,6 +255,7 @@ fn phone_bot(
     };
     PhoneBot {
         id: bot.id.clone(),
+        rows_rev: threads.map_or(0, |of| of.rows_rev),
         name: bot.name.clone(),
         default: bot.default,
         look: bot.look,
@@ -280,8 +290,13 @@ impl PhoneThreadRow {
             bot: row.bot.clone(),
             at_unix_ms: row.at_unix_ms,
             last_at_unix_ms: row.last_at_unix_ms,
+            last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
+            automation: match &row.opener {
+                crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
+                crate::model::DeskThreadOpener::Operator => None,
+            },
             files: row.files,
             line,
             replies: row.replies,
@@ -401,6 +416,7 @@ mod tests {
             opener: DeskThreadOpener::Operator,
             at_unix_ms: number,
             last_at_unix_ms: number,
+            last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
             text: "secret first post past its title".into(),
@@ -417,6 +433,7 @@ mod tests {
             summary: None,
             replies: 2,
             projects: Vec::new(),
+            projects_cut: false,
             sessions: 1,
             running: 0,
             state: DeskThreadState::Done,
@@ -460,6 +477,7 @@ mod tests {
                 bot: "b1".into(),
                 title: "thread 2".into(),
                 since_unix_ms: 3,
+                menu: Default::default(),
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
@@ -468,6 +486,7 @@ mod tests {
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
+                rows_rev: 99,
                 unread: true,
                 turn: true,
                 counts: DeskThreadCounts {
@@ -475,6 +494,7 @@ mod tests {
                     active: 2,
                 },
                 more: true,
+                ..DeskBotThreads::default()
             }],
             ..DeskThreadsSection::default()
         };
@@ -486,6 +506,7 @@ mod tests {
         assert_eq!(ids, ["hide", "b1"]);
         let made = bots.bot("b1").unwrap();
         assert!(made.unread && made.turn && made.more);
+        assert_eq!(made.rows_rev, 99);
         assert_eq!((made.counts.asking, made.counts.active), (1, 2));
         assert_eq!(
             (made.model.as_deref(), made.effort.as_deref()),
@@ -509,7 +530,7 @@ mod tests {
             }
         );
         let wire = serde_json::to_string(&bots).unwrap();
-        for private in ["secret", "/desk/", "face.png"] {
+        for private in ["secret", "/desk/", "face.png", "\"menu\""] {
             assert!(!wire.contains(private), "{private} in {wire}");
         }
     }
@@ -520,6 +541,8 @@ mod tests {
     fn a_row_s_line_is_the_summary_then_the_words_and_none_for_a_session() {
         let mut summed = row(1, "hide");
         summed.summary = Some("한 줄 요약".into());
+        summed.last_at_unix_ms = 100;
+        summed.last_reply_at_unix_ms = Some(50);
         let mut started = row(2, "hide");
         started.preview = Some(DeskThreadPreview::Job {
             job_id: "secret-job".into(),
@@ -536,6 +559,36 @@ mod tests {
             })
         );
         assert_eq!(bots.row(2).unwrap().line, None);
+        let with_time = serde_json::to_value(bots.row(1).unwrap()).unwrap();
+        assert_eq!(with_time["last_at_unix_ms"], 100);
+        assert_eq!(with_time["last_reply_at_unix_ms"], 50);
+        let without_time = serde_json::to_value(bots.row(2).unwrap()).unwrap();
+        assert!(without_time.get("last_reply_at_unix_ms").is_none());
+    }
+
+    /// PRD bot-automation B20: an automation's post names the automation as
+    /// its author on the phone, by the name it had when it posted; the
+    /// operator's names none.
+    #[test]
+    fn an_automation_s_post_names_the_automation_on_the_phone() {
+        let mut posted = row(1, "hide");
+        posted.opener = crate::model::DeskThreadOpener::Automation {
+            id: "a1".into(),
+            name: "아침 이슈 정리".into(),
+            day: "12-04".into(),
+        };
+        let threads = DeskThreadsSection {
+            rows: vec![posted, row(2, "hide")],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        assert_eq!(
+            bots.row(1).unwrap().automation.as_deref(),
+            Some("아침 이슈 정리")
+        );
+        assert_eq!(bots.row(2).unwrap().automation, None);
+        let wire = serde_json::to_value(bots.row(2).unwrap()).unwrap();
+        assert!(wire.get("automation").is_none());
     }
 
     /// Past the frame's budget the oldest rows go first and are counted,
@@ -616,6 +669,7 @@ mod tests {
                 bot: "hide".into(),
                 title: "t".into(),
                 since_unix_ms: 1,
+                menu: Default::default(),
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

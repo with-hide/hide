@@ -8,14 +8,16 @@
 // whose result the snapshot shows sends the window event instead
 // (`actions.automation`).
 
-import type { AutomationAgent, AutomationSchedule } from "./snapshot";
+import type { AutomationAgent, AutomationBot, AutomationSchedule } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** The calls the form makes (`hide_core::automations::Call`). */
 export type AutomationCall =
   | { call: "preview"; schedule: AutomationSchedule; name: string }
-  | { call: "add"; name: string; task: string; schedule: AutomationSchedule; agent: AutomationAgent; folder?: string; worktree?: boolean; run_now?: boolean; example?: "report" | "briefing" | "ci" }
-  | { call: "edit"; id: string; name?: string; task?: string; schedule?: AutomationSchedule; agent?: AutomationAgent; folder?: string | null; worktree?: boolean }
+  /** An agent automation names `agent` and its folder; a bot automation names `bot` alone (PRD bot-automation B1). */
+  | { call: "add"; name: string; task: string; schedule: AutomationSchedule; agent?: AutomationAgent; folder?: string; worktree?: boolean; bot?: AutomationBot; run_now?: boolean; example?: "report" | "briefing" | "ci" }
+  /** `bot` makes it write to that bot with its picks; `bot: null` makes it run `agent` again (PRD bot-automation B4, B17). */
+  | { call: "edit"; id: string; name?: string; task?: string; schedule?: AutomationSchedule; agent?: AutomationAgent; folder?: string | null; worktree?: boolean; bot?: AutomationBot | null }
   | { call: "run_open"; id: string; run: number };
 
 /**
@@ -25,7 +27,7 @@ export type AutomationCall =
  */
 export type SchedulePreview = { reads_as: AutomationSchedule; next_run_at_unix_ms: number | null; zone: string | null; own_folder: string | null };
 /** What a make answers: the new automation, and the manual run it started (B8), or why that run stopped it (B23). */
-export type AutomationMade = { id: string; name: string; folder: string; next_run_at_unix_ms: number | null; run?: number; paused?: string };
+export type AutomationMade = { id: string; name: string; folder?: string; bot?: string; next_run_at_unix_ms: number | null; run?: number; paused?: string };
 export type AutomationEdited = { id: string; next_run_at_unix_ms: number | null };
 
 /** What an opening answers: the run whose conversation opens, or opened already. */

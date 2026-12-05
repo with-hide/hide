@@ -280,6 +280,14 @@ async fn relay_pairs_encrypts_reconnects_revokes_and_stops() {
     assert_eq!(hello["silent_limit_ms"], 45_000);
     // No Tailscale here, so no direct door is named.
     assert!(hello.get("direct").is_none(), "{hello}");
+    // The QR and the hello name this machine as another Hide names it: its
+    // computer name, not the host name macOS ends with `.local`.
+    let named = hide_platform::host::computer_name()
+        .ok()
+        .as_deref()
+        .and_then(hide_peer::link::clean_name);
+    assert_eq!(hello["mac_name"].as_str(), named.as_deref(), "{hello}");
+    assert_eq!(Some(qr.name.as_str()), named.as_deref());
     receive(&mut device, &mut first, "agents").await;
     let listed = state(&mut shell, |s| {
         s["phones"].as_array().is_some_and(|p| p.len() == 1) && s["phones"][0]["connected"] == true
@@ -468,11 +476,12 @@ async fn phones_paired_the_old_tailscale_way_are_listed_to_scan_again_and_start_
     running.stop();
 }
 
-/// An entry an older build left on 443 (the `/m/` page's) has its record
-/// dropped when no Tailscale command is there to remove it, and the relay
-/// carries the phone on.
+/// An entry an older build left on 443 (the `/m/` page's) keeps its record
+/// while no Tailscale command is there to ask whether it is still there, so
+/// a CLI that comes back can remove it (the `mobile` tests prove that), and
+/// the relay carries the phone on.
 #[tokio::test]
-async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carries_on() {
+async fn a_missing_tailscale_cli_keeps_an_older_serve_record_and_the_relay_carries_on() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("state")).unwrap();
     std::fs::write(
@@ -493,17 +502,11 @@ async fn a_missing_tailscale_cli_drops_an_older_serve_record_and_the_relay_carri
     let _device = accept(&listener).await;
     let shown = state(&mut shell, |s| s["qr"].is_string()).await;
     assert!(shown.get("failure").is_none(), "{shown}");
-    let deadline = std::time::Instant::now() + GUARD;
-    loop {
-        let saved: Value =
-            serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
-                .unwrap();
-        if saved["serve"].is_null() {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "{saved}");
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the door's pass runs on the resident loop's tick
-    }
+    running.mobile.reconcile().await;
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("state/mobile.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["serve"]["port"], 1234, "{saved}");
     running.stop();
 }
 
@@ -1053,143 +1056,6 @@ async fn an_older_relay_keeps_the_link_and_is_never_sent_a_push_request() {
     running.stop();
 }
 
-/// A real notice reaches an iOS app phone through the relay: a watch warning
-/// its observer left unconfirmed for an hour in a seeded ledger becomes the
-/// operator notice, and hided's delivery pass takes the app branch, encrypting it for
-/// the registered key and handing it to the relay. Nothing calls the send
-/// directly. The pass runs once a minute, so this waits for it.
-#[cfg(unix)]
-#[tokio::test]
-async fn an_operator_notice_reaches_an_app_phone_through_the_relay() {
-    use hide_relay_protocol::admission::{PushOutcome, PushResult};
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let state_dir = dir.path().join("state");
-    std::fs::create_dir_all(&state_dir).unwrap();
-    std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let private = |name: &str, value: Value| {
-        let path = state_dir.join(name);
-        std::fs::write(&path, value.to_string()).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    // A watch whose observer never confirmed its warning, an hour after it:
-    // its target runs on a machine that is not connected, so the core keeps
-    // the watch as it is until the notice is claimed.
-    let actor = |name: &str, device: &str| hide_core::delivery::Actor {
-        pane_id: name.into(),
-        name: name.into(),
-        kind: "claude".into(),
-        device_id: device.into(),
-        session: Some(format!("{name}-session")),
-    };
-    let (parent, target) = (actor("lead", "local"), actor("worker", "mini"));
-    let activity =
-        now - hide_core::delivery::INACTIVITY_MS - hide_core::delivery::SECOND_WARNING_MS - 60_000;
-    let mut ledger = hide_core::delivery::ledger::Ledger::default();
-    let watch = hide_core::delivery::watch::start(&mut ledger, &parent, &target, activity).unwrap();
-    hide_core::delivery::watch::tick(
-        &mut ledger,
-        &[hide_core::delivery::watch::Reading {
-            id: watch.id,
-            // The engine's word as the saved ledger carries it.
-            status: serde_json::from_value(json!("idle")).unwrap(),
-            status_available: true,
-            state_change_seq: Some(activity),
-            engine: None,
-            status_changed_at_unix_ms: activity,
-            session: None,
-            failure: None,
-            gone: false,
-            asking: false,
-            rests: false,
-        }],
-        activity + hide_core::delivery::INACTIVITY_MS,
-    )
-    .unwrap();
-    // The warning is the observer's status cell, not a letter; the target's
-    // session stands for what no push may carry.
-    assert!(ledger.letters.is_empty() && ledger.watches[0].warning_count == 1);
-    let session = target.session.clone().unwrap();
-    private(
-        "delivery-ledger.json",
-        serde_json::to_value(&ledger).unwrap(),
-    );
-    private("mobile.json", json!({"push_mode": "always"}));
-    let key = AppKey::new();
-    let registration = key.registration(APP_TOKEN);
-    private(
-        "phones.json",
-        json!({"phones": [{
-            "id": "phone-1", "name": "iPhone", "credential_sha256": "0".repeat(64),
-            "paired_at_ms": now, "last_seen_ms": now, "notifications": "on",
-            "origin": "relay",
-            "apns": {
-                "token": APP_TOKEN, "environment": "sandbox",
-                "p256dh": registration["key"]["p256dh"], "auth": registration["key"]["auth"],
-            },
-        }]}),
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let running = hided::start_daemon(env(dir.path(), listener.local_addr().unwrap().port()))
-        .await
-        .unwrap();
-    let mut device = accept_answering(
-        &listener,
-        ServerMessage::Registered {
-            push: true,
-            fcm: false,
-        }
-        .encode()
-        .unwrap(),
-    )
-    .await;
-    // The delivery pass starts a minute after the daemon; pings are answered
-    // meanwhile so the link stays up.
-    let request = tokio::time::timeout(Duration::from_secs(120), async {
-        loop {
-            match device.next().await {
-                Some(Ok(Message::Ping(bytes))) => {
-                    device.send(Message::Pong(bytes)).await.unwrap();
-                }
-                Some(Ok(Message::Text(text))) => {
-                    let ClientMessage::Push(request) = ClientMessage::decode(&text).unwrap() else {
-                        panic!("expected push_request, got {text}");
-                    };
-                    return request;
-                }
-                Some(Ok(_)) => {}
-                other => panic!("relay link ended: {other:?}"),
-            }
-        }
-    })
-    .await
-    .expect("the delivery pass sent the notice to the relay");
-    assert_eq!(request.token, APP_TOKEN);
-    control(
-        &mut device,
-        ServerMessage::PushResult(PushResult {
-            id: request.id,
-            result: PushOutcome::Delivered,
-        }),
-    )
-    .await;
-    let body = URL_SAFE_NO_PAD.decode(&request.payload).unwrap();
-    let plain: Value = serde_json::from_slice(&key.decrypt(&body)).unwrap();
-    // The notice names the agent its observer did not confirm and the
-    // computer's room, and never its session; Apple sees neither.
-    assert_eq!(plain["state"], "observer_unconfirmed");
-    assert_eq!(plain["place"], "worker");
-    assert!(plain["room"].is_string());
-    assert!(!plain.to_string().contains(&session));
-    let wire = ClientMessage::Push(request).encode().unwrap();
-    assert!(!wire.contains("worker"));
-    running.stop();
-}
-
 /// An app phone's record as `phones.json` keeps it, with the key `key` registered for `APP_TOKEN`.
 #[cfg(unix)]
 fn write_app_phone(dir: &Path, key: &AppKey) {
@@ -1301,5 +1167,52 @@ async fn notices_that_found_no_relay_link_are_sent_once_when_it_comes_up() {
     })
     .await;
     assert!(more.is_err(), "no third request: {more:?}");
+    running.stop();
+}
+
+/// With no phone paired, the QR window closed and opened again at once
+/// shows a new QR, though the relay link the closed window kept up has not
+/// closed yet: the window's asking and the link being open are two facts,
+/// and a link still up issues the new code on it (or, once it is closing,
+/// the next link does), so the window never stays at 연결 중. The two
+/// events run back to back on the test's one thread, so the relay link sees
+/// them only together, as a quick close and reopen does.
+#[tokio::test]
+async fn the_qr_window_closed_and_opened_again_at_once_shows_a_new_qr() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let running = hided::start_daemon(env(dir.path(), listener.local_addr().unwrap().port()))
+        .await
+        .unwrap();
+    let mut shell = shell(&running).await;
+    event(&mut shell, "mobile_show_code", json!({})).await;
+    let device = accept(&listener).await;
+    let first = state(&mut shell, |s| {
+        s["relay"]["state"] == "connected" && s["qr"].is_string()
+    })
+    .await;
+    // A link that does close is answered by the next one, which this relay
+    // admits as it would the first.
+    let relay = tokio::spawn(async move {
+        let mut links = vec![device];
+        loop {
+            links.push(accept(&listener).await);
+        }
+    });
+    let change = |kind: &str| json!({"schema_version": 2, "kind": kind, "payload": {}});
+    running
+        .mobile
+        .handle_event(0, &change("mobile_hide_code"))
+        .unwrap();
+    running
+        .mobile
+        .handle_event(0, &change("mobile_show_code"))
+        .unwrap();
+    let again = state(&mut shell, |s| {
+        s["qr"].is_string() && s["qr"] != first["qr"]
+    })
+    .await;
+    assert_eq!(again["relay"]["state"], "connected");
+    relay.abort();
     running.stop();
 }

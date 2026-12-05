@@ -5,11 +5,15 @@
 // reads them through these and keeps only which room is in front
 // (`deskRoom.bot`).
 
+import type { BotTile } from "./components/sidebar-bots";
 import { DEFAULT_BOT } from "./deskRoom";
 import type { DeskBotEdit } from "./deskThreadCall";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskPartThread, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
+
+/** Hide's face on a core before many bots, whose one room is the default bot's. */
+export const HIDE_FACE = { id: DEFAULT_BOT, default: true, name: "Hide", look: null, photo: null };
 
 /** This machine's bots, the default bot first. */
 export function botsOf(desk: Pick<DeskSection, "bots"> | null | undefined): readonly DeskBot[] {
@@ -27,6 +31,32 @@ export function rowBot(row: { bot?: string | null }): string {
   return row.bot ?? DEFAULT_BOT;
 }
 
+/** A thread's bot as its box's `@` menu, its rows and the sessions it handed work wear it: its own bot, else Hide's. */
+export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection, "bots"> | null | undefined): DeskBot | typeof HIDE_FACE {
+  return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
+}
+
+/**
+ * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
+ * conversation opens, beside Desk and over its pane: its card in the snapshot's newest cards (`desk_jobs.jobs`); else
+ * the card the core sends for the open conversation's session (`desk_jobs.named`) when it names the thread that
+ * started it, which the core reads from that thread's line past every cap; else its thread page's card; else, in a
+ * thread's session tab, that thread's row. None when nothing names one, never a bot by default: a named card of an
+ * ordinary session names no thread, and a record's card the app draws for an ended session is never asked.
+ */
+export function handingCard(
+  paneId: string | null,
+  jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined,
+  thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null,
+): Pick<DeskJob, "bot"> | null {
+  if (paneId === null) return null;
+  return jobs?.jobs.find((one) => one.pane_id === paneId)
+    ?? jobs?.named.find((one) => one.pane_id === paneId && one.thread != null)
+    ?? thread?.cards.find((one) => one.pane_id === paneId)
+    ?? thread?.row
+    ?? null;
+}
+
 /**
  * The bot whose work a card or a View in 개요 is (B21, B50, B51): `null` is no bot's (the operator's own session, a
  * mission's worker, a thread gone with its deleted bot), so no room lists it; one from a core before many bots, which
@@ -41,7 +71,25 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
   return section?.bots?.find((one) => one.bot === bot) ?? null;
 }
 
-/** Whether a row passes a room's project filter (B11): it went to that project, or to none. */
+/**
+ * The sidebar's tiles: each bot with what its dot reads. A bot works while a thread of its wears the core's working
+ * mark on its reply bar (thinking, or a session it started at work); `counts.active` also counts a wait for a seat.
+ * Every such thread is among the core's rows or live rows.
+ */
+export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile<Bot>[] {
+  const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.mark === "going").map(rowBot));
+  return bots.map((bot) => {
+    const own = botThreads(section, bot.id);
+    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: working.has(bot.id) };
+  });
+}
+
+/** The one status the tile and palette show for a bot. */
+export function botTileDot(tile: Pick<BotTile, "turn" | "unread" | "working">): "turn" | "unread" | "working" | null {
+  return tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
+}
+
+/** Whether a row passes a room's project filter (B11): it worked in that project, or in none. */
 export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskBotFilter | null): boolean {
   if (filter === null) return true;
   const projects = row.projects ?? [];
@@ -53,27 +101,73 @@ export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: De
   return rows.filter((row) => rowBot(row) === bot && passesFilter(row, filter));
 }
 
-/** A room's project filter menu (B11): each project its rows went to, with how many, then how many went to none. */
-export type FilterChoices = { projects: { id: string; label: string; count: number }[]; none: number; all: number };
+/**
+ * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
+ * project, `add` (`+ hide-app`) when it worked in that one too, and every one when the bot has no start folder; a
+ * thread that worked only where its bot works names none. Each is named and dimmed as the core says (`gone`).
+ */
+export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: string | null): { add: boolean; projects: DeskThreadProject[] } {
+  const all = row.projects ?? [];
+  const others = all.filter((project) => project.id !== working);
+  return { add: working !== null && others.length > 0 && all.some((project) => project.id === working), projects: others };
+}
 
-export function filterChoices(rows: readonly DeskThreadRow[], bot: string, picked: { id: string; label: string } | null = null): FilterChoices {
-  const projects = new Map<string, { id: string; label: string; count: number }>();
-  let none = 0;
-  let all = 0;
-  for (const row of rows) {
-    if (rowBot(row) !== bot) continue;
-    all += 1;
-    const went = row.projects ?? [];
-    if (went.length === 0) none += 1;
-    for (const project of went) {
-      const known = projects.get(project.id);
-      if (known) known.count += 1;
-      else projects.set(project.id, { ...project, count: 1 });
-    }
+/**
+ * One project's part of 개요 (operator 2026-12-04, drawing `overview-by-project-approved`): the project, null for
+ * `프로젝트 없음`, whether it is the bot's start folder, how many of the bot's threads worked there and the newest of
+ * them, as the core composed it, then what the room has there: the sessions and missions its threads started and the
+ * files they opened.
+ */
+export type RoomGroup<Card, File> = {
+  project: DeskThreadProject | null;
+  start: boolean;
+  count: number;
+  threads: readonly DeskPartThread[];
+  sessions: Card[];
+  missions: Card[];
+  files: File[];
+};
+
+/**
+ * 개요 by project: the core's parts of the bot (`desk_threads.bots[].parts`, composed from every thread of the bot) in
+ * its order, then a project only a session, a mission or a file lies in, which no thread of the bot recorded yet (a
+ * session still waiting for its place, a file in a project its bot never opened one in), by name, then `프로젝트
+ * 없음`. Such a project is one Hide lists, since a card names only a listed project and `fileProject` finds only a listed
+ * checkout, so it is never gone. A session or mission lies where its card says it runs, a file where `fileProject` finds
+ * it.
+ */
+export function roomGroups<Card extends Pick<DeskJob, "project">, File>(
+  parts: readonly DeskBotPart[],
+  glance: { sessions: readonly Card[]; missions: readonly Card[]; files: readonly File[] },
+  fileProject: (file: File) => { id: string; label: string } | null,
+): RoomGroup<Card, File>[] {
+  const group = (project: DeskThreadProject | null, part?: DeskBotPart): RoomGroup<Card, File> => ({
+    project, start: part?.start ?? false, count: part?.threads ?? 0, threads: part?.recent ?? [], sessions: [], missions: [], files: [],
+  });
+  const groups = new Map<string, RoomGroup<Card, File>>();
+  let none: RoomGroup<Card, File> | null = null;
+  for (const part of parts) {
+    if (part.project) groups.set(part.project.id, group(part.project, part));
+    else none = group(null, part);
   }
-  // The project the room is filtered to stays a choice, by its name, while none of the rows listed went there (B11).
-  if (picked && !projects.has(picked.id)) projects.set(picked.id, { ...picked, count: 0 });
-  return { projects: [...projects.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)), none, all };
+  const more = new Map<string, DeskThreadProject>();
+  const lies = (project: { id: string; label: string } | null) => {
+    if (project && !groups.has(project.id) && !more.has(project.id)) more.set(project.id, { id: project.id, label: project.label, gone: false });
+  };
+  const cardProject = (card: Card) => (card.project.workspace_id ? { id: card.project.workspace_id, label: card.project.label } : null);
+  for (const card of [...glance.sessions, ...glance.missions]) lies(cardProject(card));
+  for (const file of glance.files) lies(fileProject(file));
+  for (const project of [...more.values()].sort((a, b) => a.label.localeCompare(b.label))) groups.set(project.id, group(project));
+  const at = (project: { id: string } | null) => {
+    if (project) return groups.get(project.id)!;
+    none ??= group(null);
+    return none;
+  };
+  for (const card of glance.sessions) at(cardProject(card)).sessions.push(card);
+  for (const card of glance.missions) at(cardProject(card)).missions.push(card);
+  for (const file of glance.files) at(fileProject(file)).files.push(file);
+  // `프로젝트 없음` last, drawn only when something lies in none.
+  return none ? [...groups.values(), none] : [...groups.values()];
 }
 
 /**
@@ -87,7 +181,7 @@ export function botNumbers(numbers: readonly number[] | undefined, bot: string, 
   });
 }
 
-/** What the bot settings window holds while the operator edits it (B4, B6, B8, B9). */
+/** What the bot settings hold while the operator edits them (B4, B6, B8, B9). */
 export type BotDraft = {
   name: string;
   /** The look picked; null reads it from the name. */

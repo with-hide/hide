@@ -120,7 +120,7 @@ export function CycleOverlay() {
   );
 }
 
-/** What a row's `data-cycle-row` names: the surface, the pane, the mission or the automation it brings forward, else its key. */
+/** What a row's `data-cycle-row` names: the surface, the pane, the mission, the automation or the bot room it brings forward, else its key. */
 function cycleRowId(item: CycleItem): string {
   switch (item.target.kind) {
     case "surface":
@@ -131,6 +131,8 @@ function cycleRowId(item: CycleItem): string {
       return item.target.missionId;
     case "automation":
       return item.target.automationId;
+    case "desk":
+      return `desk:${item.target.bot}`;
     default:
       return item.key;
   }

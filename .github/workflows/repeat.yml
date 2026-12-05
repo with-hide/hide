@@ -30,9 +30,12 @@
 # A pull request's Rust leg leaves out a known flaky test, one an open
 # `quarantine` issue tracks, that it reached only through a parent module or
 # a shared helper: the `rust` lane still runs it with its one retry. A test
-# whose own file the pull request changes is repeated like any other, and a
-# hand run leaves out nothing (`leave_out_known_flaky` in
-# `scripts/ci-repeat.py`, docs/TESTING.md, "The repeat lane").
+# whose own file the pull request changes is repeated like any other. Its web
+# leg leaves out a known flaky test of a changed spec whose own lines the
+# pull request does not change, which the `web-e2e` lane still runs with its
+# one retry. A hand run leaves out nothing (`leave_out_known_flaky` and
+# `leave_out_known_flaky_web` in `scripts/ci-repeat.py`, docs/TESTING.md,
+# "The repeat lane").
 name: repeat changed tests
 
 on:
@@ -91,7 +94,7 @@ jobs:
   count:
     name: choose the repeat
     runs-on: ubuntu-latest
-    # `issues: read` for the open `quarantine` issues the Rust count reads.
+    # `issues: read` for the open `quarantine` issues the Rust and web counts read.
     permissions:
       contents: read
       issues: read
@@ -99,6 +102,7 @@ jobs:
     timeout-minutes: 50
     outputs:
       web: ${{ steps.resolve.outputs.web }}
+      web-leave-out: ${{ steps.web-flaky.outputs.web-leave-out || '[]' }}
       units: ${{ steps.resolve.outputs.units }}
       rust: ${{ steps.resolve.outputs.rust }}
       runner: ${{ steps.resolve.outputs.runner }}
@@ -116,6 +120,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         timeout-minutes: 5
+        with:
+          # A pull request's merge commit and the base it merges into, whose
+          # diff says which lines of a changed spec it changes.
+          fetch-depth: 2
       - name: Resolve what was asked
         id: resolve
         timeout-minutes: 2
@@ -162,6 +170,22 @@ jobs:
           while IFS= read -r pattern; do args+=("$pattern"); done < "$RUNNER_TEMP/specs.txt"
           bash scripts/verify-web.sh web e2e-list --reporter=list "${args[@]}" > "$RUNNER_TEMP/list.txt"
           echo "web-list=$RUNNER_TEMP/list.txt" >> "$GITHUB_OUTPUT"
+      - name: Leave out the known flaky web tests
+        # Reads the open `quarantine` issues with this run's token and leaves
+        # out each known flaky test of the listed specs whose own lines, the
+        # `test` call Playwright lists it by, this pull request does not
+        # change; a test whose lines changed, its fix included, stays. The
+        # specs are listed again without them, which must name exactly the
+        # other tests, and the web leg is handed the same test list. When
+        # GitHub cannot be read it leaves out nothing and says why in a
+        # warning (`leave_out_known_flaky_web`).
+        id: web-flaky
+        if: steps.resolve.outputs.web-count-needed == 'true'
+        timeout-minutes: 5
+        env:
+          LIST: ${{ steps.web-count.outputs.web-list }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-repeat.py web-known-flaky --list "$LIST" --base HEAD^1 --leave-out "$RUNNER_TEMP/leave-out.txt" --kept "$RUNNER_TEMP/list-kept.txt"
       # The relay WebAssembly the phone's unit tests import: listing a file
       # transforms its imports, so the listing needs it as the units job does.
       - uses: ./.github/actions/relay-tools
@@ -254,7 +278,8 @@ jobs:
         timeout-minutes: 2
         env:
           EVENT: ${{ github.event_name }}
-          WEB_LIST: ${{ steps.web-count.outputs.web-list }}
+          WEB_LIST: ${{ steps.web-flaky.outputs.web-list }}
+          WEB_LEFT_OUT: ${{ steps.web-flaky.outputs.web-left-out }}
           UNITS_COUNT: ${{ steps.units-count.outputs.units-count }}
           UNITS_ELSEWHERE: ${{ steps.units-count.outputs.units-elsewhere || '[]' }}
           RUST_COUNT: ${{ steps.rust-count.outputs.rust-count }}
@@ -267,7 +292,8 @@ jobs:
         run: |
           python3 scripts/ci-repeat.py choose --event "$EVENT" --web "$WEB" --units "$UNITS" --rust "$RUST" \
             --repeat "$NAMED" --web-list "$WEB_LIST" --units-count "$UNITS_COUNT" --rust-count "$RUST_COUNT" \
-            --units-elsewhere "$UNITS_ELSEWHERE" --runner "$OS" --rust-left-out "${RUST_LEFT_OUT:-0}"
+            --units-elsewhere "$UNITS_ELSEWHERE" --runner "$OS" --rust-left-out "${RUST_LEFT_OUT:-0}" \
+            --web-left-out "${WEB_LEFT_OUT:-0}"
 
   web:
     name: repeat web specs
@@ -286,6 +312,9 @@ jobs:
       repeat-parts: ${{ fromJSON(needs.count.outputs.web-parts) }}
       grep: ${{ inputs.grep || '' }}
       specs: ${{ needs.count.outputs.web }}
+      # The known flaky tests the count left out, which every shard leaves
+      # out of its listing and its run.
+      leave-out: ${{ needs.count.outputs.web-leave-out }}
       repeat: ${{ needs.count.outputs.web-repeat }}
 
   # One leg per system the unit files run on (`choose` in ci-repeat.py): a

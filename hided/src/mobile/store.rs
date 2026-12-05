@@ -63,11 +63,12 @@ fn legacy_https_port() -> u16 {
 /// paired and the road is chosen per connection (mission-127).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct MobileSettings {
-    /// An older build's phone switch, read and never written: `false` says
-    /// the operator had turned phone access off, so the phones it kept end
-    /// once at the next start (`Mobile::start`), and the write after that
-    /// drops it.
-    #[serde(default, skip_serializing)]
+    /// An older build's phone switch: `false` says the operator had turned
+    /// phone access off, so the phones it kept end at the next start
+    /// (`Mobile::start`). Only that `false` is written back, and only until
+    /// the list without those phones is on disk, so no write of the settings
+    /// before then can let them in again.
+    #[serde(default, skip_serializing_if = "not_off")]
     pub enabled: Option<bool>,
     #[serde(default)]
     pub relay_keys: Option<RelayKeys>,
@@ -78,6 +79,10 @@ pub struct MobileSettings {
     /// The VAPID signing key as base64url PKCS#8, made once.
     #[serde(default)]
     pub vapid_pkcs8: Option<String>,
+}
+
+fn not_off(enabled: &Option<bool>) -> bool {
+    *enabled != Some(false)
 }
 
 /// Different key types, persisted only through the private settings writer.
@@ -210,6 +215,36 @@ pub struct PhoneRecord {
     /// agent's, so it is sent none. An older build reads past it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub opens_own: bool,
+    /// Its app opens 내 차례 from a notice that stands for several lines at
+    /// once (`kind: list`, mission-126), as its last registration said. An
+    /// older app is sent the batch's first line instead. An older build
+    /// reads past it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opens_list: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_notice_state: bool,
+}
+
+impl PhoneRecord {
+    /// What its app opens of a notice, as its last registration said.
+    pub fn opens(&self) -> Opens {
+        Opens {
+            own: self.opens_own,
+            list: self.opens_list,
+            notice_state: self.reads_notice_state,
+        }
+    }
+}
+
+/// What a phone's app opens of a notice beyond an agent's line, as its
+/// registration says (`opens`): a line no agent row carries (`own`), and a
+/// batch that opens 내 차례 (`list`). A newer app says so before it is sent
+/// anything new; an older one says nothing and is sent what it opens.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Opens {
+    pub own: bool,
+    pub list: bool,
+    pub notice_state: bool,
 }
 
 impl PhoneRecord {
@@ -269,9 +304,25 @@ pub fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Store files a test makes unwritable on its own thread, on every
+    /// system alike: a permission cannot refuse one file's atomic
+    /// replacement on Unix, and an account may write past permissions.
+    pub(super) static REFUSED: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Writes a store file owner-only: a temporary file in the same folder, then
 /// a rename over the old one.
 pub fn write<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSED.with(|refused| refused.borrow().iter().any(|refused| refused == path)) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refused by the test",
+        ));
+    }
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("store path has no parent"))?;
@@ -323,6 +374,8 @@ mod tests {
                 fcm: None,
                 origin: PhoneOrigin::Relay,
                 opens_own: true,
+                opens_list: false,
+                reads_notice_state: false,
             }],
         };
         write(&path, &file).unwrap();

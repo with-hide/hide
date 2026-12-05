@@ -113,12 +113,17 @@ it("finds another computer's agent by the pane id that computer knows it by", as
   expect(row("peer-agent:mini:w1:p2")).toBeNull();
 });
 
-// Desk's ⌘K opens a session beside Desk, which another computer's agent cannot be (docs/INSTALL.md, What each system supports).
-it("lists no other computer's agent on Desk, typed or not", async () => {
+// Empty search mirrors the sidebar. A typed session match on Desk opens beside Desk, which a peer's agent cannot do.
+it("opens another computer's Needs You line from empty search on Desk and keeps it out of typed session matches", async () => {
+  const go = vi.fn();
+  window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: () => () => {} } } as never;
   useShellStore.setState({ desk: { settings: { enabled: true } } as unknown as DeskSection });
   useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED });
   await open("");
-  expect(row("peer-agent:mini:w1:p2")).toBeNull();
+  expect(row("peer-agent:mini:w1:p2")?.closest("[data-palette-group]")?.getAttribute("data-palette-group")).toBe("needs-you");
+  await enter();
+  expect(go.mock.calls).toEqual([[{ device: "mini", key, work: { op: "show", pane: "w1:p2" } }]]);
+  await act(async () => useUiStore.setState({ overlay: "search", remoteScreen: null }));
   await open("login redirect");
   expect(row("peer-agent:mini:w1:p2")).toBeNull();
 });

@@ -8,10 +8,6 @@
       "lines": 202,
       "expect": 63
     },
-    "cmdk.spec.ts::⌘K relates the agent in front to its issue and pull request, finds them by #number, and searches GitHub only from its own row": {
-      "lines": 128,
-      "expect": 41
-    },
     "device-rail.spec.ts::the rail follows the registered devices; a device that cannot be reached is dimmed and offers Reconnect": {
       "lines": 154,
       "expect": 59

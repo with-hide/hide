@@ -202,11 +202,12 @@ export function turnLineItems(now: number): DeskItem[] {
     { kind: "user", id: 84, text: "다크 캡처도 확인시켜 줘.", at_ms: at(now, 6), mentions: [] },
     letter(85, SESSIONS.recordNow, "request", "갤러리 숫자 줄인 거 다크에서도 확인해줘", true),
     {
-      kind: "reply", id: 86, agent: "claude", text: `${before}\n\n${after}`, at_ms: at(now, 5), state: "done", thought_ms: 4_000, mentions: [], missions: [],
+      kind: "reply", id: 86, agent: "claude", text: after, at_ms: at(now, 5), state: "done", thought_ms: 4_000, mentions: [], missions: [],
       lines: [
-        deskCall(utf8(before), "c5", "hide agent show record-now", "completed", "working · tests"),
-        deskCall(utf8(before), "c6", "pnpm --dir web test gallery", "failed", "1 failed: gallery numbers dark"),
-        { kind: "item", at: utf8(before), id: 85 },
+        { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: before } } },
+        deskCall(0, "c5", "hide agent show record-now", "completed", "working · tests"),
+        deskCall(0, "c6", "pnpm --dir web test gallery", "failed", "1 failed: gallery numbers dark"),
+        { kind: "item", at: 0, id: 85 },
       ],
     },
     { kind: "user", id: 87, text: "오늘 끝난 세션들 정리해 줘.", at_ms: at(now, 3), mentions: [] },

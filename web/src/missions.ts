@@ -296,7 +296,7 @@ export function cellsFromCounts({ done, total }: { done: number; total: number }
  * progress with no one moving it, `nodePace`), done, a node raised to the
  * operator in the decision colour (`hold`), and a node raised to the Conductor
  * in grey (`conductor`), since orange is only for what the operator does. A
- * node that cannot start yet waits; once the mission is cancelled, a node it
+ * node that cannot start yet waits, and so does a wait node until it is met; once the mission is cancelled, a node it
  * never finished is cancelled, and a dropped node left the plan, so it has no
  * cell.
  */
@@ -308,6 +308,8 @@ export function nodeTone(mission: Pick<Mission, "status">, node: MissionNodeBrie
   const attention = openAttention(mission, node);
   if (attention) return attention.to === "operator" ? "hold" : "conductor";
   if (node.blocked) return "waiting";
+  // A wait node still waiting is worked by no one, so it is grey as a planned node and as its head cell (`nodeLook`'s `external`), never the working colour (operator decision 2026-12-04, option 가); a met one is done.
+  if (node.kind === "wait" && node.status !== "done") return "waiting";
   switch (node.status) {
     case "done":
       return "done";

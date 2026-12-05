@@ -1,6 +1,7 @@
 import { ChevronRightIcon, HouseIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { DeskJob, DeskSessionRef, SessionFacts } from "../../desk";
+import type { DeskJob, DeskSessionRef, SessionFacts, SessionRun } from "../../desk";
+import { agentProductName } from "../../agentAdapters";
 import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -28,6 +29,21 @@ const SourceContext = createContext<SessionChipSource | null>(null);
 
 export function SessionChipProvider({ source, children }: { source: SessionChipSource; children: ReactNode }) {
   return <SourceContext.Provider value={source}>{children}</SourceContext.Provider>;
+}
+
+/**
+ * Where a press on a session goes: the pane the screen knows it by (`facts`: its row's, the pane it moved to, or its
+ * record's), else the pane its words named; null for a session with nowhere to go, such as one the sidebar no longer
+ * lists and Hide keeps no record of. A line that presses to a session draws its press and its `›` only for a pane, and
+ * its press opens that pane.
+ */
+export function sessionTarget(session: DeskSessionRef, facts: SessionFacts | null): string | null {
+  return facts ? facts.pane_id : (session.pane_id ?? null);
+}
+
+/** What the screen's source knows of a session, as its chip reads it: null on a screen with no source and for a session it cannot tell. */
+export function useSessionFacts(session: DeskSessionRef): SessionFacts | null {
+  return useContext(SourceContext)?.facts(session) ?? null;
 }
 
 /** The screen's source as it is now, held for chips drawn in a React root of their own. */
@@ -72,14 +88,17 @@ export function useSessionChipBridge(): (node: ReactNode) => ReactNode {
  * underlined and nothing in the line moves; dwelling, or focus, shows a
  * listed or recorded session's card; a press, on the name or the card's
  * `스레드 열기 ›`, opens its thread. The name of the session open beside Desk
- * stays underlined (frame J). `look="band"` takes a letter band's own color
- * and leaves the agent's mark out, as the band draws its other side;
- * `card={false}` draws the name alone, as inside another card.
+ * stays underlined (frame J). `look="plain"` takes the colour and weight of
+ * the words around it and leaves the agent's mark out, as a letter's or an
+ * end's node on a message's activity rail draws a session; `look="marked"`
+ * takes them too and keeps a small agent mark before the name, as a new
+ * session's node does, whose rail mark is `새 세션`'s ＋ (option D, operator
+ * 2026-12-04); `card={false}` draws the name alone, as inside another card.
  */
-export function SessionChip({ session, onPress, card: carded = true, look: drawn = "line", className }: { session: DeskSessionRef; onPress?: () => void; card?: boolean; look?: "line" | "band"; className?: string }) {
+export function SessionChip({ session, onPress, card: carded = true, look: drawn = "line", className }: { session: DeskSessionRef; onPress?: () => void; card?: boolean; look?: "line" | "plain" | "marked"; className?: string }) {
   const { t } = useInterfaceTranslation();
   const source = useContext(SourceContext);
-  const facts = source?.facts(session) ?? null;
+  const facts = useSessionFacts(session);
   const gone = facts !== null && !facts.listed;
   // A session the sidebar no longer lists, read from Hide's record of it.
   const ended = gone && facts.record !== null;
@@ -88,17 +107,18 @@ export function SessionChip({ session, onPress, card: carded = true, look: drawn
   const agent = known ? facts.agent_kind : gone ? null : session.agent_kind;
   // A listed session is called what its sidebar row calls it, an ended one what its record does, whatever name the words that named it wrote.
   const name = (known ? facts.name : null) ?? session.name;
-  const lead = agent === null || drawn === "band" ? null : <AgentMark kind={agent} />;
+  const lead = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={drawn === "marked" ? "size-(--size-icon-sm)!" : ""} />;
+  const plain = drawn !== "line";
   // The name of the session open beside Desk stays underlined, as a hovered one is (B16, frame J).
-  const shown = !dimmed && source?.open != null && source.open === (facts ? facts.pane_id : session.pane_id);
-  const look = cn("inline-flex max-w-full min-w-0 items-center gap-xxs align-middle decoration-1 underline-offset-2", drawn === "band" ? "text-inherit" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
+  const shown = !dimmed && source?.open != null && source.open === sessionTarget(session, facts);
+  const look = cn("inline-flex max-w-full min-w-0 items-center gap-xxs align-middle decoration-1 underline-offset-2", plain ? "text-inherit [font-weight:inherit]" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
   const marks = { "data-desk-session-chip": name, "data-desk-session-gone": dimmed ? "true" : undefined, "data-desk-session-ended": ended ? "true" : undefined, "data-desk-session-open": shown ? "true" : undefined };
   // A session no longer listed and not recorded has nothing left to open.
   const press = dimmed ? undefined : onPress;
   const chip = !press ? (
     <span className={look} aria-label={dimmed ? t("desk.chip.gone", { name }) : undefined} {...marks}>{lead}<span className="truncate">{name}</span></span>
   ) : (
-    <Button variant="text" size="inline" className={cn(look, drawn === "band" ? "hover:text-inherit" : "hover:text-mention-session", "hover:underline")} aria-label={t("desk.mention.open", { name })} aria-current={shown ? "true" : undefined} {...marks} onClick={press}>
+    <Button variant="text" size="inline" className={cn(look, plain ? "hover:text-inherit" : "hover:text-mention-session", "hover:underline")} aria-label={t("desk.mention.open", { name })} aria-current={shown ? "true" : undefined} {...marks} onClick={press}>
       {lead}
       <span className="truncate">{name}</span>
     </Button>
@@ -115,7 +135,7 @@ function SessionHover({ facts, onOpen, onParent, children }: { facts: SessionFac
     <Tooltip open={open} onOpenChange={onOpenChange} disableHoverableContent={false}>
       <TooltipTrigger asChild {...triggerProps}>{children}</TooltipTrigger>
       <TooltipContent side="bottom" align="start" aria-label={t("desk.chip.card", { name: facts.card.title })} className="pointer-events-auto w-(--size-pr-popover) max-w-(--size-pr-popover) p-none text-left">
-        <SessionCard job={facts.card} since={facts.since} parent={facts.parent} onOpen={onOpen} onParent={onParent} />
+        <SessionCard job={facts.card} run={facts.run} since={facts.since} parent={facts.parent} onOpen={onOpen} onParent={onParent} />
       </TooltipContent>
     </Tooltip>
   );
@@ -123,17 +143,19 @@ function SessionHover({ facts, onOpen, onParent, children }: { facts: SessionFac
 
 /**
  * A session's card (D-86, mockup 5): its status, agent, name, state and
- * time; ⌂ its project and branch; what it does now; its plan, pull request
+ * time; its agent's product name, model and effort in words, each only when
+ * known (operator 2026-12-04; no logo, the title already carries it); ⌂ its project and branch; what it does now; its plan, pull request
  * and outputs; its parent; and `스레드 열기 ›`. Every fact is its sidebar
  * row's, through its card; a fact the session has none of is left out.
  */
-export function SessionCard({ job, since, parent, onOpen, onParent }: { job: DeskJob; since: number | null; parent: DeskSessionRef | null; onOpen?: () => void; onParent?: (session: DeskSessionRef) => void }) {
+export function SessionCard({ job, run, since, parent, onOpen, onParent }: { job: DeskJob; run?: SessionRun | null; since: number | null; parent: DeskSessionRef | null; onOpen?: () => void; onParent?: (session: DeskSessionRef) => void }) {
   const { t } = useInterfaceTranslation();
   const pr = job.pull_requests[0] ?? null;
   const outputs = job.outputs.filter((output) => output.kind !== "pr").length;
   const place = job.location.label && job.location.label !== job.project.label ? `${job.project.label} · ${job.location.label}` : job.project.label;
   const facts = job.plan || pr || outputs > 0;
   const words = jobStateWords(t, job);
+  const runs = [agentProductName(job.agent_kind), run?.model, run?.effort].filter(Boolean).join(" · ");
   return (
     <div className="flex min-w-0 flex-col gap-xs px-sm py-xs text-caption" data-desk-session-card={job.pane_id ?? job.id}>
       <div className="flex min-w-0 items-center gap-xxs">
@@ -144,6 +166,7 @@ export function SessionCard({ job, since, parent, onOpen, onParent }: { job: Des
           {since !== null ? <>{words ? <span aria-hidden="true">·</span> : null}<Elapsed since={since} /></> : null}
         </span>
       </div>
+      {runs ? <span className="min-w-0 truncate text-subtle-foreground" data-desk-session-card-agent="true">{runs}</span> : null}
       {place ? (
         <span className="flex min-w-0 items-center gap-xxs text-subtle-foreground" data-desk-session-card-place="true">
           <HouseIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />

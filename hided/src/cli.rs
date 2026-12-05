@@ -196,7 +196,7 @@ pub(crate) const BESIDE_REMOVED: &str = "open no longer takes --beside: run the 
 /// own `hide workspace …` commands are not listed.
 const CHECKOUT_USAGE: &str = "hide checkout show\nhide checkout purpose <text>\nhide checkout remove <path> [--delete-branch] [--force]";
 
-const FILE_USAGE: &str = "hide file open <path> [--repo <path>] [--request-id <id>]";
+const FILE_USAGE: &str = "hide file open <path> [--source] [--repo <path>] [--request-id <id>]";
 
 const DIFF_USAGE: &str = "hide diff open <path> [--repo <path>] [--request-id <id>]";
 
@@ -1150,9 +1150,10 @@ fn parse_open<'a>(
         .next()
         .filter(|path| !path.is_empty() && !path.starts_with('-'))
         .ok_or(usage)?;
-    let (mut request_id, mut repo) = (None, None);
+    let (mut request_id, mut repo, mut source) = (None, None, false);
     while let Some(option) = iter.next() {
         match option.as_str() {
+            "--source" if file && !source => source = true,
             "--request-id" if request_id.is_none() => {
                 request_id = Some(
                     iter.next()
@@ -1166,7 +1167,10 @@ fn parse_open<'a>(
         }
     }
     let action = if file {
-        Action::OpenFile { path: path.clone() }
+        Action::OpenFile {
+            path: path.clone(),
+            source,
+        }
     } else {
         Action::OpenDiff { path: path.clone() }
     };
@@ -1837,8 +1841,9 @@ fn absolute_action(action: Action) -> Result<Action, String> {
             .or_else(|reason| workspace_refusal(&reason, "Check the current directory and retry"))
     };
     Ok(match action {
-        Action::OpenFile { path } => Action::OpenFile {
+        Action::OpenFile { path, source } => Action::OpenFile {
             path: absolute(path)?,
+            source,
         },
         Action::OpenDiff { path } => Action::OpenDiff {
             path: absolute(path)?,
@@ -1854,29 +1859,12 @@ fn workspace_action(env: &Env, action: Action, request_id: Option<&str>) -> Resu
 }
 
 /// `hide mission decide --show <path>`: opens the path as the caller's View,
-/// an HTML file as a page and anything else as a file, and answers its id.
-/// A refusal is printed as the open's own line.
+/// as `hide file open` opens it (an HTML file as its page), and answers its
+/// id. A refusal is printed as the open's own line.
 pub(crate) fn open_view_for_decision(env: &Env, path: &str) -> Result<String, String> {
-    let page = std::path::Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
-        });
-    let action = if page {
-        let cwd = std::env::current_dir().map_err(|_| "cwd_unavailable".to_owned())?;
-        match crate::browser_cli::address(path, &cwd) {
-            Ok(url) => Action::OpenBrowser {
-                url,
-                area_id: None,
-                new_target: false,
-            },
-            Err(_) => return workspace_refusal("invalid_address", "Use a readable HTML file"),
-        }
-    } else {
-        Action::OpenFile {
-            path: path.to_owned(),
-        }
+    let action = Action::OpenFile {
+        path: path.to_owned(),
+        source: false,
     };
     let answer = workspace_action_value(env, action, None)?;
     answer["result"]["view_id"]
@@ -1891,13 +1879,14 @@ fn workspace_action_value(
     request_id: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let action = match action {
-        Action::OpenFile { path } => Action::OpenFile {
+        Action::OpenFile { path, source } => Action::OpenFile {
             path: match absolute_caller_path(&path) {
                 Ok(path) => path,
                 Err(reason) => {
                     return workspace_refusal(&reason, "Check the current directory and retry");
                 }
             },
+            source,
         },
         Action::OpenDiff { path } => Action::OpenDiff {
             path: match absolute_caller_path(&path) {
@@ -2251,6 +2240,27 @@ fn open_control(display_id: &str, refusal: &serde_json::Value) -> serde_json::Va
     serde_json::json!({"state":"unavailable","reason":reason,"next_action":next_action})
 }
 
+/// Whether `answer` is a page Hide Bot's agent opened on its own desk, which
+/// is the operator's to read: no agent drives it and no `--wait` reads its
+/// load, so the answer says so where an open page's control goes, instead of
+/// asking for it (`desk/opens.rs` in the core), and says that a `--wait`
+/// given was not read.
+fn desk_page_answer(answer: &mut serde_json::Value, wait: bool) -> bool {
+    if answer["result"]["context"]["workspace_id"] != hide_core::workspace_control::DESK_CALLER {
+        return false;
+    }
+    answer["result"]["browser_control"] = serde_json::json!({
+        "state": "unavailable",
+        "reason": "desk_page_operator_only",
+        "next_action": if wait {
+            "The page is on Hide Bot's desk for the operator to read; no agent drives it or waits for its load, so --wait was not read"
+        } else {
+            "The page is on Hide Bot's desk for the operator to read; no agent drives it"
+        },
+    });
+    true
+}
+
 /// How long an open waits for the desktop window to make its page before it
 /// reads the window as not answering. A window makes it in about a tenth of
 /// a second.
@@ -2306,6 +2316,10 @@ fn browser_open(
         },
         request_id,
     )?;
+    if desk_page_answer(&mut answer, wait) {
+        crate::cli_answer::print(&answer);
+        return Ok(());
+    }
     let display_id = answer["result"]["view_id"]
         .as_str()
         .ok_or("invalid_response")?
@@ -3947,6 +3961,42 @@ mod tests {
         );
     }
 
+    /// A page Hide Bot's agent opened is the operator's: its answer says no
+    /// agent drives it, and a pane's open is left to ask for its control.
+    #[test]
+    fn a_page_hide_bot_opened_is_answered_as_the_operators_to_read() {
+        let answer = |workspace_id: &str| {
+            serde_json::json!({"ok": true, "request_id": "r1", "result": {
+                "context": {"device_id": "local", "workspace_id": workspace_id, "checkout_id": workspace_id, "checkout_path": ""},
+                "request_id": "r1", "changed": true, "view_id": "v1", "load": 3,
+            }})
+        };
+        let mut desk = answer("hide:desk");
+        assert!(desk_page_answer(&mut desk, false));
+        assert_eq!(
+            desk["result"]["browser_control"],
+            serde_json::json!({"state": "unavailable", "reason": "desk_page_operator_only", "next_action": "The page is on Hide Bot's desk for the operator to read; no agent drives it"})
+        );
+        assert_eq!(
+            (
+                desk["result"]["view_id"].as_str(),
+                desk["result"]["load"].as_u64()
+            ),
+            (Some("v1"), Some(3))
+        );
+        // A --wait is not read there, and the answer says so.
+        let mut waited = answer("hide:desk");
+        assert!(desk_page_answer(&mut waited, true));
+        assert!(
+            waited["result"]["browser_control"]["next_action"]
+                .as_str()
+                .is_some_and(|step| step.ends_with("so --wait was not read"))
+        );
+        let mut pane = answer("workspace:a");
+        assert!(!desk_page_answer(&mut pane, true));
+        assert_eq!(pane, answer("workspace:a"));
+    }
+
     /// The address is decided from the health the daemon answered when it
     /// was found: a daemon that does not answer a second request still gets
     /// its own, and a node id the filter refuses gets none.
@@ -5407,6 +5457,7 @@ mod tests {
             Ok(CommandKind::WorkspaceAction {
                 action: Action::OpenFile {
                     path: "src/lib.rs".into(),
+                    source: false,
                 },
                 request_id: None,
                 repo: None,
@@ -5437,6 +5488,7 @@ mod tests {
             Ok(CommandKind::WorkspaceAction {
                 action: Action::OpenFile {
                     path: "notes.md".into(),
+                    source: false,
                 },
                 request_id: None,
                 repo: Some("/films".into()),

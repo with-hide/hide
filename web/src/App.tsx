@@ -23,7 +23,7 @@ import { QuickAdd } from "./QuickAdd";
 import { Palette } from "./Palette";
 import { usePracticeChannel } from "./practice/channel";
 import { installProbe, probeEnabled } from "./probe";
-import { configurePlaceVisits, expectPlace, expectSurface, focusSignature } from "./recent";
+import { configurePlaceVisits, expectPlace, expectSurface, focusSignature, observePaletteVisit } from "./recent";
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
@@ -40,7 +40,7 @@ import { ShortcutSheet } from "./ShortcutSheet";
 import { Sidebar } from "./sidebar";
 import { RemoteStage } from "./RemoteStage";
 import { TitleRow } from "./TitleRow";
-import { hostBridge, readEditorAvailability } from "./host";
+import { holdsCommandKey, hostBridge, readEditorAvailability } from "./host";
 import { RegionFailed, RenderBoundary, ShellFailed, SidebarFailed, TitleRowFailed } from "./RenderBoundary";
 import { focusedRemoteDevice, frontCheckout } from "./snapshot";
 import { OPEN_ANSWER_TIMEOUT_MS, openingProgress, startupScreen, waitingForSavedWorkspace } from "./navigation";
@@ -66,6 +66,7 @@ import { configureAutomationCalls } from "./automationCall";
 import { configureDeskThreadCalls } from "./deskThreadCall";
 import { configureGuestCloseCalls } from "./guestCloseCall";
 import { OpeningStatus } from "./OpeningStatus";
+import { LinkOpenContext, type LinkOpener } from "./linkOpen";
 import { connectShell, type DispatchFn } from "./ws";
 
 const noop: DispatchFn = () => {};
@@ -74,6 +75,8 @@ export function App() {
   const dispatchRef = useRef<DispatchFn>(noop);
   const socketOpenRef = useRef<() => boolean>(() => false);
   const actions: Actions = useMemo(() => createActions((event) => dispatchRef.current(event)), []);
+  // Every link a text draws opens through the one link rule (`linkWhere`).
+  const linkOpener = useMemo<LinkOpener>(() => ({ open: (url, modifier) => actions.openClickedLink(url, modifier), modifier: holdsCommandKey }), [actions]);
   useUsageWindowHint(actions);
   useAgentNotifications(actions);
   useGithubLook(actions);
@@ -180,11 +183,16 @@ export function App() {
     // state, so the page's screen and where it stands are watched here.
     const unsubscribeScreen = useUiStore.subscribe((state, previous) => {
       const moved = state.screen !== previous.screen
+        // Each bot's room is a place of its own; a move to another one while Desk is in front is a visit.
+        || (state.screen?.kind === "desk" && state.deskRoom.bot !== previous.deskRoom.bot)
         || state.missions.selected !== previous.missions.selected
         || state.automations.selected !== previous.automations.selected
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
+      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.session !== previous.deskRoom.session) {
+        observePaletteVisit(useShellStore.getState().rest, state.screen, state.deskRoom);
+      }
     });
     // A failure the operator can act on is a notice rather than only a diagnostic (design 13); it is raised
     // before the rest of this subscriber runs, as it always was.
@@ -216,7 +224,12 @@ export function App() {
         expectPlace(null);
       }
       if (state.rest?.navigator === previous.rest?.navigator && state.rest?.workspace_view === previous.rest?.workspace_view && state.rest?.focused === previous.rest?.focused) return;
-      observeRecent(state.rest, focusSignature(state.rest) !== focusSignature(previous.rest));
+      const moved = focusSignature(state.rest) !== focusSignature(previous.rest);
+      if (moved) {
+        const { screen, deskRoom } = useUiStore.getState();
+        observePaletteVisit(state.rest, screen, deskRoom);
+      }
+      observeRecent(state.rest, moved);
       const cycle = useUiStore.getState().cycle;
       if (cycle) useUiStore.getState().setCycle(reconcileHeldCycle(cycle, state.rest));
     });
@@ -367,7 +380,7 @@ export function App() {
     ["confirm_views_close", <ConfirmViewsClose actions={actions} />],
     ["confirm_guest_close", <ConfirmGuestPaneClose actions={actions} />],
     ["confirm_trash", <ConfirmTrash actions={actions} />],
-    ["bot_windows", <BotWindows actions={actions} />],
+    ["bot_windows", <BotWindows />],
     ["confirm_archive", <ConfirmArchive actions={actions} />],
     ["confirm_archive_delete", <ConfirmArchiveDelete actions={actions} />],
     ["palette", <Palette actions={actions} />],
@@ -391,38 +404,40 @@ export function App() {
     </RenderBoundary>
   );
   return (
-    <TooltipProvider>
-      <InterfaceLanguageBoundary />
-      <RenderBoundary region="shell" fallback={<ShellFailed />}>
-        <div className="relative flex h-full flex-col bg-background text-foreground">
-          <RenderBoundary region="title" fallback={<TitleRowFailed />}>
-            <TitleRow actions={actions} />
-          </RenderBoundary>
-          {leftOut(["connection", <ConnectionBadge actions={actions} />])}
-          <div className="flex min-h-0 flex-1">
-            {/* A paired machine's own screen takes the sidebar's and the center's place, beside the rail (PRD device-connect-iroh B17). */}
-            {remoteScreen !== null ? (
-              <RenderBoundary region="remote_screen" fallback={<RegionFailed />}>
-                <RemoteStage actions={actions} />
-              </RenderBoundary>
-            ) : (
-              <>
-                <RenderBoundary region="sidebar" fallback={<SidebarFailed />}>
-                  <Sidebar actions={actions} />
+    <LinkOpenContext.Provider value={linkOpener}>
+      <TooltipProvider>
+        <InterfaceLanguageBoundary />
+        <RenderBoundary region="shell" fallback={<ShellFailed />}>
+          <div className="relative flex h-full flex-col bg-background text-foreground">
+            <RenderBoundary region="title" fallback={<TitleRowFailed />}>
+              <TitleRow actions={actions} />
+            </RenderBoundary>
+            {leftOut(["connection", <ConnectionBadge actions={actions} />])}
+            <div className="flex min-h-0 flex-1">
+              {/* A paired machine's own screen takes the sidebar's and the center's place, beside the rail (PRD device-connect-iroh B17). */}
+              {remoteScreen !== null ? (
+                <RenderBoundary region="remote_screen" fallback={<RegionFailed />}>
+                  <RemoteStage actions={actions} />
                 </RenderBoundary>
-                <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-                  <RenderBoundary region="screen" fallback={<RegionFailed />}>
-                    <CenterScreen actions={actions} />
+              ) : (
+                <>
+                  <RenderBoundary region="sidebar" fallback={<SidebarFailed />}>
+                    <Sidebar actions={actions} />
                   </RenderBoundary>
-                </main>
-              </>
-            )}
+                  <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <RenderBoundary region="screen" fallback={<RegionFailed />}>
+                      <CenterScreen actions={actions} />
+                    </RenderBoundary>
+                  </main>
+                </>
+              )}
+            </div>
+            <ToastStack floor={noticeFloor}>{notices.map(leftOut)}</ToastStack>
+            {overlays.map(leftOut)}
           </div>
-          <ToastStack floor={noticeFloor}>{notices.map(leftOut)}</ToastStack>
-          {overlays.map(leftOut)}
-        </div>
-      </RenderBoundary>
-    </TooltipProvider>
+        </RenderBoundary>
+      </TooltipProvider>
+    </LinkOpenContext.Provider>
   );
 }
 

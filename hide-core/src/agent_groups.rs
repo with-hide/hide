@@ -4,7 +4,7 @@ use crate::agent_layout::{Layout, Tab};
 use crate::split_tree::LayoutError;
 use crate::workspace_views::WorkspaceView;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const GROUP_LIMIT: usize = 32;
 
@@ -18,33 +18,74 @@ pub struct Group {
     /// rename leaves it the same group; absent on the operator's own groups.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<GroupRole>,
+    /// The bot a `Desk` group is kept for, by its id: each bot has one group
+    /// in a checkout, named after it (operator decision 2026-12-04). Absent
+    /// on the operator's own groups; the one group an older Hide kept for
+    /// every bot is read as the default bot's (`repair_agent_groups`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// A bot group's thread tabs: thread number to the tab every session that
+    /// thread starts in this checkout is split into. An entry goes when its
+    /// tab leaves the group, closed or moved out, so the thread's next
+    /// session makes its tab again (`reconcile_agent_groups`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub threads: BTreeMap<u64, String>,
+}
+
+impl Group {
+    /// The group as a window reads it, with the tabs `tabs` it lists and each
+    /// thread tab named by `title`, a thread's title by number.
+    pub fn snapshot(
+        &self,
+        tabs: Vec<String>,
+        title: &impl Fn(u64) -> Option<String>,
+    ) -> crate::model::AgentGroupSnapshot {
+        crate::model::AgentGroupSnapshot {
+            id: Some(self.id.clone()),
+            name: Some(self.name.clone()),
+            tabs,
+            role: self.role,
+            bot: self.bot.clone(),
+            threads: self
+                .threads
+                .iter()
+                .map(|(thread, tab)| crate::model::AgentGroupThreadSnapshot {
+                    thread: *thread,
+                    tab_id: tab.clone(),
+                    title: title(*thread),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The ungrouped collection as a window reads it, with the tabs `tabs`.
+pub fn ungrouped_snapshot(tabs: Vec<String>) -> crate::model::AgentGroupSnapshot {
+    crate::model::AgentGroupSnapshot {
+        id: None,
+        name: None,
+        tabs,
+        role: None,
+        bot: None,
+        threads: Vec::new(),
+    }
 }
 
 /// What a reserved group is kept for.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupRole {
-    /// The group Hide Bot files the sessions it starts in (PRD desk-2-ui
-    /// B20), named "Hide Bot" (PRD hide-bot-threads D-01).
+    /// A bot's group, which the sessions its threads start are placed in
+    /// (PRD desk-2-ui B20; one group per bot since 2026-12-04).
     Desk,
 }
 
-impl GroupRole {
-    /// The name the group is made with.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Desk => "Hide Bot",
-        }
-    }
-}
-
+/// The bot an older Hide's one bot group is read as: the default bot's, whose
+/// threads are every thread that names no bot (PRD Hide Bot 2 D-16).
+const BOT_OF_THE_SHARED_GROUP: &str = crate::desk::bots::DEFAULT_BOT;
 /// The name Desk's group was made with before it was a reserved group: a
-/// saved group of that name is read as Hide Bot's (`repair_agent_groups`).
+/// saved group of that name is read as the default bot's (`repair_agent_groups`).
 const DESK_GROUP_BEFORE_ROLES: &str = "◆ Desk";
-/// The name Hide Bot's reserved group was made with while it was Desk: a
-/// reserved group still named so takes its name now (D-01); one the
-/// operator renamed keeps theirs.
-const DESK_GROUP_BEFORE_HIDE_BOT: &str = "Desk";
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Groups {
@@ -81,6 +122,8 @@ pub enum GroupError {
     MissingTab,
     NoUndo,
     StartPending,
+    /// A bot's group is named after its bot: renaming the bot renames it.
+    BotNamed,
     Layout(LayoutError),
 }
 
@@ -91,31 +134,27 @@ impl From<LayoutError> for GroupError {
 }
 
 impl WorkspaceView {
-    pub fn agent_groups_snapshot(&self) -> crate::model::AgentGroupsSnapshot {
+    /// The groups as a window reads them, each thread tab named by `title`,
+    /// a thread's title by number.
+    pub fn agent_groups_snapshot(
+        &self,
+        title: &impl Fn(u64) -> Option<String>,
+    ) -> crate::model::AgentGroupsSnapshot {
         crate::model::AgentGroupsSnapshot {
             selected: self.agent_groups.selected.clone(),
-            groups: std::iter::once(crate::model::AgentGroupSnapshot {
-                id: None,
-                name: None,
-                role: None,
-                tabs: self
-                    .agent_layout
+            groups: std::iter::once(ungrouped_snapshot(
+                self.agent_layout
                     .tree
                     .displays()
                     .map(|t| t.id.clone())
                     .collect(),
-            })
-            .chain(
-                self.agent_groups
-                    .items
-                    .iter()
-                    .map(|g| crate::model::AgentGroupSnapshot {
-                        id: Some(g.id.clone()),
-                        name: Some(g.name.clone()),
-                        tabs: g.layout.tree.displays().map(|t| t.id.clone()).collect(),
-                        role: g.role,
-                    }),
-            )
+            ))
+            .chain(self.agent_groups.items.iter().map(|g| {
+                g.snapshot(
+                    g.layout.tree.displays().map(|t| t.id.clone()).collect(),
+                    title,
+                )
+            }))
             .collect(),
             drafts: self.agent_groups.drafts.iter().cloned().collect(),
             start_receipts: crate::runtime::group_starts::receipts(self),
@@ -182,6 +221,10 @@ impl WorkspaceView {
             group
                 .layout
                 .reconcile_admissions(&members, 0, &HashSet::new())?;
+            let layout = &group.layout;
+            group
+                .threads
+                .retain(|_, tab| layout.tree.display(tab).is_some());
             grouped.extend(group.layout.tree.displays().map(|t| t.id.clone()));
         }
         let mut ungrouped: Vec<_> = topology
@@ -263,14 +306,9 @@ impl WorkspaceView {
                 .sum::<usize>()
     }
 
-    /// A valid name, unique among the groups of the same role: the
-    /// operator's own groups never clash with a reserved group's name.
-    fn group_name(
-        &self,
-        name: &str,
-        excluding: Option<&str>,
-        role: Option<GroupRole>,
-    ) -> Result<String, GroupError> {
+    /// A valid name, unique among the operator's own groups: a bot's group
+    /// never clashes with theirs, nor with another bot's of the same name.
+    fn group_name(&self, name: &str, excluding: Option<&str>) -> Result<String, GroupError> {
         if name
             .chars()
             .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
@@ -285,7 +323,7 @@ impl WorkspaceView {
             .agent_groups
             .items
             .iter()
-            .any(|g| Some(g.id.as_str()) != excluding && g.role == role && g.name == name)
+            .any(|g| Some(g.id.as_str()) != excluding && g.role.is_none() && g.name == name)
         {
             return Err(GroupError::DuplicateName);
         }
@@ -293,31 +331,88 @@ impl WorkspaceView {
     }
 
     pub fn create_agent_group(&mut self, name: &str) -> Result<String, GroupError> {
-        let name = self.group_name(name, None, None)?;
-        self.push_agent_group(name, None)
+        let name = self.group_name(name, None)?;
+        self.push_agent_group(name, None, None)
     }
 
-    /// The reserved group of `role`, by its role whatever it is named now.
-    pub fn reserved_agent_group(&self, role: GroupRole) -> Option<&Group> {
+    /// Bot `bot`'s group, by the bot's id whatever it is named now.
+    pub fn bot_group(&self, bot: &str) -> Option<&Group> {
         self.agent_groups
             .items
             .iter()
-            .find(|g| g.role == Some(role))
+            .find(|g| g.role == Some(GroupRole::Desk) && g.bot.as_deref() == Some(bot))
     }
 
-    /// The reserved group of `role`, made under its role's name when
-    /// missing; making it selects it, as making any group does.
-    pub fn ensure_reserved_agent_group(&mut self, role: GroupRole) -> Result<String, GroupError> {
-        if let Some(group) = self.reserved_agent_group(role) {
+    /// Bot `bot`'s group, made under the bot's `name` when missing; making
+    /// it selects it, as making any group does.
+    pub fn ensure_bot_group(&mut self, bot: &str, name: &str) -> Result<String, GroupError> {
+        if let Some(group) = self.bot_group(bot) {
             return Ok(group.id.clone());
         }
-        self.push_agent_group(role.name().to_owned(), Some(role))
+        self.push_agent_group(name.to_owned(), Some(GroupRole::Desk), Some(bot))
+    }
+
+    /// The tab thread `thread` of bot `bot` keeps in this checkout, while it
+    /// is still in the bot's group.
+    pub fn thread_tab(&self, bot: &str, thread: u64) -> Option<&str> {
+        self.bot_group(bot)?
+            .threads
+            .get(&thread)
+            .map(String::as_str)
+    }
+
+    /// Tab `tab` of bot `bot`'s group becomes thread `thread`'s tab, the one
+    /// the thread's later sessions are split into.
+    pub fn set_thread_tab(&mut self, bot: &str, thread: u64, tab: &str) -> Result<(), GroupError> {
+        let group = self
+            .agent_groups
+            .items
+            .iter_mut()
+            .find(|g| g.role == Some(GroupRole::Desk) && g.bot.as_deref() == Some(bot))
+            .ok_or(GroupError::MissingGroup)?;
+        if group.layout.tree.display(tab).is_none() {
+            return Err(GroupError::MissingTab);
+        }
+        group.threads.insert(thread, tab.to_owned());
+        Ok(())
+    }
+
+    /// Follows the bots: each bot group takes its bot's name now (`named`
+    /// answers a live bot's name, none for a bot that is gone or being
+    /// deleted), and the group of a bot that is gone dissolves, its tabs
+    /// staying open among the operator's own (PRD Hide Bot 2 D-16). A
+    /// dissolve here is no operator's, so it leaves nothing to undo. Answers
+    /// whether anything moved.
+    pub fn follow_bots(&mut self, named: impl Fn(&str) -> Option<String>) -> bool {
+        let mut changed = false;
+        let mut gone = Vec::new();
+        for group in &mut self.agent_groups.items {
+            let Some(bot) = group.bot.as_deref() else {
+                continue;
+            };
+            match named(bot) {
+                Some(name) if group.name != name => {
+                    group.name = name;
+                    changed = true;
+                }
+                Some(_) => {}
+                None => gone.push(group.id.clone()),
+            }
+        }
+        for id in gone {
+            if self.dissolve_agent_group(&id).is_ok() {
+                self.agent_groups.undo = None;
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn push_agent_group(
         &mut self,
         name: String,
         role: Option<GroupRole>,
+        bot: Option<&str>,
     ) -> Result<String, GroupError> {
         if self.agent_groups.items.len() >= GROUP_LIMIT {
             return Err(GroupError::GroupLimit);
@@ -329,6 +424,8 @@ impl WorkspaceView {
             name,
             layout: Layout::default(),
             role,
+            bot: bot.map(str::to_owned),
+            threads: BTreeMap::new(),
         });
         self.agent_groups.selected = Some(id.clone());
         self.agent_groups.initialized = true;
@@ -337,14 +434,16 @@ impl WorkspaceView {
     }
 
     pub fn rename_agent_group(&mut self, id: &str, name: &str) -> Result<(), GroupError> {
-        let role = self
+        let group = self
             .agent_groups
             .items
             .iter()
             .find(|g| g.id == id)
-            .ok_or(GroupError::MissingGroup)?
-            .role;
-        let name = self.group_name(name, Some(id), role)?;
+            .ok_or(GroupError::MissingGroup)?;
+        if group.bot.is_some() {
+            return Err(GroupError::BotNamed);
+        }
+        let name = self.group_name(name, Some(id))?;
         let group = self
             .agent_groups
             .items
@@ -515,7 +614,11 @@ impl WorkspaceView {
         let mut notes = self.agent_layout.repair();
         // Desk's group from before reserved groups becomes the reserved one,
         // so it is not made a second time.
-        if self.reserved_agent_group(GroupRole::Desk).is_none()
+        if !self
+            .agent_groups
+            .items
+            .iter()
+            .any(|g| g.role == Some(GroupRole::Desk))
             && let Some(group) = self
                 .agent_groups
                 .items
@@ -523,21 +626,20 @@ impl WorkspaceView {
                 .find(|g| g.role.is_none() && g.name == DESK_GROUP_BEFORE_ROLES)
         {
             group.role = Some(GroupRole::Desk);
-            group.name = GroupRole::Desk.name().to_owned();
             notes.push("Desk's group became its reserved group".into());
         }
-        if let Some(group) = self
-            .agent_groups
-            .items
-            .iter_mut()
-            .find(|g| g.role == Some(GroupRole::Desk) && g.name == DESK_GROUP_BEFORE_HIDE_BOT)
-        {
-            group.name = GroupRole::Desk.name().to_owned();
-            notes.push("Desk's group became Hide Bot's".into());
+        // The one group an older Hide kept for every bot is the default
+        // bot's; the sessions of other bots in it move to their own bot's
+        // group as each is placed (`runtime::desk::jobs`).
+        for group in &mut self.agent_groups.items {
+            if group.role == Some(GroupRole::Desk) && group.bot.is_none() {
+                group.bot = Some(BOT_OF_THE_SHARED_GROUP.to_owned());
+                notes.push("the shared bot group became the default bot's".into());
+            }
         }
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
-        let mut roles = BTreeSet::new();
+        let mut bots = BTreeSet::new();
         let mut tabs: BTreeSet<String> = self
             .agent_layout
             .tree
@@ -545,16 +647,17 @@ impl WorkspaceView {
             .map(|t| t.id.clone())
             .collect();
         self.agent_groups.items.retain_mut(|g| {
-            // A second group of one role is the operator's own.
-            if let Some(role) = g.role
-                && !roles.insert(role.name())
-            {
+            // A second group of one bot, or a bot group naming no bot, is
+            // the operator's own.
+            if g.role.is_some() && !g.bot.clone().is_some_and(|bot| bots.insert(bot)) {
                 g.role = None;
+                g.bot = None;
+                g.threads.clear();
                 notes.push("a second reserved Agent group became an ordinary one".into());
             }
             if g.id.is_empty()
                 || !ids.insert(g.id.clone())
-                || !names.insert((g.role.map(GroupRole::name), g.name.clone()))
+                || !names.insert((g.bot.clone(), g.name.clone()))
             {
                 notes.push("duplicate or empty Agent group identity".into());
                 return false;
@@ -570,6 +673,9 @@ impl WorkspaceView {
             for tab in repeated {
                 g.layout.tree.remove(&tab);
             }
+            let layout = &g.layout;
+            g.threads
+                .retain(|_, tab| layout.tree.display(tab).is_some());
             true
         });
         if self
@@ -615,122 +721,145 @@ mod tests {
         assert_eq!(view.selected_agent_layout().active(), None);
     }
 
+    fn groups(view: &WorkspaceView) -> Vec<(Option<&str>, &str)> {
+        view.agent_groups
+            .items
+            .iter()
+            .map(|g| (g.bot.as_deref(), g.name.as_str()))
+            .collect()
+    }
+
+    /// Operator decision 2026-12-04: one group per bot, found by the bot's
+    /// id and named after it, never clashing with the operator's own group
+    /// or another bot's of the same name.
     #[test]
-    fn desk_s_group_is_found_by_its_role_whatever_the_operator_names_theirs_or_it() {
-        let mut view = WorkspaceView::new("local", "/desk-checkout");
-        // The operator's own `Desk` group is no clash and not Desk's.
-        let own = view.create_agent_group("Desk").unwrap();
-        let desk = view.ensure_reserved_agent_group(GroupRole::Desk).unwrap();
-        assert_ne!(own, desk);
-        let names = |view: &WorkspaceView| -> Vec<(Option<GroupRole>, String)> {
-            view.agent_groups
-                .items
-                .iter()
-                .map(|g| (g.role, g.name.clone()))
-                .collect()
-        };
+    fn each_bot_has_its_own_group_found_by_its_id_and_named_after_it() {
+        let mut view = WorkspaceView::new("local", "/bot-checkout");
+        let own = view.create_agent_group("리뷰 봇").unwrap();
+        let review = view.ensure_bot_group("b1", "리뷰 봇").unwrap();
+        let twin = view.ensure_bot_group("b2", "리뷰 봇").unwrap();
+        assert_eq!(view.ensure_bot_group("b1", "other name").unwrap(), review);
         assert_eq!(
-            names(&view),
+            groups(&view),
             [
-                (None, "Desk".into()),
-                (Some(GroupRole::Desk), "Hide Bot".into())
+                (None, "리뷰 봇"),
+                (Some("b1"), "리뷰 봇"),
+                (Some("b2"), "리뷰 봇")
             ]
         );
-        // A rename keeps it Desk's, and a second ask makes no other group.
-        view.rename_agent_group(&desk, "내 Desk").unwrap();
+        assert!(own != review && review != twin);
+        // Its name is its bot's: the tab bar cannot rename it.
         assert_eq!(
-            view.ensure_reserved_agent_group(GroupRole::Desk).unwrap(),
-            desk
+            view.rename_agent_group(&review, "x"),
+            Err(GroupError::BotNamed)
         );
-        assert_eq!(view.agent_groups.items.len(), 2);
-        // Saved and read back, it is still the reserved group.
+        // Saved and read back, each is still its bot's.
         view.agent_groups =
             serde_json::from_value(serde_json::to_value(&view.agent_groups).unwrap()).unwrap();
         assert!(view.repair_agent_groups().is_empty());
-        assert_eq!(
-            view.reserved_agent_group(GroupRole::Desk)
-                .map(|g| g.id.clone()),
-            Some(desk)
-        );
+        assert_eq!(view.bot_group("b2").map(|g| g.id.clone()), Some(twin));
+    }
+
+    /// The one group an older Hide kept for every bot, under any of the
+    /// names it had, is read as the default bot's; nothing else changes.
+    #[test]
+    fn the_shared_bot_group_an_older_hide_saved_is_read_as_the_default_bot_s() {
+        for (name, role) in [
+            ("Hide Bot", true),
+            ("Desk", true),
+            (DESK_GROUP_BEFORE_ROLES, false),
+        ] {
+            let mut view = WorkspaceView::new("local", "/bot-checkout");
+            let old = view.create_agent_group(name).unwrap();
+            let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
+            if role {
+                saved["items"][0]["role"] = serde_json::json!("desk");
+            }
+            view.agent_groups = serde_json::from_value(saved).unwrap();
+            assert!(!view.repair_agent_groups().is_empty());
+            assert_eq!(
+                view.bot_group("hide").map(|g| g.id.as_str()),
+                Some(old.as_str())
+            );
+            assert_eq!(view.agent_groups.items.len(), 1);
+        }
     }
 
     #[test]
-    fn a_saved_desk_group_from_before_roles_is_read_as_desk_s_reserved_group() {
-        let mut view = WorkspaceView::new("local", "/desk-checkout");
-        let old = view.create_agent_group(DESK_GROUP_BEFORE_ROLES).unwrap();
+    fn a_second_saved_group_of_one_bot_becomes_the_operator_s_own() {
+        let mut view = WorkspaceView::new("local", "/bot-checkout");
+        let bot = view.ensure_bot_group("b1", "리뷰 봇").unwrap();
+        let other = view.create_agent_group("내 리뷰").unwrap();
         let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
-        assert!(
-            saved["items"][0].get("role").is_none(),
-            "an ordinary group saves no role"
-        );
-        saved["items"][0].as_object_mut().unwrap().remove("role");
+        saved["items"][1]["role"] = serde_json::json!("desk");
+        saved["items"][1]["bot"] = serde_json::json!("b1");
         view.agent_groups = serde_json::from_value(saved).unwrap();
-        let notes = view.repair_agent_groups();
-        assert_eq!(notes, ["Desk's group became its reserved group"]);
-        let desk = view.reserved_agent_group(GroupRole::Desk).unwrap();
-        assert_eq!(
-            (desk.id.as_str(), desk.name.as_str()),
-            (old.as_str(), "Hide Bot")
-        );
-        assert_eq!(
-            view.ensure_reserved_agent_group(GroupRole::Desk).unwrap(),
-            old
-        );
-        assert_eq!(view.agent_groups.items.len(), 1);
-    }
-
-    /// D-01: the reserved group a build named "Desk" is Hide Bot's by
-    /// name too; one the operator renamed keeps its name.
-    #[test]
-    fn a_saved_reserved_group_named_desk_takes_hide_bot_s_name_and_a_renamed_one_keeps_its_own() {
-        let mut view = WorkspaceView::new("local", "/desk-checkout");
-        let desk = view.ensure_reserved_agent_group(GroupRole::Desk).unwrap();
-        let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
-        saved["items"][0]["name"] = serde_json::json!("Desk");
-        view.agent_groups = serde_json::from_value(saved.clone()).unwrap();
         assert_eq!(
             view.repair_agent_groups(),
-            ["Desk's group became Hide Bot's"]
-        );
-        let group = view.reserved_agent_group(GroupRole::Desk).unwrap();
-        assert_eq!(
-            (group.id.as_str(), group.name.as_str()),
-            (desk.as_str(), "Hide Bot")
-        );
-
-        saved["items"][0]["name"] = serde_json::json!("내 Desk");
-        view.agent_groups = serde_json::from_value(saved).unwrap();
-        assert_eq!(view.repair_agent_groups(), Vec::<String>::new());
-        assert_eq!(
-            view.reserved_agent_group(GroupRole::Desk).unwrap().name,
-            "내 Desk"
-        );
-    }
-
-    #[test]
-    fn a_second_saved_group_of_desk_s_role_becomes_the_operator_s_own() {
-        let mut view = WorkspaceView::new("local", "/desk-checkout");
-        let desk = view.ensure_reserved_agent_group(GroupRole::Desk).unwrap();
-        let other = view.create_agent_group("내 Desk").unwrap();
-        let mut saved = serde_json::to_value(&view.agent_groups).unwrap();
-        saved["items"][1]["role"] = saved["items"][0]["role"].clone();
-        view.agent_groups = serde_json::from_value(saved).unwrap();
-        let notes = view.repair_agent_groups();
-        assert_eq!(
-            notes,
             ["a second reserved Agent group became an ordinary one"]
         );
         assert_eq!(
-            view.agent_groups
-                .items
-                .iter()
-                .map(|g| (g.id.as_str(), g.role))
-                .collect::<Vec<_>>(),
-            [
-                (desk.as_str(), Some(GroupRole::Desk)),
-                (other.as_str(), None)
-            ]
+            view.bot_group("b1").map(|g| g.id.as_str()),
+            Some(bot.as_str())
         );
+        let second = view
+            .agent_groups
+            .items
+            .iter()
+            .find(|g| g.id == other)
+            .unwrap();
+        assert_eq!((second.role, second.bot.as_deref()), (None, None));
+    }
+
+    /// A thread's tab is remembered while it stays in its bot's group; once
+    /// it closed, the thread has none, so its next session makes one.
+    #[test]
+    fn a_thread_tab_is_forgotten_once_its_tab_leaves_the_bot_group() {
+        let mut view = WorkspaceView::new("local", "/bot-checkout");
+        reconcile(&mut view, &[("t1".into(), false), ("t2".into(), false)]);
+        let group = view.ensure_bot_group("b1", "리뷰 봇").unwrap();
+        view.move_agent_to_group("t2", Some(&group), 1).unwrap();
+        assert_eq!(
+            view.set_thread_tab("b1", 12, "t1"),
+            Err(GroupError::MissingTab)
+        );
+        view.set_thread_tab("b1", 12, "t2").unwrap();
+        // Saved and read back, as a restart does.
+        view.agent_groups =
+            serde_json::from_value(serde_json::to_value(&view.agent_groups).unwrap()).unwrap();
+        assert!(view.repair_agent_groups().is_empty());
+        assert_eq!(view.thread_tab("b1", 12), Some("t2"));
+        reconcile(&mut view, &[("t1".into(), false)]);
+        assert_eq!(view.thread_tab("b1", 12), None);
+    }
+
+    /// A bot's group follows its bot: its rename, and its delete, after
+    /// which its tabs stay open among the operator's own (PRD Hide Bot 2
+    /// D-16) with nothing to undo.
+    #[test]
+    fn a_bot_group_follows_its_bot_s_name_and_delete() {
+        let mut view = WorkspaceView::new("local", "/bot-checkout");
+        reconcile(&mut view, &[("t1".into(), false), ("t2".into(), false)]);
+        let group = view.ensure_bot_group("b1", "리뷰 봇").unwrap();
+        view.move_agent_to_group("t1", Some(&group), 1).unwrap();
+        view.move_agent_to_group("t2", Some(&group), 2).unwrap();
+        view.set_thread_tab("b1", 12, "t1").unwrap();
+        let named = |bot: &str| (bot == "b1").then(|| "코드 리뷰".to_owned());
+        assert!(view.follow_bots(named));
+        assert_eq!(groups(&view), [(Some("b1"), "코드 리뷰")]);
+        assert_eq!(view.thread_tab("b1", 12), Some("t1"));
+        assert!(!view.follow_bots(named));
+
+        assert!(view.follow_bots(|_| None));
+        assert!(view.agent_groups.items.is_empty());
+        let open: Vec<_> = view
+            .agent_layout
+            .tree
+            .displays()
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(open, ["t1", "t2"]);
+        assert!(!view.can_undo_agent_group());
     }
 
     #[test]

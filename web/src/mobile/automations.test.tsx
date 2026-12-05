@@ -399,3 +399,24 @@ it("lists a once automation by its date, a done one last, and the one whose run 
     await unmount();
   }
 });
+
+it("names the bot a bot automation writes to on its row and page, and opens a run's thread in that bot's room (PRD bot-automation B13, B20)", async () => {
+  const bot = { id: "b1", name: "Morning", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false } as const;
+  const records: PhoneAutomation["records"] = [
+    { kind: "run", number: 2, trigger: "scheduled", started_at_unix_ms: NOW - HOUR, ended_at_unix_ms: NOW - HOUR + 1000, state: "succeeded", attempt: 1, seen: true, thread: { number: 57, bot: "b1", state: "done" } },
+  ];
+  const { container, serve, click, unmount } = await connect([automation("a", { bot: "b1", records }), automation("g", { bot: "gone" })]);
+  try {
+    await serve({ type: "bots", bots: [bot], rows: [] });
+    await click('[data-phone-tab="automations"]');
+    // A bot the phone lists leads the row's line with its face and name; a deleted one adds nothing.
+    expect(container.querySelector('[data-phone-automation="a"] [data-phone-automation-bot="b1"]')?.textContent).toContain("Morning");
+    expect(container.querySelector('[data-phone-automation="g"] [data-phone-automation-bot]')).toBeNull();
+    await click('[data-phone-automation="a"] [data-slot="row-overlay-button"]');
+    expect(container.querySelector('[data-phone-automation-page="a"] [data-phone-automation-bot="b1"]')).not.toBeNull();
+    await click('[data-phone-automation-record] [data-slot="row-overlay-button"]');
+    expect(container.querySelector('[data-phone-bot-thread="57"]')).not.toBeNull();
+  } finally {
+    await unmount();
+  }
+});

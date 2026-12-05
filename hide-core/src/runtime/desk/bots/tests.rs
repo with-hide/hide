@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::super::parent::tests::Bot as Fixture;
-use super::super::tests::{event, opened, sent};
+use super::super::tests::{event, opened, opened_in, sent};
 use super::super::thread_call::tests::{call, rows, started};
-use crate::desk::AdapterId;
+use crate::desk::{AdapterId, DeskSlot};
 use crate::model::DeskSelection;
 use crate::product_analytics::{ActiveSurface, BotCount, DeskBotKind, Event};
 use crate::runtime::Runtime;
@@ -27,6 +27,42 @@ fn make(runtime: &mut Runtime, edit: Value) -> Result<Value, String> {
 
 fn post(runtime: &mut Runtime, bot: Option<&str>, text: &str) -> Result<Value, String> {
     call(runtime, json!({"send": {"text": text, "bot": bot}}))
+}
+
+#[test]
+fn a_conversation_places_a_letter_to_the_owner_of_its_bot_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Review"})).unwrap();
+    assert_eq!(
+        post(&mut runtime, Some("b1"), "review this"),
+        Ok(json!({"thread": 1}))
+    );
+    let node = runtime.node.as_str();
+    let mut ledger = crate::delivery::ledger::Ledger::default();
+    let bot = crate::delivery::Actor::desk_thread(1, node);
+    let id = crate::coordination::started::tests::register(&mut ledger, &bot);
+    let parts = std::collections::BTreeMap::from([(
+        "call".into(),
+        hide_session::thread::HideCall::Letter {
+            to: Some(id.clone()),
+            body: Some("Done".into()),
+            letter_kind: Some("report".into()),
+            reply_to: None,
+            intent: None,
+        },
+    )]);
+    let mut placed = crate::runtime::page_sessions(&[], &parts, &ledger, node);
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(
+        serde_json::to_value(&placed[&id]).unwrap(),
+        json!({"pane_id": "", "machine": node, "name": "Review"})
+    );
+    let other = placed.get_mut(&id).unwrap();
+    other.name = None;
+    other.machine = "other-node".into();
+    runtime.name_thread_bots(&mut placed);
+    assert_eq!(placed[&id].name, None);
 }
 
 fn delete(runtime: &mut Runtime, bot: &str) -> Result<Value, String> {
@@ -85,9 +121,29 @@ fn restart(
             written.wait(DISK).unwrap();
         }
     }
-    drop(runtime);
+    stop(runtime);
     let (runtime, received) = started(root);
     (shared(runtime), received)
+}
+
+/// Stops the runtime as a quit does, before the next start reads its
+/// folder: a worker that answered may still hold the core for a moment
+/// after its answer applied, so the core is taken once it is the last
+/// holder and dropped, which lands every write it handed (issue #3508: a
+/// next start that read the folder while a worker still held the first
+/// runtime found no bot).
+fn stop(runtime: Arc<Mutex<Runtime>>) {
+    let mut runtime = runtime;
+    let guard = loop {
+        wait_for("the core's last holder", || {
+            Arc::strong_count(&runtime) == 1
+        });
+        match Arc::try_unwrap(runtime) {
+            Ok(guard) => break guard,
+            Err(shared) => runtime = shared,
+        }
+    };
+    drop(guard);
 }
 
 /// A runtime the bot files worker reaches, as `install_desk` makes it.
@@ -640,13 +696,14 @@ fn a_bot_never_makes_uses_or_removes_a_folder_a_link_lends_it() {
     std::fs::write(other.join("b1").join("keep.md"), "mine").unwrap();
     std::fs::create_dir_all(desk_folder(root.path())).unwrap();
     hide_platform::fs::link::create_link(&other, &desk_folder(root.path()).join("bots")).unwrap();
-    a_borrowed_folder_keeps_its_memory_off(root.path());
+    let runtime = a_borrowed_folder_keeps_its_memory_off(root.path());
     assert!(matches!(
         crate::desk::bots::bot_folder(&desk_folder(root.path()), "b1", true),
         Err(crate::desk::bots::FolderRefused::NotOwn(_))
     ));
-    let (runtime, _received) = started(root.path());
-    let runtime = shared(runtime);
+    // The next start reads the bot from disk once the first runtime has
+    // stopped (issue #3508).
+    let (runtime, _received) = restart(root.path(), runtime);
     delete(&mut runtime.lock().unwrap(), "b1").unwrap();
     wait_for("the record to go", || {
         runtime.lock().unwrap().desk.bots.list.get("b1").is_none()
@@ -687,7 +744,9 @@ fn a_bot_s_own_folder_is_made_under_desk_s_folder() {
     assert!(crate::desk::bots::bot_folder(&desk, "hide", true).is_err());
 }
 
-fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
+/// The runtime that made bot `b1` on `root`, its Memory refused, for a
+/// caller that starts again on the same folder.
+fn a_borrowed_folder_keeps_its_memory_off(root: &Path) -> Arc<Mutex<Runtime>> {
     let (runtime, _received) = started(root);
     let runtime = shared(runtime);
     make(
@@ -699,9 +758,10 @@ fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
         bots(&runtime.lock().unwrap())[1]["memory_problem"] == "desk_bot_memory_not_own"
     });
     assert!(memory_on(root).is_none_or(|on| on.is_empty()));
-    let guard = runtime.lock().unwrap();
     assert!(
-        guard
+        runtime
+            .lock()
+            .unwrap()
             .desk
             .bots
             .list
@@ -710,6 +770,7 @@ fn a_borrowed_folder_keeps_its_memory_off(root: &Path) {
             .memory_project
             .is_none()
     );
+    runtime
 }
 
 /// B25, review round 2: a delete takes a bot's Memory only when the project
@@ -1288,8 +1349,7 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         memory_on(root.path()).is_some_and(|on| on.len() == 1)
     });
     std::fs::write(folder.join("note.md"), "kept").unwrap();
-    let guard = Arc::try_unwrap(runtime).ok().unwrap();
-    drop(guard);
+    stop(runtime);
     assert!(threads_dir.join("1.json").exists());
 
     // A second run marks the delete, and stops before the worker runs.
@@ -1321,7 +1381,7 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
         .map(|row| row["number"].clone())
         .collect();
     assert_eq!(numbers, [json!(2)]);
-    drop(runtime);
+    stop(runtime);
     let (runtime, _received) = started(root.path());
     assert!(
         runtime.desk.bots.list.get("b1").is_none(),
@@ -1590,7 +1650,8 @@ fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart
     let _ = post(&mut runtime, Some("b9"), "lost");
     let started_by = |bot| Event::DeskThreadStarted {
         bot,
-        surface: ActiveSurface::Desktop,
+        opener: crate::product_analytics::ThreadOpener::Operator,
+        surface: Some(ActiveSurface::Desktop),
     };
     let events = counted(&statistics, 2);
     assert_eq!(
@@ -1602,7 +1663,7 @@ fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart
             event
                 .properties()
                 .into_iter()
-                .all(|(_, value)| ["hide", "made", "desktop"].contains(&value))
+                .all(|(_, value)| ["hide", "made", "operator", "desktop"].contains(&value))
         );
     }
     drop(runtime);
@@ -1722,8 +1783,9 @@ fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
 
 /// PRD Hide Bot 2 B3, B11: the sidebar's bot section's fold and each
 /// room's project filter are the lane's, the same in every window and
-/// after a restart; a filter names a live bot and a registered project, a
-/// `null` clears it, and a bot's delete takes its filter with it.
+/// after a restart; a filter names a live bot and a registered project or one
+/// the bot's threads record, a `null` clears it, and a bot's delete takes its
+/// filter with it.
 #[test]
 fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     let root = tempfile::tempdir().unwrap();
@@ -1759,6 +1821,35 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         "desk_lane",
         filter("b1", json!({"kind": "project", "id": "ws-none"}))
     ));
+    // A project the catalog no longer lists that one of the bot's threads
+    // records is still its threads' filter; another bot's room refuses it.
+    let thread = post(&mut runtime, Some("b1"), "옛 일").unwrap()["thread"]
+        .as_u64()
+        .unwrap();
+    let gone = crate::desk::thread_store::ThreadProject {
+        id: "ws-gone".into(),
+        label: "gone".into(),
+    };
+    assert!(
+        runtime
+            .desk
+            .threads
+            .record_project(thread, gone, &runtime.desk.projects)
+    );
+    let removed = json!({"kind": "project", "id": "ws-gone"});
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", removed.clone())
+    ));
+    assert!(event(&mut runtime, "desk_lane", filter("b1", removed)));
+    assert_eq!(
+        runtime.desk.stored.lane.bot_filters.get("b1"),
+        Some(&crate::model::DeskBotFilter::Project {
+            id: "ws-gone".into()
+        })
+    );
+    assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
     let lane = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
     };
@@ -1785,6 +1876,140 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         filter("hide", Value::Null)
     ));
     assert!(lane(&runtime).get("bot_filters").is_none());
+}
+
+/// Each bot room's right side (operator 2026-12-04: a room comes back as it
+/// was left) comes with the room the window names in front (`desk_front`),
+/// whose thread's desk comes forward; it is kept per bot and survives a
+/// restart, and a deleted thread or bot takes its part with it.
+#[test]
+fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    post(&mut runtime, None, "first").unwrap();
+    post(&mut runtime, Some("b1"), "second").unwrap();
+    post(&mut runtime, Some("b1"), "third").unwrap();
+    let front = |runtime: &mut Runtime, room: Value| event(runtime, "desk_front", room);
+    let sides = |runtime: &Runtime| {
+        serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()["bot_sides"]
+            .clone()
+    };
+
+    assert!(front(
+        &mut runtime,
+        json!({"bot": "hide", "thread": 1, "session": "w1:p1", "from": null})
+    ));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(1));
+    let b1 = json!({"bot": "b1", "thread": 2, "session": null, "from": null});
+    assert!(front(&mut runtime, b1.clone()));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
+    assert!(
+        !front(&mut runtime, b1),
+        "the same room again moves nothing"
+    );
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        json!({"glance_fold": {"bot": "b1", "folded": true}})
+    ));
+    // A thread that left and a pane id past its bound are refused whole.
+    assert!(!front(&mut runtime, json!({"bot": "hide", "thread": 9})));
+    assert!(!front(
+        &mut runtime,
+        json!({"bot": "hide", "session": "p".repeat(1025)})
+    ));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
+    // A room that shows another bot's thread, drawn by a window that could
+    // not tell that thread's bot yet, keeps it in the room it opens in.
+    assert!(front(
+        &mut runtime,
+        json!({"bot": "hide", "thread": 3, "session": null, "from": null})
+    ));
+    let kept = json!({
+        "b1": {"thread": 3, "glance_folded": true},
+        "hide": {"thread": 1, "session": "w1:p1"},
+    });
+    assert_eq!(sides(&runtime), kept);
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let restored = crate::desk::decode_for_test(&saved).unwrap();
+    assert_eq!(
+        restored.lane, runtime.desk.stored.lane,
+        "a restart keeps them"
+    );
+
+    // The open thread is deleted: its replies and session tab go, the fold stays.
+    call(&mut runtime, json!({"delete": {"thread": 3}})).unwrap();
+    assert_eq!(
+        sides(&runtime),
+        json!({"b1": {"glance_folded": true}, "hide": {"thread": 1, "session": "w1:p1"}})
+    );
+    // Each bot's room is a place of the recent order of its own.
+    for bot in ["b1", "hide"] {
+        assert!(runtime.record_place_visit(crate::model::RecentPlace::Desk {
+            bot: bot.to_owned()
+        }));
+    }
+    let places =
+        |runtime: &Runtime| serde_json::to_value(&runtime.snapshot.ui_state.recent_places).unwrap();
+    assert_eq!(
+        places(&runtime),
+        json!([{"kind": "desk", "bot": "hide"}, {"kind": "desk", "bot": "b1"}])
+    );
+    // A quick view out of a thread; the bot is deleted, and its side goes.
+    assert!(front(
+        &mut runtime,
+        json!({"bot": "b1", "thread": null, "session": "w1:p3", "from": 2})
+    ));
+    delete(&mut runtime, "b1").unwrap();
+    assert_eq!(
+        sides(&runtime),
+        json!({"hide": {"thread": 1, "session": "w1:p1"}})
+    );
+    assert_eq!(places(&runtime), json!([{"kind": "desk", "bot": "hide"}]));
+    // A room of a bot no longer kept brings the room's own desk forward and
+    // keeps no side.
+    assert!(front(&mut runtime, json!({"bot": "b1"})));
+    assert_eq!(runtime.desk.front, DeskSlot::Room);
+    // 개요 unfolded with nothing open keeps no entry.
+    assert!(front(&mut runtime, json!({"bot": "hide"})));
+    assert!(sides(&runtime).is_null());
+}
+
+/// The sides kept for bots this machine no longer keeps (an older Hide
+/// deleted them, or the read of the bots dropped them) go at the next start,
+/// however many there are, and a live bot's stays whatever its id sorts as
+/// (review O3): a start holds no more sides than live bots.
+#[test]
+fn a_start_lets_go_of_the_sides_of_bots_no_longer_kept_and_keeps_every_live_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    make(&mut runtime, json!({"name": "Ops"})).unwrap();
+    make(&mut runtime, json!({"name": "Docs"})).unwrap();
+    let folded = crate::model::DeskBotSide {
+        glance_folded: true,
+        ..Default::default()
+    };
+    // Forty gone bots' ids, every one sorting before the live `b2`.
+    let gone = (10..20).chain(100..130).map(|number| format!("b{number}"));
+    let lane = &mut runtime.desk.stored.lane;
+    for bot in gone.chain(["b1", "b2", "hide"].map(String::from)) {
+        lane.bot_sides.insert(bot, folded.clone());
+    }
+    assert!(lane.bot_sides.len() > crate::model::DESK_BOTS_MAX);
+    runtime.save_desk_written().unwrap().wait(DISK).unwrap();
+    drop(runtime);
+
+    let (runtime, _received) = started(root.path());
+    let kept: Vec<&str> = runtime
+        .desk
+        .stored
+        .lane
+        .bot_sides
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(kept, ["b1", "b2", "hide"]);
 }
 
 /// B4: a new bot's window sends the agent it starts on, the default bot's;
@@ -1821,5 +2046,275 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
         bots(&runtime)[2]["agent"],
         "codex",
         "a refusal changes nothing"
+    );
+}
+
+/// The projects each of bot `bot`'s threads records, by number.
+fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
+    runtime
+        .desk
+        .threads
+        .lines()
+        .map(|line| {
+            (
+                line.number,
+                line.projects
+                    .iter()
+                    .map(|project| project.id.clone())
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Operator decision 2026-12-04 (drawing ⑫): a thread records its bot's
+/// working project as it is posted and keeps it: a later change of the
+/// bot's project leaves the threads before it, which a new thread does
+/// not, a project removed from Hide stays recorded, a working project gone
+/// from Hide starts a new thread in none, and the record outlives a start.
+#[test]
+fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
+    let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    let creator = crate::runtime::tests::workspace(
+        "ws-creator",
+        "creator",
+        "/work/creator",
+        vec![checkout("ws-creator", "/work/creator")],
+    );
+    let app = crate::runtime::tests::workspace(
+        "ws-hide-app",
+        "hide-app",
+        "/work/hide-app",
+        vec![checkout("ws-hide-app", "/work/hide-app")],
+    );
+    runtime.snapshot.navigator.workspaces = vec![creator.clone(), app];
+    make(
+        &mut runtime,
+        json!({"name": "Creator", "project": "ws-creator"}),
+    )
+    .unwrap();
+    post(&mut runtime, Some("b1"), "one").unwrap();
+    post(&mut runtime, None, "Hide's, with no working project").unwrap();
+
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "project": "ws-hide-app"}}),
+    )
+    .unwrap();
+    post(&mut runtime, Some("b1"), "two").unwrap();
+    assert_eq!(
+        thread_projects(&runtime),
+        [
+            (1, vec!["ws-creator".to_owned()]),
+            (2, vec![]),
+            (3, vec!["ws-hide-app".to_owned()]),
+        ],
+        "the change leaves the thread before it"
+    );
+    let row = rows(&runtime)
+        .into_iter()
+        .find(|row| row["number"] == 1)
+        .unwrap();
+    assert_eq!(
+        row["projects"],
+        json!([{"id": "ws-creator", "label": "creator", "gone": false}])
+    );
+
+    // `creator` is the working project again, then removed from Hide: the
+    // threads keep it, and a new one starts in none.
+    call(
+        &mut runtime,
+        json!({"bot_edit": {"id": "b1", "project": "ws-creator"}}),
+    )
+    .unwrap();
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .retain(|workspace| workspace.id != "ws-creator");
+    runtime.compose_desk_sections();
+    post(&mut runtime, Some("b1"), "three").unwrap();
+    let recorded = thread_projects(&runtime);
+    assert_eq!(recorded[0], (1, vec!["ws-creator".to_owned()]));
+    assert_eq!(recorded[3], (4, vec![]));
+
+    let runtime = shared(runtime);
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard
+            .desk
+            .threads
+            .changed_written(4)
+            .expect("a store keeps the threads")
+            .wait(DISK)
+            .unwrap();
+    }
+    let (runtime, _received) = restart(root.path(), runtime);
+    assert_eq!(thread_projects(&runtime.lock().unwrap()), recorded);
+}
+
+/// ADR 0068: a seat's hooks are answered for its bot's default project, a
+/// registered project of this machine, while its process holds the grant;
+/// the default bot with no project, and a grant no seat holds, get none.
+#[test]
+fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
+    let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        "/work/app",
+        vec![checkout("ws-app", "/work/app")],
+    )];
+    make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+
+    post(&mut runtime, Some("b1"), "deploy").unwrap();
+    sent(&received);
+    let grant = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
+    let context = runtime.desk_seat_context(grant).expect("its bot's project");
+    assert_eq!(
+        (
+            context.workspace_id.as_str(),
+            context.checkout_path.as_str()
+        ),
+        ("ws-app", "/work/app")
+    );
+
+    post(&mut runtime, None, "hi").unwrap();
+    sent(&received);
+    let grant = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
+    assert_eq!(runtime.desk_seat_context(grant), None);
+    assert_eq!(runtime.desk_seat_context(u64::MAX), None);
+}
+
+/// ADR 0068: a seat reads the Memory of its bot's default project, the one
+/// its hooks are answered for, and changes no card; a seat whose bot has no
+/// project, and a grant no seat holds, are refused.
+#[test]
+fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
+    use crate::memory_command::{MemoryCommand, PreparedMemory};
+    use hide_memory::{AnalysisBatch, Candidate, CandidateKind, CandidateRelation, MemoryStore};
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    let project = hide_platform::fs::identity::canonical(project)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let (mut runtime, received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        &project,
+        vec![crate::runtime::tests::checkout(
+            "ws-app", "ws-app", &project, None,
+        )],
+    )];
+    let identity = crate::runtime::memory::project_identity(
+        runtime.own_node().as_ref(),
+        &runtime.node,
+        &project,
+    )
+    .unwrap();
+    let mut store = MemoryStore::open(&runtime.memory_database_path()).unwrap();
+    store
+        .ensure_project(&identity.id, &identity.root, runtime.node.as_str())
+        .unwrap();
+    store.set_enabled(&identity.id, true, true).unwrap();
+    store
+        .apply_candidates(
+            &AnalysisBatch {
+                id: "seed".to_owned(),
+                project_id: identity.id.clone(),
+                provider: "codex".to_owned(),
+                analysis_provider: "codex".to_owned(),
+                session_id: "seed".to_owned(),
+                content_hash: "seed".to_owned(),
+                created_at_unix_ms: 1,
+            },
+            &[Candidate {
+                text: "Run tests with nextest before a merge".to_owned(),
+                title: "Tests run with nextest".to_owned(),
+                aliases: Vec::new(),
+                kind: CandidateKind::Rule,
+                confidence: 0.9,
+                salience: 0.9,
+                source_offsets: vec![1],
+                human_offsets: vec![1],
+                source_times: Default::default(),
+                source_words: Default::default(),
+                cited_paths: Vec::new(),
+                relation: CandidateRelation::New,
+            }],
+        )
+        .unwrap();
+    drop(store);
+    make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+    post(&mut runtime, Some("b1"), "deploy").unwrap();
+    sent(&received);
+    let ops = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
+    post(&mut runtime, None, "hi").unwrap();
+    sent(&received);
+    let plain = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
+    let desk = crate::desk::desk_context(runtime.node.as_str());
+    let node = runtime.node.to_string();
+    let run = |runtime: &Runtime, grant: u64, command: MemoryCommand| {
+        runtime
+            .prepare_memory(
+                &node,
+                &crate::workspace_control::desk_caller_id(grant),
+                &desk,
+                command,
+            )
+            .and_then(PreparedMemory::run)
+    };
+
+    let shown = run(&runtime, ops, MemoryCommand::Show { number: 1 }).unwrap();
+    assert_eq!(
+        (&shown["card"], &shown["body"]),
+        (
+            &json!("m1"),
+            &json!("Run tests with nextest before a merge")
+        )
+    );
+    let found = run(
+        &runtime,
+        ops,
+        MemoryCommand::Search {
+            words: "nextest".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        found["cards"],
+        json!([{"card": "m1", "title": "Tests run with nextest", "kind": "rule"}])
+    );
+    assert_eq!(
+        run(
+            &runtime,
+            ops,
+            MemoryCommand::Add {
+                text: "Deploy on Fridays".into()
+            }
+        ),
+        Err(crate::access::NEEDS_AGENT.to_owned())
+    );
+    assert_eq!(
+        run(&runtime, ops, MemoryCommand::Forget { number: 1 }),
+        Err(crate::access::NEEDS_AGENT.to_owned())
+    );
+    assert_eq!(
+        run(&runtime, plain, MemoryCommand::Show { number: 1 }),
+        Err("desk_project_unresolved".to_owned())
+    );
+    assert_eq!(
+        run(&runtime, u64::MAX, MemoryCommand::Show { number: 1 }),
+        Err("desk_not_running".to_owned())
     );
 }

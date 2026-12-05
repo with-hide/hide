@@ -1,0 +1,78 @@
+{
+  "source": "docs/ui-behavior/settings-language-devices-agents.md",
+  "folder": "docs/ui-behavior/settings-language-devices-agents",
+  "pieces": [
+    {
+      "name": "language",
+      "title": "Settings › General: Language",
+      "code": [
+        "web/src/settings/GeneralTab.tsx"
+      ],
+      "sections": [
+        "Language"
+      ]
+    },
+    {
+      "name": "devices",
+      "title": "Settings › Devices: the list and its rows",
+      "code": [
+        "web/src/settings/DevicesTab.tsx",
+        "web/src/settings/DeviceListRow.tsx",
+        "web/src/settings/rowLines.ts",
+        "web/src/settings/PairingRows.tsx",
+        "web/src/pairing.ts",
+        "web/src/PairingDialogs.tsx"
+      ],
+      "sections": [
+        "Devices"
+      ]
+    },
+    {
+      "name": "device-ways",
+      "title": "A device's two ways, over SSH or as a server",
+      "code": [
+        "web/src/settings/DeviceWays.tsx",
+        "web/src/settings/switchWays.ts",
+        "hided/src/pairing_ssh.rs"
+      ],
+      "sections": [
+        "How a device is connected"
+      ]
+    },
+    {
+      "name": "add-device",
+      "title": "Add device: a computer with Hide and an SSH server",
+      "code": [
+        "web/src/settings/ComputerLink.tsx",
+        "web/src/settings/AddDevice.tsx",
+        "web/src/settings/addWay.ts"
+      ],
+      "sections": [
+        "Add device"
+      ]
+    },
+    {
+      "name": "device-menu",
+      "title": "A device's ⋯, Connection details and Hide's kit",
+      "code": [
+        "web/src/settings/DeviceRow.tsx",
+        "web/src/settings/DeviceDetails.tsx"
+      ],
+      "sections": [
+        "A device's menu, test and kit"
+      ]
+    },
+    {
+      "name": "agents",
+      "title": "Settings › Agents",
+      "code": [
+        "web/src/settings/AgentsTab.tsx",
+        "web/src/settings/AgentProfiles.tsx",
+        "web/src/components/agent-profiles.tsx"
+      ],
+      "sections": [
+        "Agents"
+      ]
+    }
+  ]
+}

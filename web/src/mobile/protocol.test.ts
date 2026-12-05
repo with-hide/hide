@@ -93,6 +93,17 @@ describe("staleTags", () => {
     expect(staleTags(tags, [])).toEqual([]);
   });
 
+  // mission-126: several lines rung as one stand while anything of that computer's 내 차례 stands, and before every frame came.
+  it("closes a batch of 내 차례 only once nothing of its computer waits", () => {
+    const batch = ["hide:list|1700000000000-3"];
+    const none = { bot: [], mission: [], automation: [] };
+    expect(staleTags(batch, [], none)).toEqual(batch);
+    expect(staleTags(batch, [], { ...none, automation: null }), "before the automations frame came").toEqual([]);
+    expect(staleTags(batch, [], { ...none, mission: ["m1"] })).toEqual([]);
+    expect(staleTags(batch, [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent("needs_you", "root") }] }], none)).toEqual([]);
+    expect(staleTags(batch, [{ group: "needs_you", count: 2, rows: [] }], none), "a folded line still waits").toEqual([]);
+  });
+
   it("retains a read root question even though its group is Seen", () => {
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root", "root", "question") }] }])).toEqual([]);
     expect(staleTags(["local|root"], [{ group: "seen", count: 1, rows: [{ kind: "agent", ...agent("seen", "root") }] }])).toEqual(["local|root"]);

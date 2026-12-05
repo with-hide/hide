@@ -13,6 +13,18 @@ use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
 impl Runtime {
+    /// The question the thread sitting in the seat that holds `grant`
+    /// waits on the operator for, while one waits: what that seat's prompt
+    /// hook gives it as its open question (ADR 0068).
+    pub(in crate::runtime) fn desk_seat_waiting_ask(&self, grant: u64) -> Option<String> {
+        if !self.desk_grant_live(grant) {
+            return None;
+        }
+        let thread = self.desk_grant_thread(grant)?;
+        let ask = self.desk.threads.line(thread)?.ask.as_ref()?;
+        Some(ask.question.clone())
+    }
+
     /// `hide thread ask`, its sizes already admitted
     /// (`DeskThreadCommand::valid`): only a Hide Bot thread's agent, in the
     /// seat it sits in now, asks; a session it names is one of its own

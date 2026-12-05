@@ -14,7 +14,7 @@ import type { DeskJob } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import type { DeskBot, DeskGlance, DeskGlanceFile, DeskMission, DeskThreadRow } from "../../snapshot";
 import { BotFace } from "../bot-mark";
-import { botGlance, GlancePanel } from "../desk/glance-panel";
+import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
 import { DeskThreadRowView } from "../desk/desk-thread-list";
 import { SidebarBots } from "../sidebar-bots";
 import { ScenePointer } from "./pointer";
@@ -51,8 +51,9 @@ function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
 }
 
 function row(number: number, text: string, part: Partial<DeskThreadRow>): DeskThreadRow {
+  const at = NOW - (12 - number) * MINUTE;
   return {
-    number, opener: { kind: "operator" }, at_unix_ms: NOW - (12 - number) * MINUTE, last_at_unix_ms: NOW - (12 - number) * MINUTE, agent: "claude", title: text, text, text_cut: false,
+    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: part.preview ? at : undefined, agent: "claude", title: text, text, text_cut: false,
     files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1, bot: DEPLOY_ID, ...part,
   };
 }
@@ -89,7 +90,7 @@ export function HideBotsScene({ at }: SceneProps) {
   const made = at >= MADE;
   const opened = at >= OPENED;
   const asks = at >= ASKS;
-  const tiles = [told.hide, told.review, ...(made ? [told.deploy] : [])].map((one) => ({ bot: one, unread: one.id === told.review.id, turn: asks && one.id === DEPLOY_ID }));
+  const tiles = [told.hide, told.review, ...(made ? [told.deploy] : [])].map((one) => ({ bot: one, unread: one.id === told.review.id, turn: asks && one.id === DEPLOY_ID, working: at >= POSTED && one.id === DEPLOY_ID }));
   const posts = opened ? postsAt(at, told) : [];
   const glance = useMemo(() => sceneGlance(at, told), [at, told]);
   const titles: Record<number, string> = { 9: told.post, 10: told.askPost };
@@ -121,7 +122,7 @@ export function HideBotsScene({ at }: SceneProps) {
       )}
       {opened ? (
         <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance={glance.missions.length + glance.sessions.length + glance.files.length}>
-          <GlancePanel glance={glance} threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
+          <GlancePanel glance={glance} projects={sceneProjects(glance)} threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`} onThread={noop} onMission={noop} onSession={noop} onFile={noop} onFold={noop} />
         </div>
       ) : null}
       <ScenePointer {...pointer} />
@@ -144,6 +145,6 @@ function postsAt(at: number, told: Story): DeskThreadRow[] {
 /** What 개요 gathers at `at`: nothing before the work starts, then the mission and the session, then the file. */
 function sceneGlance(at: number, told: Story) {
   const working = at >= WORKING;
-  const glance: DeskGlance = { sessions: working ? [told.install.pane_id!, told.conductor.pane_id!] : [], files: at >= FILED ? [told.notes] : [], files_more: 0 };
+  const glance: DeskGlance = { sessions: working ? [told.install.pane_id!, told.conductor.pane_id!] : [], files: at >= FILED ? [told.notes] : [] };
   return botGlance(glance, working ? [told.conductor, told.install] : [], DEPLOY_ID);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -101,6 +101,11 @@ describe("mentionWords", () => {
     expect(mentionWords("서명은 @session(h1:p2 release-check)에서 보고 @project(~/projects/shop-app shop-app)에 올려요")).toBe("서명은 release-check에서 보고 shop-app에 올려요");
     expect(mentionWords("@session(w1:p3 Windows 설치 확인) 끝났어요 @someone")).toBe("Windows 설치 확인 끝났어요 @someone");
     expect(mentionWords("@project(~/work/my app my app) 정리하고 @thread(9 1.3.1 릴리스 준비됐어?) 이어서")).toBe("my app 정리하고 1.3.1 릴리스 준비됐어? 이어서");
+  });
+
+  it("reads a reply's automation and mission as their names (PRD bot-automation B7)", () => {
+    expect(mentionWords("자동화를 만들었어요: @automation(8b8u63 proj README 요약)")).toBe("자동화를 만들었어요: proj README 요약");
+    expect(mentionWords("@mission(mission-63 결제 흐름 정리) 띄웠어요")).toBe("결제 흐름 정리 띄웠어요");
   });
 });
 
@@ -301,5 +306,34 @@ describe("glanceSessions", () => {
     const cards = [job("a", "done", { pane_id: "p1" }), job("b", "working", { pane_id: "p2" }), job("c", "asking", { pane_id: "p3" }), job("d", "starting", { pane_id: "p4" }), job("e", "sleeping", { pane_id: "p5" })];
     const order = glanceSessions(["p5", "p4", "p3", "gone", "p2", "p1"], cards).map((card) => card.pane_id);
     expect(order).toEqual(["p3", "p4", "p2", "p5", "p1"]);
+  });
+});
+
+describe("answeredLine", () => {
+  // Operator 2026-12-04: what a bot answered in a session's prompt is said in words, never by a key's name, and which
+  // choice it picked is never named.
+  it("says the typed words, else what the send did, and keeps typed words whole whatever they hold", () => {
+    expect(answeredLine({ sent: "[down] [enter]", answer: "chose" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[esc]", answer: "refused" })).toEqual({ answer: "refused" });
+    expect(answeredLine({ sent: "[down]", answer: "typed", words: "[down]" })).toEqual({ words: "[down]" });
+    expect(answeredLine({ sent: "Select [enter] [enter]", answer: "typed", words: "Select [enter]" })).toEqual({ words: "Select [enter]" });
+  });
+
+  // A line kept before 2026-12-04 has only `sent`: its text, then its keys by name, whole or cut by the line's cap.
+  it("reads a line kept before 2026-12-04 by its text, else by its first answering key, and never shows a key", () => {
+    expect(answeredLine({ sent: "다시 해 줘" })).toEqual({ words: "다시 해 줘" });
+    expect(answeredLine({ sent: "다시 해 줘 [enter]" })).toEqual({ words: "다시 해 줘" });
+    expect(answeredLine({ sent: "[enter] 키를 눌러 [x]" })).toEqual({ words: "[enter] 키를 눌러 [x]" });
+    expect(answeredLine({ sent: `${"x".repeat(511)}…` })).toEqual({ words: `${"x".repeat(511)}…` });
+    for (const cut of [" [en…", " [enter]…", " [enter] …", " [enter] […"]) {
+      expect(answeredLine({ sent: `${"x".repeat(500)}${cut}` })).toEqual({ words: "x".repeat(500) });
+    }
+    expect(answeredLine({ sent: "[down] [enter]" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[enter] [down]" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[enter] …" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[down]…" })).toEqual({ answer: "chose" });
+    expect(answeredLine({ sent: "[esc]" })).toEqual({ answer: "refused" });
+    expect(answeredLine({ sent: "[down] [ctrl-c]" })).toEqual({ answer: "refused" });
+    expect(answeredLine({ sent: "[down] [up]" })).toBeNull();
   });
 });

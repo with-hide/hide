@@ -235,6 +235,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("deliver_letters_now", Screen),
     ("desk_approval", Screen),
     ("desk_commands_check", Screen),
+    ("desk_front", Screen),
     ("desk_install", Screen),
     ("desk_job_cancel", Screen),
     ("desk_job_read", Screen),
@@ -255,7 +256,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_view_open", Screen),
     ("desktop_activity", Desktop),
     ("desktop_notices", Desktop),
-    ("desktop_notifications_done_set", OwnWindow),
     ("desktop_notifications_set", OwnWindow),
     ("detail_open", Screen),
     ("device_host_consent", Local),
@@ -325,6 +325,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("kit_check", Screen),
     ("kit_reinstall", Screen),
     ("kit_store", Screen),
+    ("link_open_set", Screen),
     ("links_close", Screen),
     ("links_open", Screen),
     ("local_issue_update", Screen),
@@ -479,6 +480,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("view_comment", Window),
     ("view_feedback_send", Window),
     ("view_layout", Screen),
+    ("view_show_as", Screen),
     ("wake_sleeping_session", Screen),
     // Whether a window holds the keyboard, and what it draws: a window of
     // this machine's for this machine's windows, another machine's view for
@@ -486,6 +488,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     // `docs/adr/0063-a-paired-view-is-the-operator.md`).
     ("window_focus", Window),
     ("window_screen", OwnWindow),
+    // Which Hide Bot thread a window or a view shows: the daemon keeps each
+    // connection's own and ends it with the connection.
+    ("window_thread", Window),
     ("workspace_pin_set", Screen),
     ("workspace_view", Screen),
     ("worktree_name_suggest", Screen),

@@ -31,8 +31,6 @@ pub struct Escalation {
     pub cause: Cause,
     pub letter_id: Option<String>,
     pub since_unix_ms: Option<u64>,
-    /// The existing delivery human notice already announces this cause.
-    pub human_notice: bool,
 }
 
 /// How long a delegated child stays blocked before its lineage root is raised:
@@ -61,7 +59,6 @@ pub(crate) fn own(child: &SidebarAgentSnapshot, now: u64) -> Option<Escalation> 
             cause: Cause::HumanTurn,
             letter_id: None,
             since_unix_ms: Some(declared.since_unix_ms),
-            human_notice: false,
         });
     }
     // The parent has the grace to answer it; meanwhile the other causes keep
@@ -72,7 +69,6 @@ pub(crate) fn own(child: &SidebarAgentSnapshot, now: u64) -> Option<Escalation> 
             cause: Cause::ChildBlocked,
             letter_id: None,
             since_unix_ms: child.blocked_since_unix_ms,
-            human_notice: false,
         })
 }
 
@@ -82,10 +78,18 @@ pub(crate) fn of(
     holds: &BTreeMap<String, Hold>,
     now: u64,
 ) -> Option<Escalation> {
-    let parent = child.lineage_parent_pane_id.as_deref()?;
-    if !child.delegated {
-        return None;
-    }
+    let Some(parent) = child
+        .lineage_parent_pane_id
+        .as_deref()
+        .filter(|_| child.delegated)
+    else {
+        // A row no parent answers for raises only an observer's warning
+        // nobody read (operator decision 2026-12-03): to itself, since it
+        // stands as its own root.
+        return ledger
+            .and_then(|ledger| unconfirmed_watch(child, ledger, None))
+            .map(observer_unconfirmed);
+    };
     if let Some(own) = own(child, now) {
         return Some(own);
     }
@@ -101,28 +105,12 @@ pub(crate) fn of(
             cause: Cause::InputUnconfirmed,
             letter_id: None,
             since_unix_ms: child.laid_since_unix_ms,
-            human_notice: false,
         });
     }
     let ledger = ledger?;
-    // Its observer did not look at its warning within the hour, and the
-    // operator was told (`delivery::human::claim`) for this quiet episode.
-    if let Some(watch) = ledger.watches.iter().find(|watch| {
-        watch.operator_notified
-            && watch.target.pane_id == child.pane_id
-            && watch.target.session == child.lineage_session
-            && watch.parent.pane_id == parent
-            && child
-                .declared_parent_session
-                .as_ref()
-                .is_none_or(|session| watch.parent.session.as_ref() == Some(session))
-    }) {
-        return Some(Escalation {
-            cause: Cause::ObserverUnconfirmed,
-            letter_id: None,
-            since_unix_ms: watch.first_warning_at_unix_ms,
-            human_notice: true,
-        });
+    // Its observer, the parent, did not look at its warning within the hour.
+    if let Some(watch) = unconfirmed_watch(child, ledger, Some(parent)) {
+        return Some(observer_unconfirmed(watch));
     }
     for letter in &ledger.letters {
         if matches!(
@@ -164,10 +152,40 @@ pub(crate) fn of(
             cause,
             letter_id: Some(letter.id.clone()),
             since_unix_ms: Some(letter.created_at_unix_ms),
-            human_notice: cause == Cause::ObserverUnconfirmed,
         });
     }
     None
+}
+
+/// The watch on `child` whose observer did not look at its first warning
+/// of this quiet episode within the hour, so the operator's turn holds it
+/// (`delivery::human::claim` marks it): one its parent started, for a
+/// delegated child (`parent`), or any for a row no parent answers for.
+fn unconfirmed_watch<'a>(
+    child: &SidebarAgentSnapshot,
+    ledger: &'a Ledger,
+    parent: Option<&str>,
+) -> Option<&'a crate::delivery::watch::Watch> {
+    ledger.watches.iter().find(|watch| {
+        watch.operator_notified
+            && watch.target.pane_id == child.pane_id
+            && watch.target.session == child.lineage_session
+            && parent.is_none_or(|parent| {
+                watch.parent.pane_id == parent
+                    && child
+                        .declared_parent_session
+                        .as_ref()
+                        .is_none_or(|session| watch.parent.session.as_ref() == Some(session))
+            })
+    })
+}
+
+fn observer_unconfirmed(watch: &crate::delivery::watch::Watch) -> Escalation {
+    Escalation {
+        cause: Cause::ObserverUnconfirmed,
+        letter_id: None,
+        since_unix_ms: watch.first_warning_at_unix_ms,
+    }
 }
 
 /// Whether the child's session took up a request written after `at`: a new
@@ -256,8 +274,6 @@ pub struct RaisedAsk {
     /// Titles from the root to the agent named, for the name's hover.
     pub path: Vec<String>,
     pub checkout: Option<String>,
-    /// The delivery notice already announces this cause (no second push).
-    pub human_notice: bool,
 }
 
 /// Lifts every raised descendant to its lineage root (PRD D-10, D-27): the
@@ -330,9 +346,11 @@ pub(crate) fn lift(
             Cause::ChildBlocked => super::turn::demand_verb(&rows[i]).unwrap_or(verb),
             _ => verb,
         };
-        let Some(&root) = chain.last() else {
-            continue;
-        };
+        // A delegated row raises to its lineage root; a row no parent
+        // answers for (`of`: an observer's warning nobody read) stands as
+        // its own root and raises to itself.
+        let chain = if rows[i].delegated { chain } else { Vec::new() };
+        let root = chain.last().copied().unwrap_or(i);
         for &a in &chain {
             *raised_below.entry(a).or_default() += 1;
         }
@@ -407,7 +425,6 @@ pub(crate) fn lift(
             .flatten(),
             path,
             checkout: named.checkout_label.clone(),
-            human_notice: escalation.human_notice,
         };
         if ask.human_turn() {
             for &middle in &chain[..chain.len() - 1] {
@@ -680,7 +697,6 @@ mod tests {
             cause,
             letter_id: None,
             since_unix_ms: Some(10),
-            human_notice: false,
         });
         vec![root, middle, raised]
     }
@@ -754,8 +770,8 @@ mod tests {
             row.blocked = blocked;
             let raised = of(&row, None, &BTreeMap::new(), LATER).expect("it rises");
             assert_eq!(
-                (raised.cause, raised.since_unix_ms, raised.human_notice),
-                (Cause::HumanTurn, Some(42), false),
+                (raised.cause, raised.since_unix_ms),
+                (Cause::HumanTurn, Some(42)),
                 "{activity} {blocked}"
             );
         }
@@ -849,7 +865,7 @@ mod tests {
     /// once, in its own words, not the lead's, also when the root already
     /// stands in Needs You and when two arrive at once.
     #[test]
-    fn a_second_persons_turn_on_a_waiting_root_is_announced_in_its_own_words() {
+    fn a_second_persons_turn_on_a_waiting_root_rings_its_line_once_more() {
         let second = crate::model::AskSubject::HumanTurn {
             id: "agent-5.20".into(),
             kind: crate::coordination::human_turn::HumanKind::Permission,
@@ -880,7 +896,7 @@ mod tests {
                 crate::labels::store::LOCAL_TARGET,
             )
         };
-        let mut notices = crate::agent_state::push::Transitions::default();
+        let mut notices = crate::agent_state::push::Rings::default();
         notices.observe(&projected(&[]));
         let (first, _) = notices.observe(&projected(&[("first", human_turn("agent-4.10"), 10)]));
         assert_eq!(
@@ -901,14 +917,18 @@ mod tests {
             ("second", second.clone(), 20),
             ("third", third.clone(), 30),
         ];
+        // The root is one line of 내 차례: new persons' turns on it are new
+        // asks, so it rings once more, in the words of a turn that is new,
+        // not the one it leads with and already rang for.
         let (again, _) = notices.observe(&projected(&both));
         assert_eq!(
             again
                 .iter()
                 .map(|notice| notice.subject.clone())
                 .collect::<Vec<_>>(),
-            [Some(second), Some(third)]
+            [Some(second)]
         );
+        let _ = third;
         let (same, _) = notices.observe(&projected(&both));
         assert!(same.is_empty(), "announced once");
     }
@@ -1160,10 +1180,6 @@ mod tests {
         let raised = of(&child, Some(&ledger), &BTreeMap::new(), LATER).unwrap();
         assert_eq!(raised.cause, Cause::ObserverUnconfirmed);
         assert_eq!(raised.since_unix_ms, Some(200));
-        assert!(
-            raised.human_notice,
-            "the existing watch notice owns the push"
-        );
         ledger.watches[0].operator_notified = false;
         assert!(
             of(&child, Some(&ledger), &BTreeMap::new(), LATER).is_none(),
@@ -1175,6 +1191,70 @@ mod tests {
             of(&child, Some(&ledger), &BTreeMap::new(), LATER).is_none(),
             "cancelling the watch clears the raise"
         );
+    }
+
+    /// Operator decision 2026-12-03 (mission-126): an observer's warning
+    /// nobody read within the hour is the operator's turn whether or not the
+    /// watched row is a delegated child: a root, or a row started beside its
+    /// caller, raises it to itself and stands in Needs You, the one line its
+    /// notice reads.
+    #[test]
+    fn an_unread_observer_warning_raises_a_row_no_parent_answers_for_to_itself() {
+        for lineage_parent in [None, Some("caller")] {
+            let mut watched = child();
+            watched.delegated = false;
+            watched.lineage_parent_pane_id = lineage_parent.map(str::to_owned);
+            let mut ledger = Ledger::default();
+            crate::delivery::watch::start(&mut ledger, &actor("observer"), &actor("child"), 100)
+                .unwrap();
+            ledger.watches[0].first_warning_at_unix_ms = Some(200);
+            assert!(of(&watched, Some(&ledger), &BTreeMap::new(), LATER).is_none());
+            ledger.watches[0].operator_notified = true;
+            watched.escalation = of(&watched, Some(&ledger), &BTreeMap::new(), LATER);
+            assert_eq!(
+                watched.escalation.as_ref().map(|raised| raised.cause),
+                Some(Cause::ObserverUnconfirmed),
+                "{lineage_parent:?}"
+            );
+            let mut caller = child();
+            caller.pane_id = "caller".into();
+            caller.delegated = false;
+            caller.lineage_parent_pane_id = None;
+            let mut rows = vec![caller, watched];
+            lift(&mut rows, &std::collections::HashSet::new(), |_| None);
+            assert!(rows[0].raised.is_empty(), "{lineage_parent:?}");
+            assert_eq!(
+                rows[1]
+                    .raised
+                    .iter()
+                    .map(|ask| (ask.verb, ask.raised_pane_id.as_str()))
+                    .collect::<Vec<_>>(),
+                [(Verb::Confirm, "child")],
+                "{lineage_parent:?}"
+            );
+            if lineage_parent.is_some() {
+                continue;
+            }
+            // A root is its own line of 내 차례, the one its notice reads.
+            for row in &mut rows {
+                super::super::turn::derive_from_axes(row);
+            }
+            let projection = crate::agent_state::phone::project(
+                &json!({"navigator": {"agents": rows}}),
+                crate::labels::store::LOCAL_TARGET,
+            );
+            let list = crate::agent_state::push::TurnList::of(
+                &projection,
+                &Default::default(),
+                &Default::default(),
+            );
+            assert_eq!(
+                list.rows()
+                    .map(|row| row.key().pane_id.clone())
+                    .collect::<Vec<_>>(),
+                ["child"]
+            );
+        }
     }
 
     #[test]

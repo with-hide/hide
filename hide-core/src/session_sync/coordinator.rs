@@ -286,6 +286,10 @@ fn run_coordinator(
                                     guard.tick_agent_sleep(now_unix_ms)
                                         | guard.tick_automations(now_unix_ms)
                                         | guard.tick_pane_viewing(now_unix_ms)
+                                        // A pane move asked again once its
+                                        // interval ends, on a quiet machine
+                                        // too.
+                                        | guard.tick_relocation_retries(now_unix_ms)
                                         // Every machine's waits are this
                                         // core's (PRD core-wait D-10).
                                         | guard.tick_waits(now_unix_ms)
@@ -1178,6 +1182,7 @@ fn begin_read_connection(context: &SessionSyncContext, snapshot_started_at: Inst
         return false;
     };
     guard.begin_read_connection(context.read_target());
+    guard.release_join_barriers(context.read_target(), snapshot_started_at);
     let changed =
         guard.release_pane_move_publication_barriers(context.read_target(), snapshot_started_at);
     drop(guard);

@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/OpeningGroup.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -44,7 +44,7 @@ A failure the operator cannot act on stays in the diagnostic log; the screen sen
 
 ### General
 
-General has the Appearance group.
+General has the Appearance group and, under it, the Opening group (`열기`).
 Appearance contains Language, Color theme, Mode, Accent, Interface text, Terminal text, Terminal font and `도구 아이콘의 숫자`; Accent shows its swatches and no hex value (PRD settings-left-nav B5; hide-color-theme B1).
 Interface text, 11 to 17 pt with 13 the default, sizes every text outside the terminals and the editor's code, the sidebar included.
 Text outside the terminals and the editor's code is drawn in faces the app ships, so every system draws the same letters: Inter for Latin, and Pretendard, made to sit beside Inter, for Hangul and for circled numbers and letters (① to ⑳, Ⓐ), which it draws at 125% so the digit inside reads at the smallest size; Inter's own ① is nearly twice the capital height and stops at ⑨.
@@ -66,6 +66,9 @@ The status marks' colours (the turn's warning dot, the working grey, the green a
 Mode is the former Theme row unchanged: System, Light or Dark, each color theme having both.
 The choice is the core's, one for every window attached to it, and survives a restart of the app or of hided; the first paint, the desktop window before the page draws and the host status page are Hide Dark, and a paired phone draws the operator's color theme in its own light or dark.
 A stored value this build does not know opens Hide with only the `ui_state.color_theme_unknown` diagnostic.
+Opening has one row, `링크를 클릭하면` (`When you click a link`), a segmented toggle of `Hide에서` (`In Hide`), the default, and `기본 브라우저` (`Default browser`), with the note `⌘-클릭은 반대로 열려요` naming this system's key (Ctrl off macOS); it waits for a live connection, as Language does (operator decision 2026-12-04).
+It decides where a plain click on a web address opens, in a terminal, a conversation, a bot thread, an issue or a mission's report alike, and the modifier always opens it the other way; a file, an HTML file and a folder open in Hide whatever it says, and a choice that names where it opens (a link menu's Open in Hide or Open in default browser, a help link, ⌘-click on a pull request's mark) keeps its word ([terminal.md](terminal.md), Terminal links).
+The choice is the core's (`ui_state.link_open`, set by `link_open_set`), one for every window attached to it, and survives a restart; a stored value this build does not know opens Hide with only the `ui_state.link_open_unknown` diagnostic, and the phone, which has no browser display, ignores it.
 
 ### Privacy
 
@@ -78,15 +81,15 @@ Product analytics has no autocapture, session recording, person profiles or loca
 ### Notifications
 
 Notifications holds every notification Hide sends, in two groups (PRD settings-left-nav B6).
-The first, named for this machine and only in the desktop app, has two independently stored switches in the existing row group: `Notify me when an agent needs me` (Needs You) and `Notify me when an agent finishes` (Done).
-Both default off before the wizard's choice; the fresh wizard enables Needs You only, and `Not now` disables both.
-An existing install whose old shared switch was on migrates to both on; an old off or absent switch migrates to both off, so no existing notification choice silently disappears.
-Each toggle sends one event and persists through the core's existing UI-state writer; a repeated choice publishes nothing and a stale generic UI save cannot replace either choice.
-While either switch is on, the group shows what macOS allows with `Open System Settings` when it blocks Hide or `Send a test` when it allows, or a `Test notification` row on Windows and Linux.
-The note says notices arrive only while no Hide window is in front, and that while the Needs You switch is on the app icon shows the 내 차례 number (First run above).
+The first, named for this machine and only in the desktop app, has one switch in the existing row group, `Notify me when an agent needs me`, for 내 차례; a finished turn is never a notice, so there is no Done switch (operator decision 2026-12-03, mission-126), and a saved Done choice from before is dropped as the file loads.
+It defaults off before the wizard's choice; the wizard turns it on, and `Not now` leaves it off.
+Each toggle sends one event and persists through the core's existing UI-state writer; a repeated choice publishes nothing and a stale generic UI save cannot replace it.
+While the switch is on, the group shows what macOS allows with `Open System Settings` when it blocks Hide or `Send a test` when it allows, or a `Test notification` row on Windows and Linux.
+The note says notices come only for what is in 내 차례, only while no Hide window is in front, several at once as one, and that the app icon shows the 내 차례 number (First run above).
 A notice goes to one place (PRD device-connect-iroh D-60, B59): this computer's windows get a new one only while the computer is in use, by the same rule, and a computer that is on and not in use gets none, so the same question never rings here and on a phone.
-There a wait that began while no one was at the computer is not announced when someone returns; its row stands in Needs You.
+A line rings where the operator is when it rings: one rung on this computer never reaches the phone when the operator steps away, and only lines that ring after that go to the phone; a line that rang while no one was at the computer is not announced again when someone returns.
 Between paired computers the same rule picks one of them (B59, B71): work of a machine no one is at rings on the computer in use that may open that machine, the one used last when there are several, worded as that computer's own notices are, and a click opens that agent as pressing its row in the sidebar lists does: that machine's screen comes forward with the agent's pane chosen, as an SSH device's agent opens on its pane, and in a window that draws no other computer's screen (a browser tab, an older desktop app) it selects that machine's tile (`openComputerAgent` in `web/src/actions.ts`).
+That machine's mission, automation, Hide Bot question or several lines at once open the same way on its screen, as their own click opens them there: the mission, the automation, the thread to reply in, or 내 차례 (`openComputerLine`, the screen's `open` work), and its tile where no screen of it can be drawn.
 A computer that does not show it within 5 s is passed over for the next one, and the phone of the work's machine rings when no computer showed it; when the operator has seen the work, the notice is taken back wherever it was shown.
 A row that arrived from another machine never rings on its own.
 The second, Phone, has one switch, `컴퓨터를 쓰는 동안 폰 알림 쉬기`, on by default.

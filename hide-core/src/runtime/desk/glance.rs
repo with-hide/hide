@@ -205,7 +205,6 @@ impl Runtime {
         // another's out of its room; the Views no bot's work opened, which no
         // room lists, are kept as one more such group.
         let mut kept: HashMap<Option<String>, usize> = HashMap::new();
-        let mut files_more = 0;
         let mut bot_files_more: BTreeMap<String, usize> = BTreeMap::new();
         files.retain(|(_, file)| {
             let count = kept.entry(file.bot.clone()).or_default();
@@ -213,7 +212,6 @@ impl Runtime {
                 *count += 1;
                 return true;
             }
-            files_more += 1;
             if let Some(bot) = &file.bot {
                 *bot_files_more.entry(bot.clone()).or_default() += 1;
             }
@@ -222,7 +220,6 @@ impl Runtime {
         DeskGlanceSnapshot {
             sessions,
             files: files.into_iter().map(|(_, file)| file).collect(),
-            files_more,
             bot_files_more,
         }
     }

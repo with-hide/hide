@@ -51,9 +51,9 @@ pub const SLEEP_RETRY_BACKOFF_MS: u64 = 60 * 60 * 1000;
 /// sleep, however short the chosen hours or the machine's memory.
 pub const PRESSURE_MIN_IDLE_MS: u64 = 30 * 60 * 1000;
 
-/// What keeps an agent awake whatever its idle time, read once for a minute
-/// decision: every automatic sleep (the hours, memory pressure, a finished
-/// mission node or report) asks it.
+/// What keeps an agent awake, read once for a minute decision: every
+/// automatic sleep (the hours, memory pressure, a finished mission node or
+/// report) asks it.
 #[derive(Clone, Copy, Debug)]
 pub struct Awake<'a> {
     /// The panes on the operator's screen.
@@ -61,14 +61,20 @@ pub struct Awake<'a> {
     /// The panes whose agent would not end, until when (B8).
     pub backoff_until: &'a HashMap<String, u64>,
     /// The agents a letter waits to be delivered to.
-    pub letters: &'a LetterWaits,
+    pub letters: &'a PaneSessions,
     /// The panes where the operator's own words wait for the agent's rest
     /// (PRD desk-queue D-16): asleep, it would never rest for them.
     pub queued: &'a HashSet<String>,
+    /// The Conductors of open missions, which move their missions on: no
+    /// rule sleeps one but memory pressure, and that only when no other
+    /// agent on the machine can sleep (operator decision 2026-12-04).
+    pub conductors: &'a PaneSessions,
 }
 
 impl Awake<'_> {
-    /// Whether anything here keeps `agent` awake at `now_unix_ms`.
+    /// Whether anything here keeps `agent` awake at `now_unix_ms`, whatever
+    /// its idle time. A Conductor is asked of separately
+    /// ([`Self::conducts`]), since memory pressure may still take one.
     pub(crate) fn holds(&self, agent: &SidebarAgentSnapshot, now_unix_ms: u64) -> bool {
         self.on_screen.contains(&agent.pane_id)
             || self
@@ -78,26 +84,30 @@ impl Awake<'_> {
             || self.letters.holds(agent)
             || self.queued.contains(&agent.pane_id)
     }
+
+    /// Whether `agent` conducts an open mission.
+    pub(crate) fn conducts(&self, agent: &SidebarAgentSnapshot) -> bool {
+        self.conductors.holds(agent)
+    }
 }
 
-/// The agents a letter has yet to reach, each by its pane and the session the
-/// letter addresses (the digest `delivery::Actor` keeps), so an agent started
-/// in the pane since is not held by a letter to the one before. No automatic
-/// sleep takes one: a letter wakes its recipient once, so one that woke it
-/// would wait for a wake that never comes (with-hide/hide#2627). The hold
-/// ends when a bell names the letter in the conversation (its own, or one
-/// typed for that recipient after it was queued), a prompt hook is handed
-/// it, or it is taken in, expires or is cancelled
-/// (`delivery::ledger::Ledger::unannounced`). The pane id alone names the
-/// machine, as the sleep records' keys do: another machine's panes are
-/// address-scoped (`crate::address`), so no device id is kept beside it.
+/// Registrations by their pane and session (the digest `delivery::Actor`
+/// keeps), so an agent started in the pane since is not taken for the one
+/// before. The pane id alone names the machine, as the sleep records' keys
+/// do: another machine's panes are address-scoped (`crate::address`), so no
+/// device id is kept beside it.
 #[derive(Clone, Debug, Default)]
-pub struct LetterWaits(HashMap<String, HashSet<Option<String>>>);
+pub struct PaneSessions(HashMap<String, HashSet<Option<String>>>);
 
-impl LetterWaits {
-    /// The waits `ledger` holds: each letter no bell has named to its
-    /// recipient yet, by its recipient.
-    pub(crate) fn of(ledger: &crate::delivery::ledger::Ledger) -> Self {
+impl PaneSessions {
+    /// The agents a letter has yet to reach, each by the session the letter
+    /// addresses. No automatic sleep takes one: a letter wakes its
+    /// recipient once, so one that woke it would wait for a wake that never
+    /// comes (with-hide/hide#2627). The hold ends when a bell names the
+    /// letter in the conversation (its own, or one typed for that recipient
+    /// after it was queued), a prompt hook is handed it, or it is taken in,
+    /// expires or is cancelled (`delivery::ledger::Ledger::unannounced`).
+    pub(crate) fn letters(ledger: &crate::delivery::ledger::Ledger) -> Self {
         ledger
             .unannounced()
             .map(|letter| {
@@ -109,7 +119,26 @@ impl LetterWaits {
             .collect()
     }
 
-    /// Whether a letter waits for the agent in its row's pane and session.
+    /// The live registrations of the open missions' Conductors, each by its
+    /// own pane and session.
+    pub(crate) fn conductors(
+        ledger: &crate::delivery::ledger::Ledger,
+        book: &crate::missions::MissionBook,
+    ) -> Self {
+        ledger
+            .agents
+            .iter()
+            .filter(|record| !record.ended && book.conducts_open(&record.id))
+            .map(|record| {
+                (
+                    record.actor.pane_id.as_str(),
+                    record.actor.session.as_deref(),
+                )
+            })
+            .collect()
+    }
+
+    /// Whether the agent in the row's pane and session is one of these.
     pub fn holds(&self, agent: &SidebarAgentSnapshot) -> bool {
         self.0.get(&agent.pane_id).is_some_and(|sessions| {
             sessions.contains(
@@ -122,10 +151,10 @@ impl LetterWaits {
     }
 }
 
-impl<'a> FromIterator<(&'a str, Option<&'a str>)> for LetterWaits {
-    fn from_iter<I: IntoIterator<Item = (&'a str, Option<&'a str>)>>(waits: I) -> Self {
+impl<'a> FromIterator<(&'a str, Option<&'a str>)> for PaneSessions {
+    fn from_iter<I: IntoIterator<Item = (&'a str, Option<&'a str>)>>(entries: I) -> Self {
         let mut map: HashMap<String, HashSet<Option<String>>> = HashMap::new();
-        for (pane_id, session) in waits {
+        for (pane_id, session) in entries {
             map.entry(pane_id.to_owned())
                 .or_default()
                 .insert(session.map(str::to_owned));
@@ -487,6 +516,7 @@ impl SleepRecord {
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
             agent_status: crate::agent_state::agent_turn::Screen::slept(self.completed),
+            inferred_blocker: false,
             agent_session: self
                 .session_id
                 .clone()
@@ -794,7 +824,8 @@ impl AgentSleepStore {
         changed
     }
 
-    /// The panes whose agent the decision puts to sleep now (B4, B5, B6).
+    /// The panes whose agent the decision puts to sleep now (B4, B5, B6),
+    /// never an open mission's Conductor.
     pub fn due(
         &self,
         agents: &[SidebarAgentSnapshot],
@@ -808,16 +839,19 @@ impl AgentSleepStore {
         };
         let after_ms = u64::from(hours) * 60 * 60 * 1000;
         self.sleepable(agents, machine, awake, now_unix_ms)
+            .filter(|(agent, _)| !awake.conducts(agent))
             .filter(|(_, idle_since)| idle_since.saturating_add(after_ms) <= now_unix_ms)
             .map(|(agent, _)| agent.pane_id.clone())
             .collect()
     }
 
     /// The panes memory pressure may put to sleep this minute, longest idle
-    /// first, with when each agent went idle: the agents the hours rule would
-    /// sleep but for the hours, idle at least [`PRESSURE_MIN_IDLE_MS`] and not
-    /// `taken` already. One of them sleeps, the first whose end starts. Sleep
-    /// set to Never is the caller's to check.
+    /// first and an open mission's Conductor after every other agent, with
+    /// when each agent went idle: the agents the hours rule would sleep but
+    /// for the hours and the Conductor rule, idle at least
+    /// [`PRESSURE_MIN_IDLE_MS`] and not `taken` already. One of them sleeps,
+    /// the first whose end starts. Sleep set to Never is the caller's to
+    /// check.
     pub fn pressure_candidates(
         &self,
         agents: &[SidebarAgentSnapshot],
@@ -832,11 +866,13 @@ impl AgentSleepStore {
             .filter(|(_, idle_since)| {
                 idle_since.saturating_add(PRESSURE_MIN_IDLE_MS) <= now_unix_ms
             })
-            .map(|(agent, idle_since)| (agent.pane_id.clone(), idle_since))
+            .map(|(agent, idle_since)| (awake.conducts(agent), idle_since, agent.pane_id.clone()))
             .collect::<Vec<_>>();
+        candidates.sort();
         candidates
-            .sort_by(|(a, a_since), (b, b_since)| a_since.cmp(b_since).then_with(|| a.cmp(b)));
-        candidates
+            .into_iter()
+            .map(|(_, idle_since, pane_id)| (pane_id, idle_since))
+            .collect()
     }
 
     /// The agents an automatic sleep may end, with when each went idle:
@@ -1070,7 +1106,7 @@ mod tests {
     }
 
     fn due_at(store: &AgentSleepStore, agents: &[SidebarAgentSnapshot], now: u64) -> Vec<String> {
-        due_with(store, agents, &LetterWaits::default(), now)
+        due_with(store, agents, &PaneSessions::default(), now)
     }
 
     /// The panes the hours rule, set to 24, sleeps at `now` while `letters`
@@ -1078,7 +1114,7 @@ mod tests {
     fn due_with(
         store: &AgentSleepStore,
         agents: &[SidebarAgentSnapshot],
-        letters: &LetterWaits,
+        letters: &PaneSessions,
         now: u64,
     ) -> Vec<String> {
         let (on_screen, backoff_until) = (HashSet::new(), HashMap::new());
@@ -1087,6 +1123,7 @@ mod tests {
             backoff_until: &backoff_until,
             letters,
             queued: &HashSet::new(),
+            conductors: &PaneSessions::default(),
         };
         store.due(agents, SleepMachine::Core, &awake, Some(24), now)
     }
@@ -1096,7 +1133,7 @@ mod tests {
     fn pressure_at(
         store: &AgentSleepStore,
         agents: &[SidebarAgentSnapshot],
-        letters: &LetterWaits,
+        letters: &PaneSessions,
         now: u64,
     ) -> Vec<String> {
         let (on_screen, backoff_until) = (HashSet::new(), HashMap::new());
@@ -1105,6 +1142,7 @@ mod tests {
             backoff_until: &backoff_until,
             letters,
             queued: &HashSet::new(),
+            conductors: &PaneSessions::default(),
         };
         store
             .pressure_candidates(agents, SleepMachine::Core, &awake, &[], now)
@@ -1186,8 +1224,9 @@ mod tests {
         let awake = Awake {
             on_screen: &on_screen,
             backoff_until: &backoff_until,
-            letters: &LetterWaits::default(),
+            letters: &PaneSessions::default(),
             queued: &HashSet::new(),
+            conductors: &PaneSessions::default(),
         };
         assert!(
             store
@@ -1308,8 +1347,9 @@ mod tests {
         let awake = Awake {
             on_screen: &on_screen,
             backoff_until: &backoff_until,
-            letters: &LetterWaits::default(),
+            letters: &PaneSessions::default(),
             queued: &HashSet::new(),
+            conductors: &PaneSessions::default(),
         };
         let due = store.due(&agents, SleepMachine::Core, &awake, Some(12), 12 * HOUR);
         assert_eq!(due, ["w1:p1", "w1:p7", "w1:p11", "w1:p12", "w1:p10"]);
@@ -1325,7 +1365,7 @@ mod tests {
         let mut agents = [agent("w1:p1")];
         agents[0].last_conversation_at_unix_ms = Some(HOUR);
         let mut store = stamped(&agents);
-        let none = LetterWaits::default();
+        let none = PaneSessions::default();
         let slept = 2 * HOUR;
         assert_eq!(pressure_at(&store, &agents, &none, slept), ["w1:p1"]);
         asleep(&mut store, &agents[0]);
@@ -1372,7 +1412,7 @@ mod tests {
             .and_then(crate::engine::tokens::session_digest);
         let waits = [("w1:p1", session.as_deref())]
             .into_iter()
-            .collect::<LetterWaits>();
+            .collect::<PaneSessions>();
         let now = 48 * HOUR;
         assert_eq!(pressure_at(&store, &agents, &waits, now), ["w1:p2"]);
         assert_eq!(due_with(&store, &agents, &waits, now), ["w1:p2"]);
@@ -1380,13 +1420,13 @@ mod tests {
         let earlier = crate::engine::tokens::session_digest("an-earlier-session");
         let stale = [("w1:p1", earlier.as_deref())]
             .into_iter()
-            .collect::<LetterWaits>();
+            .collect::<PaneSessions>();
         assert_eq!(
             pressure_at(&store, &agents, &stale, now),
             ["w1:p1", "w1:p2"]
         );
 
-        let none = LetterWaits::default();
+        let none = PaneSessions::default();
         assert_eq!(pressure_at(&store, &agents, &none, now), ["w1:p1", "w1:p2"]);
         assert_eq!(due_with(&store, &agents, &none, now), ["w1:p1", "w1:p2"]);
     }

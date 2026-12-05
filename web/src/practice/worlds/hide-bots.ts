@@ -9,7 +9,7 @@
 // the file are invented.
 
 import type { DeskThreadCall } from "../../deskThreadCall";
-import type { DeskAgent, DeskBot, DeskGlanceFile, DeskItem, DeskJob, DeskSection, DeskThreadPage, DeskThreadRow } from "../../snapshot";
+import type { DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskItem, DeskJob, DeskSection, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import type { CallAnswer } from "../../windowCall";
 import type { CoreEvent, HideBotSections, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, deskSnapshot, oneTabDesk, shellScreen, type DeskModel, type PracticePlace } from "./kit";
@@ -55,11 +55,22 @@ function initial(): HideBotsModel {
 function row(model: HideBotsModel): DeskThreadRow | null {
   if (!model.post) return null;
   const answered = model.replied;
+  const replyAt = answered ? model.post.at + REPLIES_AFTER_MS : undefined;
   return {
-    number: 1, bot: MADE_BOT, opener: { kind: "operator" }, at_unix_ms: model.post.at, last_at_unix_ms: model.post.at + (answered ? REPLIES_AFTER_MS : 0), agent: "claude",
+    number: 1, bot: MADE_BOT, opener: { kind: "operator" }, at_unix_ms: model.post.at, last_at_unix_ms: replyAt ?? model.post.at, last_reply_at_unix_ms: replyAt, agent: "claude",
     title: model.post.text, text: model.post.text, text_cut: false, files: 0, attachments: [], preview: answered ? { kind: "text", text: REPLY } : null, summary: null,
     replies: answered ? 1 : 0, sessions: answered ? 1 : 0, state: answered ? "done" : "thinking", wait: null, unread: false, mark: answered ? "done" : "going", mark_read: false, blocked: null, rev: answered ? 2 : 1,
+    // The core records the project the thread's session went to (operator decision 2026-12-04).
+    projects: answered ? [{ id: PLACE.project, label: PLACE.label, gone: false }] : [],
   };
+}
+
+/** The made bot's 개요 parts as the core composes them from its one thread: where it went, else 프로젝트 없음. */
+function parts(listed: DeskThreadRow | null): DeskBotPart[] {
+  if (!listed) return [];
+  const recent = [{ number: listed.number, title: listed.title, replies: listed.replies, last_at_unix_ms: listed.last_at_unix_ms }];
+  const went = listed.projects ?? [];
+  return went.length === 0 ? [{ project: null, start: false, threads: 1, recent }] : went.map((project) => ({ project, start: false, threads: 1, recent }));
 }
 
 /** The session the answer started, as the core's card of it, once the agent answered. */
@@ -91,9 +102,9 @@ function sections(model: HideBotsModel): HideBotSections {
     desk,
     threads: {
       rows: listed ? [listed] : [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: thinking.length }, asking: [], active: thinking, unread: false, asks: [], unreadable: false,
-      bots: model.bots.map((one) => ({ bot: one.id, unread: false, turn: false, counts: { asking: 0, active: one.id === MADE_BOT ? thinking.length : 0 }, more: false })),
+      bots: model.bots.map((one) => ({ bot: one.id, unread: false, turn: false, counts: { asking: 0, active: one.id === MADE_BOT ? thinking.length : 0 }, more: false, parts: one.id === MADE_BOT ? parts(listed) : [] })),
     },
-    jobs: { jobs: card ? [card] : [], workers: [], named: [], records: [], moved: [], glance: { sessions: card ? [SESSION_PANE] : [], files: card ? [file(model)] : [], files_more: 0 } },
+    jobs: { jobs: card ? [card] : [], workers: [], named: [], records: [], moved: [], glance: { sessions: card ? [SESSION_PANE] : [], files: card ? [file(model)] : [] } },
     mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed ? [{ number: 1, bot: MADE_BOT, title: listed.title, state: listed.state }] : [] },
   };
 }

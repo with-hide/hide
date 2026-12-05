@@ -4,7 +4,7 @@
 // its code over a loopback relay, lists the agents in four groups, opens a
 // detail, and its reply and quick keys reach the pane's PTY; a loopback push
 // endpoint decrypts what hided sends and proves the pause switch, the viewing
-// rule and the Seen clear; revoke, the phone limit, the seven-day revoke, the
+// rule and the legacy phone's lack of clear replay; revoke, the phone limit, the seven-day revoke, the
 // unreachable line and the empty list follow; the start sheet starts an agent
 // in a checkout and in Home and keeps its text while the phone is away; and
 // no code, credential or key reaches the log.
@@ -22,7 +22,7 @@ import http from "node:http";
 import path from "node:path";
 import { agentPane } from "./agent-pane";
 import { startFixture, type AgentFixture } from "./engine-fixture";
-import { agentIn, checkoutAt, closePane, coreLog, focusTab, openProject, sendKeys, tabOfPane, untilLogged, withControl } from "./daemon-actions";
+import { agentIn, checkoutAt, closePane, coreLog, focusTab, loggedCount, openProject, sendKeys, tabOfPane, untilLogged, withControl } from "./daemon-actions";
 import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, head, moveHead, writes } from "./work-prs-fixture";
 import { elsewhereTab, finishUnseenTurn, sessionIn, setAgentAsking, setAgentSession, setAgentState } from "./fixture-agents";
@@ -30,9 +30,10 @@ import { claudeProjects, continueFixtureTranscript, labelMarker } from "./pane-f
 import { startLoopbackRelay, routeToRelay, type LoopbackRelay } from "./loopback-relay";
 import { connectButton, forgetPhoneFrames, phoneFrames, qrName, recordPhoneFrames } from "./phone-pair";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, THIS_MACHINE } from "./wire";
+import { enterWorkspace, screenshot, sendEvent, THIS_MACHINE } from "./wire";
 import { closePhoneQr, disconnectPhone, openPhoneGroup, openPhoneQr } from "./phone-settings";
 import { quietFor } from "./wait";
+import { deskStore } from "./hide-bot-stack";
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -285,8 +286,9 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // B58: the QR window brings the relay up and shows the one relay QR with its countdown.
     const firstUrl = await shownPairingUrl(page, relay);
     expect(relay.rooms()).toBe(1);
-    await expect(page.locator("[data-mobile-url]")).toHaveAttribute("data-mobile-url", "https://app.withhide.dev/");
-    await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Code expires in [45]:\d\d/);
+    // The QR is the phone app's address with the code (`pairingUrl`), with no address line under it (Doop ④).
+    await expect(page.locator("[data-mobile-url]")).toHaveCount(0);
+    await expect(page.locator("[data-mobile-countdown]")).toHaveText(/Expires in [45]:\d\d · Works once/);
     await screenshot(page, "mobile-settings-qr");
 
     // B10, B58: closing the QR window takes the code out of the page, and opening it again makes a new one that voids the one before it.
@@ -318,7 +320,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 });
     await expect(phone.locator('[data-phone-install-hint="true"]')).toBeVisible();
     await expect(page.locator("[data-mobile-phones]")).toHaveAttribute("data-mobile-phones", "1");
-    await expect(page.locator("[data-mobile-phone-state]")).toHaveText("●connected");
+    await expect(page.locator("[data-mobile-phone-row] [data-device-status]")).toHaveText("●connected");
     // The spent code is gone with the window it closed; the next phone opens it again (B58).
     await expect(page.locator("[data-mobile-pair-dialog]")).toHaveCount(0);
     await expect(page.locator("[data-mobile-qr]")).toHaveCount(0);
@@ -466,7 +468,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(enable).toBeVisible({ timeout: 20_000 });
     await enable.tap();
     await expect(enable).toHaveAttribute("aria-checked", "true", { timeout: 20_000 }); await phone.locator('[data-phone-back="settings"]').tap();
-    await expect(page.locator("[data-mobile-phone-line]")).toHaveText("Receiving notifications");
+    await expect(page.locator("[data-mobile-phone-row] [data-device-line]")).toHaveText("Receiving notifications");
 
     // B31, B33 (always): two finishes, then asks; a finish is never pushed (2026-11-11), so the one push is the question.
     await finish(two); await ask(fixture, daemon!, two, "배포할까요?");
@@ -492,7 +494,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await phone.locator('[data-phone-back="true"]').tap();
 
     // A browser tab reports no system activity and cannot replace desktop notices,
-    // so the pause switch still sends here. Reading two clears its notice (B34).
+    // so the pause switch still sends here. Reading two ends its notice (B34).
     await choosePush(page, "app_closed");
     await work(daemon!, two);
     await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("working");
@@ -501,9 +503,12 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("needs_you");
     await page.keyboard.press("Escape");
     await expect(page.locator('[data-mobile-tab="true"]')).toHaveCount(0);
+    const withdrawal = { kind: "notice.withdrawn", phone: true };
+    const withdrawals = loggedCount(daemon, withdrawal);
     await page.locator(`nav[data-sidebar] [data-project] [data-agent-open="${two}"]`).click();
     await expect.poll(async () => readOf(await phoneFrames(phone), two), { timeout: 20_000 }).toBe(true);
     await expect.poll(async () => groupOf(await phoneFrames(phone), two)).toBe("seen"); // a read ask leaves Needs You (operator decision 2026-11-23)
+    await untilLogged(daemon, withdrawal, withdrawals + 1, "the earlier phone notice withdrawal");
     await page.close();
     await work(daemon!, one);
     await expect.poll(async () => groupOf(await phoneFrames(phone), one)).toBe("working");
@@ -512,7 +517,9 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     const closed = push.received[2]!;
     expect(closed.payload.title).toBe("Agent one");
     expect(closed.payload.state).toBe("needs_you");
-    expect(closed.payload.clear).toContain(`${closed.payload.device_id}|${two}`);
+    // This web receiver registers without notice_state. A later push carries no earlier clear.
+    expect(closed.payload.clear).toEqual([]);
+    expect(closed.payload).not.toHaveProperty("notice_state");
 
     // B28: the pane closes under an open detail; the reply bar goes inert.
     await twoRow.tap();
@@ -634,6 +641,8 @@ test("the phone caches group and row status words in the desktop language", asyn
         observer_unconfirmed: "관찰자가 경고를 확인하지 않았어요",
         letter_undelivered: "편지가 전달되지 않았어요",
         phone_paired: "새 폰이 연결됐어요",
+        notice_batch_title: "내 차례 {{count}}건",
+        notice_batch_body: "{{first}} 외 {{rest}}건",
         status_question: "확인할 것",
         status_approval: "승인",
         status_error: "막힘",
@@ -1180,7 +1189,10 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await expect(row).toHaveAttribute("data-phone-automation-state", /on|running/);
 
     // B35: the computer goes away; the list stays dimmed under the other tabs' line with its buttons off, and fills again on reconnect.
-    daemon = await live.restart(async () => {
+    // Hide Bot is switched on while it is away, for the bot automation below.
+    daemon = await live.restart(async (stateDir) => {
+      fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
+      fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
       await expect(phone.locator('[data-phone-unreachable="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone notices the stopped hided by its lost socket
       await expect(phone.locator('[data-phone-automations="true"] [aria-busy="true"] [data-phone-automation]')).toHaveCount(1);
       for (const button of await phone.locator("[data-phone-automation-press]").all()) await expect(button).toBeDisabled();
@@ -1199,6 +1211,25 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     });
     await expect(phone.locator("[data-phone-automation]")).toHaveCount(2);
     await expect(phone.locator("[data-phone-automation]").nth(1).locator('[data-phone-automation-once="true"]')).toContainText(`${date.slice(5)} 09:00 · once`);
+
+    // PRD bot-automation B20: an automation that writes to a Hide Bot bot leads its line, and its page, with the bot's face and name.
+    // Each call's answer is read, so a refusal names its code here rather than as a row that never comes.
+    const answered = async (kind: string, payload: Record<string, unknown>, answer: string) => {
+      const frame = (await sendEvent(page, daemon!, kind, payload, answer))?.payload as { ok?: boolean; code?: string } | undefined;
+      expect(frame?.ok, `${kind}: ${frame?.code}`).toBe(true);
+    };
+    await answered("desk_thread_call", { request_id: "e2e-bot", call: { bot_create: { name: "Morning triage" } } }, "desk_thread_result");
+    await answered("automation_call", { request_id: "e2e-bot-automation", call: { call: "add", name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } } }, "automation_result");
+    const botRow = phone.locator("[data-phone-automation]").filter({ hasText: "Triage issues" });
+    await expect(botRow).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the automation reaches the phone's frame
+    // The phone draws a bot it lists, which its bot tab asks for.
+    await phone.locator('[data-phone-tab="bots"]').tap();
+    await expect(phone.locator('[data-phone-bot="b1"]').first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
+    await phone.locator('[data-phone-tab="automations"]').tap();
+    await expect(botRow.locator('[data-phone-automation-bot="b1"]')).toContainText("Morning triage");
+    await botRow.locator('[data-slot="row-overlay-button"]').tap();
+    await expect(phone.locator('[data-phone-automation-page] [data-phone-automation-bot="b1"]')).toContainText("Morning triage");
+    await screenshot(phone, "mobile-phone-bot-automation-page");
   } finally {
     for (const context of contexts) await context.close();
     daemon?.stop();

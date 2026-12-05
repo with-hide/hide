@@ -116,12 +116,14 @@ function plan(state: string, now: number): MissionNode[] {
     ];
   }
   if (state === "no-pr") {
-    // A release with no pull request: research, two direct changes on main and a check (PRD mission-plan-visibility B22, B23).
+    // A release with no pull request: research, two direct changes on main and two checks, one failed (PRD mission-plan-visibility B22, B23).
     return [
       node("rules", "열린 PR 정리 기준 정하기", { kind: "general", preset: "research", delivery: null, worker: opus("high"), ...done(180, 30), line: "19개 중 12개 닫기" }),
       node("bump", "1.0.0 버전 커밋", { delivery: "direct", depends_on: ["rules"], worker: astra("medium"), ...done(150, 20), branch: "release/1.0.0", stage: 4, commit: "c216793eb4a1" }),
       node("notes", "릴리스 노트", { delivery: "direct", depends_on: ["rules"], worker: sonnet, ...done(150, 40), branch: "release/notes", stage: 4, landing: inMain("8d1b0c4e92f7") }),
       node("agents", "Mac 에이전트 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["bump"], worker: astra("medium"), ...done(110, 50), line: "7개 항목 통과", verdict: "pass", checks: { passed: 7, total: 7 } }),
+      // A check that ended on a failed verdict: its card's faint failed surface beside done's faint green (operator decision 2026-12-04).
+      node("windows", "Windows 에이전트 확인", { kind: "general", preset: "verify", delivery: null, depends_on: ["bump"], worker: astra("medium"), ...done(105, 45), line: "2개 항목 실패", verdict: "fail", checks: { passed: 5, total: 7 } }),
       node("order", "배포 순서 확인", { kind: "general", preset: "research", delivery: null, depends_on: ["notes"], worker: opus("medium"), ...done(100, 20), line: "private 먼저, site 뒤" }),
     ];
   }

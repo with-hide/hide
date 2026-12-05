@@ -320,7 +320,8 @@ test("a narrow window keeps every card's words inside it, a long title ending in
       await expect(line).toHaveAttribute("data-line-mark", "plan_pr");
       await expect(line).toHaveAttribute("data-line-person", "ahead");
       await expect(line.locator("[data-line-to]")).toHaveText("→main");
-      await expect(card.locator("[data-node-merge-turn], [data-node-turn]")).toHaveCount(0);
+      await expect(card.locator("[data-node-merge-turn]")).toHaveCount(0);
+      await expect(card).not.toHaveAttribute("data-node-yours");
       await expect(card).toHaveAttribute("aria-label", /(Where it goes|어디로 들어가나): PR → main · (You merge it|머지는 내가)/);
       // A planned card: dashed, its worker marked planned on its own row, and no time.
       await expect(card).toHaveAttribute("data-node-look", "waiting");

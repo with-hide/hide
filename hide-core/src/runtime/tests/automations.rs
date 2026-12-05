@@ -1536,6 +1536,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Briefing,
             schedule: AutomationSchedule::Repeat,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
     harness.once_in("Webhooks", 30);
@@ -1544,6 +1545,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Once,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
     let id = harness.run_now();
@@ -1552,6 +1554,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Repeat,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
     harness.tick(1);
@@ -1570,6 +1573,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationRunEnded {
             outcome: AutomationOutcome::Stopped,
             trigger: AutomationTrigger::Manual,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
 }

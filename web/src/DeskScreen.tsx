@@ -12,46 +12,53 @@ import { LoaderCircleIcon, PlayIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
-import { answerPlace, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
+import { answerPlace, fileCheckout, threadFolders, threadFoldersKey, type AnswerPlace, type ThreadProject } from "./answerPaths";
 import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
+import { threadTabPanesKey, threadTabPlace } from "./threadTabs";
+import { tabSurface } from "./recent";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { DEFAULT_BOT, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
-import { botNumbers, botOf, botsOf, botThreads, filterChoices, roomRows, rowBot } from "./deskBots";
+import { DEFAULT_BOT, deskShown, deskThread, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
+import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomGroups, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
-import { DeskThreadList, ThreadDeleteDialog, type ListFailure, type ThreadRowAction } from "./components/desk/desk-thread-list";
-import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type SessionTabAction, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
+import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
+import { useThreadRowMenu } from "./components/desk/thread-row-menu";
+import { ThreadFilesButton, ThreadTabStrip, sessionTabs, useDeskThreadPage, useThreadFilesRequest, type SessionTabAction, type ThreadFolder, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
-import { deskViewOf, DESK_SCREEN, type DeskOpenOptions } from "./deskDesk";
+import { agentOpenedHere, deskViewOf, DESK_SCREEN, type DeskOpenOptions, type DeskOpenSeen } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
 import { ThreadPanel } from "./components/desk/thread-panel";
 import { SessionChipProvider } from "./components/desk/session-chip";
 import { useSessionChipSource } from "./sessionChipSource";
-import { SessionHead, SessionRecordFoot } from "./components/desk/desk-session";
+import { SessionHead, SessionRecordFoot, SessionTabHead } from "./components/desk/desk-session";
 import { SessionTerminal } from "./components/desk/session-terminal";
 import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf } from "./components/desk/output-shelf";
-import { DeskMissionChip } from "./components/mission-chip";
+import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
+import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
+import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { rowPulls } from "./prMark";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { commandLabel } from "./shortcutLabels";
+import { projectPlace } from "./projects";
+import { AnswerFolders } from "./components/desk/file-path-chip";
 import { leaveDesk } from "./keyboard";
-import { chipTitle, deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
+import { BotSettingsPanel } from "./BotWindows";
+import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
-import { ThreadMessage } from "./components/conversation/thread-message";
+import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { MyFace } from "./components/bot-mark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
@@ -66,7 +73,7 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBot, type DeskBotFilter, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskSection, type DeskThreadRow, type SleepingSession } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -370,11 +377,17 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useEffect(() => setOlder(null), [sweep]);
   const listed = useMemo(() => (threads ? listRows(older?.rows ?? NO_ROWS, threads) : NO_ROWS), [threads, older]);
   const rows = useMemo(() => roomRows(listed, botId, filter), [listed, botId, filter]);
-  const rest = useShellStore((s) => s.rest);
-  // A filter to a project no listed row went to still names it: the catalog's name, else the bot's own project's.
-  const picked = filter?.kind === "project" ? { id: filter.id, label: catalogWorkspaces(rest).find((one) => one.id === filter.id)?.label ?? (bot?.project?.id === filter.id ? bot.project.name : filter.id) } : null;
-  const choices = useMemo(() => filterChoices(listed, botId, picked), [listed, botId, picked?.id, picked?.label]);
+  const workingProject = bot?.project ?? null;
+  const settingsOpen = useUiStore((s) => s.deskRoom.settings !== null);
   const own = botThreads(threads, botId);
+  // The head's chip names the project the room is filtered to as 개요's part does, from the core's parts, which list the
+  // filtered project even with no thread; a core before them names it by its id.
+  const picked = useMemo(() => {
+    if (filter === null) return null;
+    if (filter.kind === "no_project") return { label: t("deskBots.filter.none"), gone: false };
+    const found = own?.parts?.find((part) => part.project?.id === filter.id)?.project;
+    return { label: found?.label ?? filter.id, gone: found?.gone ?? false };
+  }, [filter, own, t]);
   const more = older ? older.more : (own?.more ?? threads?.more ?? false);
   const rowOf = (number: number) => threadRow(number, threads, older?.rows ?? NO_ROWS);
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
@@ -426,31 +439,12 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       box.setDeskPostKept(botId, [...(box.deskPostKept[botId] ?? NO_KEPT), ...answer.value.kept]);
     });
   };
-  // `스레드 지우기…`: the row its one question asks about until the core answers it, and which press of 지우기 the
-  // question waits on (`ask`, none before one).
-  const [deleting, setDeleting] = useState<{ row: DeskThreadRow; busy: boolean; failed: boolean; ask: number } | null>(null);
-  const deleteAsks = useRef(0);
-  const confirmDelete = () => {
-    if (!deleting || deleting.busy) return;
-    const { row } = deleting;
-    const ask = ++deleteAsks.current;
-    setDeleting({ row, busy: true, failed: false, ask });
-    void callDeskThreads({ delete: { thread: row.number } }).then((answer) => {
-      // The answer says only the question this press was made in (review round 2, C8): one closed since, the same
-      // thread's asked again, or another thread's asked now, stays as it is.
-      const mine = (now: { ask: number } | null) => now?.ask === ask;
-      if (!answer.ok) {
-        useShellStore.getState().noteDiagnostic(`desk thread delete: ${answer.code}`);
-        return setDeleting((now) => (mine(now) ? { row, busy: false, failed: true, ask } : now));
-      }
-      setDeleting((now) => (mine(now) ? null : now));
-      // Its pane at the right closes here at once; another window's closes when its page reads the thread gone.
-      if (useUiStore.getState().deskRoom.thread === row.number) actions.deskCloseSession();
-    });
-  };
+  const threadMenu = useThreadRowMenu(actions, cancel);
   const loadOlder = () => {
-    const first = listed.find((row) => rowBot(row) === botId)?.number;
-    if (first === undefined || loadingOlder) return;
+    // A bot none of whose threads is among every bot's newest rows reads from its own newest (review round 1 of
+    // room-projects-core): its 개요 and `› n개 더` send the operator here for them.
+    const first = listed.find((row) => rowBot(row) === botId)?.number ?? Number.MAX_SAFE_INTEGER;
+    if (loadingOlder) return;
     setLoadingOlder(true);
     setListFailure(null);
     void callDeskThreads({ list: named ? { before: first, bot: botId } : { before: first } }).then((answer) => {
@@ -489,7 +483,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
   // 한눈에 folded with nothing at the right: the head carries the way to unfold it.
-  const glanceFolded = useShellStore((s) => s.desk?.lane.glance_folded ?? false) && place.session === null && place.thread === null;
+  const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.session === null && place.thread === null && place.settings === null;
   useDeskAgentOpens();
 
   if (!desk) return null;
@@ -528,10 +522,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const head = (
     <DeskChatHead
       bot={named ? bot : null}
-      agent={agent?.label ?? null}
-      model={agent && selection.model ? (agent.models.find((one) => one.id === selection.model)?.label ?? selection.model) : null}
       counts={own?.counts ?? threads?.counts ?? NO_COUNTS}
-      filter={named ? { value: filter, choices, onChange: (next: DeskBotFilter | null) => actions.deskBotFilter(botId, next) } : null}
+      picked={named && picked ? { ...picked, onClear: () => actions.deskBotFilter(botId, null) } : null}
+      settings={named ? { open: settingsOpen, onOpen: () => (settingsOpen ? actions.deskCloseSession() : actions.openBotSettings({ kind: "edit", id: botId })) } : null}
       onActive={() => openNext(actions, named ? botNumbers(threads?.active, botId, rowOf) : (threads?.active ?? []), place.thread)}
       onAsking={() => openNext(actions, named ? botNumbers(threads?.asking, botId, rowOf) : (threads?.asking ?? []), place.thread)}
       onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null}
@@ -557,49 +550,19 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 filtered={filter !== null && rows.length === 0 && !empty ? { onClear: () => actions.deskBotFilter(botId, null) } : null}
                 onMore={loadOlder}
                 bot={bot}
+                working={workingProject?.id ?? null}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
-                onAction={(row, action) => rowAction(actions, row, action, cancel, (one) => setDeleting({ row: one, busy: false, failed: false, ask: 0 }))}
+                onAction={threadMenu.select}
                 onCancel={cancel}
               />
-              <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? false} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />
+              {threadMenu.dialog}
             </DeskChatColumn>
           )}
         />
       </div>
     </SessionChipProvider>
   );
-}
-
-/** A thread row's right-click pick (PRD Hide Bot 2 B12, B13). */
-function rowAction(actions: Actions, row: DeskThreadRow, action: ThreadRowAction, cancel: (thread: number) => void, remove: (row: DeskThreadRow) => void) {
-  switch (action) {
-    case "open":
-      return actions.openDeskThread(row.number, rowBot(row));
-    case "unread":
-      return actions.deskThreadUnread(row.number);
-    case "mention":
-      return actions.deskMentionInBox({ kind: "thread", id: String(row.number), name: chipTitle(row.title) });
-    case "copy":
-      return void copyFirstPost(actions, row);
-    case "stop":
-      return actions.deskStop(row.number);
-    case "cancel":
-      return cancel(row.number);
-    case "delete":
-      return remove(row);
-  }
-}
-
-/** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */
-async function copyFirstPost(actions: Actions, row: DeskThreadRow): Promise<void> {
-  let text = row.text;
-  if (row.text_cut) {
-    const page = await callDeskThreads({ read: { thread: row.number } });
-    if (!page.ok) return useShellStore.getState().noteDiagnostic(`desk thread copy: ${page.code}`);
-    text = page.value.head.text;
-  }
-  await actions.copyText(text, "thread first post");
 }
 
 /** A head count pressed (B9): the next thread it counts, oldest first, opens at the right. */
@@ -611,14 +574,6 @@ function openNext(actions: Actions, list: readonly number[] | undefined, open: n
 const NO_ROWS: readonly DeskThreadRow[] = [];
 const NO_COUNTS = { asking: 0, active: 0 };
 const NO_SELECTION = { agent: null, model: null, effort: null };
-/** Hide's face on a core before many bots, whose one room is the default bot's. */
-const HIDE_FACE = { id: DEFAULT_BOT, default: true, name: "Hide", look: null, photo: null };
-
-/** A thread's bot as its box's `@` menu and its rows wear it: its own bot, else Hide's. */
-function rowBotFace(row: Pick<DeskThreadRow, "bot">, desk: DeskSection | null): DeskBot | typeof HIDE_FACE {
-  return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
-}
-
 /**
  * Where Desk's chips read their sessions (D-86): the sidebar's rows and
  * every card Desk has, so a chip in the chat or the session panel shows its
@@ -687,11 +642,9 @@ function useDeskPartActions(actions: Actions, room: RoomActions, scope: Explorer
       openSessionPullRequest: (pull: Parameters<Actions["openSessionPullRequest"]>[0]) => openPullRequest(actions, pull.url, `#${pull.number}`),
       followRelation: (_source: string, target: string) => actions.openDeskSession(target),
       openAgent: (pane: string) => actions.openDeskSession(pane),
-      // The Explorer chooses an HTML file's page or its source as the Workspace's does: a row or Open in browser is
-      // the page, Open source or a file it just made the source.
-      openFile: (path: string, preview: boolean) => openExplorerFile(actions, scope, path, { preview, source: true }),
+      // An HTML file opens as its page unless the Explorer asks for its source, as the Workspace's does.
+      openFile: (path: string, preview: boolean, source = false) => openExplorerFile(actions, scope, path, { preview, source }),
       openFileBeside: (path: string) => openExplorerFile(actions, scope, path, { beside: true, source: true }),
-      openInBrowser: (path: string) => openExplorerFile(actions, scope, path, {}),
     };
     return desk;
   }, [actions, room, scope]);
@@ -704,19 +657,6 @@ function openPullRequest(actions: Actions, url: string, label: string) {
   actions.deskOpen({ kind: "output", output: listed ?? { id: `pr:${url}`, kind: "pr", label, thumb: null, seen: true, pr_state: null, device_id: null, checkout: null, path: null, url }, project: job?.project.workspace_id ?? null });
 }
 
-/**
- * A file chip an answer drew, pressed (feedback 2 frame M [2]): a project's
- * file opens on Desk's desk; a path outside every
- * project never reaches the core, and this computer's file manager only
- * shows it, selected in its folder.
- */
-function openAnswerFile(actions: Actions, file: FoundAnswerPath) {
-  if (file.kind === "project") return actions.deskOpen({ kind: "file", device_id: file.device, root: file.root, path: file.path });
-  const bridge = hostBridge();
-  if (!bridge) return useShellStore.getState().noteDiagnostic("desk file chip: no desktop host to reveal an outside path");
-  bridge.revealPath(file.path);
-}
-
 /** A file Desk's Explorer opened: on Desk's desk, under the session's checkout it lists (B37, B38). */
 function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: string, options: DeskOpenOptions) {
   if (!scope) return useShellStore.getState().noteDiagnostic("desk explorer: no session checkout");
@@ -727,23 +667,24 @@ function openExplorerFile(actions: Actions, scope: ExplorerScope | null, path: s
 /**
  * Desk's room with the session beside it and Desk's own desk (PRD desk-2-ui
  * B1-B26; PRD desk-own-desk B9, B13, B16, B18, B40): Escape hides the desk
- * first, then closes the session panel, each through the shell's Escape
- * owner; hiding the desk gives the keyboard back to what opened it. The desk
+ * through the shell's Escape owner, which gives the keyboard back to what
+ * opened it, and never closes the panel beside the room. The desk
  * shows while the room says so and it holds a tab or the Explorer's column.
  */
 function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: RoomActions; chat: React.ReactNode; /** The older rows the center list loaded, where an open thread past the newest finds its row. */ older: readonly DeskThreadRow[] }) {
   const place = useUiStore((s) => s.deskRoom);
   const lane = useShellStore((s) => s.desk?.lane ?? NO_WIDTHS);
-  const view = useShellStore((s) => deskViewOf(s.rest));
-  // The session's checkout, which Desk's Explorer lists whatever is in front (B37).
-  const scopeCheckout = useShellStore((s) => (place.session ? (checkoutOfPane(s.rest, place.session)?.checkout ?? null) : null));
-  const scopeDevice = useShellStore((s) => (place.session ? (checkoutOfPane(s.rest, place.session)?.device ?? null) : null));
+  const view = useShellStore((s) => deskViewOf(s.rest, deskThread(place)));
+  // The session's checkout, which Desk's Explorer lists whatever is in front (B37); on a thread's replies tab the
+  // project its `파일` picked (Doop 12-04 ⑨, 3).
+  const scopePlace = (rest: SnapshotRest | null) => (place.session ? checkoutOfPane(rest, place.session) : place.folder ? projectPlace(rest, place.folder) : null);
+  const scopeCheckout = useShellStore((s) => scopePlace(s.rest)?.checkout ?? null);
+  const scopeDevice = useShellStore((s) => scopePlace(s.rest)?.device ?? null);
   const scope = useMemo<ExplorerScope | null>(() => (scopeCheckout && scopeDevice ? { device: scopeDevice, checkout: scopeCheckout } : null), [scopeCheckout, scopeDevice]);
   const deskActions = useDeskPartActions(actions, room, scope);
   const shown = deskShown(place, view?.layout.display_count ?? 0);
-  const side = rightSide(place, lane.glance_folded ?? false);
-  // The session beside Desk covers nothing, so it is no Escape layer: Escape closes it from the shell's Escape owner once no
-  // layer is open (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
+  const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
+  // The session beside Desk covers nothing, so it is no Escape layer and Escape never closes it (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
   // covers nothing for the close chords, and ⌘W closes its tab (B6).
   useEscapeLayer(shown, () => actions.deskHideDesk(), false, true);
   // The keyboard goes back to the card or chip that opened the desk.
@@ -763,7 +704,7 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       widths={lane}
       expanded={place.expanded}
       glance={side === "glance"}
-      session={side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.kind === "edit" ? place.settings.id : "create"} open={place.settings} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
@@ -781,6 +722,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const section = useShellStore((s) => s.deskThreads);
   const listed = useMemo(() => threadRow(thread, section, older), [thread, section, older]);
   const read = useDeskThreadPage(thread, listed?.rev ?? null, section?.sweep_rev ?? null);
+  const tabPanes = useShellStore((s) => threadTabPanesKey(s.rest, thread));
   const row = listed ?? read.page?.row ?? null;
   const session = useUiStore((s) => s.deskRoom.session);
   // The thread's posts' right-click, its first post's in the head too; a quote lands in the replies' box (B12, B14).
@@ -797,8 +739,14 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     return all;
   }, [read.page, live]);
   const tabs = useMemo(() => sessionTabs(read.page, cards), [read.page, cards]);
+  // `작업공간 ↗` while the thread has a tab, led by the sessions standing in it (Doop `Bot group tab 12-04` ④).
+  const workspace = useMemo(() => {
+    if (tabPanes === null) return undefined;
+    const standing = new Set(tabPanes.split("\n"));
+    return { sessions: tabs.filter((tab) => tab.card !== null && tab.pane !== null && standing.has(tab.pane)), onOpen: () => openThreadTab(actions, thread) };
+  }, [tabPanes, tabs, actions, thread]);
   // A session tab past the snapshot's cards and records is drawn from the page's (D-28, B13).
-  const threadSessions = useMemo<ThreadSessions>(() => ({ cards: Object.values(cards), records: read.page?.records ?? NO_RECORDS }), [cards, read.page?.records]);
+  const threadSessions = useMemo<ThreadSessions>(() => ({ cards: Object.values(cards), records: read.page?.records ?? NO_RECORDS, row }), [cards, read.page?.records, row]);
   const gone = read.state === "gone";
   // A thread no longer kept is dimmed wherever this thread names it, its first post too (B20).
   const goneThreads = useMemo<ReadonlySet<number>>(() => new Set(read.page?.gone_threads ?? []), [read.page?.gone_threads]);
@@ -808,57 +756,79 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     // A swept thread takes no more replies, so its unsent words go with it.
     useUiStore.getState().setDeskThreadDraft(thread, EMPTY_DRAFT);
   }, [gone, actions, thread]);
+  // The projects the thread worked in are the core's record (`row.projects`); the folders its bot's own words read a
+  // relative path under are what the bot opened in it, then those projects' homes (`threadFolders`, operator 2026-12-04).
+  const snapshot = useShellStore((s) => s.rest);
+  const glance = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const projects = row?.projects ?? NO_PROJECTS;
+  const latest = useMemo(() => threadFolders(snapshot, projects, glance.filter((file) => file.thread === thread)), [snapshot, projects, glance, thread]);
+  // Kept while its content holds (its key names it all), so each reply reads its relative paths again only when the folders change.
+  const foldersKey = threadFoldersKey(latest);
+  const folders = useMemo(() => latest, [foldersKey]);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
-  // The thread's head names its agent and model once, for every message under it (Doop `가독성 (Slack처럼) 12-03`).
-  const face = rowBotFace(row, desk);
-  const agentId = read.page?.agent ?? row.agent;
-  const agentDef = agentId ? (desk?.agents.find((one) => one.id === agentId) ?? null) : null;
-  const modelId = read.page?.model ?? null;
   return (
+    <AnswerFolders.Provider value={folders}>
     <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <DeskThreadTop
-        row={row}
-        bot={face.name || t("desk.name")}
-        agent={agentId ? { id: agentId, label: agentDef?.label ?? agentProductName(agentId) } : null}
-        model={modelId ? (agentDef?.models.find((one) => one.id === modelId)?.label ?? modelId) : null}
-        onClose={() => actions.deskCloseSession()}
-        tabs={<ThreadTabStrip replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} />}
-      />
+      <ThreadTabStrip thread={thread} replies={row.replies} tabs={tabs} active={active} onReplies={() => actions.openDeskThread(thread)} onSession={(tab) => (tab.pane ? actions.openDeskSession(tab.pane, { thread }) : undefined)} onAction={(tab, action) => sessionTabAction(actions, thread, tab, action)} onClose={() => actions.deskCloseSession()} workspace={workspace} />
       {session !== null ? (
         <DeskSessionPanel key={session} paneId={session} actions={actions} deskActions={deskActions} room={room} thread={threadSessions} />
       ) : (
         <>
-          <ThreadShelfLine thread={thread} tabs={tabs} actions={actions} deskActions={deskActions} room={room} />
+          <ThreadShelfLine thread={thread} projects={projects} tabs={tabs} actions={actions} deskActions={deskActions} />
           <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} box={box} posts={posts} />
         </>
       )}
     </div>
     </GoneThreads.Provider>
+    </AnswerFolders.Provider>
   );
 }
 
 /**
- * The replies tab's chip line (PRD Hide Bot 2 D-43, B47; drawing ⑦): the session tab's own line, over every session the
- * thread started and the Views the bot opened in it, its missions' chips leading on one line; each opens as it would
- * from its session's tab, and with nothing gathered there is no line.
+ * The replies tab's row (PRD Hide Bot 2 D-43, B47; Doop page `봇 스레드 위쪽 정리 (12-04)`, frames ⑦ and ⑨): the parts a
+ * session tab's row draws, in its order, over every session the thread started: `뷰 N` over their Views and the ones
+ * the bot opened in this thread, each mission they lead as its Conductor's pane head draws it, with its card, then
+ * their pull requests, and at its right end `파일` for the projects the catalog lists of those its sessions went to.
+ * Each opens as it would from its session's tab, and with nothing gathered there is no row.
  */
-function ThreadShelfLine({ thread, tabs, actions, deskActions, room }: { thread: number; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions; room: RoomActions }) {
+function ThreadShelfLine({ thread, projects, tabs, actions, deskActions }: { thread: number; projects: readonly ThreadProject[]; tabs: readonly ThreadSessionTab[]; actions: Actions; deskActions: Actions }) {
   const agents = useShellStore((s) => s.agents);
   const remote = useShellStore((s) => s.rest?.status?.remote);
   const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   const rows = useMemo(() => agentsByPane(allAgents(agents, remote)), [agents, remote]);
   const shelf = useMemo(() => threadShelf(thread, tabs.flatMap((tab) => (tab.card ? [tab.card] : [])), rows, files), [thread, tabs, rows, files]);
-  const lead = shelf.missions.length ? shelf.missions.map((mission) => <DeskMissionChip key={mission.id} mission={mission} lines={1} onOpen={room.mission} />) : null;
+  // A mission is drawn from the core's record of it, as its Conductor's pane head draws it, so no count is invented while the record cannot be read.
+  const missions = shelf.missions.flatMap((mission) => kept?.find((one) => one.id === mission.id) ?? []);
+  const snapshot = useShellStore((s) => s.rest);
+  // A project the catalog no longer lists (removed, its machine away) has no folder to show, so it is left out.
+  const folders = useMemo<ThreadFolder[]>(() => projects.flatMap((project) => {
+    const place = projectPlace(snapshot, project.id);
+    return place ? [{ id: project.id, label: project.label, path: place.checkout.path }] : [];
+  }), [projects, snapshot]);
+  const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
+  const request = useUiStore((s) => s.deskFilesRequest);
+  const chord = useShellStore((s) => commandLabel("toggle_lane_explorer", s.rest?.ui_state)) || null;
+  const toggle = useCallback((project: string) => actions.deskToggleProjectFiles(project), [actions]);
+  const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
+  if (missions.length === 0 && shelfCount(shelf.outputs, shelf.pulls) === 0 && folders.length === 0) return null;
   return (
-    <OutputShelf
-      lead={lead}
-      outputs={shelf.outputs}
-      pulls={shelf.pulls}
-      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
-      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
-    />
+    <section className="@container/pane flex h-(--size-control-lg) shrink-0 items-center gap-xs border-b border-border pl-md pr-sm" data-desk-shelf={shelfCount(shelf.outputs, shelf.pulls)}>
+      {/* The made parts give way at a narrow width (the pane head's container, so a mission chip takes its narrow forms); `파일` stays. */}
+      <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">
+      <ShelfChips
+        outputs={shelf.outputs}
+        pulls={shelf.pulls}
+        size="head"
+        work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
+        onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
+        onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
+      />
+      </div>
+      {folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null}
+    </section>
   );
 }
 
@@ -879,7 +849,26 @@ function sessionTabAction(actions: Actions, thread: number, tab: ThreadSessionTa
   }
 }
 
-/** A chip pressed in a thread (B14, B19): a session the thread started opens as its tab, a thread at the right, the rest as anywhere in the room. */
+/**
+ * `작업공간 ↗` on a thread's strip (Doop `Bot group tab 12-04` ④): the thread's tab in front, the keyboard on the
+ * pane the operator was last in there; its crumb `<bot> › #n` leads back.
+ */
+function openThreadTab(actions: Actions, thread: number) {
+  const place = threadTabPlace(useShellStore.getState().rest, thread);
+  if (place) actions.openSurface(tabSurface(place.checkout, place.tabId, place.deviceId));
+}
+
+/**
+ * A session the thread started, pressed by its chip or its line in the replies: while its pane stands in a tab (its
+ * thread's, or its own on a device), it opens on that pane there, with no new tab and ⌘J back to Hide Bot (Doop
+ * `Bot group tab 12-04` ④); a pane gone opens its record as the thread's session tab.
+ */
+function openStartedSession(actions: Actions, thread: number, pane: string) {
+  if (checkoutOfPane(useShellStore.getState().rest, pane)) return actions.openDeskSessionTab(pane);
+  actions.openDeskSession(pane, { thread });
+}
+
+/** A chip pressed in a thread (B14, B19): a session the thread started as `openStartedSession` opens it, a thread at the right, the rest as anywhere in the room. */
 function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSessionTab[], mention: DeskMention) {
   if (mention.kind === "thread") {
     const number = Number(mention.id);
@@ -889,9 +878,9 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
   if (mention.kind === "session") {
     // A session that moved panes is opened where it runs now, as the room's own session follows it.
     const pane = livePane(useShellStore.getState().deskJobs?.moved, mention.id);
-    // One the thread started is its tab; any other opens as a quick view that `‹` brings back from (PRD Hide Bot 2 B23).
     const tab = tabs.find((one) => one.pane === pane);
-    return actions.openDeskSession(pane, tab ? { thread } : { from: thread });
+    // One the thread started opens as `openStartedSession` says; any other opens as a quick view that `‹` brings back from (PRD Hide Bot 2 B23).
+    return tab ? openStartedSession(actions, thread, pane) : actions.openDeskSession(pane, { from: thread });
   }
   const rest = useShellStore.getState().rest;
   const project = catalogWorkspaces(rest).find((row) => row.checkouts.some((checkout) => checkout.path === mention.id));
@@ -902,10 +891,12 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
 /**
  * A thread's replies tab (B12, B14, B16, B21, B31-B33): the conversation drawn as Hide Bot's conversation always was
  * (`DeskChat`), the reply being written under it, the replies waiting for it as dimmed bubbles (or the `멈춤` line ■
- * left), and the thread's own box, whose words and files stay with the thread. Showing the replies while this window
- * holds the keyboard reads them (D-16).
+ * left), and the thread's own box, whose words and files stay with the thread. The core reads the replies while this
+ * window shows them (`windowThread.ts`).
  */
 function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; tabs: readonly ThreadSessionTab[]; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
+  // The queued posts are one message of mine, lit as one.
+  const queueHover = useMessageHover();
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const mentions = useShellStore((s) => s.deskMentions);
@@ -916,7 +907,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   // A card past what the page and the snapshot carry is not drawn; its line goes with it.
   const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
-  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, mentions: live.mentions, missions: live.missions } : null), [live]);
+  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions, automations: live.automations } : null), [live]);
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback 1 c3).
   const turnLine = useMemo(() => (asks ? null : live ? { phase: deskPhase(live.step, live.text || null), since: live.started_at_ms } : row.state === "thinking" ? { phase: deskPhase(null, null), since: null } : null), [asks, live, row.state]);
   const agent = desk?.agents.find((one) => one.id === (page?.agent ?? row.agent)) ?? null;
@@ -927,7 +918,6 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   const stick = useConversationFoot(scroller, `desk:thread:${thread}`, page === null);
   const threadJobs = useMemo(() => tabs.flatMap((tab) => (tab.card ? [tab.card] : [])), [tabs]);
   useReadShownCards(scroller, threadJobs, actions.deskJobRead);
-  useThreadSeen(thread, row.unread, items.at(-1)?.id ?? null, actions);
   // Opened from 내 차례 to answer it (operator 2026-12-03): the reply box takes the keyboard once it stands, a waiting
   // card staying above it, and the press is spent.
   const wantsReply = useUiStore((s) => s.deskRoom.reply === thread && s.deskRoom.session === null);
@@ -981,19 +971,20 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
     }
   };
   const chatActions: DeskChatActions = {
-    onOpen: (job) => (job.pane_id ? actions.openDeskSession(job.pane_id, { thread }) : undefined),
+    onOpen: (job) => (job.pane_id ? openStartedSession(actions, thread, job.pane_id) : undefined),
     onAnswer: (job) => (job.pane_id ? actions.openDeskSession(job.pane_id, { thread, answer: true }) : undefined),
     onCancel: (job) => actions.deskJobCancel(job.id),
     onRequeue: (job) => actions.deskJobRequeue(job.id),
     onRetry: (job) => actions.deskJobRequeue(job.id),
     onMission: room.mission,
+    onAutomation: (id) => actions.openAutomation(id),
     onApproval: (id, option, text) => actions.deskApproval(thread, id, option, text),
     onAsk: reply.answer,
     onNoticeAction,
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: (mention) => threadMention(actions, thread, tabs, mention),
     onHanded: (paneId) => room.session({ name: "", mark: null, agent_kind: null, pane_id: paneId }),
-    onFile: (file) => openAnswerFile(actions, file),
+    onFile: (file, external) => actions.openFileLink(file, external),
   };
   const queued = page?.queued ?? NO_QUEUED;
   const paused = page?.queued_paused ?? false;
@@ -1011,16 +1002,16 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           <>
             <DeskChat
               items={shown}
-              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies }}
+              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, automation: row.opener?.kind === "automation" ? row.opener.name : null }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
               jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
-              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col pb-sm" data-desk-thread-queue={queued.length}>
+              <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
                   <li key={one.id}>
-                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} data-desk-message="me">
+                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} data-desk-message="me">
                       <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
@@ -1067,6 +1058,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
           onKeyDown={menus.onKeyDown}
           onSend={() => reply.send()}
           onStop={() => actions.deskStop(thread)}
+          escapeStops={!asks}
         >
           {blocked ? (
             <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
@@ -1105,27 +1097,8 @@ function usePostMenu(thread: number, bot: string, actions: Actions, box: RefObje
   }), [thread, bot, actions, box, device, devices]);
 }
 
-/**
- * Marks a thread's replies read while this window shows its replies tab and holds the keyboard (D-16, B10): once
- * when it opens or a reply arrives, and again when the window comes back to the front.
- */
-function useThreadSeen(thread: number, unread: boolean, through: number | null, actions: Actions) {
-  useEffect(() => {
-    if (!unread || through === null) return;
-    const look = () => {
-      if (pageLooked()) actions.deskThreadSeen(thread, through);
-    };
-    look();
-    window.addEventListener("focus", look);
-    document.addEventListener("visibilitychange", look);
-    return () => {
-      window.removeEventListener("focus", look);
-      document.removeEventListener("visibilitychange", look);
-    };
-  }, [thread, unread, through, actions]);
-}
-
 const NO_ITEMS: readonly DeskItem[] = [];
+const NO_PARTS: readonly DeskBotPart[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_KEPT: readonly DeskAttachment[] = [];
 const EMPTY_DRAFT: DeskDraft = { text: "", mentions: [] };
@@ -1148,6 +1121,26 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
+  const automationItems = useShellStore((s) => s.automations?.items);
+  const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
+  // 개요 by project (operator 2026-12-04): the core's parts of the bot, composed from every thread of it (its start
+  // folder, then where its threads went, then none), with where its sessions, missions and files lie; a project's press
+  // is the room's filter, the core's, and its 📁 the room's own desk's Explorer.
+  const desk = useShellStore((s) => s.desk);
+  const named = desk?.bots !== undefined;
+  const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
+  const rest = useShellStore((s) => s.rest);
+  const parts = botThreads(threads, bot)?.parts ?? NO_PARTS;
+  const groups = useMemo(() => {
+    if (!glance) return [];
+    const fileProject = (file: DeskGlanceFile) => {
+      const place = fileCheckout(rest, file);
+      if (!place) return null;
+      return { id: place.workspace, label: catalogWorkspaces(rest).find((workspace) => workspace.id === place.workspace)?.label ?? place.workspace };
+    };
+    return roomGroups(parts, glance, fileProject);
+  }, [glance, parts, rest]);
+  const shown = useUiStore((s) => (s.deskRoom.explorer ? s.deskRoom.folder : null));
   if (!glance) return null;
   const threadLabel = (number: number) => {
     const row = threadRow(number, threads, older);
@@ -1161,7 +1154,19 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
+      // B5: the part is drawn only while an automation writes to this bot.
+      automations={automations.length > 0 ? <GlanceAutomations automations={automations} desk={desk} onOpen={(id) => actions.openAutomation(id)} onNew={() => actions.newBotAutomation(bot)} /> : null}
+      projects={{
+        groups,
+        filter,
+        shown,
+        // A core before many bots keeps no room filter and no room desk.
+        opens: (project) => named && projectPlace(rest, project) !== null,
+        onFilter: named ? (next) => actions.deskBotFilter(bot, next) : null,
+        onFiles: (project) => actions.deskToggleProjectFiles(project),
+      }}
       threadLabel={threadLabel}
+      onThread={(thread) => actions.openDeskThread(thread, bot)}
       onMission={(card, mission) => {
         openCard(card);
         room.mission(mission);
@@ -1174,20 +1179,22 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
 }
 
 /**
- * B35: a file Desk's agent puts on Desk's desk shows it while this window
- * shows Desk; on any other screen nothing moves, and the tab waits on the desk
- * until something next opens there. Only a move of the core's count after the room opened shows it.
+ * B35: a file Desk's agent puts on the desk this window's room shows shows it
+ * while this window shows Desk; on any other screen or another thread nothing
+ * moves, and the tab waits on its desk until something next opens there. Only
+ * a move of that desk's number after the room came to it shows it.
  */
 function useDeskAgentOpens() {
-  const opened = useShellStore((s) => deskViewOf(s.rest)?.opened ?? null);
-  const seen = useRef(opened);
+  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const view = useShellStore((s) => deskViewOf(s.rest, thread));
+  const seen = useRef<DeskOpenSeen>({ thread, opened: view?.opened ?? null });
   useEffect(() => {
     const before = seen.current;
-    seen.current = opened;
-    // Only a count that grew is an open: Desk switched on again, or a core
-    // that restarted from zero, shows nothing.
-    if (opened !== null && before !== null && opened > before) useUiStore.getState().setDeskRoom(showDesk);
-  }, [opened]);
+    seen.current = { thread, opened: view?.opened ?? null };
+    // Another thread's desk coming in front, Desk switched on again, or a
+    // core that restarted from zero shows nothing (`agentOpenedHere`).
+    if (agentOpenedHere(before, thread, view)) useUiStore.getState().setDeskRoom(showDesk);
+  }, [thread, view]);
 }
 
 /**
@@ -1217,6 +1224,7 @@ function DeskDeskView({ view, actions, room, scope, expanded }: { view: import("
 
 const NO_QUEUED: readonly DeskQueuedMessage[] = [];
 const NO_OUTPUTS: readonly DeskOutput[] = [];
+const NO_PROJECTS: NonNullable<DeskThreadRow["projects"]> = [];
 const NO_WIDTHS: import("./snapshot").DeskLane = { view_width: null, session_width: null };
 
 /**
@@ -1227,7 +1235,8 @@ const NO_WIDTHS: import("./snapshot").DeskLane = { view_width: null, session_wid
  * card in its middle and no box (`ThreadPanel`).
  */
 /** The sessions a Hide Bot thread started, as its page carries them: their cards and the records of the gone ones (D-28). */
-type ThreadSessions = { cards: readonly DeskJob[]; records: readonly DeskRecord[] };
+/** A thread's sessions past the snapshot's caps, and the thread's own row, whose bot handed them their tasks. */
+type ThreadSessions = { cards: readonly DeskJob[]; records: readonly DeskRecord[]; row: DeskThreadRow | null };
 
 function DeskSessionPanel({ paneId, actions, deskActions, room, thread = null }: { paneId: string; actions: Actions; deskActions: Actions; room: RoomActions; /** A Hide Bot thread's session tab: its tab names it, so no `‹ 한눈에` line and a one-line head (PRD hide-bot-threads B13), and the thread's page knows it past the snapshot's caps. */ thread?: ThreadSessions | null }) {
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
@@ -1260,7 +1269,7 @@ function SessionCrumb({ title, kind, pane, actions }: { title: string; kind: str
   const threads = useShellStore((s) => s.deskThreads);
   if (from !== null) {
     const row = threadRow(from, threads);
-    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.deskStepBack()} onOwnTab={() => actions.openListedAgent(pane)} />;
+    return <QuickViewCrumb thread={row ? `#${from} ${row.title}` : `#${from}`} onBack={() => actions.openDeskThread(from)} onOwnTab={() => actions.openListedAgent(pane)} />;
   }
   return <GlanceCrumb title={title} lead={kind ? <AgentMark kind={kind} /> : null} onBack={() => actions.deskGlanceBack()} />;
 }
@@ -1277,8 +1286,9 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
   const { t } = useInterfaceTranslation();
   const inThread = thread !== null;
   const job = useMemo(() => recordCard(record), [record]);
-  // A thread's session tab is a session Hide Bot started, whether the snapshot still lists it or only the page does.
-  const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === record.pane_id) ?? false) || inThread;
+  // The bot that handed it its task, by its card, the snapshot's or its thread page's, else its thread's row; the
+  // record's own card names no bot.
+  const handedBy = useShellStore((s) => handingCard(record.pane_id, s.deskJobs, thread));
   const node = useShellStore((s) => localDeviceId(s.rest));
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const workspaces = useShellStore((s) => s.rest?.navigator?.workspaces);
@@ -1303,6 +1313,8 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
     const send = reason ? null : resumeRequest(actions.startAgent, { ...record.session, path: record.path }, checkout, node);
     if (send) start(send);
   };
+  // A session with no pane has no tools: both heads draw none for it.
+  const recordTools = { paneId: record.pane_id, title: record.title, pane: null, sleeping: false, explorerOpen: false, filesChord: null, terminalChord: null, deskActions, onFiles: () => undefined, onTerminal: () => undefined, onOwnTab: () => undefined };
   const resuming = resume.request !== null && !resume.uncertain;
   const failure = resumeFailureText(resume, t);
   const button = (
@@ -1318,27 +1330,13 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
       job={job}
       paneId={record.pane_id}
       actions={actions}
-      startedByDesk={ownJob}
+      handedBy={handedBy}
       head={
-        <SessionHead
-          paneId={record.pane_id}
-          title={record.title}
-          job={job}
-          row={null}
-          pane={null}
-          machine={machine}
-          disconnected={false}
-          sleeping={false}
-          ended={{ pulls: record.pull_requests }}
-          variant={inThread ? "tab" : "panel"}
-          explorerOpen={false}
-          filesChord={null}
-          terminalChord={null}
-          deskActions={deskActions}
-          onFiles={() => undefined}
-          onTerminal={() => undefined}
-          onOwnTab={() => undefined}
-        />
+        inThread ? (
+          <SessionTabHead {...recordTools} job={job} row={null} machine={machine} disconnected={false} ended={{ pulls: record.pull_requests }} onOutput={() => undefined} onPull={() => undefined} />
+        ) : (
+          <SessionHead {...recordTools} job={job} row={null} machine={machine} disconnected={false} ended={{ pulls: record.pull_requests }} />
+        )
       }
       foot={<SessionRecordFoot endedAt={record.ended_at_unix_ms} resume={button} blocked={reason} />}
       outputOf={(output, viewId) => outputOf(undefined, output, filePlace, viewId)}
@@ -1346,7 +1344,7 @@ function DeskRecordPanel({ record, actions, deskActions, room, thread }: { recor
       onMission={room.mission}
       onSession={room.session}
       onCopy={(text, what) => actions.copyText(text, what)}
-      onFile={(file) => openAnswerFile(actions, file)}
+      onFile={(file, external) => actions.openFileLink(file, external)}
       place={place}
     />
     </>
@@ -1361,6 +1359,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
   const job = listed ?? thread?.cards.find((one) => one.pane_id === paneId) ?? null;
   const ownJob = useShellStore((s) => s.deskJobs?.jobs.some((one) => one.pane_id === paneId) ?? false) || (thread?.cards.some((one) => one.pane_id === paneId) ?? false);
   const row = useShellStore((s) => agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(paneId) ?? null);
+  const handedBy = useShellStore((s) => handingCard(paneId, s.deskJobs, thread));
   const pane = useShellStore((s) => paneRowOf(s.rest, paneId));
   const checkoutPath = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
   // The session's own folder and machine, where its relative paths are read.
@@ -1390,35 +1389,21 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
   useEffect(() => {
     if (unread) actions.deskJobRead(unread);
   }, [actions, unread]);
-  const head = (
+  const tools = {
+    paneId, title, pane, sleeping, explorerOpen: explorer, terminalOpen: terminal, filesChord, terminalChord, deskActions,
+    onFiles: () => actions.deskToggleExplorer(),
+    onTerminal: () => actions.deskTerminal(),
+    onOwnTab: () => actions.openListedAgent(paneId),
+  };
+  const openOutput = (output: DeskOutput) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null });
+  const openPull = (pull: SessionPull, external: boolean) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }));
+  // A thread's session tab is one row of the pane head's parts; the session beside Desk keeps its head and the shelf under it.
+  const head = inThread ? (
+    <SessionTabHead {...tools} job={job} row={row} machine={machine} disconnected={job?.disconnected ?? false} onOutput={openOutput} onPull={openPull} />
+  ) : (
     <>
-    <SessionHead
-      paneId={paneId}
-      title={title}
-      job={job}
-      row={row}
-      pane={pane}
-      machine={machine}
-      disconnected={job?.disconnected ?? false}
-      sleeping={sleeping}
-      variant={inThread ? "tab" : "panel"}
-      explorerOpen={explorer}
-      terminalOpen={terminal}
-      filesChord={filesChord}
-      terminalChord={terminalChord}
-      deskActions={deskActions}
-      onFiles={() => actions.deskToggleExplorer()}
-      onTerminal={() => actions.deskTerminal()}
-      onOwnTab={() => actions.openListedAgent(paneId)}
-    />
-    <OutputShelf
-      outputs={job?.outputs ?? NO_OUTPUTS}
-      more={job?.outputs_more ?? false}
-      pulls={pulls}
-      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null })}
-      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }))}
-      row={row}
-    />
+    <SessionHead {...tools} job={job} row={row} machine={machine} disconnected={job?.disconnected ?? false} />
+    <OutputShelf outputs={job?.outputs ?? NO_OUTPUTS} more={job?.outputs_more ?? false} pulls={pulls} onOpen={openOutput} onPull={openPull} row={row} />
     </>
   );
   return (
@@ -1434,7 +1419,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
       job={job}
       paneId={paneId}
       actions={actions}
-      startedByDesk={ownJob}
+      handedBy={handedBy}
       answer={answer}
       onAnswered={() => useUiStore.getState().setDeskRoom((now) => takeAnswer(now, paneId))}
       head={head}
@@ -1451,7 +1436,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room, t
       onMission={room.mission}
       onSession={room.session}
       onCopy={(text, what) => actions.copyText(text, what)}
-      onFile={(file) => openAnswerFile(actions, file)}
+      onFile={(file, external) => actions.openFileLink(file, external)}
       place={place}
     />
     )}

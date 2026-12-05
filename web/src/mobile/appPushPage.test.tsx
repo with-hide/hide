@@ -59,6 +59,9 @@ beforeEach(() => {
     "HidePush.enable": () => { permission = "granted"; return FCM; },
     "HidePush.registration": () => FCM,
     "HidePush.forget": () => ({}),
+    // The app's cleanup of its own notifications (`appNotices.ts`): this stand-in shows none.
+    "HidePush.notices": () => ({ rooms: [], delivered: [] }),
+    "HidePush.settle": () => ({ closed: 0 }),
   };
   vi.stubGlobal("Capacitor", {
     isPluginAvailable: (name: string) => name === "HidePush",
@@ -112,7 +115,7 @@ it("turns the Android app's notifications on by giving the computer Google's tok
   expect(row().getAttribute("data-phone-notifications")).toBe("off");
   await turnOn();
   await vi.waitFor(() => expect(registrations()).toHaveLength(1));
-  expect(registrations()[0]).toEqual({ type: "fcm_registration", token: FCM.token, key: { p256dh: FCM.p256dh, auth: FCM.auth }, opens: ["own"] });
+  expect(registrations()[0]).toEqual({ type: "fcm_registration", token: FCM.token, key: { p256dh: FCM.p256dh, auth: FCM.auth }, opens: ["own", "list", "notice_state"] });
   await act(async () => socket.receive({ type: "push_state", notifications: "on" }));
   expect(row().getAttribute("data-phone-notifications")).toBe("on");
   expect(row().textContent).not.toContain("Update Hide on the computer");

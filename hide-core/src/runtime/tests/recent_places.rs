@@ -57,7 +57,7 @@ fn recent(runtime: &Runtime) -> Vec<String> {
             RecentPlace::Pane { pane_id } => pane_id.clone(),
             RecentPlace::Mission { mission_id } => format!("mission {mission_id}"),
             RecentPlace::Automation { automation_id } => format!("automation {automation_id}"),
-            RecentPlace::Desk => "desk".to_owned(),
+            RecentPlace::Desk { bot } => format!("desk {bot}"),
         })
         .collect()
 }
@@ -144,12 +144,12 @@ fn the_order_survives_a_restart_and_a_shared_ui_state_save() {
     assert!(runtime.dispatch_json(&save));
     assert!(runtime.snapshot().status.last_error.is_none());
     assert_eq!(runtime.snapshot().ui_state.accent_hex, "#7DD3FC");
-    assert_eq!(recent(&runtime), ["beta", "desk", "alpha"]);
+    assert_eq!(recent(&runtime), ["beta", "desk hide", "alpha"]);
 
     drop(runtime);
     let restarted = restart(&path.to_string_lossy());
     assert!(restarted.snapshot().navigator.workspaces.is_empty());
-    assert_eq!(recent(&restarted), ["beta", "desk", "alpha"]);
+    assert_eq!(recent(&restarted), ["beta", "desk hide", "alpha"]);
     drop(restarted);
 
     // A build before places saved the panes alone; they load as pane places
@@ -266,14 +266,24 @@ fn missions_automations_and_desk_share_the_order_and_only_held_ones_are_recorded
     assert!(visit(&mut runtime, "alpha"));
     assert!(visit_place(&mut runtime, mission("mission-1")));
     assert!(visit_place(&mut runtime, automation("auto-1")));
+    // A bot's room names its bot; one an earlier build wrote names none and is
+    // the default bot's, and a bot the core does not keep is refused.
+    let room = |bot: &str| serde_json::json!({"kind": "desk", "bot": bot});
+    assert!(!visit_place(&mut runtime, room("gone")));
     assert!(visit_place(
         &mut runtime,
         serde_json::json!({"kind": "desk"})
     ));
+    assert!(!visit_place(&mut runtime, room("hide")));
     assert!(visit_place(&mut runtime, mission("mission-1")));
     assert_eq!(
         recent(&runtime),
-        ["mission mission-1", "desk", "automation auto-1", "alpha"]
+        [
+            "mission mission-1",
+            "desk hide",
+            "automation auto-1",
+            "alpha"
+        ]
     );
     // The place already first is no change, so nothing is published.
     assert!(!visit_place(&mut runtime, mission("mission-1")));
