@@ -67,7 +67,8 @@ export async function recordPhoneFrames(context: BrowserContext): Promise<void> 
 export async function phoneRow(phone: Page, pane: string): Promise<Locator> {
   const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
   const fold = phone.locator('[data-phone-fold="group:seen"]');
-  await expect(row.or(fold).first()).toBeVisible({ timeout: 20_000 });
+  // The list is drawn: the row, or the fold it rests behind, as a tap on the row waited for before.
+  await row.or(fold).first().waitFor();
   if ((await row.count()) === 0) await fold.tap();
   await expect(row).toBeVisible();
   return row;
