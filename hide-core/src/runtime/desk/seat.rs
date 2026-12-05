@@ -430,7 +430,7 @@ pub(super) struct Open {
 }
 
 /// What a turn takes from its thread's bot.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SeatBot {
     /// The made bot whose own folder its sessions open in, made here if it
     /// is not there yet and refused when it is not the bot's own
@@ -445,7 +445,7 @@ pub(super) struct SeatBot {
 
 /// The bot's Memory a new session reads (PRD Hide Bot 2 B25): its folder as
 /// a Memory project, in the store at `database`.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeatMemory {
     pub database: PathBuf,
     pub node: crate::node::NodeId,
@@ -1957,6 +1957,73 @@ pub(super) mod tests {
             .expect("the message handed over after the end opened");
         drop(after_end);
         assert!(!after(&runtime).0, "the refused open ended its turn");
+    }
+
+    /// Mission-132 (review round 1, O3): a process a bot's box opened ahead
+    /// of a new post, before its thread was made, is that thread's once its
+    /// first message comes, the same process with nothing opened again; a
+    /// message of another bot's or another profile's ends it and opens its
+    /// own (refused here: this test's platform issues no identity).
+    #[test]
+    fn a_process_opened_ahead_of_a_post_serves_its_thread_and_not_another_bot_s_or_profile_s() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        worker.platform = Arc::new(Issues(Mutex::new(issued)));
+        let first = the_next_message(&runtime, &received, one).opening();
+        let fresh = |thread: u64| Open {
+            tag: first.tag,
+            thread: Some(thread),
+            adapter: first.adapter,
+            carried: None,
+            recent: first.recent.clone(),
+            resume: None,
+            retell: false,
+            model: first.model.clone(),
+            effort: first.effort.clone(),
+            profile: first.profile.clone(),
+            node: Arc::clone(&first.node),
+            ends: first.ends,
+            bot: first.bot.clone(),
+        };
+        let process = {
+            let running = worker.running.as_mut().unwrap();
+            // Opened ahead of a post: no thread yet.
+            running.thread = None;
+            (running.host.pid(), running.host.started())
+        };
+        assert!(worker.ready(&fresh(7)));
+        assert_eq!(worker.running.as_ref().unwrap().thread, Some(7));
+        assert!(!gone(process), "the same process serves the new thread");
+        assert!(issues.try_recv().is_err(), "nothing opened again");
+
+        let mut other = fresh(7);
+        other.bot.made = Some("b1".into());
+        assert!(!worker.ready(&other));
+        assert!(gone(process), "another bot's message ends it");
+        assert!(issues.try_recv().is_ok(), "and opens its own");
+    }
+
+    /// Mission-132 (review round 1, O3): an open ahead of a post that was
+    /// handed over before an end is never opened: the box was left before
+    /// the runner reached it.
+    #[test]
+    fn an_open_handed_over_before_an_end_opens_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
+        let (runner, process, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let mut open = the_next_message(&runtime, &received, one).opening();
+        // Another thread's session, which the running process does not hold.
+        open.thread = Some(9);
+        open.resume = Some("s9".into());
+        assert!(runner.send(SeatOrder::Open(Box::new(open))).is_ok());
+        assert!(runner.send(SeatOrder::End).is_ok());
+        drop(runner);
+        assert!(gone(process));
+        assert!(issues.try_recv().is_err(), "the given-up open opened");
     }
 
     /// mission-132, c2: a thread switched to another profile ends the

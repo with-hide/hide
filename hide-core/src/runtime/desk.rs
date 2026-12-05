@@ -1965,28 +1965,26 @@ impl Runtime {
             }
         };
         let node = self.own_node();
-        let bot = Box::new(self.desk_bot_seat(thread));
-        let (profile, known) = self
+        let profile = self
             .desk
             .threads
             .line(thread)
-            .map(|line| (line.profile.clone(), line.profile_name.clone()))
-            .unwrap_or_default();
-        let request = self.desk_launch_request(agent, profile.as_deref(), known.as_deref());
+            .and_then(|line| line.profile.clone());
+        let opening =
+            self.desk_opening(&preload::DeskBox::Thread(thread), agent, profile.as_deref());
         // A process in another profile than the thread's is not its: the
         // runner ends it and opens one in the thread's (mission-132).
         let open = self.desk.seats.get(seat).is_some_and(|seat| {
             seat.host.open && seat.thread == Some(thread) && seat.profile == profile
         });
-        let recent = if open {
-            hide_desk::Recent::default()
+        let (carried, recent) = if open {
+            (None, hide_desk::Recent::default())
         } else {
-            self.desk_recent_threads(thread)
+            (opening.carried, opening.recent)
         };
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
-        let carried = (!open).then(|| body.conversation.carried()).flatten();
         let to_agent = message
             .as_ref()
             .and_then(|message| message.to_agent.clone());
@@ -2018,9 +2016,7 @@ impl Runtime {
         if line.stopped == Some(ThreadStopped::Failed) {
             line.stopped = None;
         }
-        let resume = line.session.clone();
-        let retell = resume.is_some()
-            && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str());
+        let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = (line.model.clone(), line.effort.clone());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
@@ -2067,7 +2063,7 @@ impl Runtime {
                 retell,
                 model,
                 effort,
-                profile: Box::new(request),
+                profile: opening.request,
                 kind,
                 placement: match self.desk.stored.settings.location {
                     DeskLocation::Desk => hide_desk::Placement::PerTask,
@@ -2077,7 +2073,7 @@ impl Runtime {
                 files,
                 node,
                 ends: 0,
-                bot,
+                bot: opening.bot,
             }),
         ));
         self.desk.threads.changed(thread);
@@ -2739,7 +2735,8 @@ impl Runtime {
                     }
                     self.desk_seat_close(seat, seats::Close::LabsOff);
                 }
-                self.desk.writing.clear();
+                // The boxes still written in open nothing while it is off
+                // (`desk_preload_wanted`), and again once it is on.
                 self.compose_desk_live();
                 // Desk's desk lets its documents go and keeps its tabs (PRD
                 // desk-own-desk B33).

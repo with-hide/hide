@@ -336,6 +336,7 @@ impl Runtime {
             changed = true;
         }
         if changed {
+            self.desk_preloads_refit();
             self.compose_desk();
         }
         changed
@@ -753,6 +754,9 @@ impl Runtime {
         if edit.name.is_some() {
             self.desk_follow_bots();
         }
+        // A process its box opened ahead of a post was told the bot as it
+        // was (mission-132).
+        self.desk_preloads_refit();
         self.compose_desk();
         Ok(DeskBotSaved { bot: id })
     }
@@ -1000,10 +1004,6 @@ impl Runtime {
         }
         for number in numbers {
             self.desk.cleared.remove(number);
-            // A box of a thread that leaves is written in no more.
-            self.desk
-                .writing
-                .stop(&super::preload::DeskBox::Thread(*number));
         }
         let waits = self.desk.threads.remove_all_written(numbers)?;
         self.drop_left_thread_desks();

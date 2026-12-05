@@ -1,17 +1,16 @@
-//! A seat opened while its box is written in (mission-132, ADR 0066, A seat
-//! ahead of its post): the operator's first keystroke in a thread's box, or
-//! in a bot's box for a new post, tells the core (`desk_typing`), and the
-//! core opens that box's process in the background so the post finds it
-//! ready. The core keeps which boxes are written in ([`Writing`]) and one
-//! fit step in `desk_dispatch` keeps the seats to it: it closes a preload
-//! whose box is no longer written in or whose pick moved on, and opens one
-//! for each box that has none while the seats leave room
-//! (`Seats::preload_room`). A message from its box hands the seat to its
-//! thread as its ordinary seat (`desk_preload_sent`). A seat of any kind
-//! that rested past the session sleep setting closes on the minute
-//! (`desk_sleep_seats`).
-
-use std::collections::VecDeque;
+//! A seat opened while its box is written in (mission-132, ADR 0066,
+//! Seats): the operator's first keystroke in a thread's box, or in a bot's
+//! box for a new post, tells the daemon (`desk_typing`), which keeps each
+//! window's boxes and tells the core every box some window writes in, and
+//! lets a window's go with its connection; the core opens each such box's
+//! process in the background so its message finds it ready. The core keeps
+//! that set ([`Writing`]) and one fit step in `desk_dispatch` keeps the seats
+//! to it: it closes a preload whose box is no longer written in or that
+//! would open another process now, and opens one for each box that has
+//! none while the seats leave room (`Seats::preload_room`). A message from
+//! its box hands the seat to its thread as its ordinary seat
+//! (`desk_preload_sent`). A seat that rested past the session sleep setting
+//! closes on the minute, unless its box is written in (`desk_sleep_seats`).
 
 use serde::Deserialize;
 use serde_json::json;
@@ -32,55 +31,60 @@ pub(in crate::runtime::desk) enum DeskBox {
 
 /// The boxes written in, at most [`MAX_WRITING`].
 ///
-/// - Counts: each box a window said it started writing in and has not said
-///   it left, sent from or cleared; in memory only, so after a restart a box
-///   counts again once a window starts writing in it anew.
-/// - Past it: the box that started longest ago goes, and its preload closes
-///   at the next fit, so the newest writing keeps its seat.
+/// - Counts: each box some window writes in now, as the daemon last told
+///   the core; a window that closes lets go of its own there, so the set
+///   only holds windows still open. In memory only.
+/// - Past it: the boxes past the first [`MAX_WRITING`] the daemon names are
+///   left out, with a diagnostic, and open nothing; the daemon caps the set
+///   it tells at the same number, so this holds only against a wrong one.
 const MAX_WRITING: usize = 2 * DESK_THREADS_CAP_MAX as usize;
 
-/// The boxes being written in, oldest first, each with when it started.
+/// The boxes being written in, and those of them that open nothing until
+/// the windows let them go.
 #[derive(Default)]
 pub(in crate::runtime::desk) struct Writing {
-    boxes: VecDeque<(DeskBox, u64)>,
+    boxes: Vec<DeskBox>,
+    /// A box a message was sent from, or whose open failed, while the
+    /// windows still write in it: it opens nothing again until they let it
+    /// go (a sent box's draft is cleared after its send) and write in it
+    /// anew, so a send or a failure never opens a second process for the
+    /// same words.
+    held_back: Vec<DeskBox>,
 }
 
 impl Writing {
-    /// Box `of` is written in from `at_ms`; whether that is new.
-    fn start(&mut self, of: DeskBox, at_ms: u64) -> bool {
-        if self.holds(&of) {
+    /// The daemon's set; whether it changed.
+    fn set(&mut self, mut boxes: Vec<DeskBox>) -> bool {
+        if boxes.len() > MAX_WRITING {
+            crate::diagnostic!(json!({
+                "component": "desk", "kind": "desk.writing_capped",
+                "boxes": boxes.len(), "limit": MAX_WRITING,
+            }));
+            boxes.truncate(MAX_WRITING);
+        }
+        self.held_back.retain(|held| boxes.contains(held));
+        if boxes == self.boxes {
             return false;
         }
-        if self.boxes.len() == MAX_WRITING
-            && let Some((dropped, _)) = self.boxes.pop_front()
-        {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.writing_dropped",
-                "box": box_name(&dropped),
-            }));
-        }
-        self.boxes.push_back((of, at_ms));
+        self.boxes = boxes;
         true
     }
 
-    /// Box `of` is no longer written in; whether it was.
-    pub(in crate::runtime::desk) fn stop(&mut self, of: &DeskBox) -> bool {
-        let before = self.boxes.len();
-        self.boxes.retain(|(held, _)| held != of);
-        self.boxes.len() != before
+    /// Whether a window writes in box `of`.
+    pub(in crate::runtime::desk) fn holds(&self, of: &DeskBox) -> bool {
+        self.boxes.contains(of)
     }
 
-    fn holds(&self, of: &DeskBox) -> bool {
-        self.boxes.iter().any(|(held, _)| held == of)
+    /// Whether box `of` is written in and may open its process.
+    fn wants(&self, of: &DeskBox) -> bool {
+        self.holds(of) && !self.held_back.contains(of)
     }
 
-    /// Lets go of every box that started before `before_ms`.
-    fn expire(&mut self, before_ms: u64) {
-        self.boxes.retain(|(_, since)| *since >= before_ms);
-    }
-
-    pub(in crate::runtime::desk) fn clear(&mut self) {
-        self.boxes.clear();
+    /// Box `of` opens nothing more until the windows let it go.
+    fn hold_back(&mut self, of: &DeskBox) {
+        if self.holds(of) && !self.held_back.contains(of) {
+            self.held_back.push(of.clone());
+        }
     }
 }
 
@@ -92,17 +96,26 @@ fn box_name(of: &DeskBox) -> serde_json::Value {
     }
 }
 
-/// `desk_typing`: the operator started writing in a box (`typing`), or
-/// cleared it or left it. A thread's box names its thread; a bot's box for a
-/// new post names its bot, none being the default bot.
+/// `desk_typing` as the daemon tells the core: every box some window writes
+/// in now. A window tells the daemon one box at a time (`{thread|bot,
+/// typing}`, `contracts/hided-ws.schema.json`); the daemon keeps each
+/// connection's and sends the core their union.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::runtime) struct TypingPayload {
     #[serde(default)]
+    boxes: Vec<TypingBox>,
+}
+
+/// One box as a window names it: a thread's by its number, a bot's new
+/// post's by its bot, none being the default bot.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypingBox {
+    #[serde(default)]
     thread: Option<u64>,
     #[serde(default)]
     bot: Option<String>,
-    typing: bool,
 }
 
 /// What a box's process opens with now: the thread it opens for (none for a
@@ -114,27 +127,25 @@ struct Wanted {
 }
 
 impl Runtime {
-    /// A window's `desk_typing`; whether the writing changed. What it opens
-    /// or closes is the fit step's, which runs after every event.
+    /// The daemon's `desk_typing`; whether the writing changed. A box it
+    /// names that no longer is (a bot deleted) is left out; what it opens or
+    /// closes is the fit step's, which runs after every event.
     pub(in crate::runtime::desk) fn desk_typing(&mut self, payload: TypingPayload) -> bool {
-        let of = match (payload.thread, payload.bot) {
-            (Some(thread), None) => DeskBox::Thread(thread),
-            (None, bot) => match self.desk.bots.live(bot.as_deref()) {
-                Ok(bot) => DeskBox::Post(bot.id.clone()),
-                Err(code) => return super::refused(code),
-            },
-            (Some(_), Some(_)) => return super::refused("invalid_request"),
-        };
-        if let DeskBox::Thread(thread) = of
-            && self.desk.threads.line(thread).is_none()
-        {
-            return super::refused("thread_not_found");
+        let mut boxes: Vec<DeskBox> = Vec::new();
+        for named in payload.boxes {
+            let of = match (named.thread, named.bot) {
+                (Some(thread), None) => DeskBox::Thread(thread),
+                (None, bot) => match self.desk.bots.live(bot.as_deref()) {
+                    Ok(bot) => DeskBox::Post(bot.id.clone()),
+                    Err(_) => continue,
+                },
+                (Some(_), Some(_)) => continue,
+            };
+            if !boxes.contains(&of) {
+                boxes.push(of);
+            }
         }
-        if payload.typing {
-            self.desk.writing.start(of, crate::links::now_ms())
-        } else {
-            self.desk.writing.stop(&of)
-        }
+        self.desk.writing.set(boxes)
     }
 
     /// A message from box `of` came for thread `thread`: the box is no
@@ -143,7 +154,7 @@ impl Runtime {
     /// bot's box opened it with the pick the post took. Run before the
     /// fit, so it never closes a seat a message is about to use.
     pub(in crate::runtime::desk) fn desk_preload_sent(&mut self, of: DeskBox, thread: u64) {
-        self.desk.writing.stop(&of);
+        self.desk.writing.hold_back(&of);
         let seat = match &of {
             DeskBox::Thread(number) => self.desk.seats.of(*number),
             DeskBox::Post(bot) => self.desk.seats.of_post(bot),
@@ -186,9 +197,9 @@ impl Runtime {
         }));
     }
 
-    /// Bot `bot` is being deleted: its boxes, its new post's and its
-    /// threads', are written in no more, and the seats they opened ahead of
-    /// a post close as the bot's (PRD Hide Bot 2 B28).
+    /// Bot `bot` is being deleted: the seats its boxes, its new post's and
+    /// its threads', opened ahead of a post close as the bot's (PRD Hide Bot
+    /// 2 B28); a box of a bot that is gone opens nothing again.
     pub(in crate::runtime::desk) fn desk_preloads_leave_bot(&mut self, bot: &str) {
         let of_bot = |of: &DeskBox| match of {
             DeskBox::Post(owner) => owner == bot,
@@ -198,14 +209,6 @@ impl Runtime {
                 .line(*thread)
                 .is_some_and(|line| line.bot.as_deref() == Some(bot)),
         };
-        let boxes: Vec<DeskBox> = self
-            .desk
-            .writing
-            .boxes
-            .iter()
-            .map(|(of, _)| of.clone())
-            .filter(|of| of_bot(of))
-            .collect();
         let seats: Vec<usize> = self
             .desk
             .seats
@@ -218,9 +221,6 @@ impl Runtime {
             })
             .map(|(seat, _)| seat)
             .collect();
-        for of in &boxes {
-            self.desk.writing.stop(of);
-        }
         for seat in seats {
             self.desk_seat_close(seat, Close::BotDeleted);
         }
@@ -229,26 +229,31 @@ impl Runtime {
 
     /// The fit step's first half, at the head of `desk_dispatch`: closes
     /// each seat opened ahead of a post whose box is no longer written in or
-    /// would open another process now (its thread's profile switched, its
-    /// bot's pick moved, its agent is not ready, Hide Bot cannot take its
-    /// post). Whether a seat closed.
+    /// whose message cannot go now (`abandoned`), or that would open another
+    /// process now (`changed`: its thread's profile switched, its bot's pick
+    /// moved, its bot was edited). Whether a seat closed.
     pub(in crate::runtime::desk) fn desk_preloads_settle(&mut self) -> bool {
-        let stale: Vec<usize> = self
+        let stale: Vec<(usize, Close)> = self
             .desk
             .seats
             .iter()
             .filter(|(_, held)| held.turn.is_none())
             .filter_map(|(seat, held)| {
                 let preload = held.preload.as_ref()?;
-                let kept = self.desk.writing.holds(&preload.for_box)
-                    && self
-                        .desk_preload_wanted(&preload.for_box)
-                        .is_some_and(|wanted| self.desk_preload_serves(held, preload, &wanted));
-                (!kept).then_some(seat)
+                if !self.desk.writing.wants(&preload.for_box) {
+                    return Some((seat, Close::Abandoned));
+                }
+                match self.desk_preload_wanted(&preload.for_box) {
+                    None => Some((seat, Close::Abandoned)),
+                    Some(wanted) if !self.desk_preload_serves(held, preload, &wanted) => {
+                        Some((seat, Close::Changed))
+                    }
+                    Some(_) => None,
+                }
             })
             .collect();
-        for seat in &stale {
-            self.desk_seat_close(*seat, Close::Abandoned);
+        for (seat, why) in &stale {
+            self.desk_seat_close(*seat, *why);
         }
         if stale.is_empty() {
             return false;
@@ -257,11 +262,24 @@ impl Runtime {
         true
     }
 
+    /// The fit step for a change a call or a report made, which runs no
+    /// `desk_dispatch` (a bot edited, its Memory turned on or off): a seat
+    /// opened ahead of a post that would open otherwise now closes and its
+    /// box opens again (review round 1, S2).
+    pub(in crate::runtime::desk) fn desk_preloads_refit(&mut self) {
+        if self.desk_preloads_settle() {
+            self.desk_preloads_open();
+        }
+    }
+
     /// The fit step's second half, at the end of `desk_dispatch`, once every
     /// message that can go took its seat: opens the process of each box
     /// written in that has none, oldest first, while the seats leave room
     /// (`Seats::preload_room`). Whether a seat opened.
     pub(in crate::runtime::desk) fn desk_preloads_open(&mut self) -> bool {
+        if self.desk.writing.boxes.is_empty() {
+            return false;
+        }
         let line_waits = self
             .desk
             .threads
@@ -272,7 +290,8 @@ impl Runtime {
             .writing
             .boxes
             .iter()
-            .map(|(of, _)| of.clone())
+            .filter(|of| self.desk.writing.wants(of))
+            .cloned()
             .collect();
         let mut opened = false;
         for of in boxes {
@@ -381,40 +400,32 @@ impl Runtime {
 
     /// Whether the process `held` holds for `preload` is the one `wanted`
     /// would open: the same thread's in its profile, or the same bot's new
-    /// post in the same pick.
+    /// post in the same pick, told what its bot tells a new session now.
     fn desk_preload_serves(
         &self,
         held: &super::seats::Seat,
         preload: &Preload,
         wanted: &Wanted,
     ) -> bool {
-        match wanted.thread {
+        let same = match wanted.thread {
             Some(thread) => held.thread == Some(thread) && held.profile == wanted.pick.profile,
             None => preload.pick.as_ref() == Some(&wanted.pick),
-        }
+        };
+        same && preload.bot == self.desk_bot_seat_of(&wanted.bot)
     }
 
     /// Opens box `of`'s process in empty seat `seat`, as its first message's
-    /// turn would open it, with no words sent.
+    /// turn would open it (`desk_opening`), with no words sent.
     fn desk_preload_start(&mut self, seat: usize, of: DeskBox, wanted: Wanted) {
-        let Wanted { thread, bot, pick } = wanted;
+        let Wanted {
+            thread,
+            bot: _,
+            pick,
+        } = wanted;
         let Some(agent) = pick.agent else {
             return;
         };
-        let (carried, resume, retell, known) =
-            match thread.and_then(|thread| self.desk.threads.parts(thread)) {
-                Some((line, body)) => (
-                    body.conversation.carried(),
-                    line.session.clone(),
-                    line.session.is_some()
-                        && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str()),
-                    line.profile_name.clone(),
-                ),
-                None => (None, None, false, None),
-            };
-        let recent = self.desk_bot_recent_threads(&bot, thread);
-        let request = self.desk_launch_request(agent, pick.profile.as_deref(), known.as_deref());
-        let made = self.desk_bot_seat_of(&bot);
+        let opening = self.desk_opening(&of, agent, pick.profile.as_deref());
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
         let node = self.own_node();
@@ -426,6 +437,7 @@ impl Runtime {
         held.preload = Some(Preload {
             for_box: of.clone(),
             pick: thread.is_none().then(|| pick.clone()),
+            bot: (*opening.bot).clone(),
         });
         held.opening = Some(tag);
         held.quiet_since_ms = crate::links::now_ms();
@@ -447,23 +459,23 @@ impl Runtime {
                 tag,
                 thread,
                 adapter: agent,
-                carried,
-                recent,
-                resume,
-                retell,
+                carried: opening.carried,
+                recent: opening.recent,
+                resume: opening.resume,
+                retell: opening.retell,
                 model: pick.model,
                 effort: pick.effort,
-                profile: Box::new(request),
+                profile: opening.request,
                 node,
                 ends: 0,
-                bot: Box::new(made),
+                bot: opening.bot,
             })),
         ));
     }
 
     /// The open a preload ordered failed, or its process ended before any
-    /// message came: the seat lets the box go, which is written in no longer,
-    /// so the next keystroke after the box is cleared opens it again; the
+    /// message came: the seat lets the box go, which opens nothing more
+    /// until the windows let it go and write in it anew (`Writing`); the
     /// operator is told nothing, since nothing of theirs was sent, and a
     /// message sent meanwhile opens its own process and says its own failure
     /// (design principle 13).
@@ -488,7 +500,7 @@ impl Runtime {
             "box": box_name(&preload.for_box),
             "reason": why,
         }));
-        self.desk.writing.stop(&preload.for_box);
+        self.desk.writing.hold_back(&preload.for_box);
         if let Some(thread) = thread {
             self.desk.threads.line_changed(thread);
         }
@@ -497,9 +509,9 @@ impl Runtime {
     /// Closes every seat that rested past the session sleep setting
     /// (`agent_sleep_after_hours`, mission-132), the minute decision's
     /// part for Hide Bot, never while it is Off: a thread's seat gives its
-    /// process up and loads its session on its next message (D-08), and a
-    /// box written in that long lets go of its preload and of its writing.
-    /// Whether anything closed.
+    /// process up and loads its session on its next message (D-08). A seat
+    /// whose box a window writes in stays, since the operator's words are
+    /// on their way to it (review round 1, m1). Whether anything closed.
     pub(crate) fn desk_sleep_seats(&mut self, now_ms: u64) -> bool {
         let Some(hours) = self.snapshot.ui_state.agent_sleep_after_hours else {
             return false;
@@ -508,23 +520,28 @@ impl Runtime {
             return false;
         }
         let after_ms = u64::from(hours) * 60 * 60 * 1000;
-        self.desk.writing.expire(now_ms.saturating_sub(after_ms));
         let keeps = |thread: u64| {
-            self.desk
-                .threads
-                .line(thread)
-                .is_some_and(|line| self.desk_goes(line))
+            self.desk.writing.holds(&DeskBox::Thread(thread))
+                || self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .is_some_and(|line| self.desk_goes(line))
         };
-        let rested = self.desk.seats.rested(after_ms, now_ms, keeps);
+        let rested: Vec<usize> = self
+            .desk
+            .seats
+            .rested(after_ms, now_ms, keeps)
+            .into_iter()
+            .filter(|seat| {
+                self.desk
+                    .seats
+                    .get(*seat)
+                    .and_then(|held| held.preload.as_ref())
+                    .is_none_or(|preload| !self.desk.writing.holds(&preload.for_box))
+            })
+            .collect();
         for seat in &rested {
-            if let Some(preload) = self
-                .desk
-                .seats
-                .get(*seat)
-                .and_then(|held| held.preload.clone())
-            {
-                self.desk.writing.stop(&preload.for_box);
-            }
             self.desk_seat_close(*seat, Close::Slept);
         }
         if rested.is_empty() {
@@ -562,11 +579,12 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::super::seat::{Open, SeatOrder, SeatReport, TurnOutcome};
+    use super::super::seat::{EndCause, Open, SeatOrder, SeatReport, TurnOutcome};
     use super::super::seats::Close;
     use super::super::tests::event;
     use super::super::thread_call::tests::{call, rows, started};
     use super::super::worker::{Order, Report};
+    use super::DeskBox;
     use crate::desk::AdapterId;
     use crate::runtime::Runtime;
     use hide_desk::session::{Choice, Choices};
@@ -608,10 +626,32 @@ mod tests {
             .collect()
     }
 
+    /// One window starts (`typing`) or stops writing in box `of`, named as
+    /// the window names it, and the daemon tells the core every box written
+    /// in (`hided/src/demand.rs`, `BoxDemand`).
     fn typing(runtime: &mut Runtime, of: Value, typing: bool) {
-        let mut payload = of;
-        payload["typing"] = json!(typing);
-        event(runtime, "desk_typing", payload);
+        let of = match (of["thread"].as_u64(), of["bot"].as_str()) {
+            (Some(thread), _) => DeskBox::Thread(thread),
+            (None, bot) => DeskBox::Post(bot.unwrap_or("hide").to_owned()),
+        };
+        let mut boxes = runtime.desk.writing.boxes.clone();
+        boxes.retain(|held| *held != of);
+        if typing {
+            boxes.push(of);
+        }
+        writing(runtime, &boxes);
+    }
+
+    /// The daemon tells the core that `boxes` are written in.
+    fn writing(runtime: &mut Runtime, boxes: &[DeskBox]) {
+        let named: Vec<Value> = boxes
+            .iter()
+            .map(|of| match of {
+                DeskBox::Thread(thread) => json!({"thread": thread}),
+                DeskBox::Post(bot) => json!({"bot": bot}),
+            })
+            .collect();
+        event(runtime, "desk_typing", json!({"boxes": named}));
     }
 
     fn post(runtime: &mut Runtime, text: &str) -> u64 {
@@ -821,21 +861,29 @@ mod tests {
         );
     }
 
-    /// Mission-132, engineering principle 15: the boxes written in stay at
-    /// 16; the one written in longest ago goes for a new one, a box already
-    /// held is not counted twice, and the newest stay.
+    /// Mission-132, engineering principle 15: the core holds at most 16
+    /// boxes written in, the first the daemon names; a box sent from opens
+    /// nothing again until the windows let it go, and then writing in it
+    /// anew opens it.
     #[test]
-    fn the_boxes_written_in_keep_the_newest_sixteen() {
+    fn the_boxes_written_in_stay_at_sixteen_and_a_sent_box_waits_to_be_let_go() {
         let mut writing = super::Writing::default();
-        for thread in 1..=16 {
-            assert!(writing.start(super::DeskBox::Thread(thread), thread));
-        }
-        assert!(!writing.start(super::DeskBox::Thread(16), 99), "held once");
-        assert!(writing.start(super::DeskBox::Post("hide".into()), 17));
+        let many: Vec<DeskBox> = (1..=17).map(DeskBox::Thread).collect();
+        assert!(writing.set(many.clone()));
+        assert!(!writing.set(many), "the same set changes nothing");
         assert_eq!(writing.boxes.len(), super::MAX_WRITING);
-        assert!(!writing.holds(&super::DeskBox::Thread(1)), "the oldest went");
-        assert!(writing.holds(&super::DeskBox::Thread(2)));
-        assert!(writing.holds(&super::DeskBox::Post("hide".into())));
+        assert!(writing.holds(&DeskBox::Thread(16)));
+        assert!(!writing.holds(&DeskBox::Thread(17)), "past the cap");
+
+        let one = DeskBox::Post("hide".into());
+        writing.set(vec![one.clone()]);
+        writing.hold_back(&one);
+        assert!(writing.holds(&one) && !writing.wants(&one));
+        writing.set(vec![one.clone()]);
+        assert!(!writing.wants(&one), "still written in: held back");
+        writing.set(Vec::new());
+        writing.set(vec![one.clone()]);
+        assert!(writing.wants(&one), "let go and written in anew");
     }
 
     /// Mission-132 c1: a post sent while its box's process still opens joins
@@ -962,8 +1010,8 @@ mod tests {
         assert_eq!(ends(&orders(&received)), vec![seat]);
         assert_eq!(runtime.desk.seats.occupied(), 0);
 
-        // Its open failed: let go, told nothing, and not opened again by
-        // the next event.
+        // Its open failed: let go, told nothing, and not opened again until
+        // the box is let go and written in anew.
         typing(&mut runtime, json!({}), true);
         let (seat, tag) = first(&received).expect("opened");
         report(
@@ -986,14 +1034,176 @@ mod tests {
             "the failed box waits for a new keystroke"
         );
         typing(&mut runtime, json!({}), true);
-        let (seat, _) = first(&received).expect("a new keystroke opens again");
+        assert!(
+            opens(&orders(&received)).is_empty(),
+            "still written in, by this window or another"
+        );
+        typing(&mut runtime, json!({}), false);
+        typing(&mut runtime, json!({}), true);
+        let (seat, _) = first(&received).expect("written in anew opens again");
 
-        // Hide Bot turned off.
+        // Hide Bot turned off: nothing opens while it is off, and the box
+        // still written in opens once it is on.
         event(&mut runtime, "desk_settings_set", json!({"enabled": false}));
         let sent = orders(&received);
         assert_eq!(ends(&sent), vec![seat]);
         assert_eq!(runtime.desk.seats.occupied(), 0);
-        assert!(runtime.desk.writing.boxes.is_empty());
+        event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "model": "haiku"}),
+        );
+        assert!(opens(&orders(&received)).is_empty());
+
+        // The window that wrote in it went (closed, reloaded or lost): the
+        // daemon lets its boxes go.
+        event(&mut runtime, "desk_settings_set", json!({"enabled": true}));
+        let (seat, _) = first(&received).expect("on again: opened");
+        writing(&mut runtime, &[]);
+        assert_eq!(ends(&orders(&received)), vec![seat]);
+        assert_eq!(runtime.desk.seats.occupied(), 0);
+    }
+
+    /// Mission-132 (review round 1, S2 and O4): a box's process that would
+    /// open otherwise now closes and opens again as it would: its bot edited
+    /// (what it tells a new session), its thread switched to another
+    /// profile. A thread's model or effort switched while its process opens
+    /// reaches that process in order, as it does an ordinary seat's, and
+    /// opens nothing more.
+    #[test]
+    fn a_box_s_process_opens_again_when_its_bot_or_profile_changes_and_takes_a_model_switch() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        call(
+            &mut runtime,
+            json!({"bot_create": {"name": "Tax", "agent": "claude"}}),
+        )
+        .unwrap();
+        orders(&received);
+        typing(&mut runtime, json!({"bot": "b1"}), true);
+        let sent = orders(&received);
+        let (seat, before) = opens(&sent)[0];
+        let before = before.bot.clone();
+        call(
+            &mut runtime,
+            json!({"bot_edit": {"id": "b1", "words": "Answer in tables."}}),
+        )
+        .unwrap();
+        let sent = orders(&received);
+        assert_eq!(ends(&sent), vec![seat], "the old brief's process closes");
+        let again = opens(&sent);
+        assert_eq!(again.len(), 1);
+        assert_ne!(*again[0].1.bot, *before, "it opens with the edit");
+        typing(&mut runtime, json!({"bot": "b1"}), false);
+        orders(&received);
+
+        // A thread's box, its session loading ahead.
+        let thread = post(&mut runtime, "a");
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        let tag = runtime.desk_turn_tag(seat).unwrap();
+        opened_with(
+            &mut runtime,
+            seat,
+            tag,
+            "claude-kept",
+            801,
+            told("default", "high"),
+        );
+        done(&mut runtime, seat);
+        runtime.desk_seat_close(seat, Close::Slept);
+        orders(&received);
+        typing(&mut runtime, json!({"thread": thread}), true);
+        let sent = orders(&received);
+        let (seat, _) = opens(&sent)[0];
+        event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": thread, "model": "opus"}),
+        );
+        let sent = orders(&received);
+        assert!(
+            matches!(&sent[..], [(at, SeatOrder::SetChoice { config_id, value })]
+                if *at == seat && config_id == "model" && value == "opus"),
+            "the model goes to the opening process: {}",
+            sent.len()
+        );
+
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": thread, "profile": "p-work"}),
+        );
+        let sent = orders(&received);
+        assert_eq!(ends(&sent), vec![seat], "the old profile's process closes");
+        let again = opens(&sent);
+        assert_eq!(again.len(), 1);
+        let open = again[0].1;
+        assert_eq!(open.profile.target.profile.0, "p-work");
+        assert_eq!(open.resume, None, "a new account loads no session");
+        assert!(open.carried.is_some(), "it carries the conversation");
+    }
+
+    /// Mission-132 (review round 1, O4): a box's process that ended before
+    /// any message came lets its box go, and the post then opens its own; an
+    /// open that failed after a post took it leaves the post's turn in its
+    /// seat, where the runner opens the post's own process.
+    #[test]
+    fn a_post_whose_box_s_process_ended_or_failed_opens_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        typing(&mut runtime, json!({}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        let tag = open.tag;
+        opened(&mut runtime, seat, tag, "claude-ahead", 601);
+        report(
+            &mut runtime,
+            seat,
+            SeatReport::Ended {
+                cause: EndCause::Crashed,
+                detail: None,
+                turn: None,
+                grant: 601,
+            },
+        );
+        assert_eq!(runtime.desk.seats.occupied(), 0);
+        assert_eq!(live(&runtime).get("opening"), None);
+        let thread = post(&mut runtime, "hi");
+        let sent = orders(&received);
+        assert!(opens(&sent).is_empty(), "the box opens nothing more");
+        assert!(
+            matches!(&sent[..], [(_, SeatOrder::Send(send))] if send.thread == thread),
+            "the post opens its own"
+        );
+
+        typing(&mut runtime, json!({}), false);
+        typing(&mut runtime, json!({}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        let tag = open.tag;
+        let second = post(&mut runtime, "again");
+        orders(&received);
+        report(
+            &mut runtime,
+            seat,
+            SeatReport::OpenFailed {
+                adapter: AdapterId::CLAUDE,
+                error: hide_desk::session::OpenError::Failed("boom".into()),
+                turn: tag,
+            },
+        );
+        assert_eq!(
+            runtime.desk.seats.of(second),
+            Some(seat),
+            "the post keeps its seat and its turn"
+        );
+        assert!(orders(&received).is_empty());
+        assert_eq!(live(&runtime).get("opening"), None);
     }
 
     /// Mission-132 c2: deleting a bot closes the seat its box opened, as the
@@ -1019,7 +1229,15 @@ mod tests {
         call(&mut runtime, json!({"bot_delete": {"id": "b1"}})).unwrap();
         assert_eq!(ends(&orders(&received)), vec![seat]);
         assert_eq!(runtime.desk.seats.occupied(), 0);
-        assert!(runtime.desk.writing.boxes.is_empty());
+        event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "claude", "model": "haiku"}),
+        );
+        assert!(
+            opens(&orders(&received)).is_empty(),
+            "the gone bot's box opens nothing"
+        );
     }
 
     /// Mission-132, engineering principle 15: a box opens its process only
@@ -1095,22 +1313,25 @@ mod tests {
             "its session loads again"
         );
 
-        // A box written in and left that long.
+        // A seat whose box is written in stays however long it rested, a
+        // thread's and one opened ahead of a post; Off or not.
         let seat = runtime.desk.seats.of(thread).unwrap();
         done(&mut runtime, seat);
+        typing(&mut runtime, json!({"thread": thread}), true);
         typing(&mut runtime, json!({}), true);
         let sent = orders(&received);
         let (preload, _) = opens(&sent)[0];
         let since = runtime.desk.seats.get(preload).unwrap().quiet_since_ms;
         runtime.snapshot.ui_state.agent_sleep_after_hours = Some(1);
-        assert!(runtime.desk_sleep_seats(since + HOUR));
-        let sent = orders(&received);
-        assert!(ends(&sent).contains(&preload));
-        assert!(
-            opens(&sent).is_empty(),
-            "the box left that long opens nothing again"
-        );
-        assert!(runtime.desk.writing.boxes.is_empty());
+        assert!(!runtime.desk_sleep_seats(since + 48 * HOUR));
+        assert!(ends(&orders(&received)).is_empty());
+        runtime.snapshot.ui_state.agent_sleep_after_hours = None;
+        assert!(!runtime.desk_sleep_seats(since + 480 * HOUR));
+        typing(&mut runtime, json!({"thread": thread}), false);
+        runtime.snapshot.ui_state.agent_sleep_after_hours = Some(1);
+        assert!(runtime.desk_sleep_seats(since + 48 * HOUR));
+        assert_eq!(ends(&orders(&received)), vec![seat], "let go: it sleeps");
+        assert_eq!(runtime.desk.seats.of_post("hide"), Some(preload));
     }
 
     /// Mission-132 c1: a post that waited for a seat counts its working

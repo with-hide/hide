@@ -1448,6 +1448,54 @@ impl Runtime {
             .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
     }
 
+    /// What a new process opens with for box `of`'s next message in
+    /// `profile`, the one place a turn's open and one opened ahead of it
+    /// read it (mission-132, review round 1, O2): the conversation it
+    /// carries, the bot's other threads it is told of, the session it loads
+    /// and whether it is told the guide again, its launch, and what it takes
+    /// from its bot. A bot's new post has no thread yet, so none of the
+    /// first four but the other threads.
+    pub(super) fn desk_opening(
+        &self,
+        of: &super::preload::DeskBox,
+        agent: crate::desk::AdapterId,
+        profile: Option<&str>,
+    ) -> Opening {
+        use super::preload::DeskBox;
+        let line = match of {
+            DeskBox::Thread(thread) => self.desk.threads.parts(*thread),
+            DeskBox::Post(_) => None,
+        };
+        let (carried, resume, retell, known) = match line {
+            Some((line, body)) => (
+                body.conversation.carried(),
+                line.session.clone(),
+                line.session.is_some()
+                    && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str()),
+                line.profile_name.clone(),
+            ),
+            None => (None, None, false, None),
+        };
+        let (recent, bot) = match of {
+            DeskBox::Thread(thread) => (
+                self.desk_recent_threads(*thread),
+                self.desk_bot_seat(*thread),
+            ),
+            DeskBox::Post(bot) => (
+                self.desk_bot_recent_threads(bot, None),
+                self.desk_bot_seat_of(bot),
+            ),
+        };
+        Opening {
+            carried,
+            recent,
+            resume,
+            retell,
+            request: Box::new(self.desk_launch_request(agent, profile, known.as_deref())),
+            bot: Box::new(bot),
+        }
+    }
+
     pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
         // A bot's own threads alone: another bot's are not its to recall
         // (PRD Hide Bot 2 D-06).
@@ -2075,6 +2123,15 @@ impl Runtime {
     }
 }
 
+/// What a new process opens with ([`Runtime::desk_opening`]).
+pub(super) struct Opening {
+    pub(super) carried: Option<String>,
+    pub(super) recent: hide_desk::Recent,
+    pub(super) resume: Option<String>,
+    pub(super) retell: bool,
+    pub(super) request: Box<crate::launch::Request>,
+    pub(super) bot: Box<super::seat::SeatBot>,
+}
 #[cfg(test)]
 mod parent_rule_tests;
 

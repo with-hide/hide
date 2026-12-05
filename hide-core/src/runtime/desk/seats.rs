@@ -43,9 +43,13 @@ pub(super) enum Close {
     ThreadDeleted,
     /// It rested past the session sleep setting (mission-132).
     Slept,
-    /// It was opened ahead of a post whose box is no longer written in, or
-    /// whose pick moved on (mission-132).
+    /// It was opened ahead of a post whose box is no longer written in
+    /// (mission-132).
     Abandoned,
+    /// It was opened ahead of a post that would now open another process:
+    /// its thread's profile, its bot's pick or what its bot tells a new
+    /// session changed (mission-132); the fit opens the new one.
+    Changed,
 }
 
 impl Close {
@@ -59,6 +63,7 @@ impl Close {
             Close::ThreadDeleted => "thread_deleted",
             Close::Slept => "slept",
             Close::Abandoned => "abandoned",
+            Close::Changed => "changed",
         }
     }
 }
@@ -79,12 +84,16 @@ pub(super) struct Host {
 /// ordinary one, and closed with its process when the box is no longer
 /// written in, its pick moved on, it rested past the sleep setting or its
 /// open failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Preload {
     pub(super) for_box: DeskBox,
     /// The agent, profile, model and effort of a bot's box when it opened;
     /// none for a thread's box, whose thread names them.
     pub(super) pick: Option<DeskSelection>,
+    /// What its bot told the session it opened (its brief, folder and
+    /// Memory), so a bot edited since closes it and the next opens with the
+    /// edit (review round 1, S2).
+    pub(super) bot: super::seat::SeatBot,
 }
 
 /// One seat: the thread sitting in it, its process, and what that process
@@ -307,11 +316,12 @@ impl Seats {
         self.quietest(&keeps).map(|seat| (seat, why))
     }
 
-    /// The held seat that rested longest (the earliest last answer or
-    /// preload, then the lowest number), never one that is [`Seat::busy`]
-    /// or whose thread `keeps` says still needs it, as one with waiting
-    /// messages does (D-08); a seat opened for a bot's box holds no thread
-    /// and is taken as a quiet one.
+    /// The held seat to give up first: one opened ahead of a post before
+    /// any thread's (mission-132, review round 1: a box still written in
+    /// never costs a thread its process), then the one that rested longest
+    /// (the earliest last answer or preload, then the lowest number); never
+    /// one that is [`Seat::busy`] or whose thread `keeps` says still needs
+    /// it, as one with waiting messages does (D-08).
     fn quietest(&self, keeps: &impl Fn(u64) -> bool) -> Option<usize> {
         self.seats
             .iter()
@@ -319,7 +329,7 @@ impl Seats {
             .filter(|(_, seat)| {
                 seat.held() && !seat.busy() && seat.thread.is_none_or(|thread| !keeps(thread))
             })
-            .min_by_key(|(at, seat)| (seat.quiet_since_ms, *at))
+            .min_by_key(|(at, seat)| (seat.preload.is_none(), seat.quiet_since_ms, *at))
             .map(|(at, _)| at)
     }
 }
@@ -429,6 +439,7 @@ mod tests {
         held.preload = Some(Preload {
             for_box,
             pick: None,
+            bot: Default::default(),
         });
         held.quiet_since_ms = quiet;
     }
@@ -436,14 +447,15 @@ mod tests {
     /// Mission-132, engineering principle 15: a box written in opens its
     /// process only in an empty seat that leaves another empty one for a
     /// post sent meanwhile, never while a thread waits in line, and its
-    /// seat counts toward the cap and is taken as a quiet one.
+    /// seat counts toward the cap and is the first given up, before any
+    /// thread's however long that one rested (review round 1, O1).
     #[test]
-    fn a_preload_leaves_the_last_empty_seat_to_a_sent_post_and_is_taken_as_a_quiet_one() {
+    fn a_preload_leaves_the_last_empty_seat_to_a_sent_post_and_is_the_first_given_up() {
         let mut seats = seated(&[(1, 30), (2, 10)]);
         assert_eq!(seats.preload_room(4, false), Some(2), "two empty seats");
         assert_eq!(seats.preload_room(4, true), None, "a thread waits in line");
         assert_eq!(seats.preload_room(3, false), None, "the last empty seat");
-        preloaded(&mut seats, 2, DeskBox::Post("hide".into()), 5);
+        preloaded(&mut seats, 2, DeskBox::Post("hide".into()), 50);
         assert_eq!(seats.occupied(), 3, "the preload counts");
         assert_eq!(seats.of_post("hide"), Some(2));
         assert_eq!(
@@ -459,10 +471,15 @@ mod tests {
         assert_eq!(
             seats.free(3, |_| false),
             Some(2),
-            "at the cap the preload is the quietest"
+            "at the cap the newest preload goes before threads that rested longer"
         );
         seats.get_mut(2).unwrap().rss_bytes = Some(9 * GIB);
         assert_eq!(seats.preload_room(8, false), None, "past the memory total");
+        assert_eq!(
+            seats.to_close(8, |_| false),
+            Some((2, Close::MemoryTotal)),
+            "past the memory total the preload closes, not a thread's"
+        );
     }
 
     /// Mission-132: a held seat closes once it rested past the sleep
