@@ -5,9 +5,11 @@
 
 import type { ReactNode } from "react";
 import { agentProductName } from "../agentAdapters";
+import { PhoneContextMeter } from "../components/desk/context-meter";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { boxKey, botSendFits, sendBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
+import type { DeskContextUsage } from "../snapshot";
 import { setBotDraft, usePhone } from "./store";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
@@ -43,7 +45,8 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
   }
 }
 
-export function BotBoxComposer({ box, placeholder, label, agent = null, chip }: { box: BotBox; placeholder: string; label: string; agent?: string | null; chip?: ReactNode }) {
+/** A bot's box; a thread's draws its session's context share before send, as the desktop's reply box does, with the amounts as its name since a phone has no hover (`PhoneContextMeter`). */
+export function BotBoxComposer({ box, placeholder, label, agent = null, chip, context = null }: { box: BotBox; placeholder: string; label: string; agent?: string | null; chip?: ReactNode; context?: DeskContextUsage | null }) {
   const { t } = useInterfaceTranslation();
   const key = boxKey(box);
   const text = usePhone((s) => s.botDrafts[key] ?? "");
@@ -64,6 +67,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, chip }: 
           lines
           placeholder={placeholder}
           disabled={!connected}
+          trail={context ? <PhoneContextMeter usage={context} /> : null}
           sendDisabled={!connected || busy || text.trim().length === 0 || tooLong}
           input={{ "aria-label": label, "aria-invalid": tooLong || undefined, "data-phone-bot-input": key }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true" }}

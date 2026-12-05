@@ -15,8 +15,8 @@ use super::bots::PhoneThreadRow;
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
-    DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention,
-    DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
+    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -45,6 +45,11 @@ pub struct PhoneThreadPage {
     /// `more`, which says older items of the thread exist.
     #[serde(skip_serializing_if = "is_zero")]
     pub queued_cut: usize,
+    /// How full the thread's session context is, as its agent last told
+    /// it, which the reply box draws as the desktop's does; absent while
+    /// unknown, and from a computer whose page carries none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<DeskContextUsage>,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -237,6 +242,8 @@ struct PageIn {
     spawned: Vec<SpawnedIn>,
     #[serde(default)]
     cards: Vec<CardIn>,
+    #[serde(default)]
+    context: Option<DeskContextUsage>,
 }
 
 #[derive(Deserialize)]
@@ -435,6 +442,7 @@ impl PhoneThreadPage {
                 })
                 .collect(),
             queued_cut: 0,
+            context: page.context,
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
@@ -991,6 +999,34 @@ mod tests {
         for private in ["secret", "/desk/", "\"lines\"", "body"] {
             assert!(!wire.contains(private), "{private} in {wire}");
         }
+    }
+
+    /// The reply box's context share reaches the phone as the computer's
+    /// page carries it, and a page with none (unknown, or an older
+    /// computer's) sends none.
+    #[test]
+    fn a_page_carries_its_context_share_only_when_the_computer_knows_it() {
+        let mut known = page(json!([]));
+        known["context"] = json!({"used": 45_096, "size": 1_000_000});
+        let known = PhoneThreadPage::of_wire(known).unwrap();
+        assert_eq!(
+            known.context,
+            Some(DeskContextUsage {
+                used: 45_096,
+                size: 1_000_000
+            })
+        );
+        let wire = serde_json::to_value(&known).unwrap();
+        assert_eq!(wire["context"], json!({"used": 45_096, "size": 1_000_000}));
+
+        let unknown = PhoneThreadPage::of_wire(page(json!([]))).unwrap();
+        assert_eq!(unknown.context, None);
+        assert!(
+            serde_json::to_value(&unknown)
+                .unwrap()
+                .get("context")
+                .is_none()
+        );
     }
 
     /// A page past the frame's budget keeps its newest items and says older

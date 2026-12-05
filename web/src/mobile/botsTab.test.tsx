@@ -436,6 +436,26 @@ it("shows that an empty reply was stopped, with or without saved progress", asyn
   }
 });
 
+it("draws the thread's context share before send, named by its amounts, once the computer's page carries one", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  const meter = () => q('[data-phone-bot-box="thread:12"] [data-desk-context]');
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    // An older computer's page, or one whose agent has not reported yet, carries none: nothing is drawn.
+    await answer({ ok: true, value: page() });
+    expect(meter()).toBeNull();
+    // The row moves after the turn and the page read again carries the agent's report.
+    await serve({ ...BOTS, rows: [row(12, { rev: 4 })] });
+    await answer({ ok: true, value: { ...page(), row: row(12, { rev: 4 }), context: { used: 45_096, size: 1_000_000 } } satisfies PhoneThreadPage });
+    expect(meter()!.textContent).toBe("5%");
+    expect(meter()!.getAttribute("aria-label")).toBe("Context 45.1K / 1M tokens");
+    expect(meter()!.compareDocumentPosition(q('[data-phone-bot-box="thread:12"] [data-phone-bot-send]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  } finally {
+    await unmount();
+  }
+});
+
 it("answers a card in the operator's own words, and says why the core refused a card no longer waiting", async () => {
   const { q, serve, click, calls, answer, type, submit, unmount } = await connect();
   try {
