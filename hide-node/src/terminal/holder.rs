@@ -890,12 +890,8 @@ impl Holders {
         service: &Service,
         intent: &HolderIntent,
     ) -> Result<(), StartRefusal> {
-        self.panes.cancel_reservation(
-            guard,
-            &holder_pane(&intent.pane),
-            &intent.digest,
-            &intent.cwd,
-        )?;
+        self.panes
+            .cancel_reservation(guard, &holder_pane(&intent.pane), &intent.digest)?;
         self.forget_screen(service, &intent.pane);
         Ok(())
     }
