@@ -18,6 +18,7 @@ import type { PrState } from "../snapshot";
 import { statusText } from "../agentStatus";
 import { openDetail } from "./connection";
 import { TwoLineRow } from "./layout";
+import { shortIssueName } from "../components/mission-issues";
 import { phoneLineNode, stepState } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode } from "./protocol";
 import { agentOf, usePhone } from "./store";
@@ -76,9 +77,12 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
           : result ? resultLineWords(result, t) : word;
   const pr = branch?.pr ? { label: linePrLabel(branch.pr), look: branch.mark in PR_LOOK ? PR_LOOK[branch.mark as PrState] : null } : null;
   const Icon = pr?.look?.icon;
+  // The issues it works on lead its line, as they stand under a card's title (issue 3466); none are pressed here.
+  const issues = (node.issues ?? []).map(shortIssueName).join(" ");
+  const shown = [issues, text].filter(Boolean).join(" · ");
   return (
     <RowButton
-      aria-label={[node.title, word, text, pr?.label].filter(Boolean).join(" · ")}
+      aria-label={[node.title, word, issues, text, pr?.label].filter(Boolean).join(" · ")}
       aria-disabled={!agent}
       data-phone-step={node.key}
       data-phone-step-turn={turn || undefined}
@@ -98,7 +102,7 @@ function StepRow({ mission, node }: { mission: PhoneMission; node: PhoneMissionN
             ) : null}
           </>
         }
-        line={text ? <span className={cn("min-w-0 truncate", turn ? "text-mission-hold" : "text-muted-foreground")} data-phone-step-line="true">{text}</span> : null}
+        line={shown ? <span className={cn("min-w-0 truncate", turn ? "text-mission-hold" : "text-muted-foreground")} data-phone-step-line="true">{shown}</span> : null}
       />
     </RowButton>
   );

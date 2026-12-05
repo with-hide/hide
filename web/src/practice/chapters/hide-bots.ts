@@ -34,7 +34,7 @@ export default chapter<HideBotsModel>({
     { id: "post", quest: true, target: "[data-desk-composer-send]", side: "left", gesture: { click: true }, done: posted },
     // Its agent thinks about it and answers a few seconds later, starting a session.
     { id: "reply", target: "[data-hide-bot-thread]", side: "left", wait: true, done: replied },
-    // Closing the thread shows 개요: the bot's sessions and the files they opened.
-    { id: "glance", quest: true, target: "[data-desk-thread-close]", side: "left", gesture: { click: true }, shown: '[data-desk-glance-part="sessions"]' },
+    // Closing the thread shows 개요: the bot's week, projects, automations and the files its sessions opened.
+    { id: "glance", quest: true, target: "[data-desk-thread-close]", side: "left", gesture: { click: true }, shown: "[data-desk-glance]" },
   ],
 });

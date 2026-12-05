@@ -210,6 +210,9 @@ impl Runtime {
         self.publish_automation_asks();
         // A Hide Bot thread that asks is its own Needs You line (D-29).
         self.publish_desk_asks();
+        // A bot's week counts its threads and replies, so it follows Desk's
+        // threads section, not only the ledger's reports.
+        self.refresh_bot_weeks();
         // The open mission's events, sent for that mission only.
         self.refresh_mission_events();
         // A pane's plan follows its session and the plan book.

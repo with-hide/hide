@@ -36,7 +36,7 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { MissionScreen } from "../MissionScreen";
 import { PaneWorkChip } from "../PaneMissionChip";
 import { ConductorTab } from "../settings/ConductorTab";
-import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
+import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionIssue, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
 import { decisionAnswered } from "../missions";
 import { useShellStore } from "../store";
@@ -525,6 +525,10 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
   }
   // `waits`: the running mission with a waiting node for each target the core waits on in each state its card draws (PRD core-wait D-15-D-17, option A).
   if (shown === "waits") return waits(missionFixture("running", now), now);
+  // `issues`: the running mission whose nodes name their issues rather than carry them in their titles (issue 3466), one of
+  // the project's, three and two more, another repository's beside one of a gitlab.com project, and a title the operator gave the
+  // mission and one node (issue 3465); `rename=mission` or `rename=<key>` with `pick=<key>` opens the field.
+  if (shown === "issues") return withIssues(missionFixture("running", now));
   // `human-turn`: the running mission whose screen worker declared a step only a person can take; the scene gives its row.
   if (shown === "human-turn") return missionFixture("running", now);
   // An answer sent from the banner draws the decision with that answer on it.
@@ -778,6 +782,7 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
   }), []);
   const flow = params.get("flow") === "across" ? "across" : "down";
   const pick = params.get("pick");
+  const rename = params.get("rename");
   useLayoutEffect(() => {
     // The decision state's fix worker is one the core raised: its own line says why it stopped.
     const raised = { pane_id: FIX_PANE, device_id: "local", escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: Date.now() - 3 * MINUTE, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: Date.now() - 3 * MINUTE, line: "로그인이 만료되어 테스트를 못 돌림", end: "blocked", request: null, later_by: null, pull_requests: [] } };
@@ -792,11 +797,11 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({ rest, agents, connection: "live" });
     // The popover pinned, as a press, the Show task steps chord or a first plan watched leaves it.
     const device = rest.missions?.items.find((row) => row.id === "mission-1")?.device_id ?? null;
-    useUiStore.setState({ planPane: pane ? CONDUCTOR_PANE : null, screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, deviceId: device, selected: "mission-1" } });
+    useUiStore.setState({ planPane: pane ? CONDUCTOR_PANE : null, screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, deviceId: device, selected: "mission-1" }, missionRenaming: rename ? { mission: "mission-1", node: rename === "mission" ? null : rename } : null });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
-  }, [fixture, pane, state, theme, params, flow]);
+  }, [fixture, pane, state, theme, params, flow, rename]);
   // A picked node is a press on its card, as the operator makes it, once the layout drew the card.
   useEffect(() => {
     if (!pick) return;
@@ -844,6 +849,25 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
       </div>
     </TooltipProvider>
   );
+}
+
+function withIssues(fixture: { mission: Mission; rest: SnapshotRest }): { mission: Mission; rest: SnapshotRest } {
+  const own = (number: number): MissionIssue => ({ label: `#${number}`, url: `https://github.com/with-hide/hide/issues/${number}` });
+  const issues: Record<string, { title: string; issues: MissionIssue[] }> = {
+    cause: { title: "필터가 사라지는 원인", issues: [own(1487)] },
+    "fix-1481": { title: "빈 목록 고치기", issues: [own(1481)] },
+    "fix-1490": { title: "정렬 유지", issues: [own(1490), own(1491), own(1492), own(1493), own(1494)] },
+    "fix-1487": { title: "렌즈 필터 유지", issues: [own(1487), { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }, { label: "#7", repository: "acme/billing", url: "https://gitlab.com/acme/billing/-/issues/7" }] },
+    "check-1487": { title: "실제 앱 확인", issues: [own(1487)] },
+  };
+  for (const node of fixture.mission.nodes) {
+    const named = issues[node.key];
+    if (named) Object.assign(node, named);
+  }
+  const fix = fixture.mission.nodes.find((node) => node.key === "fix-1487");
+  if (fix) Object.assign(fix, { planned_title: fix.title, title: "AUTH-12 필터 유지" });
+  Object.assign(fixture.mission, { planned_title: fixture.mission.title, title: "렌즈 필터 · 새로고침 뒤 유지" });
+  return fixture;
 }
 
 function withMapFlow(rest: SnapshotRest, flow: MissionMapFlow): SnapshotRest {

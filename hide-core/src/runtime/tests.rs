@@ -46,6 +46,7 @@ mod beside_spawn;
 mod birth_cwd;
 #[path = "tests/blocked_children.rs"]
 mod blocked_children;
+mod bot_week;
 mod checkout_git;
 #[path = "tests/child_ends.rs"]
 mod child_ends;
@@ -132,6 +133,8 @@ mod look_table;
 mod memory;
 #[path = "tests/mission_letters.rs"]
 mod mission_letters;
+#[path = "tests/mission_names.rs"]
+mod mission_names;
 #[path = "tests/mission_worker_item.rs"]
 mod mission_worker_item;
 #[path = "tests/mission_worker_sleep.rs"]
@@ -144,6 +147,8 @@ mod named_tab;
 mod node_agent_areas;
 #[path = "tests/node_issues.rs"]
 mod node_issues;
+#[path = "tests/notice_table.rs"]
+mod notice_table;
 #[path = "tests/open_asks.rs"]
 mod open_asks;
 #[path = "tests/operator_focus.rs"]

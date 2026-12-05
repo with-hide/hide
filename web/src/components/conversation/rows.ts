@@ -44,7 +44,7 @@ export type ToolRun = { key: string; lines: ThreadLine[]; counts: RunCounts; mar
 export const runKeys = (run: Pick<ToolRun, "lines">): string[] => run.lines.map((line) => `${placeOf(line)}~run`);
 
 /**
- * A letter as its band draws it (`LetterBand`): sent by this session (a `hide letter send`) or received (a letter
+ * A letter as its rail node draws it (`RailLetter`): sent by this session (a `hide letter send`) or received (a letter
  * delivered as a prompt), the other session when the record names it, its kind, its first line and its whole text.
  * `command` is what the session typed to send it.
  */

@@ -147,6 +147,26 @@ impl CodeHost for Gitlab {
         format!("!{number}")
     }
 
+    fn issue_url(&self, repository: &RepositoryRef, number: u32) -> String {
+        format!("{}/-/issues/{number}", self.repository_url(repository))
+    }
+
+    fn issue_at(&self, url: &str) -> Option<(RepositoryRef, u32)> {
+        let rest = url
+            .strip_prefix("https://")?
+            .strip_prefix(HOST)?
+            .strip_prefix('/')?;
+        let (path, number) = rest.split_once("/-/issues/")?;
+        let number = number.split(['/', '?', '#']).next()?;
+        let number = number.parse::<u32>().ok().filter(|number| *number > 0)?;
+        Some((self.repository(&format!("{HOST}/{path}"))?, number))
+    }
+
+    /// gitlab.com writes an issue's number `#12`, a merge request's `!12`.
+    fn issue_label(&self, number: u32) -> String {
+        format!("#{number}")
+    }
+
     fn change_request_name(&self, number: u32) -> String {
         format!("MR !{number}")
     }

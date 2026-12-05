@@ -7,7 +7,7 @@
 
 import type { TFunction } from "i18next";
 import { useMemo } from "react";
-import { missionEntry, turnCount, type MissionEntry } from "../missionList";
+import { missionEntry, type MissionEntry } from "../missionList";
 import {
   attentionReasonText, cardGate, escalationWhy, holdReason, missionCounts, missionOpen, nodeLook, nodePace, openAttention, pullsByNumber, workerAsleep, type MissionPulls,
   type NodeLook, type NodePace, type WorkerEscalation,
@@ -26,12 +26,6 @@ export function missionEntries(missions: readonly PhoneMission[]): MissionEntry<
 export function useMissionEntries(): MissionEntry<PhoneMission>[] | null {
   const missions = usePhone((s) => s.missions);
   return useMemo(() => (missions ? missionEntries(missions) : null), [missions]);
-}
-
-/** The missions tab's badge (B28): open missions with anything in their `내 차례`; 0 draws none. */
-export function useMissionBadge(): number {
-  const entries = useMissionEntries();
-  return entries ? turnCount(entries) : 0;
 }
 
 /** The subtitle's number: missions still the Conductor's to carry. */

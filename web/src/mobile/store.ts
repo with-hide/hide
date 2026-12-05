@@ -8,9 +8,9 @@ import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
-import type { NoticeStanding, OwnGroups, OwnKnown, OwnLines } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
+import type { NoticeStanding, OwnGroups, OwnKnown, OwnLineKind, OwnLines } from "./protocol";
+import type { AgentGroup, AgentKey, ListTab, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, OWN_LINE_KINDS, ownCount, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
@@ -29,8 +29,32 @@ export type Screen =
   /** hided refused this phone for good: an expired code, the phone limit, a revoke. */
   | "refused";
 
-/** The bottom bar's places (PRD mobile-companion-ui B28). */
-export type PhoneTab = "agents" | "missions" | "bots" | "automations" | "prs";
+/**
+ * Where the phone stands while no detail is open: the bottom bar's places (mission-131: 알림, 봇, 에이전트, 미션, PR), and the
+ * automations screen, which opens from the first line of the 에이전트 tab and has no place of its own on the bar.
+ */
+export type PhoneTab = "attention" | "bots" | "agents" | "missions" | "prs" | "automations";
+
+/** The list a tab returns to: its own when it is one of the agent list's two, the 에이전트 tab under the automations screen, else 알림. */
+export function listTabOf(tab: PhoneTab): ListTab {
+  return tab === "agents" || tab === "automations" ? "agents" : "attention";
+}
+
+/**
+ * A screen the phone can go back to (mission-131): a tab's list, a page on its tab, or an agent's detail over the place under it.
+ * Opening another tab's page records the screen it was opened from (`backTrail`), and that page's back returns there.
+ */
+export type PhonePlace =
+  | { kind: "list"; tab: PhoneTab }
+  | { kind: "mission"; id: string }
+  | { kind: "pr"; key: string }
+  | { kind: "automation"; id: string }
+  | { kind: "bot"; id: string }
+  | { kind: "thread"; bot: string; thread: number }
+  | { kind: "agent"; key: AgentKey; view: DetailTab; under: Exclude<PhonePlace, { kind: "agent" }> };
+
+/** The most screens the back record keeps; past it the oldest is dropped, so a long walk across tabs never grows it without end. */
+export const BACK_TRAIL_CAP = 16;
 
 /** Hide Bot as the last `bots` frame carried it, without its type. */
 export type PhoneBotsState = Omit<Extract<ServerFrame, { type: "bots" }>, "type">;
@@ -317,6 +341,8 @@ type PhoneState = {
    * none, so the bot tab stands only where a frame listed a bot. Kept across a lost connection, dimmed under the unreachable line.
    */
   bots: PhoneBotsState | null;
+  /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
+  backTrail: PhonePlace[];
   /** The bot whose room is open on the bot tab, and the thread whose page is open in it. */
   botOpen: string | null;
   threadOpen: number | null;
@@ -392,7 +418,8 @@ const initial: PhoneState = {
   childrenOpen: {},
   foldsOpen: {},
   detail: null,
-  tab: "agents",
+  tab: "attention",
+  backTrail: [],
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   automationsOffered: null,
@@ -467,9 +494,10 @@ export function patch(next: Partial<PhoneState>): void {
  * stays. The phone's own language and theme stay until the new computer's first list says them, so the page does not flash.
  */
 export function resetForHost(listScope: "all" | "one"): void {
-  const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
-  // A page that could not load part of itself still says so: that is the page's, not the computer's.
-  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
+  const { interfaceLanguage, colorTheme, relayError, tab } = usePhone.getState();
+  // A page that could not load part of itself still says so: that is the page's, not the computer's. Another computer opens on the
+  // same list tab, so picking a computer from the 에이전트 tab's device line stays on that tab.
+  usePhone.setState({ ...initial, screen: "app", listScope, tab: listTabOf(tab), interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
 }
 
 /** Switches the agents tab between every computer and this one, and keeps the choice in the address so a reload keeps it too. */
@@ -560,7 +588,7 @@ export function applyFrame(frame: ServerFrame): void {
         threadOpen: thread,
         botPage: thread !== null && state.botPage?.thread === thread ? state.botPage : null,
         botRoomOlder: open !== null && state.botRoomOlder?.bot === open ? state.botRoomOlder : null,
-        tab: state.tab === "bots" && bots.bots.length === 0 ? "agents" : state.tab,
+        tab: state.tab === "bots" && bots.bots.length === 0 ? "attention" : state.tab,
       });
       if (state.botNoticed !== null) openBotAsk(state.botNoticed);
       return;
@@ -686,8 +714,81 @@ export function openFold(key: string): void {
   usePhone.setState((state) => ({ foldsOpen: { ...state.foldsOpen, [key]: true } }));
 }
 
+/** A press on the bottom bar: that tab's list, with no page open and nothing to go back to. */
 export function setTab(tab: PhoneTab): void {
-  usePhone.setState({ tab, missionOpen: null, prOpen: null, automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null, settingsOpen: false });
+  usePhone.setState({ ...placeFields(usePhone.getState(), { kind: "list", tab }), backTrail: [] });
+}
+
+/** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
+export function placeOf(state: PhoneState): PhonePlace {
+  const under = pageOf(state);
+  return state.detail ? { kind: "agent", key: state.detail.key, view: state.detail.tab, under } : under;
+}
+
+function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {
+  if (state.tab === "missions" && state.missionOpen !== null) return { kind: "mission", id: state.missionOpen };
+  if (state.tab === "prs" && state.prOpen !== null) return { kind: "pr", key: state.prOpen };
+  if (state.tab === "automations" && state.automationOpen !== null) return { kind: "automation", id: state.automationOpen };
+  if (state.tab === "bots" && state.botOpen !== null) return state.threadOpen !== null ? { kind: "thread", bot: state.botOpen, thread: state.threadOpen } : { kind: "bot", id: state.botOpen };
+  return { kind: "list", tab: state.tab };
+}
+
+/** The tab a screen belongs to. */
+export function placeTab(place: PhonePlace): PhoneTab {
+  switch (place.kind) {
+    case "list": return place.tab;
+    case "agent": return placeTab(place.under);
+    case "mission": return "missions";
+    case "pr": return "prs";
+    case "automation": return "automations";
+    case "bot": case "thread": return "bots";
+  }
+}
+
+/**
+ * The back record after opening `to`: the screen on view joins it, on its own tab or another, so back steps through every screen
+ * that opened the next (the automations screen opened from the 에이전트 tab, then an automation from it); opening the screen on
+ * view again adds nothing, and the oldest is dropped past the cap.
+ */
+function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
+  const from = placeOf(state);
+  if (JSON.stringify(from) === JSON.stringify(to)) return state.backTrail;
+  return [...state.backTrail, from].slice(-BACK_TRAIL_CAP);
+}
+
+/** What puts `place` on view, every other page on its tab closed; an agent's detail is opened by its caller (`goBack`). */
+function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
+  const page = place.kind === "agent" ? place.under : place;
+  const closed: Partial<PhoneState> = {
+    tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
+    automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null,
+  };
+  switch (page.kind) {
+    case "list": return closed;
+    case "mission": return { ...closed, missionOpen: page.id };
+    case "pr": return { ...closed, prOpen: page.key };
+    case "automation": return { ...closed, automationOpen: page.id, automationNotice: state.automationNotice?.id === page.id ? state.automationNotice : null };
+    case "bot": return { ...closed, botOpen: page.id, botRoomOlder: state.botRoomOlder?.bot === page.id ? state.botRoomOlder : null };
+    case "thread": return { ...closed, botOpen: page.bot, threadOpen: page.thread, botPage: state.botPage?.thread === page.thread ? state.botPage : null, botRoomOlder: state.botRoomOlder?.bot === page.bot ? state.botRoomOlder : null };
+  }
+}
+
+/**
+ * Takes the newest screen off the back record and puts it on view, returning it so the caller reopens an agent's detail; null when
+ * the record is empty, and the page's own back (to its tab's list) applies.
+ */
+export function popBack(): PhonePlace | null {
+  const state = usePhone.getState();
+  const place = state.backTrail.at(-1);
+  if (!place) return null;
+  usePhone.setState({ ...placeFields(state, place), backTrail: state.backTrail.slice(0, -1) });
+  return place;
+}
+
+/** Opens the automations screen, the first line of the 에이전트 tab. */
+export function openAutomations(): void {
+  const to: PhonePlace = { kind: "list", tab: "automations" };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function openSettings(): void {
@@ -700,12 +801,14 @@ export function closeSettings(): void {
 
 /** Opens a bot's room on the bot tab. */
 export function openBot(id: string): void {
-  usePhone.setState((state) => ({ tab: "bots", botOpen: id, threadOpen: null, settingsOpen: false, botPage: null, botRoomOlder: state.botRoomOlder?.bot === id ? state.botRoomOlder : null, botRefusal: null }));
+  const to: PhonePlace = { kind: "bot", id };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 /** Opens a thread's page in its bot's room, from the room, from 내 차례 or from a notice (B37). */
 export function openThread(bot: string, thread: number): void {
-  usePhone.setState((state) => ({ tab: "bots", botOpen: bot, threadOpen: thread, settingsOpen: false, botPage: state.botPage?.thread === thread ? state.botPage : null, botRoomOlder: state.botRoomOlder?.bot === bot ? state.botRoomOlder : null, botRefusal: null }));
+  const to: PhonePlace = { kind: "thread", bot, thread };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 /**
@@ -714,14 +817,17 @@ export function openThread(bot: string, thread: number): void {
  */
 export function openBotAsk(id: string): void {
   usePhone.setState((state) => {
-    if (!state.bots) return { tab: "bots", botNoticed: id, settingsOpen: false };
+    if (!state.bots) return { tab: "bots", botNoticed: id, settingsOpen: false, backTrail: trailTo(state, { kind: "list", tab: "bots" }) };
     const ask = state.bots.asks?.find((one) => one.id === id);
     const thread = ask?.thread ?? askThread(id);
     const bot = ask?.bot ?? state.bots.rows.find((row) => row.number === thread)?.bot;
     if (thread === null || !bot || !state.bots.bots.some((one) => one.id === bot)) {
-      return { tab: state.bots.bots.length > 0 ? "bots" : "agents", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
+      return { tab: state.bots.bots.length > 0 ? "bots" : "attention", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
     }
-    return { tab: "bots", botNoticed: null, botOpen: bot, threadOpen: thread, botPage: state.botPage?.thread === thread ? state.botPage : null, botRefusal: null, settingsOpen: false };
+    // A notice waiting on the frame already recorded where it was tapped from.
+    const to: PhonePlace = { kind: "thread", bot, thread };
+    const backTrail = state.botNoticed !== null ? state.backTrail : trailTo(state, to);
+    return { ...placeFields(state, to), botNoticed: null, botRefusal: null, backTrail };
   });
 }
 
@@ -750,7 +856,8 @@ export function setBotDraft(box: string, text: string): void {
 
 /** Opens a mission's page on the missions tab. */
 export function openMission(id: string): void {
-  usePhone.setState({ tab: "missions", missionOpen: id, missionAnswerError: null, settingsOpen: false });
+  const to: PhonePlace = { kind: "mission", id };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function closeMission(): void {
@@ -774,7 +881,8 @@ export function setMissionDraft(id: string, text: string): void {
 /** Opens an automation's page on the automations tab. */
 export function openAutomation(id: string): void {
   // A refusal of a press on this automation's row stays under the page's buttons.
-  usePhone.setState((state) => ({ tab: "automations", automationOpen: id, settingsOpen: false, automationNotice: state.automationNotice?.id === id ? state.automationNotice : null }));
+  const to: PhonePlace = { kind: "automation", id };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function closeAutomation(): void {
@@ -788,7 +896,8 @@ export function automationOf(automations: readonly PhoneAutomation[] | null, id:
 
 /** Opens a pull request's page on the PR tab. */
 export function openPr(key: string): void {
-  usePhone.setState({ tab: "prs", prOpen: key, prConfirm: null, prNotice: null, prDelegated: null });
+  const to: PhonePlace = { kind: "pr", key };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
 export function closePr(): void {
@@ -813,10 +922,15 @@ export function useOwnLines(): OwnLines[] {
   const asks = usePhone((s) => s.automationAsks.length);
   const missions = usePhone((s) => s.missionAsks.length);
   const looks = usePhone((s) => s.automationLooks.length);
-  return [
-    { kind: "desk_asks", group: groups.desk_asks, count: desk },
-    { kind: "automation_asks", group: groups.automation_asks, count: asks },
-    { kind: "mission_asks", group: groups.mission_asks, count: missions },
-    { kind: "automation_looks", group: groups.automation_looks, count: looks },
-  ];
+  return ownLines(groups, { desk_asks: desk, automation_asks: asks, mission_asks: missions, automation_looks: looks });
+}
+
+/** Each own kind's lines in the group `groups` names, `counts` of them: the lines its frame named (`useOwnLines`). */
+export function ownLines(groups: OwnGroups, counts: Record<OwnLineKind, number>): OwnLines[] {
+  return OWN_LINE_KINDS.map((kind) => ({ kind, group: groups[kind], count: counts[kind] }));
+}
+
+/** The 알림 tab's number: the agent list's 내 차례 rows and the own lines its core puts there. */
+export function attentionBadge(groups: readonly AgentGroup[] | null, lines: readonly OwnLines[]): number {
+  return (groups?.find((group) => group.group === "needs_you")?.count ?? 0) + ownCount(lines, "needs_you");
 }

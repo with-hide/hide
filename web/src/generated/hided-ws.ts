@@ -286,6 +286,10 @@ export interface NodeUsage {
    * What Hide AI's own calls cost in the seven days, kept apart from every task (PRD project-panel-results D-10, B24); absent until a build succeeded.
    */
   hide_ai_week_micro_usd?: number;
+  /**
+   * Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. A thread keeps one session of its own agent, so the calls of a session that could not be loaded and was replaced leave the week unmarked. Amounts are millionths of a dollar.
+   */
+  bots?: BotWeek[];
 }
 export interface AgentUsage {
   agent: string;
@@ -684,6 +688,86 @@ export interface ProjectWeek {
    * A task with no result had calls with no price, so its cost is a lower bound (B23).
    */
   no_result_unpriced: boolean;
+}
+export interface BotWeek {
+  bot: string;
+  micro_usd: number;
+  /**
+   * New tokens of the seven days' calls: input, output and cache writes.
+   */
+  tokens: number;
+  /**
+   * @maxItems 7
+   */
+  days: {
+    date: string;
+    micro_usd: number;
+  }[];
+  /**
+   * @maxItems 16
+   */
+  models: {
+    agent: string;
+    model: string | null;
+    micro_usd: number;
+  }[];
+  /**
+   * The priced models past the sixteen models names.
+   */
+  models_more: number;
+  /**
+   * The priced projects past the sixteen projects names.
+   */
+  projects_more: number;
+  /**
+   * Each project's priced amount, largest first; workspace_id null is the calls outside every project.
+   *
+   * @maxItems 16
+   */
+  projects: {
+    workspace_id: string | null;
+    micro_usd: number;
+  }[];
+  /**
+   * The costliest threads, at most three.
+   *
+   * @maxItems 3
+   */
+  costly: {
+    number: number;
+    title: string;
+    micro_usd: number;
+    /**
+     * Some of its calls had no price, so its amount is a lower bound.
+     */
+    unpriced: boolean;
+  }[];
+  /**
+   * The bot's threads that moved in the seven days.
+   */
+  threads: number;
+  /**
+   * Those threads' replies.
+   */
+  replies: number;
+  /**
+   * The bot's sessions that made a call in the seven days.
+   */
+  sessions: number;
+  /**
+   * Their working time added up: the gaps between a session's calls up to five minutes.
+   */
+  worked_ms: number;
+  /**
+   * The missions whose Conductor is among those sessions.
+   */
+  missions: number;
+  missions_ended: number;
+  unpriced_agents: string[];
+  partial: boolean;
+  waiting: boolean;
+  stale: boolean;
+  limited: boolean;
 }
 export interface ClientEvent {
   schema_version: 2;

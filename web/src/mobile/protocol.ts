@@ -6,6 +6,7 @@
 // Text is named by catalog key and translated where it renders, so a shown
 // line follows a language change.
 
+import { taskRowSince } from "../rowSince";
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
@@ -15,7 +16,7 @@ import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
-import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -58,6 +59,10 @@ export type PhoneAgent = {
   device_label: string | null;
   /** When the Mac's core last saw this agent change state (epoch ms); the phone counts the elapsed time from it. */
   changed_at_unix_ms: number | null;
+  /** When its ask began, which a 내 차례 row's time counts from as the desktop's does (`taskRowSince`); absent when it asks nothing and from a Mac that predates it. */
+  request_since_unix_ms?: number;
+  /** Since when it waits in 다시 볼 것 or its read ask rests, which a read ask's time counts from; absent when it has none and from a Mac that predates it. */
+  revisit_since_unix_ms?: number;
   /** The agent's turn, the desktop row's own: whether it works and since when, which the working line reads; absent from a Mac that predates it. */
   turn?: RowTurn;
   /** The desktop row's second line (`RowLine`), worded the same way. */
@@ -88,12 +93,14 @@ export function agentWorking(agent: Pick<PhoneAgent, "turn" | "working" | "statu
 }
 
 /**
- * The time an agent's row and strip count from, as every desktop screen counts (the core's `row_time`): the turn's one
- * start while it has one (working, asking, or waiting on work it started), and at rest the last turn's start, for every
- * agent alike. A Mac that predates the rest start counts a resting row from when it last saw it change.
+ * The time an agent's row and strip count from, the moment the desktop's 태스크 row counts the same row from (`taskRowSince`,
+ * mission-131): an ask not read yet since it began, a read ask since it was asked, and every other row its latest prompt, the
+ * turn's one start while it has one and at rest the last turn's start (the core's `row_time`). A Mac that predates the ask's
+ * times counts from the prompt, and one that predates the rest start counts a resting row from when it last saw it change.
  */
-export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms">): number | null {
-  return agent.turn?.started_at_unix_ms ?? agent.turn?.rested_start_unix_ms ?? agent.changed_at_unix_ms;
+export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms" | "group" | "read" | "request_since_unix_ms" | "revisit_since_unix_ms">): number | null {
+  const prompt = agent.turn?.started_at_unix_ms ?? agent.turn?.rested_start_unix_ms ?? agent.changed_at_unix_ms;
+  return taskRowSince({ needsYou: agent.group === "needs_you", read: agent.read === true, request: agent.request_since_unix_ms, revisit: agent.revisit_since_unix_ms, prompt }) ?? null;
 }
 
 /** What a parent's descendants are doing: asking the operator, working, finished. */
@@ -167,6 +174,8 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
  * worker's kind and row, and the escalation the core raised for its worker. Nothing else of the core's node reaches the phone.
  */
 export type PhoneMissionNode = MissionNodeBrief & {
+  /** The issues the step works on, as the map names them (`MissionIssue`); absent with none and from a Mac before them. */
+  issues?: MissionIssue[];
   delivery: MissionDelivery | null;
   base_pr: number | null;
   /** `base_pr` as its host's unit names it (`!12` on gitlab.com); absent with none and from a Mac before it, which reads as `#n`. */
@@ -828,6 +837,18 @@ export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): 
 }
 
 /** Each group's name, the desktop 태스크 list's own words; `seen` is 쉬는 중, an older computer's quiet rows included. */
+/** The two tabs the agent list stands on (mission-131). */
+export type ListTab = "attention" | "agents";
+
+/**
+ * The groups each list tab shows, in the 태스크 list's order (mission-131): 알림 what waits on the operator, 내 차례 and 읽을 것, with
+ * the own lines the core puts there; 에이전트 다시 볼 것, 작업 중 and 쉬는 중. Every group is in one tab, so a row is in one tab only.
+ */
+export const LIST_TAB_GROUPS: Record<ListTab, readonly GroupId[]> = {
+  attention: ["needs_you", "done"],
+  agents: ["revisit", "working", "seen"],
+};
+
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
   needs_you: "taskLens.group.needs_you",
   done: "taskLens.group.done",

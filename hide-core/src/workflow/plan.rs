@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::paths::check_paths_ordered;
 use super::{Blueprint, NodePlan};
+use crate::code_host::CodeHosts;
 use crate::mission_criteria::{CheckKind, Criterion, CriterionKind};
 use crate::missions::{
     CAP_LIMIT, DEPENDENCY_LIMIT, Delivery, GateInput, GateWhen, LINE_LIMIT, MissionScope,
@@ -201,6 +202,14 @@ pub(crate) fn plan(
                 &node.key,
             ));
         }
+        // An issue the runtime could not place is refused by its node, never
+        // by its words, which may carry a credential (with-hide/hide#3466).
+        if crate::mission_issues::placed(&node.issues, CodeHosts::STANDARD).is_none() {
+            return Err(crate::coordination::refusal(
+                "mission_issue_invalid",
+                &node.key,
+            ));
+        }
         check_gate(before, run, node, context)?;
         check_operator_merge(before, input, node)?;
         check_checkers(node)?;
@@ -315,6 +324,10 @@ pub(crate) fn plan(
             if restarted {
                 changes.waits.insert(node.key.clone());
             }
+            // Admitted above, so every issue is placed.
+            let (issues, other_issues) =
+                crate::mission_issues::placed(&node.issues, CodeHosts::STANDARD)
+                    .unwrap_or_default();
             NodePlan {
                 key: node.key.clone(),
                 title: node.title.clone(),
@@ -338,7 +351,8 @@ pub(crate) fn plan(
                 },
                 wait_target,
                 wait_until_unix_ms,
-                issues: node.issues.clone(),
+                issues,
+                other_issues,
                 paths: node.paths.clone(),
                 change: node
                     .change

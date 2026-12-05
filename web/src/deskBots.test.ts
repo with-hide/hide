@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, botTiles, handingCard, roomGroups, roomRows, rowProjectNames } from "./deskBots";
+import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
 import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
 
@@ -111,34 +111,23 @@ describe("a bot's projects, case by case", () => {
   });
 });
 
-// PR 3553 review round 3, 3: 개요 is the core's parts of the bot as they come (`desk_threads.bots[].parts`), then a
-// project only a session, a mission or a file lies in, then 프로젝트 없음.
-describe("개요's groups", () => {
-  const part = (project: DeskThreadProject | null, start: boolean, threads: number, recent: number[] = []): DeskBotPart => ({
-    project, start, threads, recent: recent.map((number) => ({ number, title: `#${number}`, replies: 0, last_at_unix_ms: number })),
-  });
-  const card = (workspace: string | null, label = "") => ({ project: { workspace_id: workspace, label } });
-  const drawn = (groups: ReturnType<typeof roomGroups<ReturnType<typeof card>, string>>) =>
-    groups.map((one) => [one.project?.label ?? "없음", one.start, one.count, one.threads.map((thread) => thread.number), one.sessions.length, one.files.length]);
+// PR 3553 review round 3, 3; mission-134 decision 2: 개요's projects are the core's parts of the bot as they come
+// (`desk_threads.bots[].parts`), one row each, then a project only a mission or a file lies in, then 프로젝트 없음.
+describe("개요's projects", () => {
+  const part = (project: DeskThreadProject | null, start: boolean, threads: number): DeskBotPart => ({ project, start, threads, recent: [] });
+  const drawn = (rows: ReturnType<typeof roomProjects>) => rows.map((one) => [one.project?.label ?? "없음", one.start, one.count]);
 
-  it("keeps the core's parts, order and counts, and places each session and file in its project", () => {
-    const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12, [9, 8]), part({ id: "w-old", label: "old", gone: true }, false, 3, [5]), part(null, false, 2, [4])];
-    const groups = roomGroups(parts, { sessions: [card("w-start", "start"), card("w-zed", "zed"), card(null)], missions: [card("w-api", "api")], files: ["f-start", "f-api"] }, (file) => (file === "f-start" ? { id: "w-start", label: "start" } : { id: "w-api", label: "api" }));
-    expect(drawn(groups)).toEqual([
-      ["start", true, 12, [9, 8], 1, 1],
-      ["old", false, 3, [5], 0, 0],
-      // A project only a session, a mission or a file lies in follows by name, listed and never gone.
-      ["api", false, 0, [], 0, 1],
-      ["zed", false, 0, [], 1, 0],
-      ["없음", false, 2, [4], 1, 0],
-    ]);
-    expect(groups.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
-    expect(groups.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
+  it("keeps the core's parts, order and counts, then a project only a mission or a file lies in by name, then 프로젝트 없음", () => {
+    const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12), part({ id: "w-old", label: "old", gone: true }, false, 3), part(null, false, 2)];
+    const rows = roomProjects(parts, [{ id: "w-start", label: "start" }, { id: "w-zed", label: "zed" }, null, { id: "w-api", label: "api" }]);
+    expect(drawn(rows)).toEqual([["start", true, 12], ["old", false, 3], ["api", false, 0], ["zed", false, 0], ["없음", false, 2]]);
+    expect(rows.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
+    expect(rows.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
   });
 
   it("stands 프로젝트 없음 only when something lies in none", () => {
-    expect(drawn(roomGroups([part({ id: "w", label: "w", gone: false }, false, 1, [1])], { sessions: [], missions: [], files: [] }, () => null)).map((one) => one[0])).toEqual(["w"]);
-    expect(drawn(roomGroups([], { sessions: [card(null)], missions: [], files: [] }, () => null)).map((one) => one[0])).toEqual(["없음"]);
+    expect(drawn(roomProjects([part({ id: "w", label: "w", gone: false }, false, 1)], [])).map((one) => one[0])).toEqual(["w"]);
+    expect(drawn(roomProjects([], [null])).map((one) => one[0])).toEqual(["없음"]);
   });
 });
 

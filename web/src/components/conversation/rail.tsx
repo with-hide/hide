@@ -5,7 +5,8 @@
 // check for a session that finished, a red square for one whose program ended, and a turn cut short a plain dot. The steps that follow one another in one message share one
 // rail, including words before a later call. Closing words, questions, Views and cards stand off it and break it.
 // The desktop draws its conversations
-// so (a bot's thread, a session beside Desk, a pane's conversation); the phone keeps its own lines.
+// so (a bot's thread, a session beside Desk, a pane's conversation), and the phone draws a session's conversation with
+// the same parts at its own reading size (`size="phone"`, mission-131 phone-rail).
 
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MailIcon, PlusIcon } from "lucide-react";
 import { Fragment, type ComponentPropsWithRef, type ReactNode } from "react";
@@ -13,7 +14,6 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { ClockWords } from "../desk/thread-clock";
 import { RowOverlayButton } from "../ui/row-button";
-import { LETTER_KIND_WORD } from "./letter-band";
 import type { ConversationRow, Letter, ToolRun } from "./rows";
 import { endState, useEndWords, type EndState } from "./session-end-line";
 import type { SessionEnd } from "../../desk";
@@ -32,7 +32,26 @@ export type RailMark = "step" | "letter" | "done" | "stopped" | "new" | "none";
  */
 export type RailLink = { above: boolean; below: boolean; afterApart?: boolean };
 
+/** The word a letter's kind is said in, wherever the letter is drawn (요청, 답장, 보고, 진행, 막힘, 감시; 편지 for one with no kind). */
+export const LETTER_KIND_WORD = {
+  request: "conversation.letter.kind.request",
+  reply: "conversation.letter.kind.reply",
+  report: "conversation.letter.kind.report",
+  progress: "conversation.letter.kind.progress",
+  block: "conversation.letter.kind.block",
+  watch: "conversation.letter.kind.watch",
+} as const;
+
 export const RAIL_ALONE: RailLink = { above: false, below: false };
+
+/**
+ * The rail's reading size: the desktop's caption, or the phone's body text, one step larger for a phone held at reading
+ * distance (operator 2026-12-05). The marks, the rail and the room between steps stay the same; a step's mark stays
+ * centred on its first line, which the room is measured from (`ROOM`).
+ */
+export type RailSize = "desktop" | "phone";
+
+const RAIL_TEXT: Record<RailSize, string> = { desktop: "text-caption", phone: "text-body" };
 
 /**
  * Which steps a rail joins (option B): a step joins the one before it when both stand on the rail and it stands in the
@@ -84,8 +103,8 @@ export function onRail(row: ConversationRow): boolean {
 
 const plainWords = (text: string): ReactNode => text;
 
-export function RailProgress({ link, children, ...rest }: { link: RailLink; children: ReactNode } & ComponentPropsWithRef<"div">) {
-  return <RailItem {...rest} mark="step" link={link} data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
+export function RailProgress({ link, size, children, ...rest }: { link: RailLink; size?: RailSize; children: ReactNode } & ComponentPropsWithRef<"div">) {
+  return <RailItem {...rest} mark="step" link={link} size={size} data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
 }
 
 /** A step's mark in its box, one line of the rail's text high. */
@@ -135,10 +154,10 @@ function roomAbove(link: RailLink, apart: boolean): { words: string; line: strin
  * the rail too (`ROOM`). It takes the props and the ref a hint's
  * trigger hands it, so a command behind it can show on hover.
  */
-export function RailItem({ mark, link, apart = false, children, className, ...rest }: { mark: RailMark; link: RailLink; apart?: boolean; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
+export function RailItem({ mark, link, apart = false, size = "desktop", children, className, ...rest }: { mark: RailMark; link: RailLink; apart?: boolean; size?: RailSize; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
   const room = roomAbove(link, apart);
   return (
-    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm text-caption leading-normal text-muted-foreground", className)} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
+    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
       <span aria-hidden="true" className="flex flex-col items-center" data-rail-gutter="true">
         {mark === "none" ? (
           <Segment on={link.above || link.below} className="flex-1" />
@@ -162,23 +181,23 @@ export function RailItem({ mark, link, apart = false, children, className, ...re
  * long), as a step of its own, then the run's counts with its chevron, which opens the calls under it; a run of thoughts
  * alone is its one pressable step. `thoughtMs` and `cut` are as `ToolRunLine` takes them.
  */
-export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; link: RailLink; thoughtMs?: number | null; cut?: number }) {
+export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0, size }: { run: ToolRun; open: boolean; onToggle?: () => void; link: RailLink; thoughtMs?: number | null; cut?: number; size?: RailSize }) {
   const thought = thoughtMs !== null || run.counts.thoughts > 0;
   const rest = { ...run.counts, thoughts: 0 };
   const more = cut > 0 || Object.values(rest).some((count) => count > 0);
   if (!thought || !more) {
     return (
-      <RailItem mark="step" link={link}>
+      <RailItem mark="step" link={link} size={size}>
         <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} lead={false} />
       </RailItem>
     );
   }
   return (
     <>
-      <RailItem mark="step" link={{ above: link.above, below: true }} data-rail-thought="true">
+      <RailItem mark="step" link={{ above: link.above, below: true }} size={size} data-rail-thought="true">
         <p className="min-w-0"><ThoughtWords thoughtMs={thoughtMs} /></p>
       </RailItem>
-      <RailItem mark="step" link={{ above: true, below: link.below }}>
+      <RailItem mark="step" link={{ above: true, below: link.below }} size={size}>
         <ToolRunLine run={{ ...run, counts: rest }} open={open} onToggle={onToggle} cut={cut} lead={false} />
       </RailItem>
     </>
@@ -196,7 +215,7 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0 }
  * thread's letter in that bot's message), so the name does not repeat it; a press on the name goes to that session.
  * `words` draws its text, the screen's own way of drawing the sessions and projects it names as their chips.
  */
-export function RailLetter({ letter, open, onToggle, link, name, at = null, trail, words = plainWords }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode; words?: (text: string) => ReactNode }) {
+export function RailLetter({ letter, open, onToggle, link, name, at = null, trail, words = plainWords, size }: { letter: Letter; open: boolean; onToggle: () => void; link: RailLink; name?: ReactNode | false; at?: number | null; trail?: ReactNode; words?: (text: string) => ReactNode; size?: RailSize }) {
   const { t } = useInterfaceTranslation();
   const peer = letterPeerName(letter.peer) ?? t("conversation.letter.someone");
   const shown = name === false ? null : (name ?? peer);
@@ -208,7 +227,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
     trail ? <span key="trail" data-letter-trail="true">{trail}</span> : null,
   ].filter((piece) => piece !== null);
   return (
-    <RailItem mark="letter" link={link} apart className="group/letter relative" data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
+    <RailItem mark="letter" link={link} apart size={size} className="group/letter relative" data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
       <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 flex-col group-hover/letter:text-subtle-foreground">
         <p className="flex min-w-0 items-baseline gap-xs">
@@ -239,11 +258,11 @@ const END_MARK: Record<EndState, RailMark> = { done: "done", cut: "step", exited
  * the screen's own chip, else the name Hide wrote), how it ended (`useEndWords`) and when, where Hide knows it, in the
  * line's own words: `release-check 차례 끊김 05:48`.
  */
-export function RailEnd({ end, name, link }: { end: SessionEnd; name?: ReactNode; link: RailLink }) {
+export function RailEnd({ end, name, link, size }: { end: SessionEnd; name?: ReactNode; link: RailLink; size?: RailSize }) {
   const state = endState(end);
   const words = useEndWords(end);
   return (
-    <RailItem mark={END_MARK[state]} link={link} data-conversation-end={state}>
+    <RailItem mark={END_MARK[state]} link={link} size={size} data-conversation-end={state}>
       <p className="flex min-w-0 items-baseline gap-xs">
         <span className="min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground" data-end-session="true">{name ?? end.session.name}</span>
         <span className="shrink-0" data-end-words="true">{words}</span>

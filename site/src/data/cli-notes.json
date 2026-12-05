@@ -274,6 +274,10 @@
     "line": "Opens a mission that was closed as done or as waiting for merge again, so its nodes can continue; a cancelled mission cannot be reopened.",
     "example": "hide mission reopen"
   },
+  "mission rename": {
+    "line": "Gives the mission you conduct, or one of its nodes with --node, the title the operator chose, shown on every screen until the plan gives it another one; --clear goes back to the plan's title.",
+    "example": "hide mission rename \"Billing fixes\" --node api"
+  },
   "mission take": {
     "line": "Takes over a mission whose Conductor is gone, so you become the one that runs its plan.",
     "example": "hide mission take mission-3"

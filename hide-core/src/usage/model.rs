@@ -29,6 +29,22 @@ pub struct NodeUsage {
     /// project (PRD project-panel-results B24); absent until a build.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_ai_week_micro_usd: Option<u64>,
+    /// Each bot's last seven days (mission-134): what the sessions its
+    /// threads started cost, with its counts; absent until the first build,
+    /// so a week not read yet is not drawn as zero. Its builds fail with
+    /// `projects`', which `projects_failed` says.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "shared_bots"
+    )]
+    pub bots: Option<std::sync::Arc<Vec<crate::runtime::BotWeek>>>,
+}
+
+fn shared_bots<S: serde::Serializer>(
+    value: &Option<std::sync::Arc<Vec<crate::runtime::BotWeek>>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    value.as_deref().map(Vec::as_slice).serialize(serializer)
 }
 
 fn shared_projects<S: serde::Serializer>(
@@ -159,6 +175,7 @@ impl UsageSnapshot {
                 projects: None,
                 projects_failed: false,
                 hide_ai_week_micro_usd: None,
+                bots: None,
             }],
         }
     }

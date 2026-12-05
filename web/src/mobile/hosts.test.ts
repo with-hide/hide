@@ -156,13 +156,20 @@ it("keeps answering in order after an operation was refused", async () => {
   expect(await listing).toHaveLength(MAX_HOSTS);
 });
 
-// docs/UI_BEHAVIOR.md, Mobile companion: one saved computer opens at launch; two, a refused one, or a way back to the list stay on the list.
-it("opens the computer the address names, or the only one kept unless it refused this phone or the list was asked for", () => {
+// docs/ui-behavior/phone-app.md (mission-131): one saved computer opens at launch, two or more open on 모든 기기 through the one
+// reached last that still takes this phone; a refused one alone, or a way back to the list, stays on the list.
+it("opens the computer the address names, else the one reached last that takes this phone, unless the list was asked for", () => {
   const other = { ...host, room: "c".repeat(43) };
   const open = (search: string, hosts: PairedHost[]) => hostToOpen(new URLSearchParams(search), hosts)?.room ?? null;
   expect(open("", [])).toBeNull();
   expect(open("", [host])).toBe(host.room);
-  expect(open("", [host, other])).toBeNull();
+  expect(open("", [{ ...host, lastSeen: 5 }, { ...other, lastSeen: 9 }])).toBe(other.room);
+  expect(open("", [{ ...host, lastSeen: 9 }, { ...other, lastSeen: 5 }])).toBe(host.room);
+  // One reached later that refused this phone is no door; the first kept wins a tie, never-reached ones included.
+  expect(open("", [{ ...host, lastSeen: 5 }, { ...other, lastSeen: 9, credential: null }])).toBe(host.room);
+  expect(open("", [{ ...host, lastSeen: null }, { ...other, lastSeen: null }])).toBe(host.room);
+  expect(open("", [{ ...host, credential: null }, { ...other, credential: null }])).toBeNull();
+  expect(open("?list=1", [host, other])).toBeNull();
   expect(open("", [{ ...host, credential: null }])).toBeNull();
   expect(open("?list=1", [host])).toBeNull();
   expect(open("?add=1", [host])).toBeNull();

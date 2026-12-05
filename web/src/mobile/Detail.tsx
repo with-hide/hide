@@ -12,7 +12,7 @@ import { OfflineText } from "./OfflineText";
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
 import { CircleAlertIcon, ImageIcon, MoonIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { Elapsed, useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
@@ -29,7 +29,7 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
-import { PhoneConversationRow, phoneLines } from "./messages";
+import { PhoneConversationRow, phoneLines, phoneMessages, type ShownFiles } from "./messages";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
@@ -136,10 +136,12 @@ export function Detail({ onBack }: { onBack: () => void }) {
           title={agent?.title ?? ""}
           line={agent ? <PlaceParts agent={agent} alone /> : null}
           titleEnd={detail ? <DetailLinks agentKey={detail.key} /> : null}
-          lineEnd={(hasConversation || hasLooks) && detail ? (
-            // Compact segments on the place's line, each pressable a touch target tall past its drawn edge, so the head keeps two lines.
-            <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="shrink-0">
-              <TabsList>
+        >
+          {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
+          {(hasConversation || hasLooks) && detail ? (
+            // The third line, the width of the head: each segment drawn a control tall and pressed a touch target tall (mission-131).
+            <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="mt-sm">
+              <TabsList className="grid w-full grid-flow-col auto-cols-fr" data-phone-views="">
                 {hasConversation ? (
                   <TabsTrigger value="conversation" className={TAB} data-phone-view="conversation">
                     {t("mobile.tab.conversation")}
@@ -161,8 +163,6 @@ export function Detail({ onBack }: { onBack: () => void }) {
               </TabsList>
             </Tabs>
           ) : null}
-        >
-          {agent ? <PhoneHumanTurn agent={agent} inset="mt-sm" /> : null}
         </PageHead>
       )}
       {agent && !viewing && !sleep ? <AgentStrip key={`${agent.device_id}|${agent.pane_id}`} agent={agent} /> : null}
@@ -211,10 +211,10 @@ export function Detail({ onBack }: { onBack: () => void }) {
 }
 
 /**
- * The missions and pull requests this agent belongs to, one chip each at the right of its title, where the desktop pane header
- * draws them after the title: the desktop's mission face (its mark, `!` for the operator's turn, `k/n`) and a pull request's state
- * mark and `#number`; the chip's name says the mission's title and a worker's step. A chip closes the detail and opens that page
- * on its tab, whose back goes to that tab's list. Nothing at all, not even its room, when the agent belongs to nothing.
+ * The missions and pull requests this agent belongs to, one chip each after its project · branch, in the desktop pane header's
+ * order (mission-131): the desktop's mission face (its mark, `!` for the operator's turn, `k/n`) and a pull request's state mark and
+ * `#number`; the chip's name says the mission's title and a worker's step. A chip opens that page on its tab and closes the detail,
+ * and the page's back opens this detail again (`goBack`). Nothing at all, not even its room, when the agent belongs to nothing.
  */
 function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
@@ -225,12 +225,12 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
   const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
   return (
-    <div className="flex min-w-0 flex-wrap justify-end gap-x-sm" data-phone-detail-links="true">
+    <div className="flex min-w-0 flex-wrap gap-x-sm" data-phone-detail-links="true">
       {links.missions.map(({ mission, node, turn }) => {
         const { done, total } = progress(mission);
         return (
           <Button key={mission.id} variant="ghost" className={chip} data-phone-detail-mission={mission.id}
-            aria-label={[t("mobile.tab.missions"), mission.title, node?.title, `${done}/${total}`].filter(Boolean).join(" · ")} onClick={() => { closeDetail(); openMission(mission.id); }}>
+            aria-label={[t("mobile.tab.missions"), mission.title, node?.title, `${done}/${total}`].filter(Boolean).join(" · ")} onClick={() => { openMission(mission.id); closeDetail(); }}>
             <PhoneChip className={cn("font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-detail-mission-progress={`${done}/${total}`}>
               <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
             </PhoneChip>
@@ -241,7 +241,7 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
         const { icon: Icon, tone } = PR_LOOK[pr.state];
         return (
           <Button key={pr.key} variant="ghost" className={chip} data-phone-detail-pr={pr.key}
-            aria-label={`${pullLabel(pr)} ${pr.title}`} onClick={() => { closeDetail(); openPrPage(pr.key); }}>
+            aria-label={`${pullLabel(pr)} ${pr.title}`} onClick={() => { openPrPage(pr.key); closeDetail(); }}>
             <PhoneChip className="font-mono text-subtle-foreground">
               <Icon aria-hidden="true" className={cn("size-(--size-pr-icon) shrink-0", tone)} />
               {pullLabel(pr)}
@@ -438,7 +438,7 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const { before } = conversation;
   const groups = usePhone((s) => s.groups);
   const agents = useMemo(() => (groups ? listedAgents(groups) : []), [groups]);
-  const { lines, at, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
+  const { lines, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
@@ -466,13 +466,15 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const first = conversation.updates[0]?.id ?? conversation.messages[0]?.id ?? 0;
   const { scroller, onScroll } = usePinnedScroll(content, first, loadOlder);
   const sent = usePhone((s) => s.sent);
-  // The operator's messages that attached files: the files over the bubble, with this phone's thumbnails where it sent them (Doop 09).
-  // A message of images alone that this phone did not send, or whose photos it no longer holds, draws nothing.
-  const files = (message: ConversationMessage) => {
+  // The operator's messages that attached files: the files under the words, with this phone's thumbnails where it sent them
+  // (Doop 09). A message of images alone that this phone did not send, or whose photos it no longer holds, draws nothing.
+  const files = useCallback<ShownFiles>((message: ConversationMessage) => {
     const attached = key && message.who === "you" ? shownFiles(sent, key, message) : null;
     if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files };
     return message.who === "you" && message.text.trim().length === 0 ? null : { message };
-  };
+  }, [key, sent]);
+  // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule.
+  const placed = useMemo(() => phoneMessages(rows, files), [rows, files]);
   const onSession = (name: string) => {
     const target = keys.get(name);
     return target ? () => openDetail(target) : null;
@@ -491,16 +493,16 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
     </>
   );
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-conversation={count} onScroll={onScroll}>
+    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background py-md" data-phone-conversation={count} onScroll={onScroll}>
       {before !== null ? (
-        <p className="pb-md text-center text-body text-muted-foreground" data-phone-older={capped ? "capped" : "more"}>
+        <p className="px-lg pb-md text-center text-body text-muted-foreground" data-phone-older={capped ? "capped" : "more"}>
           {capped ? t("mobile.messageLimit", { limit: MAX_MESSAGES }) : t("mobile.pullOlder")}
         </p>
       ) : null}
-      {lines.length === 0 ? <p className="text-body text-muted-foreground">{t("mobile.noConversation")}</p> : null}
+      {lines.length === 0 ? <p className="px-lg text-body text-muted-foreground">{t("mobile.noConversation")}</p> : null}
       <ol aria-label={t("mobile.tab.conversation")} className="flex flex-col">
-        {rows.map((row, index) => (
-          <PhoneConversationRow key={row.key} row={row} timed={row.kind === "text" && rows[index + 1]?.turn !== row.turn} at={at} open={open} onToggle={toggle} onSession={onSession} files={files} foot={foot} />
+        {placed.rows.map((row, index) => (
+          <PhoneConversationRow key={row.key} row={row} place={placed.places[index]!} agent={agent?.agent_kind ?? null} open={open} onToggle={toggle} onSession={onSession} files={files} foot={foot} />
         ))}
       </ol>
     </div>

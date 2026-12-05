@@ -156,13 +156,12 @@ fn refusal(agent: AdapterId, profile: &ProfileSnapshot) -> Option<DeskProfileRef
     if profile.login == Some(ProfileLogin::SignedOut) {
         return Some(DeskProfileRefusal::SignedOut);
     }
-    // The same places `hide_desk::adapter::launch` puts a program in: none
-    // for Codex, and one file for Claude Code's and Pi's adapters, which a
-    // program that starts with words (npm's Windows launcher) cannot be.
+    // The same places `hide_desk::adapter::launch` puts a program in: a
+    // vendor's adapter takes one file, which a program that starts with
+    // words (npm's Windows launcher) cannot be.
     let fits = match agent.program_slot() {
-        None => false,
-        Some(hide_desk::adapter::ProgramSlot::Process) => true,
-        Some(hide_desk::adapter::ProgramSlot::Variable(_)) => !profile.program_words,
+        hide_desk::adapter::ProgramSlot::Process => true,
+        hide_desk::adapter::ProgramSlot::Variable(_) => !profile.program_words,
     };
     if profile.program.is_some() && !fits {
         return Some(DeskProfileRefusal::Program);
@@ -267,13 +266,8 @@ pub(in crate::runtime::desk) mod tests {
                 refusal_of(&runtime, agent, "p-going"),
                 Some(DeskProfileRefusal::Removing)
             );
-            // Codex's adapter runs Codex itself, so no program takes its
-            // place; every other agent's bot process has a place for one.
-            assert_eq!(
-                refusal_of(&runtime, agent, "p-wrapped"),
-                (agent == AdapterId::CODEX).then_some(DeskProfileRefusal::Program),
-                "{agent:?}"
-            );
+            // Every agent's bot process has a place for a profile's program.
+            assert_eq!(refusal_of(&runtime, agent, "p-wrapped"), None, "{agent:?}");
             assert_eq!(
                 runtime.desk_profile_refusal(agent, Some("p-elsewhere")),
                 Some(DeskProfileRefusal::Gone)
@@ -639,9 +633,9 @@ pub(in crate::runtime::desk) mod tests {
     }
 
     /// Review round 1, verify: a program that starts with words on its
-    /// machine (npm's Windows launcher) cannot be the one file Claude Code's
-    /// and Pi's adapters take, so the box refuses it there; an agent whose
-    /// process the program replaces takes it.
+    /// machine (npm's Windows launcher) cannot be the one file a vendor's
+    /// adapter takes, so the box refuses it there; an agent whose process
+    /// the program replaces takes it.
     #[test]
     fn a_program_that_starts_with_words_is_refused_where_the_agent_takes_one_file() {
         use hide_desk::adapter::ProgramSlot;
@@ -663,12 +657,8 @@ pub(in crate::runtime::desk) mod tests {
                 ],
             );
             let (worded, plain) = match agent.program_slot() {
-                None => (
-                    Some(DeskProfileRefusal::Program),
-                    Some(DeskProfileRefusal::Program),
-                ),
-                Some(ProgramSlot::Variable(_)) => (Some(DeskProfileRefusal::Program), None),
-                Some(ProgramSlot::Process) => (None, None),
+                ProgramSlot::Variable(_) => (Some(DeskProfileRefusal::Program), None),
+                ProgramSlot::Process => (None, None),
             };
             assert_eq!(refusal_of(&runtime, agent, "p-npm"), worded, "{agent:?}");
             assert_eq!(refusal_of(&runtime, agent, "p-exe"), plain, "{agent:?}");

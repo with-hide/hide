@@ -2575,6 +2575,34 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// Every kept thread of a bot that is not leaving, with the sessions it
+    /// started on this machine: its own agent's (D-08) and the ones its line
+    /// keeps (D-28). What a bot's week is read from (`bot_week`); read only.
+    pub(super) fn desk_bot_week_threads(&self) -> Vec<super::bot_week::BotThread> {
+        let node = self.node.as_str();
+        self.desk
+            .threads
+            .lines()
+            .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()))
+            .map(|line| super::bot_week::BotThread {
+                bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
+                number: line.number,
+                title: threads::thread_title(line),
+                last_at_ms: line.last_at_ms,
+                replies: line.replies,
+                sessions: line
+                    .session
+                    .iter()
+                    .cloned()
+                    .chain(line.spawned.iter().filter_map(|spawned| {
+                        let named = spawned.session.as_ref()?;
+                        (named.session.device_id == node).then(|| named.session.session_id.clone())
+                    }))
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Whether Desk is on (Settings › Labs); `None` where this machine runs
     /// no Desk.
     pub(super) fn desk_enabled(&self) -> Option<bool> {
@@ -3254,6 +3282,10 @@ impl Runtime {
                 if error == OpenError::Login {
                     self.desk.sign_in_refused.insert((adapter, profile.clone()));
                 }
+                // A refusal's words are for the operator: they are said on a
+                // failed line of their own, above the one that restarts the
+                // thread.
+                let said = matches!(error, OpenError::Refused(_));
                 // A sign-in the agent asked for leaves its state as it is: the
                 // bar's sign-in word is Settings' read of the agent (D-81).
                 let (state, notice, detail) = match error {
@@ -3274,7 +3306,7 @@ impl Runtime {
                             None => adapter.login_command().to_owned(),
                         }),
                     ),
-                    OpenError::Failed(detail) => {
+                    OpenError::Failed(detail) | OpenError::Refused(detail) => {
                         crate::diagnostic!(json!({
                             "component": "desk",
                             "kind": "desk.open_failed",
@@ -3291,6 +3323,14 @@ impl Runtime {
                             };
                         }
                         if let Some(thread) = thread {
+                            if said {
+                                self.push_notice(
+                                    thread,
+                                    DeskNotice::TurnFailed,
+                                    Some(adapter),
+                                    Some(detail.clone()),
+                                );
+                            }
                             self.push_notice(
                                 thread,
                                 DeskNotice::HostStopped,
@@ -4053,6 +4093,17 @@ impl Runtime {
         self.compose_desk_threads();
     }
 
+    /// `thread` has a post waiting for its seat, as its row reads it: work
+    /// in progress.
+    pub(in crate::runtime) fn test_thread_waits(&mut self, thread: u64) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .line_since_ms = Some(1);
+        self.compose_desk_threads();
+    }
+
     /// Whether `thread`'s row is published unread.
     pub(in crate::runtime) fn test_thread_unread(&self, thread: u64) -> bool {
         self.snapshot
@@ -4098,6 +4149,67 @@ impl Runtime {
         bot.id = id.to_owned();
         bot.name = name.to_owned();
         self.desk.bots.list.bots.push(bot);
+    }
+
+    /// A bot being deleted, whose threads leave with it.
+    pub(in crate::runtime) fn test_bot_leaving(&mut self, id: &str) {
+        self.desk
+            .bots
+            .list
+            .bots
+            .iter_mut()
+            .find(|bot| bot.id == id)
+            .expect("a made bot")
+            .deleting = true;
+    }
+
+    /// A new thread of `bot` (none for the default bot's) whose own agent ran
+    /// `session`, which last moved at `last_at_ms` with `replies` replies and
+    /// kept the sessions `spawned` started, each `(device, session)` as its
+    /// pane was seen.
+    pub(in crate::runtime) fn test_bot_thread(
+        &mut self,
+        bot: Option<&str>,
+        session: &str,
+        spawned: &[(&str, &str)],
+        last_at_ms: u64,
+        replies: u32,
+    ) -> u64 {
+        let thread = self.test_new_thread();
+        let line = self.desk.threads.line_mut(thread).expect("a thread");
+        line.bot = bot.map(str::to_owned);
+        line.session = Some(session.to_owned());
+        line.last_at_ms = last_at_ms;
+        line.replies = replies;
+        line.spawned = spawned
+            .iter()
+            .map(|(device, id)| crate::desk::thread_store::ThreadSpawned {
+                intent: format!("intent-{id}"),
+                at_ms: last_at_ms,
+                session: Some(crate::desk::NamedSession {
+                    pane_id: format!("pane-{id}"),
+                    session: crate::links::ledger::SessionIdentity {
+                        device_id: (*device).to_owned(),
+                        agent: "claude".into(),
+                        session_id: (*id).to_owned(),
+                    },
+                    agent_kind: "claude".into(),
+                    thread: None,
+                }),
+                project: None,
+            })
+            .collect();
+        thread
+    }
+
+    /// Thread `thread` now has `replies` replies, as Desk's section reads it.
+    pub(in crate::runtime) fn test_bot_thread_replies(&mut self, thread: u64, replies: u32) {
+        self.desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .replies = replies;
+        self.compose_desk_threads();
     }
 
     /// Thread `thread` started the session `intent`, as its admission
@@ -6297,6 +6409,38 @@ mod tests {
         );
         assert!(say(&mut runtime, json!({"text": "hello"})));
         assert_eq!(sent(&received).text, "hello");
+    }
+
+    /// A start Desk refused for a reason the operator can fix shows that
+    /// reason, where any other failed start only reads as stopped.
+    #[test]
+    fn a_refused_start_says_why_above_its_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        let send = sent(&received);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Refused("installed in a way Hide Bot cannot start".into()),
+            turn: send.tag,
+        });
+
+        let shown: Vec<(DeskNotice, Option<String>)> = items(&runtime)
+            .into_iter()
+            .filter_map(|item| match item {
+                DeskItem::Notice { notice, detail, .. } => Some((notice, detail)),
+                _ => None,
+            })
+            .collect();
+        let why = Some("installed in a way Hide Bot cannot start".to_owned());
+        assert_eq!(
+            shown,
+            [
+                (DeskNotice::TurnFailed, why.clone()),
+                (DeskNotice::HostStopped, why),
+            ]
+        );
     }
 
     /// A file dropped into Desk's composer (PRD desk-2-ui B41): the agent
