@@ -4,7 +4,7 @@
 // screen reads only the answer that carries its own request id.
 
 import type { TFunction } from "i18next";
-import { agentAdapter } from "./agentAdapters";
+import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, type ProfileItem, type ProviderKind } from "./agentPicker";
 import type { AgentProfilesView, ProfileAccountWay, ProfileDraft, ProfileInstall, ProfileRefusal, ProfileView, ProfilesMachine, ProjectProfileChoice } from "./components/agent-profiles";
 import type { AgentUsage, LimitCell } from "./generated/hided-ws";
@@ -349,7 +349,7 @@ export function projectAccountChoices(device: Device | undefined, chosen: Record
  * starts or the device has no checkout to start in; the start panel opens then.
  */
 export function signInStart(targets: StartTargets, deviceId: string, agent: string): { provider: ProviderKind; checkoutPath: string } | null {
-  const provider = PROVIDER_KINDS.find((kind) => kind === agentAdapter(agent)?.agent_cli);
+  const provider = PROVIDER_KINDS.find((kind) => kind === builtinAgentAdapter(agent)?.agent_cli);
   if (!provider) return null;
   const checkouts = (targets.groups.find((group) => group.deviceId === deviceId)?.items ?? []).filter(
     (item): item is Extract<StartTarget, { kind: "checkout" }> => item.kind === "checkout" && item.disabled === null,

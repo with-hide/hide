@@ -6,6 +6,7 @@
 import type { ComposerFile, FileNotice } from "./uploads";
 import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
+import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
 import type { NoticeStanding, OwnGroups, OwnKnown, OwnLines } from "./protocol";
@@ -520,6 +521,8 @@ export function applyFrame(frame: ServerFrame): void {
       patch({ noticeStanding: { tags: frame.tags, complete: frame.complete } });
       return;
     case "agents":
+      // The open computer's copies name its rows; a frame always carries the whole set.
+      setAgentCopies(frame.agent_copies);
       patch({
         groups: frame.groups,
         // A listed agent's turn tells only that an ask known by an earlier turn ended; a call's ask waits for its own detail.

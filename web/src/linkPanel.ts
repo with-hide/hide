@@ -8,7 +8,7 @@ import type { MessageKey } from "./i18n/catalogs";
 import { translate } from "./i18n/client";
 import { machineName } from "./screenMachine";
 import type { AgentRow, Checkout, Device, LinkedSession, Workspace } from "./snapshot";
-import { agentAdapter } from "./agentAdapters";
+import { builtinAgentAdapter } from "./agentAdapters";
 import type { ProviderKind } from "./agentPicker";
 
 /** A line's live pane: working, asking the operator, or open and quiet. */
@@ -79,9 +79,9 @@ export function viewBlock(line: LinkedSession, devices: readonly Device[] | unde
   return null;
 }
 
-/** The agents Hide starts with a resume (D-10, D-42). */
+/** The agents Hide starts with a resume (D-10, D-42); never a copy, whose base Hide does not resume in its place. */
 export function resumeProvider(agent: string): ProviderKind | null {
-  const row = agentAdapter(agent);
+  const row = builtinAgentAdapter(agent);
   return row?.can_resume ? row.agent_cli as ProviderKind : null;
 }
 

@@ -6,16 +6,19 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { AGENT_ADAPTERS, agentAdapter, agentProductName, setAgentCopies } from "./agentAdapters";
-import { monogram } from "./agentLogos";
+import { agentMarkOf, monogram } from "./agentLogos";
 import manifest from "./assets/agents/manifest.json";
 import { PROVIDER_KINDS } from "./agentPicker";
+import { candidateAgent } from "./conductorSettings";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { LinkTimeline } from "./LinkSessions";
 import { disarmKeyTarget } from "./keyTarget";
 import { resumeProvider } from "./linkPanel";
 import { AgentLead, AgentStatusMark } from "./mobile/parts";
+import { applyFrame } from "./mobile/store";
 import type { PhoneAgent } from "./mobile/protocol";
 import { NO_CHOICE, START_KINDS, selectionOf } from "./mobile/start";
+import { agentSwitch } from "./sessionInput";
 import type { Checkout, LinkPanel, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import type { DispatchFn } from "./ws";
@@ -61,15 +64,40 @@ it.each([null, undefined])("has no product name for %s", (kind) => {
   expect(agentProductName(kind)).toBeNull();
 });
 
-describe("a copy's product name", () => {
+// A copy (`based_on`) is its base's runtime under its own name, and is never started or resumed as its base (ADR 0018).
+describe("a copy of a built-in agent", () => {
+  const copy = { id: "gjc", name: "GJC", based_on: "codex" };
   afterEach(() => setAgentCopies(undefined));
 
-  it("is its own definition's while the core lists the copy", () => {
-    setAgentCopies([{ id: "gjc", name: "GJC" }]);
+  it("is named by its own definition while the core lists the copy", () => {
+    setAgentCopies([copy]);
     expect(agentProductName("gjc")).toBe("GJC");
     expect(agentProductName("codex")).not.toBe("GJC");
     setAgentCopies([]);
     expect(agentProductName("gjc")).toBe("gjc");
+  });
+
+  it("draws its base's mark and offers its base's model switch, under its own name", () => {
+    setAgentCopies([copy]);
+    expect(renderToStaticMarkup(<AgentMark kind=" GJC " />)).toContain('data-agent-mark="codex"');
+    expect(agentMarkOf("gjc")?.label).toBe("GJC");
+    expect(agentSwitch("gjc")).not.toBeNull();
+    expect(agentSwitch("gjc")).toEqual(agentSwitch("codex"));
+  });
+
+  it("is never resumed or picked as its base", () => {
+    setAgentCopies([copy]);
+    expect(resumeProvider("gjc")).toBeNull();
+    expect(candidateAgent("gjc")).toBeNull();
+  });
+
+  it("draws its base's mark on the phone from the computer's list", () => {
+    const agent = { mark: "going", tone: "working", agent_kind: "gjc", title: "작업", emphasized: false } as unknown as PhoneAgent;
+    applyFrame({ type: "agents", groups: [], devices: [], interface_language: null, color_theme: null, agent_copies: [copy] });
+    expect(renderToStaticMarkup(<AgentLead agent={agent} />)).toContain('data-agent-mark="codex"');
+    // A computer before the copies sends none, and its copies draw the neutral mark.
+    applyFrame({ type: "agents", groups: [], devices: [], interface_language: null, color_theme: null });
+    expect(renderToStaticMarkup(<AgentLead agent={agent} />)).toContain('data-agent-mark="neutral"');
   });
 });
 

@@ -298,6 +298,8 @@ fn agents_frame(projection: &Projection) -> (Value, usize) {
         "interface_language": projection.interface_language,
         // The operator's palette; the phone keeps its own light or dark.
         "color_theme": projection.color_theme,
+        // The operator's copies of built-in agents, which name their rows.
+        "agent_copies": projection.agent_copies,
     });
     (frame, wire.omitted)
 }
@@ -4215,7 +4217,7 @@ mod tests {
         assert_eq!(
             agents_frame(&projection),
             (
-                json!({"type": "agents", "groups": [], "omitted": 0, "devices": [], "interface_language": null, "color_theme": null}),
+                json!({"type": "agents", "groups": [], "omitted": 0, "devices": [], "interface_language": null, "color_theme": null, "agent_copies": []}),
                 0
             )
         );
@@ -4225,6 +4227,15 @@ mod tests {
         assert_eq!(frame["type"], "agents");
         projection.color_theme = Some("neutral".to_owned());
         assert_eq!(agents_frame(&projection).0["color_theme"], "neutral");
+        projection.agent_copies = vec![hide_core::CopiedDefinitionSnapshot {
+            id: "gjc".to_owned(),
+            name: "GJC".to_owned(),
+            based_on: "codex".to_owned(),
+        }];
+        assert_eq!(
+            agents_frame(&projection).0["agent_copies"],
+            json!([{"id": "gjc", "name": "GJC", "based_on": "codex"}])
+        );
     }
 
     /// The list frame is the tree the core decided: a group's rows are tagged
