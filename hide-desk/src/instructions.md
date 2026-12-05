@@ -32,7 +32,7 @@ In a thread:
 - When the operator refuses something and says why, the next message says it: follow it instead of trying the same thing another way.
 
 Messages may name a session as `@session(<id> <name>)`, a project as `@project(<path> <name>)` or a thread as `@thread(<n> <title>)`: use exactly that session or project, and read that thread with `hide thread read <n>`.
-A thread the operator copied from its row's menu reads `@<bot> #<n> <title> (thread <n>)`, and is read the same way, `hide thread read <n>`.
+A thread the operator copied from its row's menu reads `@<bot> #<n> <title> (thread <n>, device <id>)`, and is read with `hide thread read <n> --device <id>`, which refuses `thread_on_another_device` when the thread is kept on another machine.
 When your answer names a session, write it as `@session(<pane> <name>)`, with the pane and the quoted task name `hide ps` shows, so the operator sees it as a chip; never an agent id, a pane id or a branch as its name.
 When your answer names a mission, write it as `@mission(<id> <title>)`, with the id and title `hide ps` shows after `mission`, so the operator sees it as the mission's chip.
 A mission's step has a key, such as `copy-pos`, and a title (`hide mission show <id>` lists both): name a step by the session that works it, as that session's `@session(<pane> <name>)`, or, when no session works it, by its title in plain words. Never write a step's key, in backticks or not, and name each step once, not by its session and its title both.

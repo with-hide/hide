@@ -59,14 +59,15 @@ describe("where a reference can be typed", () => {
 });
 
 // The operator's ask (mission-132): a Hide Bot thread's `이름·ID 복사` copies it in a pane reference's shape, its
-// address `(thread <n>)` being what an agent gives to `hide thread read`.
+// address `(thread <n>, device <id>)` being what an agent gives to `hide thread read <n> --device <id>`, which refuses
+// on another machine rather than read that machine's thread of the same number.
 describe("a thread reference", () => {
   it("names the bot, the thread's number and title, then its address", () => {
-    expect(threadReference("Hide Bot", 11, "나 세금떄문에.. 지금 절세할수있는거 올해꺼 좀 찾아볼래?")).toBe("@Hide Bot #11 나 세금떄문에.. 지금 절세할수있는거 올해꺼 좀 찾아볼래? (thread 11)");
+    expect(threadReference("Hide Bot", 11, "나 세금떄문에.. 지금 절세할수있는거 올해꺼 좀 찾아볼래?", "14ad0319")).toBe("@Hide Bot #11 나 세금떄문에.. 지금 절세할수있는거 올해꺼 좀 찾아볼래? (thread 11, device 14ad0319)");
   });
 
   it("keeps to one short line whatever the title holds, the address always whole", () => {
-    expect(threadReference("Hide", 3, "첫 줄\n둘째 줄")).toBe("@Hide #3 첫 줄 둘째 줄 (thread 3)");
-    expect(threadReference("Hide", 3, "가".repeat(200))).toBe(`@${`Hide #3 ${"가".repeat(200)}`.slice(0, 79)}… (thread 3)`);
+    expect(threadReference("Hide", 3, "첫 줄\n둘째 줄", "mac")).toBe("@Hide #3 첫 줄 둘째 줄 (thread 3, device mac)");
+    expect(threadReference("Hide", 3, "가".repeat(200), "mac")).toBe(`@${`Hide #3 ${"가".repeat(200)}`.slice(0, 79)}… (thread 3, device mac)`);
   });
 });

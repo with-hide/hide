@@ -760,17 +760,20 @@ describe("Hide Bot's room", () => {
   });
 
   // The operator's ask (mission-132): a thread row's menu holds a session row's `이름·ID 복사`, which copies the thread in a
-  // session reference's shape, `@<bot> #<n> <title> (thread <n>)`, the address an agent gives to `hide thread read`.
+  // session reference's shape, `@<bot> #<n> <title> (thread <n>, device <id>)`, the address an agent gives to
+  // `hide thread read <n> --device <id>`: the machine it names is this window's core's, never a device's it shows.
   it("copies a thread as a reference from its row's 이름·ID 복사, the address hide thread read takes", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([]));
+    const rest = useShellStore.getState().rest!;
+    await act(async () => useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator, devices: [{ id: "mini", kind: "remote" }, { id: "mac-node", kind: "local" }] } } as never }));
     const copied = vi.spyOn(actions, "copyText").mockResolvedValue(true);
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await settle();
     const item = document.body.querySelector<HTMLElement>("[data-menu-item='reference']")!;
     expect(item.textContent).toBe("Copy name and ID");
     await act(async () => item.click());
-    expect(copied).toHaveBeenCalledWith(expect.stringMatching(/^@\S.* #1 first post \(thread 1\)$/u), "thread reference");
+    expect(copied).toHaveBeenCalledWith(expect.stringMatching(/^@\S.* #1 first post \(thread 1, device mac-node\)$/u), "thread reference");
     copied.mockRestore();
   });
 
@@ -890,9 +893,9 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector('[data-desk-item="letter"] [data-letter-text]')?.textContent).toBe("다시 빌드해 서명했어요");
   });
 
-  // final.html ⑥ (operator 2026-12-05): in a thread's conversation a session's name where the bot started it or a letter
-  // names it carries the status mark its sidebar row wears; the reply's own chip and an ended session's line do not.
-  it("marks a session's name with its sidebar row's status where the bot started it and where its letter names it", async () => {
+  // final.html ⑥ (operator 2026-12-05): in a thread's conversation a session's name, where the bot started it, a letter
+  // names it or a reply mentions it, carries the status mark its sidebar row wears; a session no longer listed has none.
+  it("marks a session's name with its sidebar row's status wherever the thread's conversation names it", async () => {
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "release-check", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "asking", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
       mark: "turn", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
@@ -907,11 +910,12 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ agents: [listed], deskJobs: { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     const mark = (item: string) => document.body.querySelector(`${OPEN} [data-desk-item="${item}"] [data-desk-session-chip] [data-desk-session-chip-mark]`)?.getAttribute("data-desk-session-chip-mark") ?? null;
     expect([mark("job"), mark("letter")]).toEqual(["turn", "turn"]);
-    // A reply's own chip says the session in words alone.
-    expect(document.body.querySelector(`${OPEN} [data-desk-message="bot"] [data-desk-reply] [data-desk-session-chip-mark]`)).toBeNull();
+    // A reply's own chip wears it too (verify round 1): every session name in the thread's conversation does.
+    expect(document.body.querySelector(`${OPEN} [data-desk-message="bot"] [data-desk-reply] [data-desk-session-chip-mark]`)?.getAttribute("data-desk-session-chip-mark")).toBe("turn");
     // Its row gone, the session has no live state, so its name stands alone.
     await act(async () => useShellStore.setState({ agents: [] }));
     expect([mark("job"), mark("letter")]).toEqual([null, null]);
+    expect(document.body.querySelector(`${OPEN} [data-desk-reply] [data-desk-session-chip-mark]`)).toBeNull();
   });
 
   it("lands at the list's foot when Hide Bot opens again, though the browser nudges the view as the rows fill in", async () => {

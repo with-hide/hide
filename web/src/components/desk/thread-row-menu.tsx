@@ -10,7 +10,7 @@ import { rowBot, rowBotFace } from "../../deskBots";
 import { threadReference } from "../../agentReference";
 import { chipTitle } from "../../deskComposer";
 import { callDeskThreads } from "../../deskThreadCall";
-import type { DeskThreadRow } from "../../snapshot";
+import { localDeviceId, type DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
 import type { MenuEntry } from "../entry-menu";
@@ -80,8 +80,13 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         return actions.deskThreadUnread(row.number);
       case "mention":
         return actions.deskMentionInBox({ kind: "thread", id: String(row.number), name: chipTitle(row.title) });
-      case "reference":
-        return void actions.copyText(threadReference(rowBotFace(row, useShellStore.getState().desk).name, row.number, row.title), "thread reference");
+      case "reference": {
+        const state = useShellStore.getState();
+        const device = localDeviceId(state.rest);
+        // With no machine to name, the address could read another machine's thread of the same number.
+        if (device === "") return state.noteDiagnostic("thread reference: this machine's id is not known yet");
+        return void actions.copyText(threadReference(rowBotFace(row, state.desk).name, row.number, row.title, device), "thread reference");
+      }
       case "copy":
         return void copyFirstPost(actions, row);
       case "stop":
