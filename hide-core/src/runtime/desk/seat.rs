@@ -764,7 +764,7 @@ impl SeatWorker {
             Ok((launch, _)) => launch,
             Err(error) => {
                 self.platform.revoke(&credential);
-                return Err(OpenError::Failed(error));
+                return Err(error);
             }
         };
         self.signed_out.store(false, Ordering::SeqCst);

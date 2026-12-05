@@ -3129,6 +3129,10 @@ impl Runtime {
                 if error == OpenError::Login {
                     self.desk.sign_in_refused.insert(adapter);
                 }
+                // A refusal's words are for the operator: they are said on a
+                // failed line of their own, above the one that restarts the
+                // thread.
+                let said = matches!(error, OpenError::Refused(_));
                 // A sign-in the agent asked for leaves its state as it is: the
                 // bar's sign-in word is Settings' read of the agent (D-81).
                 let (state, notice, detail) = match error {
@@ -3140,7 +3144,7 @@ impl Runtime {
                         DeskNotice::LoginNeeded,
                         Some(adapter.login_command().to_owned()),
                     ),
-                    OpenError::Failed(detail) => {
+                    OpenError::Failed(detail) | OpenError::Refused(detail) => {
                         crate::diagnostic!(json!({
                             "component": "desk",
                             "kind": "desk.open_failed",
@@ -3157,6 +3161,14 @@ impl Runtime {
                             };
                         }
                         if let Some(thread) = thread {
+                            if said {
+                                self.push_notice(
+                                    thread,
+                                    DeskNotice::TurnFailed,
+                                    Some(adapter),
+                                    Some(detail.clone()),
+                                );
+                            }
                             self.push_notice(
                                 thread,
                                 DeskNotice::HostStopped,
@@ -6158,6 +6170,38 @@ mod tests {
         );
         assert!(say(&mut runtime, json!({"text": "hello"})));
         assert_eq!(sent(&received).text, "hello");
+    }
+
+    /// A start Desk refused for a reason the operator can fix shows that
+    /// reason, where any other failed start only reads as stopped.
+    #[test]
+    fn a_refused_start_says_why_above_its_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        let send = sent(&received);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Refused("installed in a way Hide Bot cannot start".into()),
+            turn: send.tag,
+        });
+
+        let shown: Vec<(DeskNotice, Option<String>)> = items(&runtime)
+            .into_iter()
+            .filter_map(|item| match item {
+                DeskItem::Notice { notice, detail, .. } => Some((notice, detail)),
+                _ => None,
+            })
+            .collect();
+        let why = Some("installed in a way Hide Bot cannot start".to_owned());
+        assert_eq!(
+            shown,
+            [
+                (DeskNotice::TurnFailed, why.clone()),
+                (DeskNotice::HostStopped, why),
+            ]
+        );
     }
 
     /// A file dropped into Desk's composer (PRD desk-2-ui B41): the agent

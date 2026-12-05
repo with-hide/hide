@@ -21,13 +21,15 @@
 //! Hide as a permission request, which the operator's choice under Desk's
 //! box answers ([`crate::permission`]).
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::{ADAPTERS, AgentAdapter, AgentId};
 use hide_platform::programs::{self, Start};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+
+use crate::session::OpenError;
 
 /// One of the catalog's agents Desk speaks ACP with, named on the wire and in
 /// Desk's store by its agent name (`claude`, `codex`, `pi`, `omp`, `agy`,
@@ -288,7 +290,7 @@ pub fn work_dir(desk: &Path) -> PathBuf {
 
 /// How `adapter`'s Desk process starts. Refused when a piece its route needs
 /// is not given.
-pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
+pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError> {
     let mut search = OsString::from(paths.hide_dir.as_os_str());
     if let Some(account) = paths.search.filter(|path| !path.is_empty()) {
         search.push(if cfg!(windows) { ";" } else { ":" });
@@ -300,13 +302,13 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
     }
     let own_cli = paths
         .own_cli
-        .ok_or_else(|| format!("{} is not given", adapter.own_cli()))?;
+        .ok_or_else(|| OpenError::Failed(format!("{} is not given", adapter.own_cli())))?;
     if let Some(pin) = adapter.pin() {
         // The CLI Hide found on the account's `PATH`, as a pane runs.
         let named = if pin.starts_batch_files {
             own_cli.to_path_buf()
         } else {
-            program_of(adapter, own_cli, &search)?
+            program_of(adapter, programs::start(own_cli, &search))?
         };
         env.push((pin.cli_variable.into(), named.into()));
     }
@@ -332,9 +334,9 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
     let env = account;
     let (program, args) = match adapter.route() {
         Route::Package(pin) => {
-            let (package, node) = paths
-                .package
-                .ok_or_else(|| format!("{}'s adapter is not installed", adapter.label()))?;
+            let (package, node) = paths.package.ok_or_else(|| {
+                OpenError::Failed(format!("{}'s adapter is not installed", adapter.label()))
+            })?;
             (node.to_path_buf(), vec![package.join(pin.entry).into()])
         }
         Route::Native(args) => (
@@ -350,17 +352,18 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, String> {
     })
 }
 
-/// The program `adapter`'s CLI `cli` runs, for an adapter that cannot start
-/// a Windows batch file: npm's launcher read as the program it names,
-/// anything that takes its arguments itself as it is.
-fn program_of(adapter: AdapterId, cli: &Path, search: &OsStr) -> Result<PathBuf, String> {
-    match programs::start(cli, search) {
+/// The program to name to an adapter that cannot start a Windows batch file,
+/// from how `adapter`'s CLI starts ([`programs::start`]): npm's launcher
+/// read as the program it names, anything that takes its arguments itself as
+/// it is.
+fn program_of(adapter: AdapterId, start: Start) -> Result<PathBuf, OpenError> {
+    match start {
         Start::Direct { program, leading } if leading.is_empty() => Ok(program),
-        Start::Direct { .. } | Start::Batch => Err(format!(
-            "the {} on your PATH is a launcher Hide Bot cannot start; install {} with its own installer",
-            adapter.own_cli(),
+        Start::Direct { .. } | Start::Batch => Err(OpenError::Refused(format!(
+            "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
+             pnpm or Yarn launcher). Install it with its official installer or npm.",
             adapter.label(),
-        )),
+        ))),
     }
 }
 
@@ -576,7 +579,7 @@ mod tests {
             // Without it the agent does not start, rather than run another.
             assert_eq!(
                 launch(adapter, &paths()),
-                Err(format!("{cli} is not given")),
+                Err(OpenError::Failed(format!("{cli} is not given"))),
                 "{adapter:?}"
             );
         }
@@ -607,6 +610,32 @@ mod tests {
                 launched.is_err(),
                 cfg!(windows) && refused_on_windows,
                 "{adapter:?} {launched:?}"
+            );
+        }
+    }
+
+    /// A Windows launcher the adapter cannot start was found, so the refusal
+    /// says that and what to do, not that the CLI is missing.
+    #[test]
+    fn a_cli_installed_in_a_way_the_adapter_cannot_start_is_refused_with_why_and_the_fix() {
+        let exe = PathBuf::from("/opt/claude.exe");
+        let direct = |leading: &[&str]| Start::Direct {
+            program: exe.clone(),
+            leading: leading.iter().map(OsString::from).collect(),
+        };
+        // npm's launcher of a native program is read as that program.
+        assert_eq!(program_of(AdapterId::CLAUDE, direct(&[])), Ok(exe.clone()));
+        // A batch file nobody read, as pnpm's and Yarn's launchers are, and
+        // a launcher that runs a script through another program.
+        for unstartable in [Start::Batch, direct(&["/opt/cli.js"])] {
+            assert_eq!(
+                program_of(AdapterId::CLAUDE, unstartable),
+                Err(OpenError::Refused(
+                    "Claude Code was found, but it was installed in a way Hide Bot cannot \
+                     start (such as a pnpm or Yarn launcher). Install it with its official \
+                     installer or npm."
+                        .to_owned()
+                ))
             );
         }
     }

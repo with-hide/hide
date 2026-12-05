@@ -615,20 +615,21 @@ pub(super) fn launch_for(
     adapter: AdapterId,
     places: &crate::desk::DeskPlaces,
     capability: Option<&std::path::Path>,
-) -> Result<(adapter::Launch, std::path::PathBuf), String> {
+) -> Result<(adapter::Launch, std::path::PathBuf), OpenError> {
+    let missing = |what: &str| OpenError::Failed(what.to_owned());
     let package = match adapter.pin() {
         Some(_) => Some((
             install::installed(&places.adapters, adapter)
-                .ok_or("the agent's adapter is not installed")?,
+                .ok_or_else(|| missing("the agent's adapter is not installed"))?,
             programs::find_cli("node")
-                .ok_or("node is missing")?
+                .ok_or_else(|| missing("node is missing"))?
                 .into_path(),
         )),
         None => None,
     };
     let cli = adapter.own_cli();
     let own_cli = programs::find_cli(cli)
-        .ok_or_else(|| format!("{cli} is missing"))?
+        .ok_or_else(|| missing(&format!("{cli} is missing")))?
         .into_path();
     let search = programs::account_path();
     // From the same login shell read as the search, kept until a startup
