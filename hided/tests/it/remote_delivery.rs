@@ -1427,3 +1427,124 @@ fn a_switch_leaves_on_its_helper_a_device_whose_hide_would_not_be_back_alone() -
         Ok(())
     })
 }
+
+/// Verify round 2 F3, PRD external-connections D-27, B15: a reply that opened
+/// a file on a connected device reads, at a bot connection's `thread read`,
+/// as a path of this machine: Hide Bot's own copy of the device's bytes,
+/// the same copy at the next read. The reply is an older Hide's, written
+/// while the core was stopped, since no agent here answers a post.
+#[test]
+#[ignore = "external lane requires this worktree's CLI binaries (scripts/verify-cargo.sh cli)"]
+fn a_reply_file_on_the_device_reads_at_a_connection_as_this_machines_copy() -> Result<()> {
+    Fixture::journey(|fixture| {
+        let project = fixture.remote.environment.home.join("project");
+        let opened = project.join("notes.md");
+        let bytes = "열린 PR 두 개\n".as_bytes();
+        std::fs::write(&opened, bytes)?;
+        let file = serde_json::json!({
+            "device": fixture::DEVICE,
+            "root": project.to_string_lossy(),
+            "path": opened.to_string_lossy(),
+        });
+        let state = fixture.state.clone();
+        fixture.restart_core(|_| {
+            let store = hide_kit::layout::desk_store(&state);
+            let mut desk: Value = match std::fs::read(&store) {
+                Ok(saved) => serde_json::from_slice(&saved)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({
+                    "schema_version": 1,
+                    "selection": {"agent": "claude", "model": null, "effort": null},
+                    "settings": {"enabled": true, "default_agent": "claude", "location": "desk",
+                        "cap": 8, "permission": "allow_all"},
+                    "sessions": [],
+                    "choices": [],
+                }),
+                Err(error) => return Err(error.into()),
+            };
+            desk["conversation"] = serde_json::json!({"generation": 1, "dropped": 0, "next_id": 3,
+            "items": [
+                {"kind": "user", "id": 1, "text": "열린 PR 정리해서 파일로 줘", "at_ms": 1000,
+                    "mentions": []},
+                {"kind": "reply", "id": 2, "agent": "claude", "text": "notes.md에 적었어요.",
+                    "at_ms": 1001, "state": "done", "thought_ms": null,
+                    "steps": {"sessions": 0, "files": 1, "letters": 0, "starts": 0, "other": 0},
+                    "mentions": [], "missions": [], "files": [file]},
+            ]});
+            hide_platform::fs::atomic::write_file(
+                &store,
+                &serde_json::to_vec(&desk)?,
+                hide_platform::fs::Access::Private,
+            )?;
+            Ok(())
+        })?;
+
+        let home = tempfile::tempdir()?;
+        let tool = crate::access::Tool::asking(home.path(), &fixture.state);
+        let id = tool.put_up_asking("hermes", &["--bot", "hide"]);
+        fixture.window_event("access_approve", serde_json::json!({"id": id}))?;
+        wait_for("the connection approved", || {
+            let ran = tool.run(&[
+                "bot",
+                "request",
+                "--name",
+                "hermes",
+                "--bot",
+                "hide",
+                "--no-wait",
+                "--json",
+            ]);
+            Ok((ran.ok && ran.json()["value"]["state"] != "pending").then_some(()))
+        })?;
+        let listed = tool.run(&["thread", "list", "--json"]);
+        ensure!(listed.ok, "{}", listed.out);
+        let thread = listed.json()["value"]["threads"]
+            .as_array()
+            .and_then(|threads| {
+                threads
+                    .iter()
+                    .filter_map(|row| row["number"].as_u64())
+                    .max()
+            })
+            .with_context(|| format!("the older conversation's thread: {}", listed.out))?
+            .to_string();
+        let reply_file = || -> Result<Option<Value>> {
+            let read = tool.run(&["thread", "read", &thread, "--json"]);
+            ensure!(read.ok, "{}", read.out);
+            let page = read.json();
+            let file = page["value"]["items"]
+                .as_array()
+                .and_then(|items| items.iter().find_map(|item| item["files"].get(0)))
+                .cloned()
+                .with_context(|| format!("the reply's file: {}", read.out))?;
+            // The device's link comes back after the core's restart.
+            if file["error"] == "device_unavailable" {
+                return Ok(None);
+            }
+            Ok(Some(file))
+        };
+        let read = wait_for("the device's file copied to this machine", reply_file)?;
+        ensure!(read["name"] == "notes.md", "{read}");
+        let path = std::path::PathBuf::from(
+            read["path"]
+                .as_str()
+                .with_context(|| format!("a path: {read}"))?,
+        );
+        let kept = hide_platform::fs::identity::canonical(&hide_kit::layout::desk_attachments(
+            &fixture.state,
+        ))?;
+        ensure!(
+            hide_platform::fs::identity::canonical(&path)?.starts_with(&kept),
+            "{} is not in Hide Bot's files {}",
+            path.display(),
+            kept.display()
+        );
+        ensure!(
+            std::fs::read(&path)? == bytes,
+            "{} holds other bytes",
+            path.display()
+        );
+        let again = reply_file()?.context("the device left after its file was read")?;
+        ensure!(again == read, "{again} is not the copy {read}");
+        Ok(())
+    })
+}

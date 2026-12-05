@@ -252,6 +252,16 @@ impl Ran {
 }
 
 impl Tool {
+    /// A tool whose home is `home` asking the daemon that runs from `state`.
+    #[cfg(unix)]
+    pub(crate) fn asking(home: &Path, state: &Path) -> Self {
+        std::fs::create_dir_all(home).unwrap();
+        Self {
+            home: home.to_owned(),
+            state: state.to_owned(),
+        }
+    }
+
     pub(crate) fn new(root: &Path, name: &str) -> Self {
         let home = root.join(name);
         std::fs::create_dir_all(&home).unwrap();
