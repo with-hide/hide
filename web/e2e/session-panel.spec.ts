@@ -141,7 +141,10 @@ test("the 태스크 list groups the device's tasks, folds children and resting o
     await page.keyboard.press("ArrowDown");
     await expect(group("needs_you").locator('[data-task-focus="row"]').first()).toBeFocused();
     // B18: Resolve from the ⋯ menu is saved, and the row stays under 쉬는 중.
+    // The ⋯ shows under focus as under the pointer, and focus keeps it shown when a later change slides the rows
+    // above and leaves a still pointer on the neighbour (with-hide/hide#3451).
     await hoverSettledTaskRow(row(stopped), "resting");
+    await row(stopped).locator('[data-task-focus="row"]').focus();
     await tasks.locator(`[data-task-more="${stopped}"]`).click();
     await page.locator(`[data-task-menu="${stopped}"] [data-menu-item="resolve"]`).click();
     await expect.poll(resolved(daemon, stopped)).toBe(true);
@@ -204,6 +207,7 @@ test("세션 닫기 in a task's ⋯ menu closes its pane, though its checkout is
     await openTaskFolds(page);
     const row = tasks.locator(`[data-task-row="${behind}"]`);
     await hoverSettledTaskRow(row, "resting");
+    await row.locator('[data-task-focus="row"]').focus();
     await tasks.locator(`[data-task-more="${behind}"]`).click();
     await page.locator(`[data-task-menu="${behind}"] [data-menu-item="close"]`).click();
     await expect.poll(() => sent.get("close_pane")).toBe(1);
