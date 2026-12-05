@@ -1288,8 +1288,9 @@ describe("Hide Bot's room", () => {
     expect(posts()).toEqual([{ text: example, mentions: [] }]);
 
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
+    // An agent whose adapter is still to come takes it and waits for it (PRD external-connections B44); one whose own CLI is missing cannot.
     threadCalls.made.length = 0;
-    await show(desk("preparing"));
+    await show(desk("cli_missing"));
     await press("[data-desk-example]");
     expect(posts()).toEqual([]);
     expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: example, mentions: [] });
