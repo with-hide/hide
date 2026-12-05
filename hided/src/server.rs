@@ -2212,7 +2212,7 @@ async fn scoped_client_loop(
     source: Option<(String, hide_node::ssh::RemoteHost)>,
     attested: Option<Arc<crate::pane_auth::StreamAttestation>>,
 ) {
-    let _local = match LocalSeat::take(&state) {
+    let local = match LocalSeat::take(&state) {
         Ok(local) => local,
         Err(count) => {
             refuse(&mut socket, CloseReason::ClientLimit, Some(count)).await;
@@ -2461,6 +2461,13 @@ async fn scoped_client_loop(
                             })
                         );
                         let (caller_left, left) = tokio::sync::watch::channel(false);
+                        // A wait is no window or command of this machine:
+                        // it gives its place back, held to the waits' own
+                        // caps instead (`desk_talk::Waits`), so waiting
+                        // connections never take the operator's places.
+                        if waits_on_caller {
+                            drop(local);
+                        }
                         let outcome = if let Some(Err((reason, next_action))) = &relay_slot {
                             Ok(Err(((*reason).to_owned(), *next_action)))
                         } else {

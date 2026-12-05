@@ -18,12 +18,18 @@ use crate::core::CoreHandle;
 use crate::desk_thread_call::KeyedCalls;
 
 /// The waits each connection holds open (`read --wait`), at most
-/// [`DESK_CONNECTION_IN_FLIGHT`] each (D-30, D-36 #15): a wait holds a
-/// worker of hided for up to ten minutes.
+/// [`DESK_CONNECTION_IN_FLIGHT`] each (D-30, D-36 #15) and [`WAITS_MAX`]
+/// in all: a wait holds a worker of hided and its socket for up to ten
+/// minutes, and counts here, not among this machine's places for windows
+/// and commands (`MAX_CLIENTS`).
 #[derive(Default)]
 pub struct Waits {
     held: Mutex<HashMap<String, usize>>,
 }
+
+/// The waits every connection holds together, at most: as many as the
+/// connections a Hide keeps (`hide_core::access::MAX_CONNECTIONS`).
+const WAITS_MAX: usize = hide_core::access::MAX_CONNECTIONS;
 
 /// One wait's place, given back however the wait ends.
 struct Held<'a> {
@@ -32,16 +38,31 @@ struct Held<'a> {
 }
 
 impl Waits {
+    /// A wait of `caller`, counted against its connection: the same
+    /// connection run from another folder is the same connection, its
+    /// caller id naming the folder as well (review round 2).
     fn take(&self, caller: &str) -> Result<Held<'_>, String> {
+        let connection = match hide_core::workspace_control::Caller::parse(caller) {
+            hide_core::workspace_control::Caller::Access { connection, .. } => connection,
+            _ => caller,
+        };
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let count = held.entry(caller.to_owned()).or_default();
+        if held.values().sum::<usize>() >= WAITS_MAX {
+            hide_core::diagnostic!(json!({
+                "component": "desk_talk",
+                "kind": "waits.full",
+                "connection": connection,
+            }));
+            return Err(hide_core::access::IN_FLIGHT.to_owned());
+        }
+        let count = held.entry(connection.to_owned()).or_default();
         if *count >= DESK_CONNECTION_IN_FLIGHT {
             return Err(hide_core::access::IN_FLIGHT.to_owned());
         }
         *count += 1;
         Ok(Held {
             waits: self,
-            caller: caller.to_owned(),
+            caller: connection.to_owned(),
         })
     }
 }
@@ -454,17 +475,49 @@ mod tests {
     /// `access_in_flight` until one ends; another connection has its own.
     #[test]
     fn a_connections_waits_past_its_cap_are_refused_until_one_ends() {
+        use hide_core::workspace_control::access_caller_id;
         let waits = Waits::default();
+        // The same connection's commands from two folders count together.
+        let (here, there) = (
+            access_caller_id("a", Some("/work/one")),
+            access_caller_id("a", Some("/work/two")),
+        );
         let mut held: Vec<_> = (0..DESK_CONNECTION_IN_FLIGHT)
-            .map(|_| waits.take("access:a").expect("a wait"))
+            .map(|n| {
+                waits
+                    .take(if n % 2 == 0 { &here } else { &there })
+                    .expect("a wait")
+            })
             .collect();
         assert_eq!(
-            waits.take("access:a").err().as_deref(),
+            waits.take(&access_caller_id("a", None)).err().as_deref(),
             Some(hide_core::access::IN_FLIGHT)
         );
-        assert!(waits.take("access:b").is_ok());
+        let other = waits
+            .take(&access_caller_id("b", Some("/work/one")))
+            .expect("another connection has its own");
         held.pop();
-        assert!(waits.take("access:a").is_ok());
+        assert!(waits.take(&here).is_ok());
+        drop(other);
+
+        // Every connection's together stop at WAITS_MAX.
+        let waits = Waits::default();
+        let all: Vec<_> = (0..WAITS_MAX)
+            .map(|n| {
+                waits
+                    .take(&access_caller_id(&format!("c{}", n % 4), None))
+                    .expect("a wait")
+            })
+            .collect();
+        assert_eq!(
+            waits
+                .take(&access_caller_id("fresh", None))
+                .err()
+                .as_deref(),
+            Some(hide_core::access::IN_FLIGHT)
+        );
+        drop(all);
+        assert!(waits.take(&access_caller_id("fresh", None)).is_ok());
     }
 
     /// PRD external-connections D-31, B27, B29, B30: a wait whose
