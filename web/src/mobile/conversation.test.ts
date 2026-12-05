@@ -84,7 +84,7 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
   });
 
   it("draws Hide's ring for a delegated session's end as that end, and as Hide's letter from a Mac that sends no end", () => {
-    const ring = (notice: object | undefined) => at({ sessionUpdate: "user_message_chunk", messageId: "e", content: { type: "text", text: "🦉 Hide 진행: ✓ agent-two" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "✓ agent-two", ...(notice ? { notice } : {}) } } });
+    const ring = (notice: { name: string; stopped: boolean; reason: string | null } | undefined) => at({ sessionUpdate: "user_message_chunk", messageId: "e", content: { type: "text", text: "🦉 Hide 진행: ✓ agent-two" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "✓ agent-two", ...(notice ? { notice } : {}) } } });
     expect(shape(rowsOf(conversation([ring({ name: "agent-two", stopped: false, reason: null }), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["end:agent-two:done", "text:반영했어요."]);
     // A Mac from before the end's mark sends the ring's letter marks alone, which the phone draws as it did.
     expect(shape(rowsOf(conversation([ring(undefined), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["letter:received:progress:✓ agent-two", "text:반영했어요."]);
